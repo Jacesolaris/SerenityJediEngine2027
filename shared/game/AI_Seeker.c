@@ -28,12 +28,37 @@ extern qboolean in_camera;
 
 extern void NPC_BSST_Patrol(void);
 extern void Boba_FireDecide(void);
+extern qboolean Boba_Flying(const gentity_t* self);
+extern void Boba_FlyStop(gentity_t* self);
 extern gentity_t* CreateMissile(vec3_t org, vec3_t dir, float vel, int life, gentity_t* owner,
 	qboolean alt_fire);
 
 void Seeker_Strafe(void);
 
 #define VELOCITY_DECAY 0.7f
+
+// A flying Boba / Mando with no enemy comes back down and lands (DH 2026-12-03). The stock code never needed this:
+// OpenJK's Boba always had the player as his enemy, but without one he went on patrol with no gravity and kept whatever
+// climb he had when he took off, flying straight up out of sight.
+static void Seeker_JetLandNoEnemy(void)
+{
+	gclient_t* cl = NPCS.NPC->client;
+
+	if (!Boba_Flying(NPCS.NPC))
+	{
+		return;
+	}
+	if (cl->ps.groundEntityNum != ENTITYNUM_NONE)
+	{
+		Boba_FlyStop(NPCS.NPC);
+		return;
+	}
+	cl->ps.velocity[2] = cl->ps.velocity[2] * VELOCITY_DECAY - 40.0f; // settles at about -130
+	if (cl->ps.velocity[2] < -200.0f)
+	{
+		cl->ps.velocity[2] = -200.0f;
+	}
+}
 
 #define MIN_MELEE_RANGE 320
 #define	MIN_MELEE_RANGE_SQR	( MIN_MELEE_RANGE * MIN_MELEE_RANGE )
@@ -965,6 +990,7 @@ void NPC_BSSeeker_Default(void)
 	}
 	else if (NPCS.NPC->client->NPC_class == CLASS_BOBAFETT || NPCS.NPC->client->NPC_class == CLASS_MANDO)
 	{
+		Seeker_JetLandNoEnemy();
 		NPC_BSST_Patrol();
 		return;
 	}
@@ -1023,6 +1049,7 @@ void NPC_BSSeeker_Default(void)
 	else if (NPCS.NPC->client->NPC_class == CLASS_BOBAFETT)
 	{
 		//boba does a ST patrol if it doesn't have an enemy.
+		Seeker_JetLandNoEnemy();
 		NPC_BSST_Patrol();
 		return;
 	}

@@ -4049,7 +4049,7 @@ static void CG_DrawHUD(const centity_t* cent)
 			cgi_R_SetColor(otherHUDBits[OHB_SCANLINE_RIGHT].color);
 
 			CG_DrawPic(
-				SCREEN_WIDTH - (SCREEN_WIDTH - otherHUDBits[OHB_SCANLINE_RIGHT].xPos) + 4.5 * hud_ratio,
+				static_cast<double>(SCREEN_WIDTH) - (static_cast<double>(SCREEN_WIDTH) - otherHUDBits[OHB_SCANLINE_RIGHT].xPos) + 4.5 * hud_ratio,
 				otherHUDBits[OHB_SCANLINE_RIGHT].yPos + 6,
 				otherHUDBits[OHB_SCANLINE_RIGHT].width * hud_ratio,
 				otherHUDBits[OHB_SCANLINE_RIGHT].height,
@@ -4058,7 +4058,7 @@ static void CG_DrawHUD(const centity_t* cent)
 
 			cgi_R_SetColor(otherHUDBits[OHB_FRAME_RIGHT].color);
 			CG_DrawPic(
-				SCREEN_WIDTH - (SCREEN_WIDTH - otherHUDBits[OHB_FRAME_RIGHT].xPos) + 4.5 * hud_ratio,
+				static_cast<double>(SCREEN_WIDTH) - (static_cast<double>(SCREEN_WIDTH) - otherHUDBits[OHB_FRAME_RIGHT].xPos) + 4.5 * hud_ratio,
 				otherHUDBits[OHB_FRAME_RIGHT].yPos + 6,
 				otherHUDBits[OHB_FRAME_RIGHT].width * hud_ratio,
 				otherHUDBits[OHB_FRAME_RIGHT].height,
@@ -4124,7 +4124,7 @@ static void CG_DrawHUD(const centity_t* cent)
 			cgi_R_SetColor(otherHUDBits[OHB_SCANLINE_RIGHT].color);
 
 			CG_DrawPic(
-				SCREEN_WIDTH - (SCREEN_WIDTH - otherHUDBits[OHB_SCANLINE_RIGHT].xPos) + 4.5 * hud_ratio,
+				static_cast<double>(SCREEN_WIDTH) - (static_cast<double>(SCREEN_WIDTH) - otherHUDBits[OHB_SCANLINE_RIGHT].xPos) + 4.5 * hud_ratio,
 				otherHUDBits[OHB_SCANLINE_RIGHT].yPos + 6,
 				otherHUDBits[OHB_SCANLINE_RIGHT].width * hud_ratio,
 				otherHUDBits[OHB_SCANLINE_RIGHT].height,
@@ -4133,7 +4133,7 @@ static void CG_DrawHUD(const centity_t* cent)
 
 			cgi_R_SetColor(otherHUDBits[OHB_FRAME_RIGHT].color);
 			CG_DrawPic(
-				SCREEN_WIDTH - (SCREEN_WIDTH - otherHUDBits[OHB_FRAME_RIGHT].xPos) + 4.5 * hud_ratio,
+				static_cast<double>(SCREEN_WIDTH) - (static_cast<double>(SCREEN_WIDTH) - otherHUDBits[OHB_FRAME_RIGHT].xPos) + 4.5 * hud_ratio,
 				otherHUDBits[OHB_FRAME_RIGHT].yPos + 6,
 				otherHUDBits[OHB_FRAME_RIGHT].width * hud_ratio,
 				otherHUDBits[OHB_FRAME_RIGHT].height,
@@ -6142,6 +6142,7 @@ extern float forcePushPullRadius[];
 // How far ahead of a ship the crosshair looks for what is under it (on foot: 4096).
 constexpr auto SHIP_CROSSHAIR_RANGE = 32768.0f;
 
+extern qboolean WP_PlayerAimRay(const gentity_t* ent, vec3_t start, vec3_t dir); // g_weapon.cpp
 static void CG_ScanForCrosshairEntity(const qboolean scanAll)
 {
 	trace_t trace;
@@ -6326,7 +6327,12 @@ static void CG_ScanForCrosshairEntity(const qboolean scanAll)
 			else
 			{
 				AngleVectors(cg_entities[0].lerpAngles, d_f, d_rt, d_up);
-				calcmuzzlePoint(&g_entities[0], d_f, start, 0);
+				// g_aimConverge: the shot goes at what is in the middle of the screen - the crosshair marks that point
+				// (before: where a shot along the view angles from the muzzle of the moment would land; DH 2026-12-01)
+				if (!WP_PlayerAimRay(&g_entities[0], start, d_f))
+				{
+					calcmuzzlePoint(&g_entities[0], d_f, start, 0);
+				}
 			}
 			//VectorCopy( g_entities[0].client->renderInfo.muzzlePoint, start );
 			//FIXME: increase this?  Increase when zoom in?
@@ -8483,7 +8489,6 @@ static void CG_DrawSaberTargetLock(const float cx, const float cy, const float c
 	cgi_R_SetColor(nullptr);
 }
 
-
 static void CG_DrawVehicleTargets()
 {
 	const gentity_t* my_ship = cg.snap->ps.m_iVehicleNum ? &g_entities[cg.snap->ps.m_iVehicleNum] : nullptr;
@@ -9070,16 +9075,25 @@ static void CG_Draw2D()
 				cent->gent->s.eFlags & (EF_LOCKED_TO_WEAPON | EF_IN_ATST)) &&
 				!G_IsRidingVehicle(cent->gent))
 			{
+				// HUD scale: the select bar stretches between the two (smaller) HUD bezels, its icons shrink
+				// towards the bottom centre
+				CG_HudScaleBegin(HUDX_STRETCH);
 				CG_DrawIconBackground();
+				CG_HudScaleBegin(HUDX_CENTER);
 				cg_draw_inventory_select();
 				CG_DrawForceSelect();
+				CG_HudScaleEnd();
 			}
 
+			CG_HudScaleBegin(HUDX_CENTER);
 			CG_DrawWeaponSelect();
+			CG_HudScaleEnd();
 
 			if (cg.zoomMode == 0)
 			{
+				CG_HudScaleBegin(HUDX_AUTO); // the side HUDs: each towards its own corner
 				CG_DrawStats();
+				CG_HudScaleEnd();
 			}
 
 			CG_DynamicHudEnd(hud_alpha);
@@ -9102,7 +9116,6 @@ static void CG_Draw2D()
 
 		CG_DrawVehicleTargets();
 
-
 		CG_RunRocketLocking();
 
 		CG_DrawPickupItem();
@@ -9118,13 +9131,17 @@ static void CG_Draw2D()
 		if (cg_slamTimerBar > cg.time)
 		{
 			//draw slam timing bar, can be used for Saberslam coldown
+			CG_HudScaleBegin(HUDX_AUTO); // HUD scale: shrinks with the right HUD, beside it
 			CG_DrawSlamTimerBar();
+			CG_HudScaleEnd();
 		}
 
 		if (cg_dashTimerBar > cg.time)
 		{
 			//draw dash timing bar, can be used for Dash cooldown
+			CG_HudScaleBegin(HUDX_AUTO); // HUD scale: shrinks with the right HUD, beside it
 			CG_DrawDashTimerBar();
+			CG_HudScaleEnd();
 		}
 	}
 	CG_SaberClashFlare();
@@ -9158,7 +9175,9 @@ static void CG_Draw2D()
 			cgi_Cvar_Set("r_hudAlpha", va("%.3f", radar_alpha > 0.0f ? radar_alpha : 0.0f));
 			cgi_R_SetColor(nullptr);
 		}
+		CG_HudScaleBegin(HUDX_AUTO); // HUD scale: towards the top right corner
 		cg_draw_radar(y);
+		CG_HudScaleEnd();
 		if (radar_alpha < 1.0f)
 		{
 			cgi_Cvar_Set("r_hudAlpha", "1");

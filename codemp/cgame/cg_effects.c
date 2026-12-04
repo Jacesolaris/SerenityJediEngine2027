@@ -60,7 +60,7 @@ void CG_BubbleTrail(vec3_t start, vec3_t end, const float spacing)
 		le->leType = LE_MOVE_SCALE_FADE;
 		le->startTime = cg.time;
 		le->endTime = cg.time + 1000 + Q_flrand(-250.0f, 250.0f);
-		le->lifeRate = 1.0 / (le->endTime - le->startTime);
+		le->lifeRate = 1.0 / ((double)le->endTime - le->startTime);
 
 		refEntity_t* re = &le->refEntity;
 		re->shaderTime = cg.time / 1000.0f;
@@ -121,11 +121,11 @@ localEntity_t* CG_SmokePuff(const vec3_t p, const vec3_t vel,
 	le->endTime = start_time + duration;
 	if (fade_in_time > start_time)
 	{
-		le->lifeRate = 1.0 / (le->endTime - le->fadeInTime);
+		le->lifeRate = 1.0 / ((double)le->endTime - le->fadeInTime);
 	}
 	else
 	{
-		le->lifeRate = 1.0 / (le->endTime - le->startTime);
+		le->lifeRate = 1.0 / ((double)le->endTime - le->startTime);
 	}
 	le->color[0] = r;
 	le->color[1] = g;
@@ -180,7 +180,7 @@ void CG_TestLine(vec3_t start, vec3_t end, const int time, unsigned int color, c
 	le->leType = LE_LINE;
 	le->startTime = cg.time;
 	le->endTime = cg.time + time;
-	le->lifeRate = 1.0 / (le->endTime - le->startTime);
+	le->lifeRate = 1.0 / ((double)le->endTime - le->startTime);
 
 	refEntity_t* re = &le->refEntity;
 	VectorCopy(start, re->origin);
@@ -217,7 +217,7 @@ void CG_BlockLine(vec3_t start, vec3_t end, const int time, unsigned int color, 
 	le->leType = LE_LINE;
 	le->startTime = cg.time;
 	le->endTime = cg.time + time;
-	le->lifeRate = 1.0 / (le->endTime - le->startTime);
+	le->lifeRate = 1.0 / ((double)le->endTime - le->startTime);
 
 	refEntity_t* re = &le->refEntity;
 	VectorCopy(start, re->origin);
@@ -282,7 +282,7 @@ void CG_GrappleLine(vec3_t start, vec3_t end, const int time, unsigned int color
 	le->leType = LE_LINE;
 	le->startTime = cg.time;
 	le->endTime = cg.time + time;
-	le->lifeRate = 1.0 / (le->endTime - le->startTime);
+	le->lifeRate = 1.0 / ((double)le->endTime - le->startTime);
 
 	refEntity_t* re = &le->refEntity;
 	VectorCopy(start, re->origin);
@@ -1056,7 +1056,7 @@ void CG_ScorePlum(const int client, vec3_t org, const int score)
 	le->leType = LE_SCOREPLUM;
 	le->startTime = cg.time;
 	le->endTime = cg.time + 4000;
-	le->lifeRate = 1.0 / (le->endTime - le->startTime);
+	le->lifeRate = 1.0 / ((double)le->endTime - le->startTime);
 
 	le->color[0] = le->color[1] = le->color[2] = le->color[3] = 1.0;
 	le->radius = score;

@@ -1005,6 +1005,10 @@ static void CG_ConfigStringModified(void)
 	{
 		CG_CameraParse();
 	}
+	else if (num == CS_CLOTH_ZONES)
+	{
+		CG_ClothWindZones();	// a pusher was switched on or off (cg_clothFans)
+	}
 }
 
 //frees all ghoul2 stuff and npc stuff from a centity -rww

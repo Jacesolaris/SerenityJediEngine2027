@@ -748,6 +748,8 @@ using movetype_t = enum //# movetype_e
 
 // !!!!!!!!!! LOADSAVE-affecting structure !!!!!!!!!!
 
+#define MP_NUM_HOLOCRONS 18 // the MP holocrons (one per MP force power): misc_holocron "count"
+
 // this structure is cleared on each ClientSpawn(),
 // except for 'client->pers' and 'client->sess'
 template <typename TSaberInfo>
@@ -949,6 +951,19 @@ public:
 	// Tracks which entities have been hit in the current saber swing
 	int			saberHitEntityBitMask;
 	int			saberLastAttackSequence;
+
+	// MP map powerups in SP (2026-12-03, g_items.cpp G_MPPowerupsUpdate). Game-only, NOT saved:
+	// a save is written with the real levels and a load clears these (G_MPPowerupsClear).
+	int mpEnlightenTime; // level.time the enlightenment ends
+	int mpEnlightenSide; // FORCE_LIGHTSIDE / FORCE_DARKSIDE
+	int mpBoonTime;
+	int mpYsalTime;
+	int mpHolocronsCarried[MP_NUM_HOLOCRONS]; // MP holocron number -> level.time picked up
+	qboolean mpBoostActive; // mpBaseLevel / mpBaseKnown hold the real ones
+	int mpBaseKnown;
+	int mpAppliedKnown;
+	int mpBaseLevel[NUM_FORCE_POWERS];
+	int mpAppliedLevel[NUM_FORCE_POWERS];
 
 	void sg_export(
 		ojk::SavedGameHelper& saved_game) const

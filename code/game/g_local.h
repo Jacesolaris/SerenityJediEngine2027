@@ -137,6 +137,7 @@ static_assert(MAX_ANIMATIONS <= 65536, "legsAnim/torsoAnim are networked with 16
 static_assert(SABER_ANIM_GROUP_SIZE == 77, "G_ParseAnimationFile assumes a saber anim group stride of 77");
 
 extern stringID_table_t animTable[MAX_ANIMATIONS + 1];
+qboolean G_AnimSetHasOwnVersion(const gentity_t* ent, int anim); // bg_pmove.cpp: the model group's own version, not the base (SJE)
 
 //Interest points
 

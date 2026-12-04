@@ -381,16 +381,16 @@ static srfBspSurface_t* R_CreateSurfaceGridMesh(int width, int height,
 	srfBspSurface_t* grid = nullptr;
 
 	// copy the results out to a grid
-	size = (width * height - 1) * sizeof(srfVert_t) + sizeof(*grid);
+	size = (static_cast<size_t>(width) * height - 1) * sizeof(srfVert_t) + sizeof(*grid);
 
 	grid = /*ri.Hunk_Alloc*/ (srfBspSurface_t*)R_Malloc(size, TAG_GRIDMESH);
 	memset(grid, 0, size);
 
 	grid->widthLodError = /*ri.Hunk_Alloc*/ (float*)R_Malloc(width * 4, TAG_GRIDMESH);
-	memcpy(grid->widthLodError, errorTable[0], width * 4);
+	memcpy(grid->widthLodError, errorTable[0], static_cast<size_t>(width) * 4);
 
 	grid->heightLodError = /*ri.Hunk_Alloc*/ (float*)R_Malloc(height * 4, TAG_GRIDMESH);
-	memcpy(grid->heightLodError, errorTable[1], height * 4);
+	memcpy(grid->heightLodError, errorTable[1], static_cast<size_t>(height) * 4);
 
 	grid->numIndexes = numIndexes;
 	grid->indexes = (glIndex_t*)R_Malloc(grid->numIndexes * sizeof(glIndex_t), TAG_GRIDMESH);

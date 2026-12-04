@@ -1342,7 +1342,7 @@ void G_ForgetAlertOwner(const gentity_t* owner)
 	}
 	if (kept < level.numAlertEvents)
 	{
-		memset(&level.alertEvents[kept], 0, sizeof(alertEvent_t) * (level.numAlertEvents - kept));
+		memset(&level.alertEvents[kept], 0, sizeof(alertEvent_t) * ((size_t)level.numAlertEvents - kept));
 	}
 	level.numAlertEvents = kept;
 }
@@ -1364,7 +1364,7 @@ void ClearPlayerAlertEvents(void)
 	}
 	if (kept < level.numAlertEvents)
 	{
-		memset(&level.alertEvents[kept], 0, sizeof(alertEvent_t) * (level.numAlertEvents - kept));
+		memset(&level.alertEvents[kept], 0, sizeof(alertEvent_t) * ((size_t)level.numAlertEvents - kept));
 	}
 	level.numAlertEvents = kept;
 	//make sure this never drops below zero... if it does, something very very bad happened

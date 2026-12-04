@@ -3567,7 +3567,7 @@ void BG_SI_SetLengthGradual(saberInfo_t* saber, const int time)
 			}
 		}
 
-		float amt = (time - saber->blade[i].extendDebounce) * 0.01;
+		float amt = ((double)time - saber->blade[i].extendDebounce) * 0.01;
 
 		if (amt < 0.2f)
 		{

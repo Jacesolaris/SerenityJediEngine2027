@@ -1163,6 +1163,25 @@ static void ParseSurfaceSpritesOptional(const char* param, const char* _text, sh
 	ri.Printf(PRINT_WARNING, "WARNING: invalid optional surfacesprite param '%s' in shader '%s'\n", param, shader.name);
 }
 
+// (2026-12-03) The "could not find image" warnings were commented out, so a shader that fell back to the default
+// image (a dark box on an effect) never said why. Back on, once per image name per session, so a missing file is named
+// in the console without the same line every time an effect uses it.
+#include <string>
+#include <unordered_set>
+static void R_WarnMissingImage(const char* image, const char* shaderName)
+{
+	static std::unordered_set<std::string> warned;
+	std::string key(image ? image : "");
+	for (char& c : key)
+	{
+		c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+	}
+	if (warned.insert(key).second)
+	{
+		ri.Printf(PRINT_WARNING, "WARNING: R_FindImageFile could not find '%s' in shader '%s' (it draws as the default image)\n", image, shaderName);
+	}
+}
+
 /*
 ===================
 ParseStage
@@ -1227,7 +1246,7 @@ static qboolean ParseStage(shaderStage_t* stage, const char** text)
 				GL_REPEAT);
 			if (!stage->bundle[0].image)
 			{
-				//ri.Printf( PRINT_WARNING, "WARNING: R_FindImageFile could not find '%s' in shader '%s'\n", token, shader.name );
+				R_WarnMissingImage(token, shader.name);
 				return qfalse;
 			}
 		}
@@ -1251,7 +1270,7 @@ static qboolean ParseStage(shaderStage_t* stage, const char** text)
 				GL_CLAMP);
 			if (!stage->bundle[0].image)
 			{
-				//ri.Printf( PRINT_WARNING, "WARNING: R_FindImageFile could not find '%s' in shader '%s'\n", token, shader.name );
+				R_WarnMissingImage(token, shader.name);
 				return qfalse;
 			}
 		}
@@ -1301,7 +1320,7 @@ static qboolean ParseStage(shaderStage_t* stage, const char** text)
 						b_clamp ? GL_CLAMP : GL_REPEAT);
 					if (!images[num])
 					{
-						//ri.Printf( PRINT_WARNING, "WARNING: R_FindImageFile could not find '%s' in shader '%s'\n", token, shader.name );
+						R_WarnMissingImage(token, shader.name);
 						return qfalse;
 					}
 					stage->bundle[0].numImageAnimations++;
@@ -2595,7 +2614,7 @@ static qboolean CollapseMultitexture() {
 	//
 	// move down subsequent shaders
 	//
-	memmove(&stages[1], &stages[2], sizeof stages[0] * (MAX_SHADER_STAGES - 2));
+	memmove(&stages[1], &stages[2], sizeof stages[0] * (static_cast<size_t>(MAX_SHADER_STAGES) - 2));
 	memset(&stages[MAX_SHADER_STAGES - 1], 0, sizeof stages[0]);
 
 	return qtrue;
@@ -2958,7 +2977,7 @@ static shader_t* FinishShader(void)
 		{
 			if (lm_stage == 0)	//< MAX_SHADER_STAGES-1)
 			{//copy the rest down over the lightmap slot
-				memmove(&stages[lm_stage], &stages[lm_stage + 1], sizeof(shaderStage_t) * (MAX_SHADER_STAGES - lm_stage - 1));
+				memmove(&stages[lm_stage], &stages[lm_stage + 1], sizeof(shaderStage_t) * (static_cast<size_t>(MAX_SHADER_STAGES) - lm_stage - 1));
 				memset(&stages[MAX_SHADER_STAGES - 1], 0, sizeof(shaderStage_t));
 				//change blending on the moved down stage
 				stages[lm_stage].stateBits = GLS_DEFAULT;
@@ -3049,10 +3068,10 @@ static shader_t* FinishShader(void)
 			}
 
 			if (index < MAX_SHADER_STAGES)
-				memmove(p_stage, p_stage + 1, sizeof * p_stage * (index - stage));
+				memmove(p_stage, p_stage + 1, sizeof * p_stage * (static_cast<size_t>(index) - stage));
 			else {
 				if (stage + 1 < MAX_SHADER_STAGES)
-					memmove(p_stage, p_stage + 1, sizeof * p_stage * (index - stage - 1));
+					memmove(p_stage, p_stage + 1, sizeof * p_stage * (static_cast<size_t>(index) - stage - 1));
 
 				Com_Memset(&stages[index - 1], 0, sizeof * stages);
 			}

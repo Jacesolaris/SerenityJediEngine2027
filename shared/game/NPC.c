@@ -25,6 +25,180 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 #include "game/g_npcshared.h"
 
+// Burning NPCs roll the fire out (2026-11-26, after OpenJK-SWGL's active fire effect, where a roll ends the fire).
+// The burn code (wp_saber.cpp / w_saber.c G_BurnPutOut) already puts the fire out when a burning character rolls or
+// wades in; an NPC on fire that has a roll now does one: run + crouch + dash, held 400 ms, at most every 1.5 s.
+extern qboolean PM_InRoll(const playerState_t* ps);
+static int npc_burn_roll_until[MAX_GENTITIES];
+static int npc_burn_roll_next[MAX_GENTITIES];
+
+static void NPC_BurnRoll(gentity_t* self, usercmd_t* cmd)
+{
+	const int n = self ? self->s.number : 0;
+
+	if (!self || !self->client || n < 0 || n >= MAX_GENTITIES || self->health <= 0
+		|| !(self->client->ps.PlayerEffectFlags & 1 << PEF_BURNING))
+	{
+		return;
+	}
+	if (npc_burn_roll_next[n] - level.time > 1500 || npc_burn_roll_until[n] - level.time > 400)
+	{
+		npc_burn_roll_next[n] = npc_burn_roll_until[n] = 0; // a new map / loaded game
+	}
+	if (self->client->ps.groundEntityNum == ENTITYNUM_NONE || PM_InRoll(&self->client->ps) || self->waterlevel >= 2
+		|| !SHR_HasAnimation(self, BOTH_ROLL_F))
+	{
+		return;
+	}
+	if (npc_burn_roll_until[n] <= level.time)
+	{
+		if (npc_burn_roll_next[n] > level.time)
+		{
+			return;
+		}
+		npc_burn_roll_until[n] = level.time + 400;
+		npc_burn_roll_next[n] = level.time + 1500;
+	}
+	cmd->forwardmove = 127;
+	cmd->rightmove = 0;
+	cmd->upmove = -127;
+	cmd->buttons &= ~BUTTON_WALKING;
+	cmd->buttons |= BUTTON_DASH;
+}
+
+// NPCs and bots keep out of a laid det pack's blast (2026-12-03). Any det pack but their own (a teammate's blows
+// up just the same): inside its splash radius plus a margin the move is turned straight away from it, unless a wall
+// is between them. Called for NPCs (NPC_ExecuteBState, both games) and MP bots (ai_main.c BotUpdateInput).
+#define DETPACK_AVOID_MARGIN	64.0f
+#define DETPACK_CACHE_MAX		32
+static int detpack_cache_time = -1;
+static int detpack_cache_num;
+static int detpack_cache[DETPACK_CACHE_MAX];
+
+static void G_DetPackCacheUpdate(void)
+{
+	int i, num;
+
+	if (detpack_cache_time == level.time)
+	{
+		return;
+	}
+	detpack_cache_time = level.time;
+	detpack_cache_num = 0;
+#ifdef SP_GAME
+	num = globals.num_entities;
+#else
+	num = level.num_entities;
+#endif
+	for (i = 0; i < num && detpack_cache_num < DETPACK_CACHE_MAX; i++)
+	{
+		const gentity_t* ent = &g_entities[i];
+
+		if (ent->inuse && !ent->client && ent->s.weapon == WP_DET_PACK && ent->classname
+			&& !Q_stricmp(ent->classname, "detpack"))
+		{
+			detpack_cache[detpack_cache_num++] = i;
+		}
+	}
+}
+
+void G_DetPackAvoidMove(gentity_t* self, usercmd_t* cmd)
+{
+	const gentity_t* best = NULL;
+	float best_dist = 0.0f;
+	int i;
+	vec3_t away, ang, fwd, right;
+	trace_t tr;
+
+	if (!self || !self->client || self->health <= 0 || !cmd)
+	{
+		return;
+	}
+	if (self->client->ps.groundEntityNum == ENTITYNUM_NONE)
+	{
+		// in the air: nothing to steer
+		return;
+	}
+
+	G_DetPackCacheUpdate();
+	for (i = 0; i < detpack_cache_num; i++)
+	{
+		const gentity_t* det = &g_entities[detpack_cache[i]];
+		const gentity_t* owner;
+		vec3_t d;
+		float dist, radius;
+
+		if (!det->inuse || det->s.weapon != WP_DET_PACK)
+		{
+			continue;
+		}
+#ifdef SP_GAME
+		owner = det->activator ? det->activator : det->owner; // a stuck charge keeps its owner in activator
+#else
+		owner = det->parent;
+#endif
+		if (owner == self)
+		{
+			continue;
+		}
+		radius = (det->splashRadius > 0 ? det->splashRadius : 200) + DETPACK_AVOID_MARGIN;
+		VectorSubtract(SHR_ORG(self), SHR_ORG(det), d);
+		if (fabs(d[2]) > radius)
+		{
+			continue;
+		}
+		d[2] = 0;
+		dist = VectorLength(d);
+		if (dist >= radius || best && dist >= best_dist)
+		{
+			continue;
+		}
+		best = det;
+		best_dist = dist;
+	}
+	if (!best)
+	{
+		return;
+	}
+
+	SHR_Trace(&tr, SHR_ORG(self), NULL, NULL, SHR_ORG(best), self->s.number, MASK_SOLID);
+	if (tr.fraction < 1.0f && tr.entityNum != best->s.number)
+	{
+		// a wall shields him from it
+		return;
+	}
+
+	VectorSubtract(SHR_ORG(self), SHR_ORG(best), away);
+	away[2] = 0;
+	if (VectorNormalize(away) < 1.0f)
+	{
+		// right on top of it: any way out
+		VectorSet(away, 1, 0, 0);
+	}
+	VectorSet(ang, 0, self->client->ps.viewangles[YAW], 0);
+	AngleVectors(ang, fwd, right, NULL);
+	{
+		const float f = DotProduct(away, fwd);
+		const float r = DotProduct(away, right);
+		const float big = fabs(f) > fabs(r) ? fabs(f) : fabs(r);
+		const float scale = big > 0.01f ? 127.0f / big : 127.0f;
+
+		cmd->forwardmove = (signed char)(f * scale);
+		cmd->rightmove = (signed char)(r * scale);
+		cmd->buttons &= ~BUTTON_WALKING; // run
+	}
+}
+
+static void NPC_AvoidDetPacks(void)
+{
+	if (!NPCS.NPC || !NPCS.NPCInfo || NPCS.NPCInfo->behaviorState == BS_CINEMATIC
+		|| NPCS.NPC->client && NPCS.NPC->client->NPC_class == CLASS_VEHICLE)
+	{
+		return;
+	}
+	G_DetPackAvoidMove(NPCS.NPC, &NPCS.ucmd);
+}
+
 #ifdef SP_GAME
 
 //
@@ -406,12 +580,30 @@ Determines when it's ok to ditch the corpse
 ----------------------------------------
 */
 
+// DH 2026-12-02: a droid that was cut apart by a saber stays lying like any cut body (g_droidCutStays 1; 0 = it
+// disintegrates / goes at once, as before). A droid that died whole is not meant.
+static qboolean G_DroidCutStays(const gentity_t* ent)
+{
+	static cvar_t* droid_cut_stays = nullptr;
+	if (!droid_cut_stays)
+	{
+		droid_cut_stays = gi.cvar("g_droidCutStays", "1", CVAR_ARCHIVE);
+	}
+	return static_cast<qboolean>(ent && droid_cut_stays->integer && ent->saberSliceCount > 0);
+}
+
 static int BodyRemovalPadTime(const gentity_t* ent)
 {
 	int time = 0;
 
 	if (!ent || !ent->client)
 		return 0;
+
+	if (G_DroidCutStays(ent))
+	{
+		// (a mouse, a gonk, an astromech: their body's time is 0 below - cut apart they lie as long as any other body)
+		return g_corpseRemovalTime->integer <= 0 ? Q3_INFINITE : g_corpseRemovalTime->integer * 1000;
+	}
 
 	// team no longer indicates species/race, so in this case we'd use NPC_class, but
 	switch (ent->client->NPC_class)
@@ -773,6 +965,13 @@ static int BodyRemovalPadTime(const gentity_t* ent)
 
 	if (!ent || !ent->client)
 		return 0;
+
+	if (g_droidCutStays.integer && ent->saberSliceCount > 0)
+	{
+		// a droid that a saber has cut apart stays lying like any cut body (a mouse, a gonk, an astromech: their body's
+		// time is 0 below) - DH 2026-12-02, as SP
+		return g_corpseRemovalTime.integer <= 0 ? Q3_INFINITE : g_corpseRemovalTime.integer * 1000;
+	}
 
 	// team no longer indicates species/race, so in this case we'd use NPC_class, but
 	switch (ent->client->NPC_class)
@@ -4345,7 +4544,6 @@ void NPC_ChatterThink(gentity_t* ent)
 
 extern void G_CivilianReset(void);
 
-
 // Bots (ai_main.c bot_social_think, 2026-11-16): a random line of the voice set this bot / NPC has, qfalse = none
 qboolean NPC_ChatterRandomLine(gentity_t* ent, char* out, const int out_size)
 {
@@ -4403,6 +4601,7 @@ static void NPC_ExecuteBState(const gentity_t* self) //, int msec )
 
 	//Pick the proper bstate for us and run it
 	NPC_RunBehavior(self->client->playerTeam, b_state);
+	NPC_BurnRoll(NPCS.NPC, &NPCS.ucmd); // on fire: roll it out
 
 	if (NPC->enemy)
 	{
@@ -4456,7 +4655,9 @@ static void NPC_ExecuteBState(const gentity_t* self) //, int msec )
 		}
 	}
 
-	if (!(ucmd.buttons & BUTTON_ATTACK) && NPC->attackDebounceTime > level.time)
+	extern qboolean PM_GunStanceStanding(const gentity_t* ent, const usercmd_t* cmd, int* gun_class); // bg_pmove.cpp
+	// (not in a gun stance: it holds both halves - g_gunStance)
+	if (!(ucmd.buttons & BUTTON_ATTACK) && NPC->attackDebounceTime > level.time && !PM_GunStanceStanding(NPC, &ucmd, nullptr))
 	{
 		//We just shot but aren't still shooting, so hold the gun up for a while
 		if (client->ps.weapon == WP_SABER)
@@ -4495,7 +4696,7 @@ static void NPC_ExecuteBState(const gentity_t* self) //, int msec )
 	}
 	else if (!NPC->enemy) //HACK!
 	{
-		if (NPC->s.torsoAnim == TORSO_WEAPONREADY1 || NPC->s.torsoAnim == TORSO_WEAPONREADY3)
+		if (NPC->s.torsoAnim == TORSO_WEAPONREADY1 || (NPC->s.torsoAnim == TORSO_WEAPONREADY3 || NPC->s.torsoAnim == TORSO_WEAPONREADY3_BDROID))
 		{
 			//we look ready for action, using one of the first 2 weapon, let's rest our weapon on our shoulder
 			NPC_SetAnim(NPC, SETANIM_TORSO, TORSO_WEAPONIDLE3, SETANIM_FLAG_NORMAL);
@@ -4504,6 +4705,9 @@ static void NPC_ExecuteBState(const gentity_t* self) //, int msec )
 
 	NPC_CheckAttackHold();
 	NPC_ApplyScriptFlags();
+
+	// keep out of a laid det pack's blast (2026-12-03)
+	NPC_AvoidDetPacks();
 
 	//cliff and wall avoidance
 	NPC_AvoidWallsAndCliffs();
@@ -5111,6 +5315,9 @@ qboolean NPC_IsOversized(const gentity_t* self)
 
 #else // MP game
 
+extern void NPC_WPPatrol_Think(gentity_t* self); // codemp/game/NPC_AI_Path.c
+extern void NPC_WPAfterBehavior(gentity_t* self, usercmd_t* cmd); // codemp/game/NPC_AI_Path.c
+
 static void NPC_ExecuteBState(const gentity_t* self) //, int msec )
 {
 	if (!self)
@@ -5148,8 +5355,17 @@ static void NPC_ExecuteBState(const gentity_t* self) //, int msec )
 	//Execute our b_state
 	const bState_t b_state = G_CurrentBState(NPCS.NPCInfo);
 
+	// MP (2026-11-26, after Warzone's NPC_PatrolArea): an idle NPC walks between nearby bot waypoints
+	// (g_npcPatrol, codemp/game/NPC_AI_Path.c); it only gives him a goal, his own behaviour walks there
+	if (b_state == BS_DEFAULT)
+	{
+		NPC_WPPatrol_Think(NPCS.NPC);
+	}
+
 	//Pick the proper bstate for us and run it
 	NPC_RunBehavior(self->client->playerTeam, b_state);
+	NPC_BurnRoll(NPCS.NPC, &NPCS.ucmd); // on fire: roll it out
+	NPC_WPAfterBehavior(NPCS.NPC, &NPCS.ucmd); // MP: waits for / rides lifts on his route, steps off a head
 
 	if (NPCS.NPC->enemy)
 	{
@@ -5205,7 +5421,8 @@ static void NPC_ExecuteBState(const gentity_t* self) //, int msec )
 		}
 	}
 
-	if (!(NPCS.ucmd.buttons & BUTTON_ATTACK) && NPCS.NPC->attackDebounceTime > level.time)
+	if (!(NPCS.ucmd.buttons & BUTTON_ATTACK) && NPCS.NPC->attackDebounceTime > level.time
+		&& !BG_GunStanceStanding(&NPCS.NPC->client->ps, (bgEntity_t*)NPCS.NPC, &NPCS.ucmd, G_EntAnims(NPCS.NPC), NULL)) // (a gun stance holds both halves - bg_gunStance)
 	{
 		//We just shot but aren't still shooting, so hold the gun up for a while
 		if (NPCS.client->ps.weapon == WP_SABER)
@@ -5228,7 +5445,7 @@ static void NPC_ExecuteBState(const gentity_t* self) //, int msec )
 	}
 	else if (!NPCS.NPC->enemy) //HACK!
 	{
-		if (NPCS.NPC->s.torsoAnim == TORSO_WEAPONREADY1 || NPCS.NPC->s.torsoAnim == TORSO_WEAPONREADY3)
+		if (NPCS.NPC->s.torsoAnim == TORSO_WEAPONREADY1 || (NPCS.NPC->s.torsoAnim == TORSO_WEAPONREADY3 || NPCS.NPC->s.torsoAnim == TORSO_WEAPONREADY3_BDROID))
 		{
 			//we look ready for action, using one of the first 2 weapon, let's rest our weapon on our shoulder
 			NPC_SetAnim(NPCS.NPC, SETANIM_TORSO, TORSO_WEAPONIDLE3, SETANIM_FLAG_NORMAL);
@@ -5237,6 +5454,9 @@ static void NPC_ExecuteBState(const gentity_t* self) //, int msec )
 
 	NPC_CheckAttackHold();
 	NPC_ApplyScriptFlags();
+
+	// keep out of a laid det pack's blast (2026-12-03)
+	NPC_AvoidDetPacks();
 
 	//cliff and wall avoidance
 	NPC_AvoidWallsAndCliffs();

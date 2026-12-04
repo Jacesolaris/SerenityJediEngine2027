@@ -2234,7 +2234,7 @@ static char** FS_ListFilteredFiles(const char* path, const char* extension, char
 		return nullptr;
 	}
 
-	char** listCopy = static_cast<char**>(Z_Malloc((nfiles + 1) * sizeof * listCopy, TAG_FILESYS, qfalse));
+	char** listCopy = static_cast<char**>(Z_Malloc((static_cast<size_t>(nfiles) + 1) * sizeof * listCopy, TAG_FILESYS, qfalse));
 	for (i = 0; i < nfiles; i++) {
 		listCopy[i] = list[i];
 	}
@@ -2343,7 +2343,7 @@ static char** Sys_ConcatenateFileLists(char** list0, char** list1, char** list2)
 	totalLength += Sys_CountFileList(list2);
 
 	/* Create new list. */
-	char** dst = cat = static_cast<char**>(Z_Malloc((totalLength + 1) * sizeof(char*), TAG_FILESYS, qtrue));
+	char** dst = cat = static_cast<char**>(Z_Malloc((static_cast<size_t>(totalLength) + 1) * sizeof(char*), TAG_FILESYS, qtrue));
 
 	/* Copy over lists. */
 	if (list0) {
@@ -2596,7 +2596,7 @@ FS_SortFileList
 static void FS_SortFileList(char** filelist, int numfiles) {
 	int j = 0;
 
-	char** sortedlist = static_cast<char**>(Z_Malloc((numfiles + 1) * sizeof * sortedlist, TAG_FILESYS, qtrue));
+	char** sortedlist = static_cast<char**>(Z_Malloc((static_cast<size_t>(numfiles) + 1) * sizeof * sortedlist, TAG_FILESYS, qtrue));
 	sortedlist[0] = nullptr;
 	int numsortedfiles = 0;
 	for (int i = 0; i < numfiles; i++) {

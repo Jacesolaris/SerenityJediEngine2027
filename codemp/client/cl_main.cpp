@@ -116,7 +116,7 @@ clientStatic_t cls;
 
 netadr_t rcon_address;
 
-char cl_reconnectArgs[MAX_OSPATH] = { 0 };
+cvar_t* cl_reconnectArgs; // OpenJK: archived, so "reconnect" works after a restart too
 
 // Structure containing functions exported from refresh DLL
 refexport_t* re = nullptr;
@@ -1062,12 +1062,12 @@ CL_Reconnect_f
 */
 static void CL_Reconnect_f(void)
 {
-	if (!strlen(cl_reconnectArgs))
+	if (!cl_reconnectArgs || !strlen(cl_reconnectArgs->string))
 	{
 		return;
 	}
 	Cvar_Set("ui_singlePlayerActive", "0");
-	Cbuf_AddText(va("connect %s\n", cl_reconnectArgs));
+	Cbuf_AddText(va("connect %s\n", cl_reconnectArgs->string));
 }
 
 /*
@@ -1085,7 +1085,7 @@ static void CL_Connect_f(void)
 	}
 
 	// save arguments for reconnect
-	Q_strncpyz(cl_reconnectArgs, Cmd_Args(), sizeof cl_reconnectArgs);
+	Cvar_Set("cl_reconnectArgs", Cmd_Args());
 
 	Cvar_Set("ui_singlePlayerActive", "0");
 
@@ -2538,7 +2538,7 @@ static void* CM_GetCachedMapDiskImage(void) { return gpvCachedMapDiskImage; }
 static void CM_SetCachedMapDiskImage(void* ptr) { gpvCachedMapDiskImage = ptr; }
 static void CM_SetUsingCache(const qboolean usingCache) { gbUsingCachedMapDataRightNow = usingCache; }
 
-constexpr auto G2_VERT_SPACE_SERVER_SIZE = 2048;
+constexpr auto G2_VERT_SPACE_SERVER_SIZE = 16384; // KB, was 2048 (as sv_init.cpp, 2026-12-01)
 IHeapAllocator* G2VertSpaceServer = nullptr;
 CMiniHeap IHeapAllocator_singleton(G2_VERT_SPACE_SERVER_SIZE * 1024);
 
@@ -2944,6 +2944,7 @@ void CL_Init(void)
 		"Enables use of ALT+ENTER keyboard combo to toggle fullscreen");
 
 	cl_autolodscale = Cvar_Get("cl_autolodscale", "1", CVAR_ARCHIVE_ND);
+	cl_reconnectArgs = Cvar_Get("cl_reconnectArgs", "", CVAR_ARCHIVE); // arguments of the last connect
 
 	cl_conXOffset = Cvar_Get("cl_conXOffset", "0", 0);
 	cl_inGameVideo = Cvar_Get("r_inGameVideo", "1", CVAR_ARCHIVE_ND);

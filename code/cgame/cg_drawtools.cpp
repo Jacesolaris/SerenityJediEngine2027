@@ -324,8 +324,8 @@ static void CG_TileClearBox(const int x, const int y, const int w, const int h, 
 {
 	const float s1 = x / 64.0;
 	const float t1 = y / 64.0;
-	const float s2 = (x + w) / 64.0;
-	const float t2 = (y + h) / 64.0;
+	const float s2 = (static_cast<double>(x) + w) / 64.0;
+	const float t2 = (static_cast<double>(y) + h) / 64.0;
 	cgi_R_DrawStretchPic(x, y, w, h, s1, t1, s2, t2, hShader);
 }
 
@@ -389,7 +389,7 @@ float* CG_FadeColor(const int startMsec, const int totalMsec)
 	// fade out
 	if (totalMsec - t < FADE_TIME)
 	{
-		color[3] = (totalMsec - t) * 1.0 / FADE_TIME;
+		color[3] = (static_cast<double>(totalMsec) - t) * 1.0 / FADE_TIME;
 	}
 	else
 	{

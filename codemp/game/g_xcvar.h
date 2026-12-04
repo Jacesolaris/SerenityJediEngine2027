@@ -71,7 +71,7 @@ XCVAR_DEF(g_acidRainDamage, "1", NULL, CVAR_ARCHIVE, qtrue) // acid rain hurts p
 XCVAR_DEF(g_adaptRespawn, "1", NULL, CVAR_NONE, qtrue)
 XCVAR_DEF(g_allowDuelSuicide, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_allowHighPingDuelist, "1", NULL, CVAR_NONE, qtrue)
-XCVAR_DEF(g_AIsurrender, "0", NULL, CVAR_CHEAT, qfalse) // non-jawa / ugnaught NPCs surrender (SP)
+XCVAR_DEF(g_AIsurrender, "1", NULL, CVAR_CHEAT, qfalse) // non-jawa / ugnaught NPCs surrender (SP)
 XCVAR_DEF(g_allowNPC, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_missionCutscenes, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions (2026-11-16): 1 = every player watches the cutscenes (the MP camera), 0 = they play out unseen
 XCVAR_DEF(g_missionSkipIntro, "1", NULL, CVAR_ARCHIVE, qfalse) // Missions: each map's intro is skipped from the start (ext_data/mission_intros.dat; 0 = it plays out unseen)
@@ -94,9 +94,15 @@ XCVAR_DEF(g_debugServerSkel, "0", NULL, CVAR_CHEAT, qfalse)
 #ifdef _DEBUG
 XCVAR_DEF(g_disableServerG2, "0", NULL, CVAR_NONE, qtrue)
 #endif
-XCVAR_DEF(g_dismember, "80", NULL, CVAR_ARCHIVE, qtrue)
+XCVAR_DEF(g_dismember, "100", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_gundismemberment, "1", NULL, CVAR_ARCHIVE, qtrue) // every gun dismemberment (head and body shots, gun cuts); 0 = off
+XCVAR_DEF(g_saberSliceGone, "1", NULL, CVAR_ARCHIVE, qtrue) // DH 2026-12-03: a part an earlier saber cut took away is not cut again (0 = as before)
 XCVAR_DEF(g_saberSlice, "1", NULL, CVAR_ARCHIVE, qtrue) // saber kills cut at the blade's contact point (Jedi Survivor style); 0 = old limb dismemberment
+XCVAR_DEF(g_limbPhysics, "1", NULL, CVAR_ARCHIVE, qtrue) // cut-off body parts land, slide and lie like things, Force push / pull moves them; 0 = the old ExPhys hop
+XCVAR_DEF(g_limbEffects, "1", NULL, CVAR_ARCHIVE, qtrue) // a cut-off body part that lands hard thuds and leaves a blood mark; 0 = silent, no marks
+XCVAR_DEF(g_gripParts, "1", NULL, CVAR_ARCHIVE, qtrue) // Force Grip / Grasp take a cut-off body part or a dead body near the aim; 0 = parts not, a body only straight ahead
+XCVAR_DEF(g_gripKeepsTop, "1", NULL, CVAR_ARCHIVE, qtrue) // a held body cut through the trunk: the upper half stays in the grip, the legs fall; 0 = the legs stay
+XCVAR_DEF(g_ragGripHang, "1", NULL, CVAR_ARCHIVE, qtrue) // a dead body held by Force Grip / Grasp is held up by its head (it hangs and swings on the clients); 0 = its origin at the view's spot, as before
 XCVAR_DEF(g_saberThrowGripAim, "1", NULL, CVAR_ARCHIVE, qfalse) // holding an enemy with grip / grasp: the thrown saber flies into him (DH 2026-11-01); 0 = where the crosshair is
 XCVAR_DEF(g_doWarmup, "0", NULL, CVAR_NONE, qtrue)
 XCVAR_DEF(g_corpseRemovalTime, "10", NULL, CVAR_NONE, qtrue)
@@ -139,7 +145,7 @@ XCVAR_DEF(g_saberAIAdaptTypes, "1", NULL, CVAR_ARCHIVE, qfalse) // the adaptive 
 XCVAR_DEF(g_saberAITurtleBreak, "1", NULL, CVAR_ARCHIVE, qfalse) // saber NPCs / bots work harder to open a player who holds block (w_saberblocking.c)
 XCVAR_DEF(g_saberAISpamPunish, "1", NULL, CVAR_ARCHIVE, qfalse) // 4+ swings in 3 s: saber NPCs / bots keep their guard
 XCVAR_DEF(g_saberAIFinisher, "1", NULL, CVAR_ARCHIVE, qfalse) // saber NPCs attack out of a parry when the enemy is worn down
-XCVAR_DEF(g_dynamicDifficulty, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions: NPC skill +-1 step by how the human players do (w_saberblocking.c G_DynSkill)
+XCVAR_DEF(g_dynamicDifficulty, "1", NULL, CVAR_ARCHIVE, qfalse) // Missions: NPC skill +-1 step by how the human players do (w_saberblocking.c G_DynSkill)
 XCVAR_DEF(g_dynamicDifficultyDebug, "0", NULL, 0, qfalse)
 XCVAR_DEF(g_npcEvasionFix, "1", NULL, CVAR_ARCHIVE, qfalse)
 // 2026-11-23: registered at game start too (the code reads them through its own Cvar_Register getters), so they exist
@@ -213,6 +219,8 @@ XCVAR_DEF(g_dodgeRegenTime, "1000", NULL, CVAR_SERVERINFO | CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_mishapRegenTime, "3000", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_debugviewlock, "0", NULL, CVAR_NONE, qfalse)
 XCVAR_DEF(g_saberAnimSpeed, "1.0", NULL, CVAR_ARCHIVE, qtrue)
+XCVAR_DEF(bg_gunStance, "2", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // standing with a gun plays the weapon set's whole-body stance / shot / reload clips (bg_pmove.c; MD9 PR #27)
+XCVAR_DEF(bg_footIK, "1", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // the clients put the feet on the ground under them (cgame cg_footIK) (MD9 PR #27)
 XCVAR_DEF(bot_thinklevel, "3", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(m_nerf, "0", NULL, CVAR_INTERNAL | CVAR_SERVERINFO, qtrue)
 XCVAR_DEF(g_vehAutoAimLead, "0", NULL, CVAR_ARCHIVE, qtrue)
@@ -236,11 +244,13 @@ XCVAR_DEF(g_dodgemulti, "10.0", NULL, CVAR_LATCH, qfalse)
 XCVAR_DEF(g_ffaRespawnTimer, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_deathfx, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_droidBodyVanish, "1", NULL, CVAR_ARCHIVE, qtrue)
+XCVAR_DEF(g_droidCutStays, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_muzzleFromWeapon, "1", NULL, CVAR_ARCHIVE, qtrue) // shots come from the gun's "*flash" tag, not the eyes (0 = old)
 XCVAR_DEF(g_monsterGrab, "1", NULL, CVAR_ARCHIVE, qtrue) // wampa / rancor players and bots grab, hold and eat like SP (0 = off)
 XCVAR_DEF(g_rancorPit, "1", NULL, CVAR_ARCHIVE, qtrue) // a rancor always lives on g_rancorPitMap and respawns after it dies (0 = off)
-XCVAR_DEF(g_rancorPitMap, "mp/duel7", NULL, CVAR_ARCHIVE, qfalse)
+XCVAR_DEF(g_rancorPitMap, "mp/duel7", NULL, CVAR_ARCHIVE, qfalse) // only when ext_data/sje_ambient.dat is missing (2026-11-26)
 XCVAR_DEF(g_rancorPitRespawn, "30", NULL, CVAR_ARCHIVE, qfalse) // seconds after the rancor dies
+XCVAR_DEF(g_wampaPitMaps, "mp/ctf2 mp/duel9", NULL, CVAR_ARCHIVE, qfalse) // the snow maps: a wampa lives there the same way (list split by spaces); only when ext_data/sje_ambient.dat is missing
 
 XCVAR_DEF(g_Enhanced_saberTweaks, "0", NULL, CVAR_NONE, qtrue)
 

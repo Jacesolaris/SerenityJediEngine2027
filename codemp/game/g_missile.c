@@ -664,6 +664,38 @@ static void G_BounceMissile(gentity_t* ent, trace_t* trace)
 }
 
 /*
+=================
+G_ClothMapBlast
+
+SJE cg_clothMapExplosion (as SP): radius damage that is not a missile's own blast - an exploding crate, barrel or
+breakable, a det pack, a turret, a vehicle, a damaging map effect - blows the capes and robes near it (EV_CLOTH_BLAST,
+cg_event.c CG_ClothMapBlast). Lasting damage (gas, fire, lava) and tiny pops are not blasts.
+g_clothBlastByCgame: set around the radius damage of a missile whose blast the cgame already sends from its impact
+event (G_ClothBlastByCgame); g_radius_damage takes it back at once, so an explosion that one sets off (a chain of
+crates) is the map's again.
+=================
+*/
+qboolean g_clothBlastByCgame = qfalse;
+
+qboolean G_ClothBlastByCgame(const gentity_t* ent)
+{
+	float radius, strength;
+	return !ent->s.emplacedOwner
+		&& BG_ClothBlastSize(ent->s.weapon, ent->s.eFlags & EF_ALT_FIRING ? qtrue : qfalse, &radius, &strength) ? qtrue : qfalse;
+}
+
+void G_ClothMapBlast(vec3_t origin, const float damage, const float radius, const int mod)
+{
+	if (mod == MOD_GAS || mod == MOD_BURNING || mod == MOD_LAVA || damage < 5.0f || radius < 24.0f)
+	{
+		return;
+	}
+	gentity_t* te = G_TempEntity(origin, EV_CLOTH_BLAST);
+	te->s.origin2[0] = damage;
+	te->s.origin2[1] = radius;
+}
+
+/*
 ================
 g_explode_missile
 
@@ -699,8 +731,11 @@ void g_explode_missile(gentity_t* ent)
 			//set my parent to my owner for purposes of damage credit...
 			ent->parent = &g_entities[ent->r.ownerNum];
 		}
-		if (g_radius_damage(ent->r.currentOrigin, ent->parent, ent->splashDamage, ent->splashRadius, ent,
-			ent, ent->splashMethodOfDeath))
+		g_clothBlastByCgame = G_ClothBlastByCgame(ent);	// not a map explosion: its EV_MISSILE_MISS above blows the cloth
+		const qboolean splashHit = g_radius_damage(ent->r.currentOrigin, ent->parent, ent->splashDamage, ent->splashRadius, ent,
+			ent, ent->splashMethodOfDeath);
+		g_clothBlastByCgame = qfalse;
+		if (splashHit)
 		{
 			if (ent->parent)
 			{
@@ -1450,6 +1485,13 @@ qboolean G_MissileImpact(gentity_t* ent, trace_t* trace)
 		return qtrue;
 	}
 
+	// DH 2026-12-03 (as single player): a shot that lands next to cut-off body parts makes them jump (an explosive one does
+	// it with its splash, g_radius_damage)
+	if (ent->damage > 0 && !ent->splashDamage)
+	{
+		extern void G_LimbBlast(const vec3_t origin, float radius, float strength); // g_combat.c (g_limbPhysics)
+		G_LimbBlast(trace->endpos, 40.0f, ent->damage * 10.0f > 350.0f ? 350.0f : ent->damage * 10.0f);
+	}
 	//
 	// Impact damage (direct hit)
 	//
@@ -1910,13 +1952,17 @@ killProj:
 	//
 	if (ent->splashDamage)
 	{
-		if (g_radius_damage(trace->endpos,
+		// not a map explosion: its impact event above blows the cloth
+		g_clothBlastByCgame = ent->s.weapon != G2_MODEL_PART && !is_knocked_saber ? G_ClothBlastByCgame(ent) : qfalse;
+		const qboolean splashHit = g_radius_damage(trace->endpos,
 			ent->parent,
 			ent->splashDamage,
 			ent->splashRadius,
 			other,
 			ent,
-			ent->splashMethodOfDeath))
+			ent->splashMethodOfDeath);
+		g_clothBlastByCgame = qfalse;
+		if (splashHit)
 		{
 			gentity_t* splashOwner = G_GetEntitySafe(ent->r.ownerNum);
 			if (!hit_client && splashOwner && splashOwner->client)

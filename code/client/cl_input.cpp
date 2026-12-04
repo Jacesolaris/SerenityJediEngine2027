@@ -372,6 +372,32 @@ static void IN_SpeedUp() { IN_KeyUp(&in_speed); }
 static void IN_StrafeDown() { IN_KeyDown(&in_strafe); }
 static void IN_StrafeUp() { IN_KeyUp(&in_strafe); }
 
+// (Bug 71, DH 2026-12-01) Force Fear, Deadly Sight, Blast and Projection have no button that a key can send: buttons
+// 12 - 15 are grapple, kick, block and dash (q_shared.h), and BUTTON_PROJECTION is bit 16 - the usercmd carries 16
+// button bits. Their key commands (+force_fear ...) used to set those four buttons. Now a press runs the power's own
+// command once (force_fear ... - what the controls menu binds); the key's auto-repeat does nothing.
+static qboolean in_forceOnceDown[4];
+
+static void IN_ForceOnceDown(const int slot, const char* command)
+{
+	if (in_forceOnceDown[slot])
+	{
+		return; // still held: the key repeats
+	}
+	in_forceOnceDown[slot] = qtrue;
+	// (at once, not appended: behind a "wait" in a config or a script the power would come late or never)
+	Cbuf_ExecuteText(EXEC_NOW, command);
+}
+
+static void IN_ForceFearDown() { IN_ForceOnceDown(0, "force_fear\n"); }
+static void IN_ForceFearUp() { in_forceOnceDown[0] = qfalse; }
+static void IN_ForceDeadlySightDown() { IN_ForceOnceDown(1, "force_deadlysight\n"); }
+static void IN_ForceDeadlySightUp() { in_forceOnceDown[1] = qfalse; }
+static void IN_ForceBlastDown() { IN_ForceOnceDown(2, "force_blast\n"); }
+static void IN_ForceBlastUp() { in_forceOnceDown[2] = qfalse; }
+static void IN_ForceProjectionDown() { IN_ForceOnceDown(3, "force_projection\n"); }
+static void IN_ForceProjectionUp() { in_forceOnceDown[3] = qfalse; }
+
 static void IN_Button0Down() { IN_KeyDown(&in_buttons[0]); }
 static void IN_Button0Up() { IN_KeyUp(&in_buttons[0]); }
 static void IN_Button1Down() { IN_KeyDown(&in_buttons[1]); }
@@ -721,6 +747,37 @@ static cvar_t* cl_fighterPilot;
 static cvar_t* in_padStickKeysOff;
 static constexpr float FIGHTER_PAD_THROTTLE = 0.25f; // left stick part up / down that works the throttle
 
+/*
+=================
+CL_SpeederPadMove
+
+(2026-12-03) controller riding for ground vehicles: swoops, speeder bikes and riding animals (cl_speederPad 1).
+A ground vehicle faces where its rider looks. Before this the sticks only pressed keys there: the left stick's left /
+right was a strafe, and a short flick of it (under 0.3 s: easy with a stick that crosses its dead zone while going
+diagonal) started a strafe ram, which locks the steering until it ends, so turning while accelerating broke.
+Now, as arcade racers / Battlefront's speeder bikes: left stick left / right steers (deg/s at full deflection,
+cl_speederPadYawRate, eased in and out over cl_speederPadSteerEase ms so the bike does not twitch), left stick up /
+down = throttle / brake and reverse, right stick = look (left / right steers too, up / down pitches the aim,
+cl_speederPadLookRate). The dead zone and curve are the fighter pad's (cl_fighterPadDeadzone / Expo / Invert).
+The sticks press no keys meanwhile (in_padStickKeysOff); strafe and the strafe ram stay on the strafe keys (the d-pad
+when bound), the buttons work as before.
+=================
+*/
+static cvar_t* cl_speederPad;
+static cvar_t* cl_speederPadYawRate;
+static cvar_t* cl_speederPadLookRate;
+static cvar_t* cl_speederPadSteerEase;
+static cvar_t* cl_speederPilot;
+static float speederPadSteer = 0.0f; // the eased steering, -1 .. 1
+
+static qboolean CL_SpeederPadActive(void)
+{
+	return static_cast<qboolean>(cl_speederPad && cl_speederPad->integer
+		&& cl_speederPilot->integer
+		&& cls.state == CA_ACTIVE
+		&& !(Key_GetCatcher() & (KEYCATCH_UI | KEYCATCH_CONSOLE)));
+}
+
 static qboolean CL_FighterPadActive()
 {
 	return static_cast<qboolean>(cl_fighterPad && cl_fighterPad->integer
@@ -733,7 +790,7 @@ static qboolean CL_FighterPadActive()
 // while a controller flies a fighter its sticks press no keys (sdl_input.cpp); every frame, also when not connected
 static void CL_FighterPadKeys()
 {
-	const int off = CL_FighterPadActive() ? 1 : 0;
+	const int off = CL_FighterPadActive() || CL_SpeederPadActive() ? 1 : 0;
 
 	if (in_padStickKeysOff && in_padStickKeysOff->integer != off)
 	{
@@ -812,6 +869,68 @@ static void CL_FighterPadMove(usercmd_t* cmd)
 	}
 }
 
+static void CL_SpeederPadMove(usercmd_t* cmd)
+{
+	float stick[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	float lx = 0.0f, ly = 0.0f, rx = 0.0f, ry = 0.0f;
+
+	if (!CL_SpeederPadActive())
+	{
+		speederPadSteer = 0.0f;
+		return;
+	}
+
+	if (cl_fighterPadSim->string[0])
+	{
+		//test: fixed stick deflections
+		if (sscanf(cl_fighterPadSim->string, "%f %f %f %f", &stick[0], &stick[1], &stick[2], &stick[3]) < 1)
+		{
+			return;
+		}
+	}
+	else
+	{
+		for (int i = 0; i < 4; i++)
+		{
+			stick[i] = IN_GamepadStick(i);
+		}
+	}
+
+	const float dt = 0.001f * cls.frametime;
+	CL_FighterPadStick(stick[0], stick[1], &lx, &ly);
+	CL_FighterPadStick(stick[2], stick[3], &rx, &ry);
+
+	//steering: either stick's left / right, eased
+	const float target = Com_Clamp(-1.0f, 1.0f, lx + rx);
+	if (cl_speederPadSteerEase->value > 0.0f)
+	{
+		float k = dt * 1000.0f / cl_speederPadSteerEase->value;
+		if (k > 1.0f)
+		{
+			k = 1.0f;
+		}
+		speederPadSteer += (target - speederPadSteer) * k;
+	}
+	else
+	{
+		speederPadSteer = target;
+	}
+	cl.viewangles[YAW] -= speederPadSteer * cl_speederPadYawRate->value * dt;
+
+	//right stick up / down: aim
+	cl.viewangles[PITCH] += (cl_fighterPadInvert->integer ? -ry : ry) * cl_speederPadLookRate->value * dt;
+
+	//left stick up / down: throttle, brake and reverse
+	if (ly < -FIGHTER_PAD_THROTTLE)
+	{
+		cmd->forwardmove = 127;
+	}
+	else if (ly > FIGHTER_PAD_THROTTLE)
+	{
+		cmd->forwardmove = -127;
+	}
+}
+
 /*
 =================
 CL_MouseMove
@@ -826,8 +945,8 @@ static void CL_MouseMove(usercmd_t* cmd)
 	// allow mouse smoothing
 	if (m_filter->integer)
 	{
-		mx = (cl.mouseDx[0] + cl.mouseDx[1]) * 0.5;
-		my = (cl.mouseDy[0] + cl.mouseDy[1]) * 0.5;
+		mx = (static_cast<double>(cl.mouseDx[0]) + cl.mouseDx[1]) * 0.5;
+		my = (static_cast<double>(cl.mouseDy[0]) + cl.mouseDy[1]) * 0.5;
 	}
 	else
 	{
@@ -999,6 +1118,9 @@ static usercmd_t CL_CreateCmd()
 
 	// (2026-10-13) a controller flying a fighter
 	CL_FighterPadMove(&cmd);
+
+	// (2026-12-03) a controller riding a ground vehicle
+	CL_SpeederPadMove(&cmd);
 
 	// check to make sure the angles haven't wrapped
 	if (cl.viewangles[PITCH] - oldAngles[PITCH] > 90)
@@ -1332,29 +1454,34 @@ void CL_InitInput()
 	Cmd_AddCommand("-altattack", IN_Button7Up);
 	Cmd_AddCommand("+forcefocus", IN_Button8Down); //special saber attacks
 	Cmd_AddCommand("-forcefocus", IN_Button8Up);
-	Cmd_AddCommand("+force_grasp", IN_Button9Down);
-	Cmd_AddCommand("-force_grasp", IN_Button9Up);
 
-	Cmd_AddCommand("+force_repulse", IN_Button10Down);
-	Cmd_AddCommand("-force_repulse", IN_Button10Up);
+	// (Bug 71, DH 2026-12-01: these two were the wrong way round - BUTTON_REPULSE is button 9, BUTTON_FORCEGRASP is
+	// button 10 in q_shared.h, so +force_grasp did a repulse and +force_repulse a grasp)
+	Cmd_AddCommand("+force_grasp", IN_Button10Down);
+	Cmd_AddCommand("-force_grasp", IN_Button10Up);
 
+	Cmd_AddCommand("+force_repulse", IN_Button9Down);
+	Cmd_AddCommand("-force_repulse", IN_Button9Up);
 	Cmd_AddCommand("+force_strike", IN_Button11Down);
 	Cmd_AddCommand("-force_strike", IN_Button11Up);
 
-	Cmd_AddCommand("+force_fear", IN_Button12Down);
-	Cmd_AddCommand("-force_fear", IN_Button12Up);
 
-	Cmd_AddCommand("+force_deadlysight", IN_Button13Down);
-	Cmd_AddCommand("-force_deadlysight", IN_Button13Up);
+	// (Bug 71, DH 2026-12-01: these four were on buttons 12 - 15 = grapple, kick, block, dash - see IN_ForceOnceDown)
+	Cmd_AddCommand("+force_fear", IN_ForceFearDown);
+	Cmd_AddCommand("-force_fear", IN_ForceFearUp);
 
-	Cmd_AddCommand("+force_blast", IN_Button14Down);
-	Cmd_AddCommand("-force_blast", IN_Button14Up);
+	Cmd_AddCommand("+force_deadlysight", IN_ForceDeadlySightDown);
+	Cmd_AddCommand("-force_deadlysight", IN_ForceDeadlySightUp);
 
+	Cmd_AddCommand("+force_blast", IN_ForceBlastDown);
+	Cmd_AddCommand("-force_blast", IN_ForceBlastUp);
 	Cmd_AddCommand("+force_insanity", IN_Button15Down);
 	Cmd_AddCommand("-force_insanity", IN_Button15Up);
 
 	Cmd_AddCommand("+force_blinding", IN_Button16Down);
 	Cmd_AddCommand("-force_blinding", IN_Button16Up);
+	Cmd_AddCommand("+force_projection", IN_ForceProjectionDown);
+	Cmd_AddCommand("-force_projection", IN_ForceProjectionUp);
 
 	Cmd_AddCommand("+button0", IN_Button0Down);
 	Cmd_AddCommand("-button0", IN_Button0Up);
@@ -1417,5 +1544,11 @@ void CL_InitInput()
 	cl_fighterPadInvert = Cvar_Get("cl_fighterPadInvert", "0", CVAR_ARCHIVE); // 1 = stick up pitches down
 	cl_fighterPadSim = Cvar_Get("cl_fighterPadSim", "", CVAR_CHEAT | CVAR_TEMP); // test: "lx ly rx ry", -1 .. 1, y down
 	cl_fighterPilot = Cvar_Get("cl_fighterPilot", "0", CVAR_ROM | CVAR_TEMP); // set by the cgame
+	// (2026-12-03) a controller riding a ground vehicle (CL_SpeederPadMove)
+	cl_speederPad = Cvar_Get("cl_speederPad", "1", CVAR_ARCHIVE);
+	cl_speederPadYawRate = Cvar_Get("cl_speederPadYawRate", "140", CVAR_ARCHIVE); // deg/s at full deflection
+	cl_speederPadLookRate = Cvar_Get("cl_speederPadLookRate", "90", CVAR_ARCHIVE); // aim up / down, deg/s
+	cl_speederPadSteerEase = Cvar_Get("cl_speederPadSteerEase", "120", CVAR_ARCHIVE); // ms, 0 = none
+	cl_speederPilot = Cvar_Get("cl_speederPilot", "0", CVAR_ROM | CVAR_TEMP); // set by the cgame
 	in_padStickKeysOff = Cvar_Get("in_padStickKeysOff", "0", CVAR_ROM | CVAR_TEMP);
 }

@@ -586,6 +586,14 @@ void SP_misc_atst_drivable(gentity_t* ent);
 
 void SP_misc_model_breakable(gentity_t* ent); //stays as an ent
 void SP_misc_model_ghoul(gentity_t* ent); //stays as an ent
+// MP map entities in SP (2026-12-03, g_items.cpp)
+void SP_misc_holocron(gentity_t* ent);
+void SP_item_force_enlighten_light(gentity_t* ent);
+void SP_item_force_enlighten_dark(gentity_t* ent);
+void SP_item_force_boon(gentity_t* ent);
+void SP_item_ysalimari(gentity_t* ent);
+void SP_item_shield(gentity_t* ent);
+void SP_item_medpac(gentity_t* ent);
 void SP_misc_portal_camera(gentity_t* ent);
 
 void SP_misc_bsp(gentity_t* ent);
@@ -997,6 +1005,15 @@ spawn_t spawns[] = {
 
 	{ "misc_radar_icon", SP_misc_radar_icon },
 
+	// MP map entities in SP (2026-12-03, g_items.cpp)
+	{ "misc_holocron", SP_misc_holocron },
+	{ "item_force_enlighten_light", SP_item_force_enlighten_light },
+	{ "item_force_enlighten_dark", SP_item_force_enlighten_dark },
+	{ "item_force_boon", SP_item_force_boon },
+	{ "item_ysalimari", SP_item_ysalimari },
+	{ "item_shield", SP_item_shield },
+	{ "item_medpac", SP_item_medpac },
+
 	{ nullptr, nullptr }
 };
 
@@ -1008,6 +1025,38 @@ Finds the spawn function for the entity and calls it,
 returning qfalse if not found
 ===============
 */
+// MP gametype-only entities an MP map loaded in SP carries (2026-12-03): no SP game uses them, so they
+// are dropped without the "is not a spawn function" error
+static qboolean G_MPGametypeOnlyEntity(const char* classname)
+{
+	static const char* const exact[] = {
+		"info_jedimaster_start", // GT_JEDIMASTER
+		"item_redcube", "item_bluecube", // GT_HARVESTER / OBELISK leftovers
+		"info_player_siegeteam1", "info_player_siegeteam2",
+		nullptr
+	};
+	static const char* const prefix[] = {
+		"team_CTF_", "team_CTY_", // CTF / capture the ysalamiri
+		"info_siege_", "misc_siege_", "target_siege_", "func_siege", "siege_", // siege
+		nullptr
+	};
+	for (int i = 0; exact[i]; i++)
+	{
+		if (!Q_stricmp(classname, exact[i]))
+		{
+			return qtrue;
+		}
+	}
+	for (int i = 0; prefix[i]; i++)
+	{
+		if (!Q_stricmpn(classname, prefix[i], strlen(prefix[i])))
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
 qboolean G_CallSpawn(gentity_t* ent)
 {
 	if (!ent->classname)
@@ -1036,6 +1085,11 @@ qboolean G_CallSpawn(gentity_t* ent)
 			s->spawn(ent);
 			return qtrue;
 		}
+	}
+	if (G_MPGametypeOnlyEntity(ent->classname))
+	{
+		// an MP map's gametype-only entity (Jedi Master, CTF, siege): SP has no such game, drop it quietly
+		return qfalse;
 	}
 	char* str = nullptr;
 	G_SpawnString("origin", "?", &str);

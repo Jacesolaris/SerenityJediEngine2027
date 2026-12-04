@@ -132,11 +132,11 @@ Returns false if the item should not be picked up.
 This needs to be the same for client side prediction and server use.
 ================
 */
-qboolean bg_can_item_be_grabbed(const entityState_t* ent, const playerState_t* ps)
+qboolean BG_CanItemBeGrabbed(const entityState_t* ent, const playerState_t* ps)
 {
 	if (ent->modelindex < 1 || ent->modelindex >= bg_numItems)
 	{
-		Com_Error(ERR_DROP, "bg_can_item_be_grabbed: index out of range");
+		Com_Error(ERR_DROP, "BG_CanItemBeGrabbed: index out of range");
 	}
 
 	const gitem_t* item = &bg_itemlist[ent->modelindex];

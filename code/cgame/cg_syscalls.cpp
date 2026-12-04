@@ -23,6 +23,75 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 #include "cg_headers.h"
 
+// ---------------------------------------------------------------------------------------------------------------
+// HUD scale (cg_hudScale, SJE 2026-12-01): while the HUD is drawn, its 2D draw calls (pictures, text, scissor and
+// the HUD menus the UI paints for us) are scaled on their way to the renderer, so every HUD part keeps its own
+// layout and only gets smaller. CG_HudScaleBegin picks how the pieces move (HUDX_* in cg_local.h).
+// ---------------------------------------------------------------------------------------------------------------
+static int cg_hudXMode = HUDX_OFF;
+static float cg_hudXScale = 1.0f;
+
+void CG_HudScaleBegin(const int mode)
+{
+	float s = cg_hudScale.value;
+	if (s < 0.25f)
+	{
+		s = 0.25f;
+	}
+	if (s > 1.1f)
+	{
+		s = 1.1f; // SJE 2026-12-02: up to 1.1 (the menu slider goes 0.6 .. 1.1)
+	}
+	cg_hudXScale = s;
+	cg_hudXMode = s != 1.0f ? mode : HUDX_OFF;
+}
+
+void CG_HudScaleEnd()
+{
+	cg_hudXMode = HUDX_OFF;
+	cg_hudXScale = 1.0f;
+}
+
+static void CG_HudXRect(float* x, float* y, float* w, float* h)
+{
+	if (cg_hudXMode == HUDX_OFF)
+	{
+		return;
+	}
+	const float s = cg_hudXScale;
+	const float x0 = *x, x1 = *x + *w, y0 = *y, y1 = *y + *h;
+	const float lo = x0 < x1 ? x0 : x1, hi = x0 < x1 ? x1 : x0;
+	const float top = y0 < y1 ? y0 : y1, bottom = y0 < y1 ? y1 : y0;
+	float ax = 320.0f, ay = 480.0f; // HUDX_CENTER: towards the bottom centre
+	float nx0 = 0.0f, nx1 = 0.0f;
+	if (cg_hudXMode == HUDX_AUTO)
+	{
+		// towards the corner / edge the piece is in (a piece across the middle shrinks towards the middle)
+		ax = hi <= 320.0f ? 0.0f : lo >= 320.0f ? 640.0f : 320.0f;
+		ay = bottom <= 240.0f ? 0.0f : top >= 240.0f ? 480.0f : 240.0f;
+	}
+	if (cg_hudXMode == HUDX_STRETCH)
+	{
+		// every edge follows its own side, so a bar between the two HUD bezels still reaches both of them
+		nx0 = x0 <= 320.0f ? x0 * s : 640.0f - (640.0f - x0) * s;
+		nx1 = x1 <= 320.0f ? x1 * s : 640.0f - (640.0f - x1) * s;
+	}
+	else
+	{
+		nx0 = ax + (x0 - ax) * s;
+		nx1 = ax + (x1 - ax) * s;
+	}
+	*x = nx0;
+	*w = nx1 - nx0;
+	*y = ay + (y0 - ay) * s;
+	*h = ay + (y1 - ay) * s - *y;
+}
+
+static int CG_HudXRound(const float v)
+{
+	return static_cast<int>(v >= 0.0f ? v + 0.5f : v - 0.5f);
+}
+
 // this file is only included when building a dll
 
 //prototypes
@@ -349,7 +418,24 @@ void cgi_R_Font_DrawString(const int ox, const int oy, const char* text, const f
 	const int iMaxPixelWidth,
 	const float scale /*= 1.0f*/, const float aspectCorrection)
 {
-	Q_syscall(CG_R_FONTDRAWSTRING, ox, oy, text, rgba, setIndex, iMaxPixelWidth, PASSFLOAT(scale),
+	int x_out = ox, y_out = oy, max_width = iMaxPixelWidth;
+	float scale_out = scale;
+	if (cg_hudXMode != HUDX_OFF && text)
+	{
+		// HUD scale: the text box moves like a picture would, the letters get smaller by the same amount
+		float x = static_cast<float>(ox), y = static_cast<float>(oy);
+		float w = static_cast<float>(cgi_R_Font_StrLenPixels(text, setIndex, scale));
+		float h = static_cast<float>(cgi_R_Font_HeightPixels(setIndex, scale));
+		CG_HudXRect(&x, &y, &w, &h);
+		x_out = CG_HudXRound(x);
+		y_out = CG_HudXRound(y);
+		scale_out = scale * cg_hudXScale;
+		if (max_width > 0)
+		{
+			max_width = CG_HudXRound(max_width * cg_hudXScale);
+		}
+	}
+	Q_syscall(CG_R_FONTDRAWSTRING, x_out, y_out, text, rgba, setIndex, max_width, PASSFLOAT(scale_out),
 		PASSFLOAT(aspectCorrection));
 }
 
@@ -405,9 +491,10 @@ void cgi_R_DrawScreenShot(const float x, const float y, const float w, const flo
 	Q_syscall(CG_R_DRAWSCREENSHOT, PASSFLOAT(x), PASSFLOAT(y), PASSFLOAT(w), PASSFLOAT(h));
 }
 
-void cgi_R_DrawStretchPic(const float x, const float y, const float w, const float h,
+void cgi_R_DrawStretchPic(float x, float y, float w, float h,
 	const float s1, const float t1, const float s2, const float t2, const qhandle_t hShader)
 {
+	CG_HudXRect(&x, &y, &w, &h); // HUD scale
 	Q_syscall(CG_R_DRAWSTRETCHPIC, PASSFLOAT(x), PASSFLOAT(y), PASSFLOAT(w), PASSFLOAT(h), PASSFLOAT(s1), PASSFLOAT(t1),
 		PASSFLOAT(s2), PASSFLOAT(t2), hShader);
 }
@@ -422,18 +509,20 @@ void cgi_R_LerpTag(orientation_t* tag, const qhandle_t mod, const int startFrame
 	Q_syscall(CG_R_LERPTAG, tag, mod, startFrame, endFrame, PASSFLOAT(frac), tagName);
 }
 
-void cgi_R_DrawRotatePic(const float x, const float y, const float w, const float h,
+void cgi_R_DrawRotatePic(float x, float y, float w, float h,
 	const float s1, const float t1, const float s2, const float t2, const float a,
 	const qhandle_t hShader, const float aspectCorrection)
 {
+	CG_HudXRect(&x, &y, &w, &h); // HUD scale
 	Q_syscall(CG_R_DRAWROTATEPIC, PASSFLOAT(x), PASSFLOAT(y), PASSFLOAT(w), PASSFLOAT(h), PASSFLOAT(s1), PASSFLOAT(t1),
 		PASSFLOAT(s2), PASSFLOAT(t2), PASSFLOAT(a), hShader, PASSFLOAT(aspectCorrection));
 }
 
-void cgi_R_DrawRotatePic2(const float x, const float y, const float w, const float h,
+void cgi_R_DrawRotatePic2(float x, float y, float w, float h,
 	const float s1, const float t1, const float s2, const float t2, const float a,
 	const qhandle_t hShader, const float aspectCorrection)
 {
+	CG_HudXRect(&x, &y, &w, &h); // HUD scale
 	Q_syscall(CG_R_DRAWROTATEPIC2, PASSFLOAT(x), PASSFLOAT(y), PASSFLOAT(w), PASSFLOAT(h), PASSFLOAT(s1), PASSFLOAT(t1),
 		PASSFLOAT(s2), PASSFLOAT(t2), PASSFLOAT(a), hShader, PASSFLOAT(aspectCorrection));
 }
@@ -449,8 +538,9 @@ void cgi_R_LAGoggles()
 	Q_syscall(CG_R_LA_GOGGLES);
 }
 
-void cgi_R_Scissor(const float x, const float y, const float w, const float h)
+void cgi_R_Scissor(float x, float y, float w, float h)
 {
+	CG_HudXRect(&x, &y, &w, &h); // HUD scale
 	Q_syscall(CG_R_SCISSOR, PASSFLOAT(x), PASSFLOAT(y), PASSFLOAT(w), PASSFLOAT(h));
 }
 
@@ -685,5 +775,12 @@ void* cgi_UI_GetMenuByName(const char* menu)
 
 void cgi_UI_Menu_Paint(void* menu, const qboolean force)
 {
-	Q_syscall(CG_SerenityJediEngine2027_MENU_PAINT, menu, force);
+	// bit 0: force; HUD scale: the scale in thousandths from bit 8 up, the UI then scales the menu's draw calls
+	// the same way (HUDX_AUTO, see CL_UI_HudScale in cl_ui.cpp)
+	int arg = force ? 1 : 0;
+	if (cg_hudXMode == HUDX_AUTO)
+	{
+		arg |= CG_HudXRound(cg_hudXScale * 1000.0f) << 8;
+	}
+	Q_syscall(CG_SerenityJediEngine2027_MENU_PAINT, menu, arg);
 }

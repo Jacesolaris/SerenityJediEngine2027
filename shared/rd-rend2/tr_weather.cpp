@@ -75,7 +75,7 @@ namespace
 
 	void GenerateRainModel(weatherObject_t& ws, const int maxParticleCount)
 	{
-		std::vector<rainVertex_t> rainVertices(maxParticleCount * CHUNK_COUNT);
+		std::vector<rainVertex_t> rainVertices(static_cast<size_t>(maxParticleCount) * CHUNK_COUNT);
 
 		for (size_t i = 0; i < rainVertices.size(); ++i)
 		{

@@ -337,16 +337,16 @@ static srfGridMesh_t* R_CreateSurfaceGridMesh(int width, int height, drawVert_t 
 	srfGridMesh_t* grid = nullptr;
 
 	// copy the results out to a grid
-	int size = (width * height - 1) * sizeof(drawVert_t) + sizeof * grid;
+	int size = (static_cast<size_t>(width) * height - 1) * sizeof(drawVert_t) + sizeof * grid;
 
 	grid = static_cast<srfGridMesh_s*>(/*Hunk_Alloc*/ Z_Malloc(size, TAG_GRIDMESH, qfalse));
 	memset(grid, 0, size);
 
 	grid->widthLodError = static_cast<float*>(/*Hunk_Alloc*/ Z_Malloc(width * 4, TAG_GRIDMESH, qfalse));
-	memcpy(grid->widthLodError, errorTable[0], width * 4);
+	memcpy(grid->widthLodError, errorTable[0], static_cast<size_t>(width) * 4);
 
 	grid->heightLodError = static_cast<float*>(/*Hunk_Alloc*/ Z_Malloc(height * 4, TAG_GRIDMESH, qfalse));
-	memcpy(grid->heightLodError, errorTable[1], height * 4);
+	memcpy(grid->heightLodError, errorTable[1], static_cast<size_t>(height) * 4);
 
 	grid->width = width;
 	grid->height = height;

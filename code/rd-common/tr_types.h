@@ -84,6 +84,7 @@ constexpr auto RF_ALPHA_DEPTH = 0x1000000; //depth write on alpha model
 constexpr auto RF_MORELIGHT = 0x2000000; // allways have some light (viewmodel, some items) | SP version which is different from MP
 
 // Saber slice (Jedi Survivor style cuts): see refEntity_t::slice*
+#define RF_DEADBODY		0x4000000	// DH 2026-12-03: the body of a dead character - it lies or falls, no standing column for the cloth of others
 #define RF_SABERSLICE		0x8000000	// ghoul2 model is cut by refEntity_t::slicePlane
 #define MAX_SABER_SLICES	4
 
@@ -400,6 +401,40 @@ static inline int SaberSlice_PlaneFromBone(const float m[3][4], const float* bon
 	return 1;
 }
 
+// A cut's OWNERS (DH 2026-12-02: "Das Model wurde dupliziert ... es scheint nicht immer zu stimmen" - his choice: the
+// game settles it once, at the cut). Which of the bones that hang on the cut region go WHOLE with the cut-away side was
+// decided by the renderer: for every entity by itself, the first time it drew the cut, from the pose of that moment,
+// remembered for 32 entities. A second cut made a new piece, and the piece decided the FIRST cut again in the pose the
+// body had fallen into: the arm that had gone with the head's piece was on the trunk's piece too. Body and piece could
+// disagree, and the physics of a piece (g_limbbody.h) had to guess what was drawn.
+// Now the GAME decides at the cut (g_combat.cpp G_SaberSliceOwners), from the pose of the cut, and the decision stays
+// with the cut: in the two spare floats of gentity_t::saberSliceLocal - saved with the game, copied to every piece with
+// the cut itself - and goes to the renderer in refEntity_t::sliceOwned. Renderer and physics read the same bits.
+// The bits: bit k = the k-th "decision bone" of that cut on that skeleton goes with the cut-away side
+// (tr_saberslice.h R_SliceCutSetup: the bones the old rule asked "which side is its joint on", in bone order).
+// A float holds 24 bits as a whole number exactly: [0] = 0x800000 (decided) + bits 0..22, [1] = bits 23..46.
+// Both floats 0: not decided (a cut from an older save; MP) - the renderer decides as before.
+#define SABERSLICE_OWNED		1
+#define SABERSLICE_OWNED_BITS	47
+
+static inline void SaberSlice_OwnedToFloats(const unsigned long long bits, float* two)
+{
+	two[0] = (float)(0x800000 | (int)(bits & 0x7fffff));
+	two[1] = (float)(int)(bits >> 23 & 0xffffff);
+}
+
+// 1: the cut has its owners in 'bits'. 0: not decided
+static inline int SaberSlice_OwnedFromFloats(const float* two, unsigned long long* bits)
+{
+	const int low = (int)two[0];
+	if (two[0] < 8388608.0f || two[0] > 16777215.0f || two[1] < 0.0f || two[1] > 16777215.0f)
+	{
+		return 0;
+	}
+	*bits = (unsigned long long)(low & 0x7fffff) | (unsigned long long)((int)two[1] & 0xffffff) << 23;
+	return 1;
+}
+
 // refdef flags
 constexpr auto RDF_NOWORLDMODEL = 1; // used for player configuration screen;
 constexpr auto RDF_HYPERSPACE = 4; // teleportation effect;
@@ -618,6 +653,7 @@ using refEntity_t = struct
 	float slicePlane[MAX_SABER_SLICES][4]; // world space normal + dist, the positive side is cut away
 	int sliceInvert; // bit i set: show ONLY the cut-away side of slice i (the flying piece)
 	float sliceHeat; // 1 = fresh glowing cut, 0 = cooled down
+	float sliceOwned[MAX_SABER_SLICES][2]; // per cut: who goes with the cut-away side, decided by the game at the cut (SaberSlice_OwnedFromFloats); 0 0 = not decided
 };
 
 constexpr auto MAX_RENDER_STRINGS = 8;

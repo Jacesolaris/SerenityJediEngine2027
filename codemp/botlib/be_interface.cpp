@@ -255,7 +255,7 @@ int Export_BotLibVarSet(char* var_name, char* value)
 int Export_BotLibVarGet(char* var_name, char* value, const int size)
 {
 	const char* varvalue = LibVarGetString(var_name);
-	strncpy(value, varvalue, size - 1);
+	strncpy(value, varvalue, static_cast<size_t>(size) - 1);
 	value[size - 1] = '\0';
 	return BLERR_NOERROR;
 } //end of the function Export_BotLibVarGet

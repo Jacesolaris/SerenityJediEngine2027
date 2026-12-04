@@ -48,6 +48,11 @@ int g_mcDbgTether = 0;
 namespace {
 	const int	MC_STEP_MS = 16;
 	const int	MC_LOD_MS = 32;		// mid-distance cloth (mcParams_t::lodNear) updates at most this often
+	// SJE (2026-12-03): far cloth (beyond mcParams_t::lodFar) is still simulated, updated at most every MC_FAR_MS with a
+	// third of the constraint passes; only beyond lodFar * MC_FAR_FREEZE is it left in its modelled pose. It used to
+	// stop at lodFar: a cutscene's distant camera showed capes in their modelled pose (up by the arms in a ledge hang).
+	const int	MC_FAR_MS = 64;
+	const float	MC_FAR_FREEZE = 3.0f;
 	const float	MC_DT = 0.016f;
 	const int	MC_MAX_STEPS = 2;		// SJE: was 4. A slow frame ran up to 4 steps, which made the next frame slower still
 	// (frame rate collapsed with heavy capes). Past 2 steps the cloth just runs a little slow.
@@ -60,6 +65,7 @@ namespace {
 	const float	MC_TWIST_FLICK0 = 150.0f;	// SJE: degrees of fast turn in one go up to which the cloth has its whole lag allowance
 	const float	MC_TWIST_FLICK1 = 300.0f;	// ... and from which it has none (r_meshClothTwistLag: the allowance is for a flick, not a spin)
 	const float	MC_FLOOR_GAP = 0.8f;		// units cloth keeps above the floor
+	const float	MC_FLOOR_ABOVE_WORN = 8.0f;	// SJE: a floor more than this above every worn point is not under the body (ledge hang)
 	const float	MC_NOROOM_FROM = 0.8f;	// SJE r_meshClothNoRoom: worn cloth is drawn to its pose from where its attached edge is
 	const float	MC_NOROOM_SPAN = 0.3f;	// ... under this part of its length above the floor, in full this much further down,
 	const float	MC_NOROOM_SHAPE = 0.05f;	// ... by this part of its distance per 16 ms step
@@ -114,6 +120,7 @@ namespace {
 		float			ring = 0.0f;		// 'ring D': second tether level - every point further down is tied rigidly to the nearest point D units (along the cloth) below the attached edge
 		float			armGap = 0.0f;	// SJE 'armgap G': arms keep G units more off this cloth, push it out in bigger steps, every substep (a cloak over the arms)
 		float			freeC = 0.0f;	// SJE 'free F': over 0 = a free cape (r_meshClothFree; see MC_CAPE_UMAX)
+		float			backstop = -1.0f;	// SJE 'backstop D': 0 or more = a point does not go further than D units behind its animated place (r_meshClothBackstop)
 		float			bell = 0.0f;		// 'bell B': 0..1 the free cloth's animated spot is its bind shape carried by the hip bone alone (a rigid bell), blended in by B x freedom
 		float			spring = 0.0f, springFade = 0.0f;	// 'spring S A': pull per 16 ms toward the animated spot, S x exp(-A x metres along the cloth from the attached edge)
 		bool			wrap = false;		// 'wrap': cloth on a grid ('proxy N') is drawn from the grid's triangles (each drawn vertex bound to the nearest few)
@@ -287,7 +294,7 @@ namespace {
 		std::vector<mcCapsule_t>	settleCaps;		// ... the body shapes at its last settling step, and the character's
 		vec3_t				settleTravel = {};		//     travel since then (the shapes are swept from there through the next step)
 		float				linkScale = 1.0f;		// animated / bind size of the cloth (model scale)
-		int lod = 0;					// distance level of detail last used: 0 full, 1 reduced, 2 not simulated
+		int lod = 0;					// distance level of detail last used: 0 full, 1 reduced, 2 far (cheap), 3 not simulated
 		vec3_t				lastOrigin = {};		// character origin at the previous simulation
 		vec3_t				bodyRel = {};			// SJE: centre of the attached cloth points against that origin (the body in its animation)
 		bool				bodyRelOk = false;
@@ -353,6 +360,13 @@ namespace {
 		float				ripPhase = 0.0f;		// SJE: phase of the ripples the airflow sends down the cloth (r_meshClothDragQuad)
 		unsigned int		turbSeed = 0;			// SJE r_meshClothTurbulence: this cloth's own random sequence (MC_Prepare)
 		float				airFree = 0.0f;			// SJE r_meshClothAirFree: 0..1 how far moving air has freed the cloth (eased, Step)
+		bool				freeAir = false;		// SJE r_meshClothFree: this step there is wind over MC_CAPE_LAYER_U1 - a free cape is left out of the layer rule
+		float				capeCarry = 0.0f;		// SJE r_meshClothFree: the share of his level travel that carries a free cape's sheets (MC_CAPE_CARRY; set in Step)
+		std::vector<unsigned char>	capeCarryP;		// ... and the points it carried in this frame (empty: none)
+		std::vector<float>	capeRest;			// SJE r_meshClothFreeCut: per link, the length a free cape's own cut has (under 0: the animated mesh's)
+		std::vector<float>	capeLra, capeRing;	// ... per point, the two length limits that go with that cut (under 0: none)
+		bool				capeRestOn = false;	// ... and whether the solver takes them
+		vec3_t				capeCarryF = {};		// ... and the way his travel does NOT carry it: where its attached edge faces (level, unit; set in Step)
 		std::vector<float>	linkAlphaAir;			// ... this step's link compliances (the bend links give)
 		std::vector<float>	expoP;					// SJE r_meshClothAirFree: per point, how far the air's eddies reach it (see MC_TURB_WALL)
 		std::vector<float>	freeP;					// ... per point: how free in this step (0 where the air presses it onto its wearer)
@@ -561,7 +575,7 @@ namespace {
 		for (size_t l = 0; l < g->linkA.size(); l++) {
 			if (g->linkBend[l]) continue;
 			vec3_t d;
-			mcSub(&g->bindPos[g->linkA[l] * 3], &g->bindPos[g->linkB[l] * 3], d);
+			mcSub(&g->bindPos[static_cast<size_t>(g->linkA[l]) * 3], &g->bindPos[static_cast<size_t>(g->linkB[l]) * 3], d);
 			const float len = mcLen(d);
 			g->bindLinkSum += len;
 			adj[g->linkA[l]].push_back({ g->linkB[l], len });
@@ -607,7 +621,7 @@ namespace {
 		g->drawIdx.assign((size_t)g->numParticles * 4, -1);
 		g->drawW.assign((size_t)g->numParticles * 4, 0.0f);
 		g->seedDraw.resize(g->numParticles);
-		for (int p = 0; p < g->numParticles; p++) { g->drawIdx[p * 4] = p; g->drawW[p * 4] = 1.0f; g->seedDraw[p] = p; }
+		for (int p = 0; p < g->numParticles; p++) { g->drawIdx[static_cast<size_t>(p) * 4] = p; g->drawW[static_cast<size_t>(p) * 4] = 1.0f; g->seedDraw[p] = p; }
 	}
 
 	// Coarse simulation grid for dense cloth, only where the config asks for it
@@ -622,7 +636,7 @@ namespace {
 		for (size_t l = 0; l < r->linkA.size(); l++) {
 			if (r->linkBend[l]) continue;
 			vec3_t d;
-			mcSub(&r->bindPos[r->linkA[l] * 3], &r->bindPos[r->linkB[l] * 3], d);
+			mcSub(&r->bindPos[static_cast<size_t>(r->linkA[l]) * 3], &r->bindPos[static_cast<size_t>(r->linkB[l]) * 3], d);
 			const float len = mcLen(d);
 			adj[r->linkA[l]].push_back({ r->linkB[l], len });
 			adj[r->linkB[l]].push_back({ r->linkA[l], len });
@@ -686,7 +700,7 @@ namespace {
 				g->dampH.push_back(r->dampH[s]); g->dampV.push_back(r->dampV[s]); g->bellW.push_back(r->bellW[s]);
 				g->springS.push_back(r->springS[s]); g->springA.push_back(r->springA[s]); g->ringD.push_back(r->ringD[s]);
 			}
-			mcCopy(&r->bindPos[s * 3], &g->bindPos[i * 3]);
+			mcCopy(&r->bindPos[static_cast<size_t>(s) * 3], &g->bindPos[static_cast<size_t>(i) * 3]);
 		}
 		g->anyHeavy = r->anyHeavy; g->anyDamp = r->anyDamp; g->anyBell = r->anyBell; g->anySpring = r->anySpring; g->anyRing = r->anyRing; g->armGap = r->armGap;
 		// grid links and triangles
@@ -713,7 +727,7 @@ namespace {
 			int a = region[r->tris[t]], b = region[r->tris[t + 1]], c = region[r->tris[t + 2]];
 			if (a == b || b == c || a == c) continue;
 			int lo = a < b ? (a < c ? a : c) : (b < c ? b : c), hi = a > b ? (a > c ? a : c) : (b > c ? b : c);
-			const unsigned long long tk = ((unsigned long long)lo << 42) ^ ((unsigned long long)(a + b + c - lo - hi) << 21) ^ (unsigned long long)hi;
+			const unsigned long long tk = ((unsigned long long)lo << 42) ^ ((unsigned long long)(static_cast<unsigned long long>(a) + b + c - lo - hi) << 21) ^ (unsigned long long)hi;
 			if (haveTri.count(tk)) continue;
 			haveTri[tk] = 1;
 			const int pi[3] = { a, b, c };	// keeps the mesh triangle's winding
@@ -754,7 +768,7 @@ namespace {
 			float spacing = 0.0f; int nl = 0;
 			for (size_t l = 0; l < g->linkA.size(); l++) {
 				if (g->linkBend[l]) continue;
-				vec3_t d; mcSub(&g->bindPos[g->linkA[l] * 3], &g->bindPos[g->linkB[l] * 3], d);
+				vec3_t d; mcSub(&g->bindPos[static_cast<size_t>(g->linkA[l]) * 3], &g->bindPos[static_cast<size_t>(g->linkB[l]) * 3], d);
 				spacing += mcLen(d); nl++;
 			}
 			spacing = nl ? spacing / nl : 1.0f;
@@ -786,20 +800,20 @@ namespace {
 			std::vector<std::pair<float, int>> cand;
 			auto consider = [&](int q) {
 				vec3_t d;
-				mcSub(&r->bindPos[v * 3], &g->bindPos[q * 3], d);
+				mcSub(&r->bindPos[static_cast<size_t>(v) * 3], &g->bindPos[static_cast<size_t>(q) * 3], d);
 				cand.push_back({ mcDot(d, d), q });
 				};
 			consider(own);
 			for (int q : nbr[own]) consider(q);
 			std::sort(cand.begin(), cand.end());
-			if (cand[0].first < 1e-8f) { g->drawIdx[v * 4] = cand[0].second; g->drawW[v * 4] = 1.0f; continue; }
+			if (cand[0].first < 1e-8f) { g->drawIdx[static_cast<size_t>(v) * 4] = cand[0].second; g->drawW[static_cast<size_t>(v) * 4] = 1.0f; continue; }
 			float tot = 0.0f;
 			const int k = cand.size() < 4 ? (int)cand.size() : 4;
 			for (int j = 0; j < k; j++) {
 				const float w = 1.0f / cand[j].first;
-				g->drawIdx[v * 4 + j] = cand[j].second; g->drawW[v * 4 + j] = w; tot += w;
+				g->drawIdx[static_cast<size_t>(v) * 4 + j] = cand[j].second; g->drawW[static_cast<size_t>(v) * 4 + j] = w; tot += w;
 			}
-			for (int j = 0; j < k; j++) g->drawW[v * 4 + j] /= tot;
+			for (int j = 0; j < k; j++) g->drawW[static_cast<size_t>(v) * 4 + j] /= tot;
 		}
 		// SJE 'wrap': every drawn vertex is bound to the grid triangles nearest to it in the bind
 		// pose (up to MC_WRAP_K that face the same way) - where it lies in each triangle's plane (barycentric, also a
@@ -812,12 +826,12 @@ namespace {
 		if (g->wrapOn) {
 			std::vector<std::vector<int>> triOf(m);
 			const int nt = (int)(g->tris.size() / 3);
-			for (int t = 0; t < nt; t++) for (int k = 0; k < 3; k++) triOf[g->tris[t * 3 + k]].push_back(t);
+			for (int t = 0; t < nt; t++) for (int k = 0; k < 3; k++) triOf[g->tris[static_cast<size_t>(t) * 3 + k]].push_back(t);
 			// the grid's spacing: how far apart the blended triangles may lie and still count nearly as much
 			float spacing = 0.0f; int nl = 0;
 			for (size_t l = 0; l < g->linkA.size(); l++) {
 				if (g->linkBend[l]) continue;
-				vec3_t dl; mcSub(&g->bindPos[g->linkA[l] * 3], &g->bindPos[g->linkB[l] * 3], dl);
+				vec3_t dl; mcSub(&g->bindPos[static_cast<size_t>(g->linkA[l]) * 3], &g->bindPos[static_cast<size_t>(g->linkB[l]) * 3], dl);
 				spacing += mcLen(dl); nl++;
 			}
 			spacing = nl ? spacing / nl : 1.0f;
@@ -831,7 +845,7 @@ namespace {
 			std::vector<int> cand;
 			std::vector<wrapCand_t> found;
 			for (int v = 0; v < n; v++) {
-				const float* p = &r->bindPos[v * 3];
+				const float* p = &r->bindPos[static_cast<size_t>(v) * 3];
 				cand.clear(); found.clear();
 				const int own = region[v];
 				for (int t : triOf[own]) cand.push_back(t);
@@ -839,7 +853,7 @@ namespace {
 				std::sort(cand.begin(), cand.end());
 				cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
 				for (int t : cand) {
-					const float* a = &g->bindPos[g->tris[t * 3] * 3], * b = &g->bindPos[g->tris[t * 3 + 1] * 3], * c = &g->bindPos[g->tris[t * 3 + 2] * 3];
+					const float* a = &g->bindPos[static_cast<size_t>(g->tris[static_cast<size_t>(t) * 3]) * 3], * b = &g->bindPos[static_cast<size_t>(g->tris[static_cast<size_t>(t) * 3 + 1]) * 3], * c = &g->bindPos[static_cast<size_t>(g->tris[static_cast<size_t>(t) * 3 + 2]) * 3];
 					vec3_t e0, e1, ep, nf;
 					mcSub(b, a, e0); mcSub(c, a, e1); mcSub(p, a, ep);
 					mcCross(e0, e1, nf);
@@ -998,7 +1012,7 @@ namespace {
 						if (d->ring > 0.0f && (g->ringD[p] <= 0.0f || d->ring < g->ringD[p])) g->ringD[p] = d->ring;
 					}
 				}
-				g->vertToParticle[g->vertBase[si] + i] = p;
+				g->vertToParticle[static_cast<size_t>(g->vertBase[si]) + i] = p;
 			}
 		}
 		g->numParticles = (int)g->partSurf.size();
@@ -1022,7 +1036,7 @@ namespace {
 			for (int t = 0; t < s->numTriangles; t++) {
 				int pi[3];
 				for (int k = 0; k < 3; k++) {
-					pi[k] = g->vertToParticle[g->vertBase[si] + tri[t * 3 + k]];
+					pi[k] = g->vertToParticle[static_cast<size_t>(g->vertBase[si]) + tri[t * 3 + k]];
 					g->tris.push_back(pi[k]);
 				}
 				for (int k = 0; k < 3; k++) {
@@ -1037,7 +1051,7 @@ namespace {
 		}
 
 		g->bindPos.resize((size_t)g->numParticles * 3);
-		for (int p = 0; p < g->numParticles; p++) mcCopy(Verts(g->surfs[g->partSurf[p]])[g->partVert[p]].vertCoords, &g->bindPos[p * 3]);
+		for (int p = 0; p < g->numParticles; p++) mcCopy(Verts(g->surfs[g->partSurf[p]])[g->partVert[p]].vertCoords, &g->bindPos[static_cast<size_t>(p) * 3]);
 		ComputeLRA(g);
 		return FinishGroup(g);
 	}
@@ -1150,33 +1164,33 @@ namespace {
 	void DrawNormals(const mcGroup_t* g, const std::vector<float>& pos, std::vector<float>& n) {
 		n.assign((size_t)g->numDraw * 3, 0.0f);
 		for (size_t t = 0; t + 2 < g->drawTris.size(); t += 3) {
-			const float* a = &pos[g->drawTris[t] * 3], * b = &pos[g->drawTris[t + 1] * 3], * c = &pos[g->drawTris[t + 2] * 3];
+			const float* a = &pos[static_cast<size_t>(g->drawTris[t]) * 3], * b = &pos[static_cast<size_t>(g->drawTris[t + 1]) * 3], * c = &pos[static_cast<size_t>(g->drawTris[t + 2]) * 3];
 			vec3_t e1, e2, fn;
 			mcSub(b, a, e1);
 			mcSub(c, a, e2);
 			mcCross(e1, e2, fn);
 			for (int k = 0; k < 3; k++) {
-				float* d = &n[g->drawTris[t + k] * 3];
+				float* d = &n[static_cast<size_t>(g->drawTris[t + k]) * 3];
 				mcAdd(d, fn, d);
 			}
 		}
-		for (int p = 0; p < g->numDraw; p++) mcNorm(&n[p * 3]);
+		for (int p = 0; p < g->numDraw; p++) mcNorm(&n[static_cast<size_t>(p) * 3]);
 	}
 
 	void ParticleNormals(const mcGroup_t* g, const std::vector<float>& pos, std::vector<float>& n) {
 		n.assign((size_t)g->numParticles * 3, 0.0f);
 		for (size_t t = 0; t + 2 < g->tris.size(); t += 3) {
-			const float* a = &pos[g->tris[t] * 3], * b = &pos[g->tris[t + 1] * 3], * c = &pos[g->tris[t + 2] * 3];
+			const float* a = &pos[static_cast<size_t>(g->tris[t]) * 3], * b = &pos[static_cast<size_t>(g->tris[t + 1]) * 3], * c = &pos[static_cast<size_t>(g->tris[t + 2]) * 3];
 			vec3_t e1, e2, fn;
 			mcSub(b, a, e1);
 			mcSub(c, a, e2);
 			mcCross(e1, e2, fn);
 			for (int k = 0; k < 3; k++) {
-				float* d = &n[g->tris[t + k] * 3];
+				float* d = &n[static_cast<size_t>(g->tris[t + k]) * 3];
 				mcAdd(d, fn, d);
 			}
 		}
-		for (int p = 0; p < g->numParticles; p++) mcNorm(&n[p * 3]);
+		for (int p = 0; p < g->numParticles; p++) mcNorm(&n[static_cast<size_t>(p) * 3]);
 	}
 
 	// Only the capsules that can reach the cloth: bounds of the animated free
@@ -1189,7 +1203,7 @@ namespace {
 			if (g->freedom[p] <= 0.0f) continue;
 			if (g->tether[p] + MC_MARGIN > grow) grow = g->tether[p] + MC_MARGIN;
 			for (int k = 0; k < 3; k++) {
-				float v = target[p * 3 + k];
+				float v = target[static_cast<size_t>(p) * 3 + k];
 				if (v < mins[k]) mins[k] = v;
 				if (v > maxs[k]) maxs[k] = v;
 			}
@@ -1267,7 +1281,7 @@ namespace {
 			for (size_t l = 0; l < g->linkA.size(); l++) {
 				if (g->linkBend[l]) continue;
 				vec3_t d;
-				mcSub(&g->bindPos[g->linkA[l] * 3], &g->bindPos[g->linkB[l] * 3], d);
+				mcSub(&g->bindPos[static_cast<size_t>(g->linkA[l]) * 3], &g->bindPos[static_cast<size_t>(g->linkB[l]) * 3], d);
 				len.push_back(mcLen(d));
 			}
 			if (!len.empty()) {
@@ -1280,7 +1294,7 @@ namespace {
 				const int a = g->tris[t], b = g->tris[t + 1], c = g->tris[t + 2];
 				if (a < 0 || b < 0 || c < 0 || a >= g->numParticles || b >= g->numParticles || c >= g->numParticles) continue;
 				vec3_t e1, e2, n;
-				mcSub(&g->bindPos[b * 3], &g->bindPos[a * 3], e1); mcSub(&g->bindPos[c * 3], &g->bindPos[a * 3], e2); mcCross(e1, e2, n);
+				mcSub(&g->bindPos[static_cast<size_t>(b) * 3], &g->bindPos[static_cast<size_t>(a) * 3], e1); mcSub(&g->bindPos[static_cast<size_t>(c) * 3], &g->bindPos[static_cast<size_t>(a) * 3], e2); mcCross(e1, e2, n);
 				const float third = mcLen(n) * (0.5f / 3.0f);
 				g->partArea[a] += third; g->partArea[b] += third; g->partArea[c] += third;
 			}
@@ -1301,7 +1315,7 @@ namespace {
 				usedEdge[ek] = 1;
 				const int x2 = it->second, x3 = o;
 				if (g->freedom[x0] <= 0.0f && g->freedom[x1] <= 0.0f && g->freedom[x2] <= 0.0f && g->freedom[x3] <= 0.0f) continue;
-				const float* p0 = &g->bindPos[x0 * 3], * p1 = &g->bindPos[x1 * 3], * p2 = &g->bindPos[x2 * 3], * p3 = &g->bindPos[x3 * 3];
+				const float* p0 = &g->bindPos[static_cast<size_t>(x0) * 3], * p1 = &g->bindPos[static_cast<size_t>(x1) * 3], * p2 = &g->bindPos[static_cast<size_t>(x2) * 3], * p3 = &g->bindPos[static_cast<size_t>(x3) * 3];
 				vec3_t e0, e1, e2, e3, e4, ne0, c;
 				mcSub(p1, p0, e0); mcSub(p2, p0, e1); mcSub(p3, p0, e2); mcSub(p2, p1, e3); mcSub(p3, p1, e4);
 				mcScale(e0, -1.0f, ne0);
@@ -1385,11 +1399,15 @@ namespace {
 		bool liftOpenAll = false;	// SJE r_meshClothAirPhys: the lift limit is open in every step (as liftAir 1), for cloth that hangs from the shoulders
 		const unsigned char* liftLow = nullptr;	// ... per point: 1 = it hangs from below the trunk (a hip skirt; MC_AIRPHYS_HIP): the limit stays closed
 		const unsigned char* liftFree = nullptr;	// SJE r_meshClothFree: per point, 1 = no lift limit
+		const float* backD = nullptr;	// SJE r_meshClothBackstop: per point, 0 or more = units it may go behind its animated place (under 0: no backstop)
+		const float* linkRest = nullptr;	// SJE r_meshClothFreeCut: per link, 0 or more = its rest length (under 0: the animated mesh's, as before)
+		const float* cutLra = nullptr, * cutRing = nullptr;	// ... per point, the kept length limits (a floor; under 0: none)
+		const float* backN = nullptr;	// ... and the animated surface's outward normal there, at the end of the substep
 		const float* freeP = nullptr;	// SJE r_meshClothAirFree: per point, how free in this step (nullptr = none is)
 		float	freeTether = 0.0f;		// ... 'tether' x (1 + this x freeP) for loose cloth
 		const unsigned char* wornWrap = nullptr, * wornUnder = nullptr;	// ... which points are worn cloth (g->wrap / g->under)
 		int		bendModel = 0;	// SJE: 1 = isometric bending stencils instead of the bend links; 2 = for loose cloth only, each
-							//   stencil as soft as the surface's 'bend' says, whatever its shape (r_meshClothFine)
+		//   stencil as soft as the surface's 'bend' says, whatever its shape (r_meshClothFine)
 		const float* bendH = nullptr;	// SJE: per stencil, the animated cloth's curvature in this substep (MC_BEND_NONE = none)
 		float	bendTrip = 0.0f;	// SJE: the shake watchdog's trip count (bendModel 2: a stencil with a shaking point lets go)
 		const int* ptStart = nullptr;			// SJE: per point, the body shapes it can reach in this step (BuildPointCaps):
@@ -1500,7 +1518,7 @@ namespace {
 				}
 				for (int j = 0; j < 4; j++) {
 					if (wi[j] <= 0.0f) continue;
-					float* pj = &in->p[st[j] * 3];
+					float* pj = &in->p[static_cast<size_t>(st[j]) * 3];
 					mcMA(pj, w[j] * dl, nx, pj);
 				}
 			}
@@ -1553,7 +1571,7 @@ namespace {
 		const bool pose = fine && in->target.size() == in->p.size();
 		for (size_t i = 0; i + 1 < in->selfPairs.size(); i += 2) {
 			const int p = in->selfPairs[i], q = in->selfPairs[i + 1];
-			float* a = &in->p[p * 3], * b = &in->p[q * 3];
+			float* a = &in->p[static_cast<size_t>(p) * 3], * b = &in->p[static_cast<size_t>(q) * 3];
 			vec3_t d;
 			mcSub(a, b, d);
 			const float len = mcLen(d);
@@ -1561,7 +1579,7 @@ namespace {
 			float apart = thick;	// the distance the pair is kept at
 			if (pose) {
 				vec3_t dt;
-				mcSub(&in->target[p * 3], &in->target[q * 3], dt);
+				mcSub(&in->target[static_cast<size_t>(p) * 3], &in->target[static_cast<size_t>(q) * 3], dt);
 				const float t2 = mcDot(dt, dt);
 				if (t2 < thick * thick) {
 					apart = sqrtf(t2);
@@ -1574,7 +1592,7 @@ namespace {
 			mcMA(a, corr, d, a);
 			mcMA(b, -corr, d, b);
 			// a separation, not a throw
-			float* pa = &in->prev[p * 3], * pb = &in->prev[q * 3];
+			float* pa = &in->prev[static_cast<size_t>(p) * 3], * pb = &in->prev[static_cast<size_t>(q) * 3];
 			mcMA(pa, corr, d, pa);
 			mcMA(pb, -corr, d, pb);
 			const bool calmFine = fine && !(limbs && (in->limbPush[p] || in->limbPush[q]));
@@ -1616,7 +1634,7 @@ namespace {
 		// a vertex solved before its attachment point must not see where that
 		// point was (on a jump that's a whole frame of movement lower)
 		for (int p = 0; p < g->numParticles; p++) {
-			if (g->freedom[p] <= 0.0f) mcCopy(&in->target[p * 3], &in->p[p * 3]);
+			if (g->freedom[p] <= 0.0f) mcCopy(&in->target[static_cast<size_t>(p) * 3], &in->p[static_cast<size_t>(p) * 3]);
 		}
 		// stretch: the fabric keeps the edge lengths the animated mesh has now
 		// (rigidly - real cloth barely stretches); bend links resist folding
@@ -1634,10 +1652,10 @@ namespace {
 					const int a = g->linkA[l], b = g->linkB[l];
 					const float wa = g->freedom[a] > 0.0f ? 1.0f : 0.0f, wb = g->freedom[b] > 0.0f ? 1.0f : 0.0f;
 					if (wa + wb == 0.0f) continue;
-					float* pa = &in->p[a * 3], * pb = &in->p[b * 3];
+					float* pa = &in->p[static_cast<size_t>(a) * 3], * pb = &in->p[static_cast<size_t>(b) * 3];
 					vec3_t dT, d;
-					mcSub(&in->target[b * 3], &in->target[a * 3], dT);
-					const float rest = mcLen(dT);
+					mcSub(&in->target[static_cast<size_t>(b) * 3], &in->target[static_cast<size_t>(a) * 3], dT);
+					const float rest = sv.linkRest && sv.linkRest[l] >= 0.0f ? sv.linkRest[l] : mcLen(dT);	// SJE r_meshClothFreeCut
 					mcSub(pb, pa, d);
 					const float len = mcLen(d);
 					if (len < 1e-5f) continue;
@@ -1657,10 +1675,10 @@ namespace {
 				const int a = g->linkA[l], b = g->linkB[l];
 				const float wa = g->freedom[a] > 0.0f ? 1.0f : 0.0f, wb = g->freedom[b] > 0.0f ? 1.0f : 0.0f;
 				if (wa + wb == 0.0f) continue;
-				float* pa = &in->p[a * 3], * pb = &in->p[b * 3];
+				float* pa = &in->p[static_cast<size_t>(a) * 3], * pb = &in->p[static_cast<size_t>(b) * 3];
 				vec3_t dT, d;
-				mcSub(&in->target[b * 3], &in->target[a * 3], dT);
-				const float rest = mcLen(dT);
+				mcSub(&in->target[static_cast<size_t>(b) * 3], &in->target[static_cast<size_t>(a) * 3], dT);
+				const float rest = sv.linkRest && sv.linkRest[l] >= 0.0f ? sv.linkRest[l] : mcLen(dT);	// SJE r_meshClothFreeCut
 				mcSub(pb, pa, d);
 				const float len = mcLen(d);
 				if (len < 1e-5f) continue;
@@ -1686,25 +1704,26 @@ namespace {
 		if (sv.bendModel) SolveBendStencils(g, in, sv);
 		for (int p = 0; p < g->numParticles; p++) {
 			const float f = g->freedom[p];
-			float* pp = &in->p[p * 3];
-			const float* t = &in->target[p * 3];
+			float* pp = &in->p[static_cast<size_t>(p) * 3];
+			const float* t = &in->target[static_cast<size_t>(p) * 3];
 			if (f <= 0.0f) { mcCopy(t, pp); continue; }
 			// long range attachment: never further from the attached edge than
 			// the cloth itself is long
 			const int an = g->lraAnchor[p];
 			if (an >= 0 && !MCDBG_OFF("NOLRA")) {
 				vec3_t d;
-				mcSub(pp, &in->p[an * 3], d);
+				mcSub(pp, &in->p[static_cast<size_t>(an) * 3], d);
 				// skinning can stretch the animated mesh past its bind size
 				// (raised shoulders): never limit tighter than the pose itself
 				vec3_t dt;
-				mcSub(t, &in->target[an * 3], dt);
+				mcSub(t, &in->target[static_cast<size_t>(an) * 3], dt);
 				float maxLen = g->lraLen[p] * in->linkScale;
 				const float animLen = mcLen(dt);
 				if (animLen > maxLen) maxLen = animLen;
+				if (sv.cutLra && sv.cutLra[p] > maxLen) maxLen = sv.cutLra[p];	// SJE r_meshClothFreeCut
 				maxLen *= 1.03f;
 				const float len = mcLen(d);
-				if (len > maxLen && len > 1e-5f) mcMA(&in->p[an * 3], maxLen / len, d, pp);
+				if (len > maxLen && len > 1e-5f) mcMA(&in->p[static_cast<size_t>(an) * 3], maxLen / len, d, pp);
 			}
 			// SJE 'ring': the second tether level - no further from its ring point than the cloth
 			// between them is long (or the pose has them, where that is more), no stretch allowed
@@ -1712,13 +1731,14 @@ namespace {
 				const int rn = g->ringAnchor[p];
 				if (rn >= 0) {
 					vec3_t d, dt;
-					mcSub(pp, &in->p[rn * 3], d);
-					mcSub(t, &in->target[rn * 3], dt);
+					mcSub(pp, &in->p[static_cast<size_t>(rn) * 3], d);
+					mcSub(t, &in->target[static_cast<size_t>(rn) * 3], dt);
 					float maxLen = g->ringLen[p] * in->linkScale * sv.ringGive;	// SJE r_meshClothTurnCalm: x ringGive
 					const float animLen = mcLen(dt);
 					if (animLen > maxLen) maxLen = animLen;
+					if (sv.cutRing && sv.cutRing[p] * sv.ringGive > maxLen) maxLen = sv.cutRing[p] * sv.ringGive;	// SJE r_meshClothFreeCut
 					const float len = mcLen(d);
-					if (len > maxLen && len > 1e-5f) mcMA(&in->p[rn * 3], maxLen / len, d, pp);
+					if (len > maxLen && len > 1e-5f) mcMA(&in->p[static_cast<size_t>(rn) * 3], maxLen / len, d, pp);
 				}
 			}
 			// never higher than both the attached edge it hangs from and its
@@ -1731,7 +1751,7 @@ namespace {
 				// that part of its cloth length under the edge, not level with it. Level, a cape thrown up in a jump
 				// or a fall lay as a flat sheet at shoulder height, spread out sideways like wings; sloped it streams
 				// out behind and droops to its hem.
-				const float hp = mcDot(pp, in->up), ha = mcDot(&in->p[an * 3], in->up) - sv.liftSlope * g->lraLen[p] * in->linkScale, ht = mcDot(t, in->up);
+				const float hp = mcDot(pp, in->up), ha = mcDot(&in->p[static_cast<size_t>(an) * 3], in->up) - sv.liftSlope * g->lraLen[p] * in->linkScale, ht = mcDot(t, in->up);
 				float lim = (ha > ht ? ha : ht) + liftL * in->linkScale;
 				const float limShut = lim;	// SJE r_meshClothAirFree: the limit as it is in front of the edge
 				float rampK = 0.0f, rampB = 0.0f, rampW = 0.0f;	// ... its rise per unit behind the edge, how far behind the point is, where the rise ends
@@ -1744,7 +1764,7 @@ namespace {
 				const float liftA = sv.liftOpenAll ? 1.0f : sv.liftAir;	// SJE r_meshClothAirPhys: open in every step
 				if (liftA > 0.0f && !(sv.liftWrap && (sv.liftWrap[p] || sv.liftUnder[p])) && !(sv.liftLow && sv.liftLow[p])) {
 					vec3_t ra;
-					mcSub(pp, &in->p[an * 3], ra);
+					mcSub(pp, &in->p[static_cast<size_t>(an) * 3], ra);
 					const float behind = -mcDot(ra, sv.liftFwd), bw = MC_LIFT_BEHIND * in->linkScale;
 					if (behind > 0.0f) lim += liftA * (behind < bw ? behind / bw : 1.0f) * (sv.liftSlope + MC_LIFT_OPEN) * g->lraLen[p] * in->linkScale;
 					if (sv.liftGrad && behind < bw && bw > 1e-3f) {
@@ -1786,7 +1806,7 @@ namespace {
 							else if (rampB >= 0.0f && rampB + back > rampW) {
 								// ... past the end of the rise: back to that end and down to the limit there, if that is nearer
 								const float bk = rampW - rampB, top = limShut + rampK * rampW, dn = hp > top ? hp - top : 0.0f;
-								if (bk * bk + dn * dn < (hp - lim) * (hp - lim)) {
+								if (bk* bk + dn * dn < (hp - lim) * (hp - lim)) {
 									mcMA(pp, -dn, in->up, pp);
 									mcMA(pp, -bk, sv.liftFwd, pp);
 									viaSlope = true;
@@ -1811,19 +1831,19 @@ namespace {
 			}
 			bool chit, left = false;
 			if (nearOk) {
-				chit = Collide(pp, t, caps, sv.ptStart[p + 1] - sv.ptStart[p], &in->contactN[p * 3], chard, cmargin, (sv.faceCol & 1) != 0, sv.ptIdx + sv.ptStart[p],
+				chit = Collide(pp, t, caps, sv.ptStart[p + 1] - sv.ptStart[p], &in->contactN[static_cast<size_t>(p) * 3], chard, cmargin, (sv.faceCol & 1) != 0, sv.ptIdx + sv.ptStart[p],
 					&sv.ptFrom[p * 3], sv.ptAllow[p] * sv.ptAllow[p], &left);
 				if (left) {
 					// a push took it out of its list's range: again from where it stood, with all shapes
 					mcCopy(before, pp);
 				}
 			}
-			if (!nearOk || left) chit = Collide(pp, t, caps, ncaps, &in->contactN[p * 3], chard, cmargin, (sv.faceCol & 1) != 0);
+			if (!nearOk || left) chit = Collide(pp, t, caps, ncaps, &in->contactN[static_cast<size_t>(p) * 3], chard, cmargin, (sv.faceCol & 1) != 0);
 			if (chit) {
 				in->contact[p] = 1;
 				vec3_t pu;
 				mcSub(pp, before, pu);
-				mcAdd(&in->push[p * 3], pu, &in->push[p * 3]);
+				mcAdd(&in->push[static_cast<size_t>(p) * 3], pu, &in->push[static_cast<size_t>(p) * 3]);
 			}
 			// max distance from the animated position. Soft: past the limit the
 			// cloth is reeled back in over ~100 ms instead of being projected
@@ -1832,7 +1852,7 @@ namespace {
 			// starting a saber move) while the cape was out at the limit, e.g.
 			// lifted up during a fall. A hard stop remains at twice the limit.
 			vec3_t d;
-			const float* ta = sv.bell && g->bellW[p] > 0.0f ? &in->anchor[p * 3] : t;	// SJE 'bell': measured from the hip-carried shape
+			const float* ta = sv.bell && g->bellW[p] > 0.0f ? &in->anchor[static_cast<size_t>(p) * 3] : t;	// SJE 'bell': measured from the hip-carried shape
 			mcSub(pp, ta, d);
 			float maxLen = f * g->tether[p];
 			// SJE r_meshClothAirFree: in moving air it grows, for loose cloth the air carries away from its wearer
@@ -1850,6 +1870,17 @@ namespace {
 #ifdef MC_DEBUG
 				g_mcDbgTether++;
 #endif
+			}
+			// SJE 'backstop D' (r_meshClothBackstop): worn cloth - a skirt round the hips, a sleeve - stays in front of its own
+			// animated place: not further than D units behind the plane through its animated spot, across the animated
+			// surface's normal. The body is behind that surface by the model's own skinning, whatever the body shapes catch:
+			// a hip skirt pressed on the legs by a storm had a leg poke through a coarse triangle for a second or two.
+			if (sv.backD && sv.backD[p] >= 0.0f) {
+				const float* bn = &sv.backN[p * 3];
+				vec3_t bd;
+				mcSub(pp, t, bd);
+				const float behind = -mcDot(bd, bn) - sv.backD[p];
+				if (behind > 0.0f) mcMA(pp, behind, bn, pp);
 			}
 		}
 		if (sv.faceCol & 1) { if (sv.faceNow) FaceCollide(g, in, caps, ncaps, sv.overArms, sv.rest, sv.ease, sv.limbLie, sv.armGapOn); }	// SJE: triangles against the whole body (covers the edges too)
@@ -1889,7 +1920,7 @@ namespace {
 				const int a = g->linkA[l], b = g->linkB[l];
 				const float wa = g->freedom[a] > 0.0f && g->hardCol[a] ? 1.0f : 0.0f, wb = g->freedom[b] > 0.0f && g->hardCol[b] ? 1.0f : 0.0f;
 				if (wa + wb == 0.0f) continue;
-				float* pa = &in->p[a * 3], * pb = &in->p[b * 3];
+				float* pa = &in->p[static_cast<size_t>(a) * 3], * pb = &in->p[static_cast<size_t>(b) * 3];
 				{
 					vec3_t ab, am;
 					mcSub(pb, pa, ab); mcSub(mid, pa, am);
@@ -1910,7 +1941,7 @@ namespace {
 				if (d >= minD) continue;
 				// which side of the limb this piece of cloth belongs on: the side the animated cloth is on.
 				// Where the animated cloth itself wraps the limb (modelled around it), leave it alone.
-				const float* ta = &in->target[a * 3], * tb = &in->target[b * 3];
+				const float* ta = &in->target[static_cast<size_t>(a) * 3], * tb = &in->target[static_cast<size_t>(b) * 3];
 				float st, tt;
 				ClosestSegSeg(ta, tb, caps[c].a, caps[c].b, st, tt);
 				vec3_t tcp, tca, tab, nt;
@@ -1931,8 +1962,8 @@ namespace {
 				const float lam = depth / den;
 				mcMA(pa, lam * ka, nt, pa);
 				mcMA(pb, lam * kb, nt, pb);
-				if (wa > 0.0f) { in->contact[a] = 1; mcCopy(nt, &in->contactN[a * 3]); }
-				if (wb > 0.0f) { in->contact[b] = 1; mcCopy(nt, &in->contactN[b * 3]); }
+				if (wa > 0.0f) { in->contact[a] = 1; mcCopy(nt, &in->contactN[static_cast<size_t>(a) * 3]); }
+				if (wb > 0.0f) { in->contact[b] = 1; mcCopy(nt, &in->contactN[static_cast<size_t>(b) * 3]); }
 			}
 		}
 	}
@@ -1997,7 +2028,7 @@ namespace {
 	const float MC_BREEZE_TAUT_IN = 1.0f / 8.0f;	// per step: the breeze goes within 8 steps of the cloth being pulled taut
 	const float MC_BREEZE_TAUT_OUT = 1.0f / 90.0f;	// and comes back over a second and a half
 	const float MC_BREEZE_STILL = 0.002f;	// units a step: in the breeze, cloth whose fastest point is slower than this is at rest
-											// (a long cape in the breeze: never under 0.003; MC_REST_SPEED is 15 times this)
+	// (a long cape in the breeze: never under 0.003; MC_REST_SPEED is 15 times this)
 	static float BreezeNow(const mcParams_t* prm) {
 		if (!(prm->breeze > 0.0f)) return 0.0f;
 		const float f = (MC_BREEZE_FAR - prm->lodDist) / (MC_BREEZE_FAR - MC_BREEZE_NEAR);
@@ -2251,10 +2282,14 @@ namespace {
 	// MC_CAPE_PEAK x the cap (a gust's peak, a whipped hem).
 	const float MC_CAPE_UMAX = 450.0f;
 	const float MC_CAPE_PEAK = 1.5f;
-	// Air that goes ALONG a sheet: a sheet that flutters in it (a flag) is dragged by a tenth to a fifth of what air square
-	// to it does - not by the 2 % of smooth skin friction (MC_AIRPHYS_SKIN). With that a cape edge-on to a storm hung in its
-	// animated bell and did not move (t1_rail, turning on the spot: 70 degrees of the turn).
-	const float MC_CAPE_SKIN = 0.1f;
+	// Air that goes ALONG a sheet: a sheet that flutters in it (a flag) is dragged by an eighth to three tenths of what air
+	// square to it does (measured flags: a mean drag of 0.15 - 0.35 of their area, more for taller and heavier cloth; a
+	// plate square to the flow about 1.2) - not by the 2 % of smooth skin friction (MC_AIRPHYS_SKIN). With that a cape
+	// edge-on to a storm hung in its animated bell and did not move (t1_rail, turning on the spot: 70 degrees of the
+	// turn). A quarter, not a tenth: side-on to the storm with both hands on a lit saber - no arm at his side under the
+	// cape to hold it out into the wind - the cape lay flat on its wearer's back and stayed there, 33 - 84 % of a minute;
+	// with a quarter 14 - 15 %, the hem 16 units downwind instead of 4 - 12.
+	const float MC_CAPE_SKIN = 0.25f;
 	const float MC_CAPE_TAIL = 1.0f;		// wind from behind: this share of its forward part (MC_WIND_TAIL: 0.4)
 	// Air from the SIDE gets under a cape's open side edge and lifts it off its wearer (the pocket, MC_AIRPHYS_POCKET, has
 	// that for air from the hem's side only). Without it wind from the side and a little behind pressed the cape flat on
@@ -2271,6 +2306,45 @@ namespace {
 	// turns it was made for, and it held the cape in its bell through every swing - with it off the cape flares and flips
 	// in a swing (hem 23 units from its animated place instead of 13, at 52 from his axis instead of 42).
 	const int MC_CAPE_RULES = 1;			// bit 1: no turn-calm rule, bit 2: no circling rule
+	// In wind a free cape rides on the air, not on the cloth layer under it. The layer rule (r_meshClothLayers) keeps a
+	// cape's points on the outer side of the triangles of worn cloth under it - a hip skirt. Side-on to a storm the
+	// cape's windward flank lies on that skirt, and the rule's push held the middle of the cape against the air's (0.54
+	// against 0.45 units a step): with both hands on a lit saber the cape hung at its wearer's back 15 - 20 % of a
+	// minute, 6 - 8 % without the rule. The body's own shapes still keep the cape out of the body. So the rule leaves
+	// a free cape's points alone while the wind - weather wind and pushers' air, not his own travel - is over
+	// MC_CAPE_LAYER_U1 units/s (and takes them in again under MC_CAPE_LAYER_U0). Calm air: as before.
+	const float MC_CAPE_LAYER_U0 = 250.0f, MC_CAPE_LAYER_U1 = 300.0f;
+	// A storm over the cap carries the free cape. Of a storm a free cape feels MC_CAPE_UMAX (450 of 3200 units/s). His
+	// own starts and stops still reached the cape in full: a side step WITH the storm - 190 units/s in a quarter of a
+	// second, 1150 units/s^2 at its peak, against capped air that gives the hem 1000 - left the hem behind: from 11
+	// units downwind of the attached edge to 20 units UPWIND of it within 0.3 s, on the wrong side of him for half of
+	// every such step. The air's push goes with the square of its speed: the storm itself would hold the cape
+	// (wind / cap)^2 times as hard, and his start would move it that much less. (A higher cap keeps the swing and
+	// folds the collar; 'maxaccel' shifts the cloth by one frame's excess and gives it no speed.) So that share of
+	// his travel over the ground - (1 - (cap / steady wind over the ground)^2) x MC_CAPE_CARRY - takes the cape's
+	// sheets (all cloth joined to a free cape's by links) along, as a line's 'inertia' does; and where the cloth's
+	// speed is measured - against the air, against the frame of 'damp' - it gets that part back. Wind up to the cap,
+	// calm air, jumps and falls: as before. And only his travel ACROSS where the cape's attached edge faces: forwards
+	// and backwards a cape trails behind its wearer by his own travel, wind or not - carried there too, a sprint with
+	// the storm in his back had the cape up over his shoulders twice as often (36 % of the sprint against 16 %).
+	const float MC_CAPE_CARRY = 1.0f;
+	// A free cape keeps its own cut (r_meshClothFreeCut). Every link's rest length is the distance its two points have
+	// in the animated mesh of the moment - the cloth is as the pose cuts it. A cape is skinned to several bones, the
+	// lower part to hips and legs: in a side step the game turns the hips up to 60 degrees towards the step under the
+	// shoulders, and the animated cape is twisted - of the 133 edges of its free part 46 grew by more than 5 % and 40
+	// shrank, 0.72 .. 1.43 x. The cloth took exactly those lengths, and a sheet of triangles with given edge lengths
+	// has no choice in its plane: its hem went where the animated hem went, 20 - 30 units to the side within a quarter
+	// of a second - in a storm as readily against the wind as with it. So the cut is taken while the wearer STANDS
+	// (under MC_CAPE_CUT_V units/s over the ground and MC_CAPE_CUT_W degrees/s of turn; eased towards the animated
+	// mesh's lengths over MC_CAPE_CUT_T seconds) and kept while he moves. The two length limits belong to the cut:
+	// 'never further from the attached edge than the cloth is long' and the 'ring' are the modelled length x the
+	// animated mesh's size of the frame, so in a side step they shrank with the animation - with the links alone
+	// kept, the cloth was squeezed between its links and these limits and buckled up over its wearer's shoulders (a
+	// third of the time in a storm). Both keep their stand values with the links, as a floor. With the setting 1
+	// this holds in wind only (as for the layer rule: MC_CAPE_LAYER_U1); without wind the lengths go back to the
+	// animated mesh's within MC_CAPE_CUT_BACK seconds. (The lengths of the modelled shape throughout made a tent of
+	// a cape that is modelled as a cone.)
+	const float MC_CAPE_CUT_T = 0.5f, MC_CAPE_CUT_BACK = 0.3f, MC_CAPE_CUT_V = 30.0f, MC_CAPE_CUT_W = 90.0f;
 	const float MC_CAPE_TWIST = 0.0f;		// degrees/s of the attached edge's turn beyond which the cloth is carried along rigidly (0 = r_meshClothTwistFree)
 	// r_meshClothFree 4. Simulated in the world alone, the hem of a cape stays behind when its wearer turns fast and is
 	// then dragged round by the cloth above it, whose pull points inwards: the cape winds round him at the radius it
@@ -2324,12 +2398,12 @@ namespace {
 	const float MC_AIR_MAX_WIND = 520.0f;	// ... and wind over the ground counts up to this for r_meshClothDragQuad (MC_AIR_MAX: 320)
 	const float MC_LIFT_FALL0F = 100.0f, MC_LIFT_FALL1F = 300.0f;	// ... and the lift limit opens from this fall on / is open at this
 	const float MC_TURB_PASS = 120.0f;	// the eddies pass the cloth at this speed at most (their size is the real air's): eddies of
-										// 50 - 100 units then pass once or twice a second, slow enough for a heavy cloth to follow - at the
-										// air's own speed they passed 3 - 20 times a second and it averaged them away
-	// SJE r_meshClothBladeAir: a lit blade swung near cloth drags the air beside it along. Only its turn counts (the tip
-	// faster than the hilt: a swing), not the travel of the whole blade with its wearer's run or arm. Cloth within
-	// MC_BLADE_AIR_R of the blade (where it is and where it was half a step and a step ago: it sweeps the air on its way)
-	// gets air of MC_BLADE_AIR_K x the swing's speed there, across the blade, fading out to the edge.
+	// 50 - 100 units then pass once or twice a second, slow enough for a heavy cloth to follow - at the
+	// air's own speed they passed 3 - 20 times a second and it averaged them away
+// SJE r_meshClothBladeAir: a lit blade swung near cloth drags the air beside it along. Only its turn counts (the tip
+// faster than the hilt: a swing), not the travel of the whole blade with its wearer's run or arm. Cloth within
+// MC_BLADE_AIR_R of the blade (where it is and where it was half a step and a step ago: it sweeps the air on its way)
+// gets air of MC_BLADE_AIR_K x the swing's speed there, across the blade, fading out to the edge.
 	const float MC_BLADE_AIR_R = 18.0f;
 	const float MC_BLADE_AIR_K = 0.6f;
 	const float MC_BLADE_AIR_SWING = 50.0f;	// units/s of tip against hilt below which a blade is not swung
@@ -2511,7 +2585,7 @@ namespace {
 	// 112, 6742), pairs in the wrong order 39025 -> 29176 (off: 44068).
 	const float MC_LAYER_DEEP = 4.0f;	// a point further than this on the wrong side of the triangle is not over or under it any more: left alone
 	const float MC_LAYER_BODY = 0.3f;	// a side a body shape has pushed in this substep does not give way against that push by more than
-										// this part of the move: the other side takes it
+	// this part of the move: the other side takes it
 	const float MC_LAYER_UNDER = 2.0f;	// SJE: a heap pose: the animation has more than MC_LAYER_PILE of the free cloth points
 	const float MC_LAYER_PILE = 0.045f;	// ... this far under the floor (full at 1.5 x as many): then no layer order is kept
 	const float MC_LAYER_SQUASH = 0.35f;	// SJE: nor where the animation crushes a triangle to this part of its bind area; full again at twice this
@@ -2531,8 +2605,8 @@ namespace {
 		const int n = g->numParticles;
 		ang.clear();
 		for (int q = 0; q < n; q++) {
-			if (g->partSurf[q] != surf || fabsf(g->bindPos[q * 3 + 2] - z) > MC_WRAP_BAND) continue;
-			ang.push_back(atan2f(g->bindPos[q * 3 + 1], g->bindPos[q * 3]));
+			if (g->partSurf[q] != surf || fabsf(g->bindPos[static_cast<size_t>(q) * 3 + 2] - z) > MC_WRAP_BAND) continue;
+			ang.push_back(atan2f(g->bindPos[static_cast<size_t>(q) * 3 + 1], g->bindPos[static_cast<size_t>(q) * 3]));
 		}
 		if (ang.size() < 6) return 0.0f;
 		std::sort(ang.begin(), ang.end());
@@ -2549,14 +2623,14 @@ namespace {
 			std::vector<float> zmin((size_t)(ns > 0 ? ns : 1), 1e9f), ang;
 			for (int q = 0; q < n; q++) {
 				const int sq = g->partSurf[q];
-				if (sq >= 0 && sq < ns && g->bindPos[q * 3 + 2] < zmin[sq]) zmin[sq] = g->bindPos[q * 3 + 2];
+				if (sq >= 0 && sq < ns && g->bindPos[static_cast<size_t>(q) * 3 + 2] < zmin[sq]) zmin[sq] = g->bindPos[static_cast<size_t>(q) * 3 + 2];
 			}
 			std::vector<unsigned char> tube((size_t)(ns > 0 ? ns : 1), 0);
 			for (int si = 0; si < ns; si++) tube[si] = zmin[si] < 1e8f && WrapAngle(g, si, zmin[si] + MC_WRAP_BAND, ang) >= MC_WRAP_HEM;
 			for (int p = 0; p < n; p++) {
 				const int sp = g->partSurf[p];
 				if (sp < 0 || sp >= ns || !tube[sp]) continue;
-				if (WrapAngle(g, sp, g->bindPos[p * 3 + 2], ang) >= MC_WRAP_ANGLE) wrap[p] = 1;
+				if (WrapAngle(g, sp, g->bindPos[static_cast<size_t>(p) * 3 + 2], ang) >= MC_WRAP_ANGLE) wrap[p] = 1;
 			}
 		}
 		g->wrap.swap(wrap);
@@ -2574,10 +2648,10 @@ namespace {
 	const int MC_INSIDE_SECTORS = 16;	// sectors round the upright axis (a point's line is tested against its sector's triangles)
 	const float MC_INSIDE_STEP = 4.0f;	// the largest move back per step
 	const float MC_INSIDE_WIND = 500.0f;	// ... and only in air this strong (units/s): without wind, in runs, crouches and backwards walks, it
-										// made the strips stretch more than it helped (strips stretched 1.57 -> 2.0, 99th percentile)
+	// made the strips stretch more than it helped (strips stretched 1.57 -> 2.0, 99th percentile)
 	const float MC_INSIDE_FAR = 5.0f;	// only points this far from their animated place: blown or flung out (in a storm the strips
-										// outside the robe lay 13 units off it, half of them; pressed out by a crouch 1.7 - acting there
-										// too made the strips of a crouching figure restless)
+	// outside the robe lay 13 units off it, half of them; pressed out by a crouch 1.7 - acting there
+	// too made the strips of a crouching figure restless)
 	static bool InsideSegTri(const float* a, const float* b, const float* p0, const float* p1, const float* p2, float& t) {
 		vec3_t e1, e2, d, h, s, q;
 		mcSub(p1, p0, e1); mcSub(p2, p0, e2); mcSub(b, a, d);
@@ -2607,14 +2681,14 @@ namespace {
 		for (int si = 0; si < ns; si++) {
 			g->insideSewn[si] |= 1u << si;
 			for (int i = 0; i < g->surfs[si]->numVerts; i++) {
-				const int p = g->vertToParticle[g->vertBase[si] + i];
+				const int p = g->vertToParticle[static_cast<size_t>(g->vertBase[si]) + i];
 				if (p < 0 || p >= np) continue;
 				const int sj = g->partSurf[p];
 				if (sj >= 0 && sj < ns && sj != si) { g->insideSewn[si] |= 1u << sj; g->insideSewn[sj] |= 1u << si; }
 			}
 		}
 		for (int t = 0; t < nt; t++) {
-			const int a = g->tris[t * 3], b = g->tris[t * 3 + 1], c = g->tris[t * 3 + 2];
+			const int a = g->tris[static_cast<size_t>(t) * 3], b = g->tris[static_cast<size_t>(t) * 3 + 1], c = g->tris[static_cast<size_t>(t) * 3 + 2];
 			if (a == b || b == c || a == c || !g->wrap[a] || !g->wrap[b] || !g->wrap[c]) continue;
 			g->insideTris.push_back(t);
 		}
@@ -2637,7 +2711,7 @@ namespace {
 			float az[3];
 			for (int k = 0; k < 3; k++) {
 				vec3_t d;
-				mcSub(&in->p[g->tris[t * 3 + k] * 3], org, d);
+				mcSub(&in->p[static_cast<size_t>(g->tris[static_cast<size_t>(t) * 3 + k]) * 3], org, d);
 				az[k] = atan2f(mcDot(d, e2), mcDot(d, e1));
 			}
 			std::sort(az, az + 3);
@@ -2652,9 +2726,9 @@ namespace {
 		}
 		const float margin = MC_MARGIN * in->linkScale;
 		for (const int p : g->insidePts) {
-			float* x = &in->p[p * 3];
+			float* x = &in->p[static_cast<size_t>(p) * 3];
 			vec3_t d, a, v;
-			mcSub(x, &in->target[p * 3], d);
+			mcSub(x, &in->target[static_cast<size_t>(p) * 3], d);
 			if (mcDot(d, d) < MC_INSIDE_FAR * MC_INSIDE_FAR * in->linkScale * in->linkScale) continue;	// near its animated place
 			mcSub(x, org, d);
 			mcMA(org, mcDot(d, up), up, a);
@@ -2667,20 +2741,20 @@ namespace {
 			float best = 2.0f;
 			int bt = -1;
 			for (const int t : bins[s]) {
-				const int ia = g->tris[t * 3], ib = g->tris[t * 3 + 1], ic = g->tris[t * 3 + 2];
+				const int ia = g->tris[static_cast<size_t>(t) * 3], ib = g->tris[static_cast<size_t>(t) * 3 + 1], ic = g->tris[static_cast<size_t>(t) * 3 + 2];
 				if (sewn & (1u << g->partSurf[ia])) continue;
 				float tt;
-				if (InsideSegTri(a, x, &in->p[ia * 3], &in->p[ib * 3], &in->p[ic * 3], tt) && tt < best) { best = tt; bt = t; }
+				if (InsideSegTri(a, x, &in->p[static_cast<size_t>(ia) * 3], &in->p[static_cast<size_t>(ib) * 3], &in->p[static_cast<size_t>(ic) * 3], tt) && tt < best) { best = tt; bt = t; }
 			}
 			if (bt < 0) continue;
 			{	// the animated cloth has it outside there too: the model drapes it so
-				const float* y = &in->target[p * 3];
+				const float* y = &in->target[static_cast<size_t>(p) * 3];
 				vec3_t dy, ay;
 				mcSub(y, org, dy);
 				mcMA(org, mcDot(dy, up), up, ay);
-				const int ia = g->tris[bt * 3], ib = g->tris[bt * 3 + 1], ic = g->tris[bt * 3 + 2];
+				const int ia = g->tris[static_cast<size_t>(bt) * 3], ib = g->tris[static_cast<size_t>(bt) * 3 + 1], ic = g->tris[static_cast<size_t>(bt) * 3 + 2];
 				float tt;
-				if (InsideSegTri(ay, y, &in->target[ia * 3], &in->target[ib * 3], &in->target[ic * 3], tt)) continue;
+				if (InsideSegTri(ay, y, &in->target[static_cast<size_t>(ia) * 3], &in->target[static_cast<size_t>(ib) * 3], &in->target[static_cast<size_t>(ic) * 3], tt)) continue;
 			}
 			vec3_t vn, mv;
 			mcScale(v, 1.0f / r, vn);
@@ -2690,7 +2764,7 @@ namespace {
 			if (back > MC_INSIDE_STEP * in->linkScale) back = MC_INSIDE_STEP * in->linkScale;
 			mcScale(vn, -back, mv);
 			mcAdd(x, mv, x);
-			float* pv = &in->prev[p * 3];
+			float* pv = &in->prev[static_cast<size_t>(p) * 3];
 			mcAdd(pv, mv, pv);	// a move, not a speed
 			vec3_t vel;
 			mcSub(x, pv, vel);
@@ -2747,7 +2821,8 @@ namespace {
 			}
 			else {
 				const float l1 = mcLen(d), l0 = mcLen(d0);
-				if (l1 < MC_EASE_MOVE * in->linkScale) { if (in->quiet[p] < 255) in->quiet[p]++; } else in->quiet[p] = 0;	// SJE r_meshClothEase
+				if (l1 < MC_EASE_MOVE * in->linkScale) { if (in->quiet[p] < 255) in->quiet[p]++; }
+				else in->quiet[p] = 0;	// SJE r_meshClothEase
 				if (l1 > eps && l0 > eps && mcDot(d, d0) < -0.5f * l1 * l0) {
 					if (f < MC_FIGHT_TRIP) { f += 1.0f; if (f >= MC_FIGHT_TRIP) { f = MC_FIGHT_HOLD; in->letgo[p] = MC_FIGHT_RAMP; } }	// SJE r_meshClothEase: let go over the next steps
 					else if (f < MC_FIGHT_HOLD) f = MC_FIGHT_HOLD;
@@ -2799,7 +2874,7 @@ namespace {
 		std::vector<char> sewn((size_t)ns * ns, 0);
 		for (int si = 0; si < ns; si++) {
 			for (int i = 0; i < g->surfs[si]->numVerts; i++) {
-				const int p = g->vertToParticle[g->vertBase[si] + i];
+				const int p = g->vertToParticle[static_cast<size_t>(g->vertBase[si]) + i];
 				if (p < 0 || p >= np) continue;
 				const int sj = g->partSurf[p];
 				if (sj != si && sj >= 0 && sj < ns) sewn[(size_t)si * ns + sj] = sewn[(size_t)sj * ns + si] = 1;
@@ -2807,21 +2882,21 @@ namespace {
 		}
 		std::vector<int> triSurf(nt);
 		for (int t = 0; t < nt; t++) {
-			const int a = g->partSurf[g->tris[t * 3]], b = g->partSurf[g->tris[t * 3 + 1]], c = g->partSurf[g->tris[t * 3 + 2]];
+			const int a = g->partSurf[g->tris[static_cast<size_t>(t) * 3]], b = g->partSurf[g->tris[static_cast<size_t>(t) * 3 + 1]], c = g->partSurf[g->tris[static_cast<size_t>(t) * 3 + 2]];
 			triSurf[t] = (a == b || a == c) ? a : (b == c ? b : a);
 		}
 		for (int p = 0; p < np; p++) {
 			const int sp = g->partSurf[p];
-			const float* x = &g->bindPos[p * 3];
+			const float* x = &g->bindPos[static_cast<size_t>(p) * 3];
 			mcLayerPair_t best[3];
 			float bestD[3] = { 1e9f, 1e9f, 1e9f };
 			for (int t = 0; t < nt; t++) {
 				const int st = triSurf[t];
 				if (st == sp || st < 0 || st >= ns || sp < 0 || sp >= ns || sewn[(size_t)sp * ns + st]) continue;
-				const int ia = g->tris[t * 3], ib = g->tris[t * 3 + 1], ic = g->tris[t * 3 + 2];
+				const int ia = g->tris[static_cast<size_t>(t) * 3], ib = g->tris[static_cast<size_t>(t) * 3 + 1], ic = g->tris[static_cast<size_t>(t) * 3 + 2];
 				if (ia == p || ib == p || ic == p || ia == ib || ib == ic || ia == ic) continue;
 				if (g->freedom[p] <= 0.0f && g->freedom[ia] <= 0.0f && g->freedom[ib] <= 0.0f && g->freedom[ic] <= 0.0f) continue;
-				const float* a = &g->bindPos[ia * 3], * b = &g->bindPos[ib * 3], * c = &g->bindPos[ic * 3];
+				const float* a = &g->bindPos[static_cast<size_t>(ia) * 3], * b = &g->bindPos[static_cast<size_t>(ib) * 3], * c = &g->bindPos[static_cast<size_t>(ic) * 3];
 				float bc[3];
 				ClosestPtTri(x, a, b, c, bc);
 				vec3_t q, v, e1, e2, n;
@@ -2859,7 +2934,7 @@ namespace {
 				}
 				{
 					vec3_t b1, b2, bn;
-					mcSub(&g->bindPos[ib * 3], &g->bindPos[ia * 3], b1); mcSub(&g->bindPos[ic * 3], &g->bindPos[ia * 3], b2); mcCross(b1, b2, bn);
+					mcSub(&g->bindPos[static_cast<size_t>(ib) * 3], &g->bindPos[static_cast<size_t>(ia) * 3], b1); mcSub(&g->bindPos[static_cast<size_t>(ic) * 3], &g->bindPos[static_cast<size_t>(ia) * 3], b2); mcCross(b1, b2, bn);
 					best[slot].bindArea = mcLen(bn);
 				}
 				best[slot].reach = d + size + 6.0f;
@@ -2910,7 +2985,7 @@ namespace {
 				if (g->freedom[p] <= 0.0f) continue;
 				all += g->partArea[p];
 				vec3_t df;
-				mcSub(&in->target[p * 3], prm->floorPt, df);
+				mcSub(&in->target[static_cast<size_t>(p) * 3], prm->floorPt, df);
 				if (mcDot(df, prm->floorN) < -MC_LAYER_UNDER) under += g->partArea[p];
 			}
 			if (all > 0.0f) pile = (under / all - MC_LAYER_PILE) / (0.5f * MC_LAYER_PILE);
@@ -2923,7 +2998,7 @@ namespace {
 				if (g->freedom[p] <= 0.0f) continue;
 				nfree++;
 				vec3_t df;
-				mcSub(&in->target[p * 3], prm->floorPt, df);
+				mcSub(&in->target[static_cast<size_t>(p) * 3], prm->floorPt, df);
 				if (mcDot(df, prm->floorN) < -MC_LAYER_UNDER) under++;
 			}
 			if (nfree > 0) pile = ((float)under / (float)nfree - MC_LAYER_PILE) / (0.5f * MC_LAYER_PILE);
@@ -2940,7 +3015,11 @@ namespace {
 		// together share points: a robed figure's visible tunic strips are the front of its hidden whole tunic), a
 		// triangle when all three corners are.
 		const unsigned offM = prm->shown && (int)g->partUse.size() == g->numParticles ? in->offMask : 0u;
+		// SJE r_meshClothFree: in wind a free cape's points are left alone (see MC_CAPE_LAYER_U1)
+		thread_local static std::vector<unsigned char> fcLay;
+		const bool fcSkip = in->freeAir && FreeCapePoints(g, prm, &fcLay);
 		for (const mcLayerPair_t& lp : g->layerPairs) {
+			if (fcSkip && fcLay[lp.p]) continue;
 			if (offM && (!(g->partUse[lp.p] & ~offM) || (!(g->partUse[lp.a] & ~offM) && !(g->partUse[lp.b] & ~offM) && !(g->partUse[lp.c] & ~offM)))) continue;
 			// Worn cloth (it wraps round the body: a robe, a skirt - ComputeWrap) is held by the body all round: it
 			// does not give way to another layer. So a pair whose point is worn is left alone - its mirror, the
@@ -2948,7 +3027,7 @@ namespace {
 			// worn point has no side to be kept on either: a cape swings, folds and turns over.)
 			const bool wornP = wrapOk && g->wrap[lp.p] != 0, wornT = wrapOk && g->wrap[lp.a] + g->wrap[lp.b] + g->wrap[lp.c] >= 2;
 			if (wornP || lp.idle) continue;
-			float* xp = &in->p[lp.p * 3], * xa = &in->p[lp.a * 3], * xb = &in->p[lp.b * 3], * xc = &in->p[lp.c * 3];
+			float* xp = &in->p[static_cast<size_t>(lp.p) * 3], * xa = &in->p[static_cast<size_t>(lp.a) * 3], * xb = &in->p[static_cast<size_t>(lp.b) * 3], * xc = &in->p[static_cast<size_t>(lp.c) * 3];
 			float fade = 1.0f;
 			// in a heap pose the cloth lies piled on the ground, one layer on the other: no order is kept
 			if (pile > 0.0f) {
@@ -2972,7 +3051,7 @@ namespace {
 				// left to keep, and the rule shook the heap). Not the simulated triangle: a robe bunches up by itself
 				// in a stride, and there the rule is wanted.
 				vec3_t t1, t2, tn;
-				mcSub(&in->target[lp.b * 3], &in->target[lp.a * 3], t1); mcSub(&in->target[lp.c * 3], &in->target[lp.a * 3], t2); mcCross(t1, t2, tn);
+				mcSub(&in->target[static_cast<size_t>(lp.b) * 3], &in->target[static_cast<size_t>(lp.a) * 3], t1); mcSub(&in->target[static_cast<size_t>(lp.c) * 3], &in->target[static_cast<size_t>(lp.a) * 3], t2); mcCross(t1, t2, tn);
 				// a triangle turned over against the animation has no side (a worn one crumpled; a loose one too - a
 				// cape folded over in a storm, a skirt crumpled at the leg)
 				if ((wornT || body) && mcDot(n, tn) <= 0.0f) continue;
@@ -3040,14 +3119,14 @@ namespace {
 			if (wp > 0.0f) {
 				float mvp = lam * wp * sl[0];
 				if (soft && in->eased[lp.p]) { if (mvp > gentle) mvp = gentle; else if (mvp < -gentle) mvp = -gentle; }
-				mcMA(xp, mvp, n, xp); mcMA(&in->prev[lp.p * 3], mvp, n, &in->prev[lp.p * 3]);
+				mcMA(xp, mvp, n, xp); mcMA(&in->prev[static_cast<size_t>(lp.p) * 3], mvp, n, &in->prev[static_cast<size_t>(lp.p) * 3]);
 			}
 			for (int k = 0; k < 3; k++) {
 				if (w[k] <= 0.0f) continue;
 				float mvt = -lam * w[k] * sl[k + 1];
 				if (soft && in->eased[id[k]]) { if (mvt > gentle) mvt = gentle; else if (mvt < -gentle) mvt = -gentle; }
 				mcMA(xs[k], mvt, n, xs[k]);
-				mcMA(&in->prev[id[k] * 3], mvt, n, &in->prev[id[k] * 3]);
+				mcMA(&in->prev[static_cast<size_t>(id[k]) * 3], mvt, n, &in->prev[static_cast<size_t>(id[k]) * 3]);
 			}
 		}
 	}
@@ -3096,15 +3175,15 @@ namespace {
 		for (int p = 0; p < np; p++) {
 			in->ptCapStart[p] = (int)in->ptCaps.size();
 			if (g->freedom[p] <= 0.0f) continue;
-			const float* x = &in->p[p * 3];
+			const float* x = &in->p[static_cast<size_t>(p) * 3];
 			vec3_t d;
-			mcSub(x, &in->prev[p * 3], d);
+			mcSub(x, &in->prev[static_cast<size_t>(p) * 3], d);
 			float allow = mcLen(d) * sub + MC_PT_SLACK;
-			mcSub(&tgtTo[p * 3], &tgtFrom[p * 3], d);
+			mcSub(&tgtTo[static_cast<size_t>(p) * 3], &tgtFrom[static_cast<size_t>(p) * 3], d);
 			allow += mcLen(d);
 			const int an = g->lraAnchor[p];
-			if (an >= 0) { mcSub(&tgtTo[an * 3], &tgtFrom[an * 3], d); allow += mcLen(d); }
-			if (kick) allow += MC_DT * mcLen(&in->impulse[p * 3]);
+			if (an >= 0) { mcSub(&tgtTo[static_cast<size_t>(an) * 3], &tgtFrom[static_cast<size_t>(an) * 3], d); allow += mcLen(d); }
+			if (kick) allow += MC_DT * mcLen(&in->impulse[static_cast<size_t>(p) * 3]);
 			in->ptAllow[p] = allow;
 			// (0.26: the point test's resting distance of 0.25, and rounding)
 			const float travel = (MC_MARGIN > 0.5f * g->thick[p] ? MC_MARGIN : 0.5f * g->thick[p]) + 0.26f + allow;
@@ -3147,10 +3226,10 @@ namespace {
 			}
 		}
 		for (int ti = 0; ti < nt; ti++) {
-			const int i0 = g->tris[ti * 3], i1 = g->tris[ti * 3 + 1], i2 = g->tris[ti * 3 + 2];
+			const int i0 = g->tris[static_cast<size_t>(ti) * 3], i1 = g->tris[static_cast<size_t>(ti) * 3 + 1], i2 = g->tris[static_cast<size_t>(ti) * 3 + 2];
 			if (i0 == i1 || i1 == i2 || i0 == i2) continue;
 			if (g->freedom[i0] <= 0.0f && g->freedom[i1] <= 0.0f && g->freedom[i2] <= 0.0f) continue;
-			const float* x[3] = { &in->p[i0 * 3], &in->p[i1 * 3], &in->p[i2 * 3] };
+			const float* x[3] = { &in->p[static_cast<size_t>(i0) * 3], &in->p[static_cast<size_t>(i1) * 3], &in->p[static_cast<size_t>(i2) * 3] };
 			const int id[3] = { i0, i1, i2 };
 			vec3_t ctr = { 0, 0, 0 };
 			for (int k = 0; k < 3; k++) mcAdd(ctr, x[k], ctr);
@@ -3161,7 +3240,7 @@ namespace {
 				mcSub(x[k], ctr, d);
 				const float r = mcLen(d);
 				if (r > R) R = r;
-				mcSub(x[k], &in->prev[id[k] * 3], d);
+				mcSub(x[k], &in->prev[static_cast<size_t>(id[k]) * 3], d);
 				const float v = mcLen(d);
 				if (v > speed) speed = v;
 				const float hm = 0.5f * g->thick[id[k]];
@@ -3216,7 +3295,7 @@ namespace {
 		for (mcFacePair_t& fp : in->facePairs) {
 			if (fp.cap >= ncaps) continue;
 			const mcCapsule_t& cap = caps[fp.cap];
-			const int id[3] = { g->tris[fp.tri], g->tris[fp.tri + 1], g->tris[fp.tri + 2] };
+			const int id[3] = { g->tris[fp.tri], g->tris[static_cast<size_t>(fp.tri) + 1], g->tris[static_cast<size_t>(fp.tri) + 2] };
 			// arms, fists and hilts don't push sleeves, which wrap them (as in the point and edge tests)
 			const bool tool = cap.hard == 4;	// a hilt or a blade
 			const bool limb = cap.hard == 1 || cap.hard == 2 || tool;
@@ -3244,7 +3323,7 @@ namespace {
 				if (hm > margin) margin = hm;
 			}
 			if (w[0] + w[1] + w[2] == 0.0f) continue;
-			float* x[3] = { &in->p[id[0] * 3], &in->p[id[1] * 3], &in->p[id[2] * 3] };
+			float* x[3] = { &in->p[static_cast<size_t>(id[0]) * 3], &in->p[static_cast<size_t>(id[1]) * 3], &in->p[static_cast<size_t>(id[2]) * 3] };
 			// held things are kept a little further off: cloth pressed against a hilt or a blade by the travel wind
 			// (a cape edge swinging round the saber hand, walking backwards) sat up to 0.6 units in their surface
 			const float minD = cap.r + margin + (tool ? MC_FACE_TOOL : 0.0f) + (limb && !tool ? armG : 0.0f);	// SJE 'armgap'
@@ -3259,7 +3338,7 @@ namespace {
 					mcSub(x[k], S, d);
 					const float r = mcLen(d);
 					if (r > R) R = r;
-					mcSub(x[k], &in->target[id[k] * 3], d);
+					mcSub(x[k], &in->target[static_cast<size_t>(id[k]) * 3], d);
 					const float e = mcDot(d, d);
 					if (e > dev) dev = e;
 				}
@@ -3303,7 +3382,7 @@ namespace {
 			const bool refAny = refOn && (in->tailRefK[id[0]] > 0.0f || in->tailRefK[id[1]] > 0.0f || in->tailRefK[id[2]] > 0.0f);
 			const bool refAll = capOn && in->tailRefK.size() == (size_t)g->numParticles && in->tailRefK[id[0]] > 0.0f && in->tailRefK[id[1]] > 0.0f && in->tailRefK[id[2]] > 0.0f;
 			const bool refTri = !(tArm & 2) || refAll;	// (all three corners or none: see MC_TAIL_ARM_D0)
-			for (int k = 0; k < 3; k++) tg[k] = refOn && refTri && in->tailRefK[id[k]] > 0.0f ? &in->tailRef[(size_t)id[k] * 3] : &in->target[id[k] * 3];
+			for (int k = 0; k < 3; k++) tg[k] = refOn && refTri && in->tailRefK[id[k]] > 0.0f ? &in->tailRef[(size_t)id[k] * 3] : &in->target[static_cast<size_t>(id[k]) * 3];
 			for (int k = 0; k < 3; k++) tp[k] = bc[0] * tg[0][k] + bc[1] * tg[1][k] + bc[2] * tg[2][k];
 			ClosestOnAxis(cap, tp, tq);
 			mcSub(tp, tq, nt3);
@@ -3332,7 +3411,7 @@ namespace {
 				const float sl = MC_FIGHT_STILL * in->linkScale;
 				for (int k = 0; k < 3 && poseStill; k++) {
 					vec3_t dT;
-					mcSub(&in->target[id[k] * 3], &in->fightT[id[k] * 3], dT);
+					mcSub(&in->target[static_cast<size_t>(id[k]) * 3], &in->fightT[static_cast<size_t>(id[k]) * 3], dT);
 					if (mcDot(dT, dT) > sl * sl) poseStill = false;
 				}
 			}
@@ -3346,7 +3425,7 @@ namespace {
 				fp.n0[0] = fp.n0[1] = fp.n0[2] = 0.0f;
 				if (in->faceCapsFrom && in->faceStart.size() == in->p.size()) {
 					const mcCapsule_t& c0 = in->faceCapsFrom[fp.cap];
-					const float* s[3] = { &in->faceStart[id[0] * 3], &in->faceStart[id[1] * 3], &in->faceStart[id[2] * 3] };
+					const float* s[3] = { &in->faceStart[static_cast<size_t>(id[0]) * 3], &in->faceStart[static_cast<size_t>(id[1]) * 3], &in->faceStart[static_cast<size_t>(id[2]) * 3] };
 					float b0[3], t0;
 					fp.d0 = ClosestSegTri(s[0], s[1], s[2], c0.a, c0.b, b0, t0);
 					if (fp.d0 > 1e-4f) {
@@ -3399,7 +3478,7 @@ namespace {
 					const int an = g->lraAnchor[id[k]];
 					if (an < 0) continue;
 					vec3_t da;
-					mcSub(&in->p[an * 3], ca, da);
+					mcSub(&in->p[static_cast<size_t>(an) * 3], ca, da);
 					const float ha = mcDot(da, in->up);
 					if (ha > above) above = ha;
 				}
@@ -3505,7 +3584,7 @@ namespace {
 					fp.n0[0] = fp.n0[1] = fp.n0[2] = 0.0f;
 					if (in->faceCapsFrom && in->faceStart.size() == in->p.size()) {
 						const mcCapsule_t& c0 = in->faceCapsFrom[fp.cap];
-						const float* s[3] = { &in->faceStart[id[0] * 3], &in->faceStart[id[1] * 3], &in->faceStart[id[2] * 3] };
+						const float* s[3] = { &in->faceStart[static_cast<size_t>(id[0]) * 3], &in->faceStart[static_cast<size_t>(id[1]) * 3], &in->faceStart[static_cast<size_t>(id[2]) * 3] };
 						float b0[3], t0;
 						fp.d0 = ClosestSegTri(s[0], s[1], s[2], c0.a, c0.b, b0, t0);
 						if (fp.d0 > 1e-4f) {
@@ -3544,7 +3623,7 @@ namespace {
 				bool lies = mcDot(da, da) <= sl2 && mcDot(db, db) <= sl2;
 				for (int k = 0; k < 3 && lies; k++) {
 					vec3_t dk;
-					mcSub(x[k], &in->faceStart[id[k] * 3], dk);
+					mcSub(x[k], &in->faceStart[static_cast<size_t>(id[k]) * 3], dk);
 					if (mcDot(dk, dk) > ml2) lies = false;
 				}
 				if (lies) through = false;
@@ -3581,8 +3660,8 @@ namespace {
 			// 38 / 4, and the saber-lit stance stretched two to four times as often.
 			const bool windOut = through && !limb && in->tailA.size() == in->p.size()
 				&& mcDot(in->originVel, in->originVel) - mcDot(in->originVel, in->up) * mcDot(in->originVel, in->up) > MC_TAIL_RUN * MC_TAIL_RUN
-				&& mcDot(&in->tailA[id[0] * 3], &in->tailA[id[0] * 3]) > 0.0f && mcDot(&in->tailA[id[1] * 3], &in->tailA[id[1] * 3]) > 0.0f
-				&& mcDot(&in->tailA[id[2] * 3], &in->tailA[id[2] * 3]) > 0.0f;
+				&& mcDot(&in->tailA[static_cast<size_t>(id[0]) * 3], &in->tailA[static_cast<size_t>(id[0]) * 3]) > 0.0f && mcDot(&in->tailA[static_cast<size_t>(id[1]) * 3], &in->tailA[static_cast<size_t>(id[1]) * 3]) > 0.0f
+				&& mcDot(&in->tailA[static_cast<size_t>(id[2]) * 3], &in->tailA[static_cast<size_t>(id[2]) * 3]) > 0.0f;
 			const bool liesStill = poseStill && (lain || (rest && (in->thrown[id[0]] || in->thrown[id[1]] || in->thrown[id[2]])));
 			if (through && !limb && dist >= 1e-4f && in->thrown.size() == (size_t)g->numParticles && (liesStill || windOut)) {
 				if (!fp.have) {
@@ -3591,7 +3670,7 @@ namespace {
 					fp.n0[0] = fp.n0[1] = fp.n0[2] = 0.0f;
 					if (in->faceCapsFrom && in->faceStart.size() == in->p.size()) {
 						const mcCapsule_t& c0 = in->faceCapsFrom[fp.cap];
-						const float* s[3] = { &in->faceStart[id[0] * 3], &in->faceStart[id[1] * 3], &in->faceStart[id[2] * 3] };
+						const float* s[3] = { &in->faceStart[static_cast<size_t>(id[0]) * 3], &in->faceStart[static_cast<size_t>(id[1]) * 3], &in->faceStart[static_cast<size_t>(id[2]) * 3] };
 						float b0[3], t0;
 						fp.d0 = ClosestSegTri(s[0], s[1], s[2], c0.a, c0.b, b0, t0);
 						if (fp.d0 > 1e-4f) {
@@ -3653,13 +3732,13 @@ namespace {
 					if (mv > gentle) mv = gentle;
 				}
 				mcMA(x[k], mv, dir, x[k]);
-				float* pu = &in->push[id[k] * 3];
+				float* pu = &in->push[static_cast<size_t>(id[k]) * 3];
 				mcMA(pu, mv, dir, pu);
 				if (!in->contact[id[k]]) in->contact[id[k]] = 1;
 				if (through && !limb && in->thrown.size() == (size_t)g->numParticles) in->thrown[id[k]] = MC_THROWN_STEPS;	// SJE r_meshClothRest
 				if (through && lie && (cap.hard == 1 || cap.hard == 2) && in->limbThrown.size() == (size_t)g->numParticles) in->limbThrown[id[k]] = MC_THROWN_STEPS;	// SJE r_meshClothLimbLie
 				if (limb && in->limbPush.size() == (size_t)g->numParticles) in->limbPush[id[k]] = MC_LIMB_STEPS;	// SJE r_meshClothCalm (SolveSelfPairs)
-				mcCopy(dir, &in->contactN[id[k] * 3]);
+				mcCopy(dir, &in->contactN[static_cast<size_t>(id[k]) * 3]);
 			}
 			S[3] = -1.0f;	// moved: its bounding sphere is out of date
 		}
@@ -3704,21 +3783,21 @@ namespace {
 		const float keepPush = 0.2f;	// part of the push that may become speed
 		for (int p = 0; p < g->numParticles; p++) {
 			if (!in->contact[p] || g->freedom[p] <= 0.0f) continue;
-			float* pp = &in->p[p * 3], * pv = &in->prev[p * 3];
-			mcMA(pv, 1.0f - keepPush, &in->push[p * 3], pv);
+			float* pp = &in->p[static_cast<size_t>(p) * 3], * pv = &in->prev[static_cast<size_t>(p) * 3];
+			mcMA(pv, 1.0f - keepPush, &in->push[static_cast<size_t>(p) * 3], pv);
 			// speed relative to the body surface (the animated vertex's motion)
 			vec3_t v, vb, vr, vt;
 			mcSub(pp, pv, v);
-			mcSub(&in->target[p * 3], &in->targetSub[p * 3], vb);
+			mcSub(&in->target[static_cast<size_t>(p) * 3], &in->targetSub[static_cast<size_t>(p) * 3], vb);
 			mcSub(v, vb, vr);
-			const float* n = &in->contactN[p * 3];
+			const float* n = &in->contactN[static_cast<size_t>(p) * 3];
 			const float vn = mcDot(vr, n);
 			mcMA(vr, -vn, n, vt);
 			// Coulomb friction (Macklin et al. 2014): a contact that slides less than
 			// sfriction x how hard it is pressed in sticks to the body (cloth resting on
 			// shoulders stops buzzing); otherwise kinetic friction slows the slide.
 			// r_meshClothFriction scales both (1 = the config's values, 0 = frictionless).
-			const float press = mcLen(&in->push[p * 3]) + (vn < 0.0f ? -vn : 0.0f);
+			const float press = mcLen(&in->push[static_cast<size_t>(p) * 3]) + (vn < 0.0f ? -vn : 0.0f);
 			const float slide = mcLen(vt);
 			float k = Clamp01(g->fricK[p] * frictionScale);
 			if (slide <= g->fricS[p] * frictionScale * press) k = 1.0f;
@@ -3746,13 +3825,13 @@ namespace {
 		cells.clear();
 		for (int p = 0; p < g->numParticles; p++) {
 			if (g->freedom[p] <= 0.0f || !g->selfCol[p]) continue;
-			const float* v = &in->p[p * 3];
+			const float* v = &in->p[static_cast<size_t>(p) * 3];
 			cells.push_back({ key(cellOf(v, 0), cellOf(v, 1), cellOf(v, 2)), p });
 		}
 		std::sort(cells.begin(), cells.end(), [](const cellEntry_t& x, const cellEntry_t& y) { return x.key < y.key; });
 		for (int p = 0; p < g->numParticles; p++) {
 			if (g->freedom[p] <= 0.0f || !g->selfCol[p]) continue;
-			float* a = &in->p[p * 3];
+			float* a = &in->p[static_cast<size_t>(p) * 3];
 			const long long cx = cellOf(a, 0), cy = cellOf(a, 1), cz = cellOf(a, 2);
 			for (long long dx = -1; dx <= 1; dx++) for (long long dy = -1; dy <= 1; dy++) for (long long dz = -1; dz <= 1; dz++) {
 				const long long k = key(cx + dx, cy + dy, cz + dz);
@@ -3761,10 +3840,10 @@ namespace {
 					const int q = it->p;
 					if (q <= p) continue;
 					vec3_t bd;
-					mcSub(&g->bindPos[p * 3], &g->bindPos[q * 3], bd);
+					mcSub(&g->bindPos[static_cast<size_t>(p) * 3], &g->bindPos[static_cast<size_t>(q) * 3], bd);
 					const float bindDist = mcLen(bd) * in->linkScale;
 					if (bindDist < 2.5f * thick) continue;	// neighbours in the cloth
-					float* b = &in->p[q * 3];
+					float* b = &in->p[static_cast<size_t>(q) * 3];
 					vec3_t d;
 					mcSub(a, b, d);
 					const float len = mcLen(d);
@@ -3773,8 +3852,8 @@ namespace {
 					mcMA(a, corr, d, a);
 					mcMA(b, -corr, d, b);
 					// a separation, not a throw
-					mcMA(&in->prev[p * 3], corr, d, &in->prev[p * 3]);
-					mcMA(&in->prev[q * 3], -corr, d, &in->prev[q * 3]);
+					mcMA(&in->prev[static_cast<size_t>(p) * 3], corr, d, &in->prev[static_cast<size_t>(p) * 3]);
+					mcMA(&in->prev[static_cast<size_t>(q) * 3], -corr, d, &in->prev[static_cast<size_t>(q) * 3]);
 				}
 			}
 		}
@@ -3797,7 +3876,7 @@ namespace {
 		cells.clear();
 		for (int p = 0; p < g->numParticles; p++) {
 			if (g->freedom[p] <= 0.0f || !g->selfCol[p]) continue;
-			const float* v = &in->p[p * 3];
+			const float* v = &in->p[static_cast<size_t>(p) * 3];
 			cells.push_back({ key(cellOf(v, 0), cellOf(v, 1), cellOf(v, 2)), p });
 		}
 		std::sort(cells.begin(), cells.end(), [](const cellEntry_t& x, const cellEntry_t& y) { return x.key < y.key; });
@@ -3820,7 +3899,7 @@ namespace {
 		const size_t maxPairs = 65536 * 2;	// safety cap (a broken scale bunching the whole cloth together)
 		for (int p = 0; p < g->numParticles && in->selfPairs.size() < maxPairs; p++) {
 			if (g->freedom[p] <= 0.0f || !g->selfCol[p]) continue;
-			const float* a = &in->p[p * 3];
+			const float* a = &in->p[static_cast<size_t>(p) * 3];
 			const long long cx = cellOf(a, 0), cy = cellOf(a, 1), cz = cellOf(a, 2);
 			for (long long dx = -1; dx <= 1; dx++) for (long long dy = -1; dy <= 1; dy++) for (long long dz = -1; dz <= 1; dz++) {
 				const long long k = key(cx + dx, cy + dy, cz + dz);
@@ -3831,10 +3910,10 @@ namespace {
 					const int q = it->p;
 					if (q <= p) continue;
 					vec3_t bd;
-					mcSub(&g->bindPos[p * 3], &g->bindPos[q * 3], bd);
+					mcSub(&g->bindPos[static_cast<size_t>(p) * 3], &g->bindPos[static_cast<size_t>(q) * 3], bd);
 					if (mcLen(bd) * in->linkScale < 2.5f * thick) continue;	// neighbours in the cloth
 					vec3_t d;
-					mcSub(a, &in->p[q * 3], d);
+					mcSub(a, &in->p[static_cast<size_t>(q) * 3], d);
 					if (mcDot(d, d) >= cell * cell) continue;
 					if (in->selfPairs.size() >= maxPairs) break;
 					in->selfPairs.push_back(p);
@@ -3850,7 +3929,7 @@ namespace {
 		const float* up = in->up;
 		vec3_t c = { 0, 0, 0 };
 		int n = 0;
-		for (int p = 0; p < g->numParticles; p++) if (g->freedom[p] <= 0.0f) { mcAdd(c, &target[p * 3], c); n++; }
+		for (int p = 0; p < g->numParticles; p++) if (g->freedom[p] <= 0.0f) { mcAdd(c, &target[static_cast<size_t>(p) * 3], c); n++; }
 		if (n < 2) return;
 		mcScale(c, 1.0f / n, c);
 		// two horizontal axes, then the 2x2 covariance of the edge in that plane
@@ -3862,7 +3941,7 @@ namespace {
 		for (int p = 0; p < g->numParticles; p++) {
 			if (g->freedom[p] > 0.0f) continue;
 			vec3_t d;
-			mcSub(&target[p * 3], c, d);
+			mcSub(&target[static_cast<size_t>(p) * 3], c, d);
 			const float x = mcDot(d, e1), y = mcDot(d, e2);
 			sxx += x * x; sxy += x * y; syy += y * y;
 		}
@@ -3908,7 +3987,7 @@ namespace {
 		for (size_t l = 0; l < g->linkA.size(); l++) {
 			if (g->linkBend[l]) continue;
 			const int a = g->linkA[l], b = g->linkB[l];
-			vec3_t d; mcSub(&g->bindPos[a * 3], &g->bindPos[b * 3], d);
+			vec3_t d; mcSub(&g->bindPos[static_cast<size_t>(a) * 3], &g->bindPos[static_cast<size_t>(b) * 3], d);
 			const float len = mcLen(d);
 			adj[a].push_back({ b, len }); adj[b].push_back({ a, len });
 		}
@@ -3980,7 +4059,7 @@ namespace {
 		for (size_t l = 0; l < g->linkA.size(); l++) {
 			if (g->linkBend[l]) continue;
 			const int a = g->linkA[l], b = g->linkB[l];
-			vec3_t d; mcSub(&g->bindPos[a * 3], &g->bindPos[b * 3], d);
+			vec3_t d; mcSub(&g->bindPos[static_cast<size_t>(a) * 3], &g->bindPos[static_cast<size_t>(b) * 3], d);
 			const float len = mcLen(d);
 			adj[a].push_back({ b, len }); adj[b].push_back({ a, len });
 		}
@@ -4018,7 +4097,7 @@ namespace {
 		const float cs = cosf(a), sn = sinf(a);
 		for (int p = 0; p < g->numParticles; p++) {
 			if (g->freedom[p] <= 0.0f) continue;
-			float* pts[2] = { &in->p[p * 3], &in->prev[p * 3] };
+			float* pts[2] = { &in->p[static_cast<size_t>(p) * 3], &in->prev[static_cast<size_t>(p) * 3] };
 			for (float* q : pts) {
 				vec3_t r, par, perp, side;
 				mcSub(q, c, r);
@@ -4034,7 +4113,7 @@ namespace {
 	static void PlaneCollide(const mcGroup_t* g, mcInstance_t* in, const mcParams_t* prm, const float* pt, const float* pn) {
 		for (int p = 0; p < g->numParticles; p++) {
 			if (g->freedom[p] <= 0.0f) continue;
-			float* pp = &in->p[p * 3], * pv = &in->prev[p * 3];
+			float* pp = &in->p[static_cast<size_t>(p) * 3], * pv = &in->prev[static_cast<size_t>(p) * 3];
 			vec3_t r;
 			mcSub(pp, pt, r);
 			const float d = mcDot(r, pn) - MC_FLOOR_GAP;
@@ -4068,7 +4147,7 @@ namespace {
 #else
 	__attribute__((noinline))
 #endif
-	static void FreeCapeTurn(const mcGroup_t* g, mcInstance_t* in, const mcParams_t* prm, const float* c1, const float* up, int dtMs) {
+		static void FreeCapeTurn(const mcGroup_t* g, mcInstance_t* in, const mcParams_t* prm, const float* c1, const float* up, int dtMs) {
 		float ft = 0.0f, ff = 0.0f;
 		if (prm && (int)(prm->freeCape + 0.5f) == 4) { ft = MC_CAPE_TURN; ff = MC_CAPE_FLING; }
 		else if (prm && (int)(prm->freeCape + 0.5f) >= 5) { ft = MC_CAPE_TURN5; ff = MC_CAPE_FLING5; }
@@ -4087,7 +4166,7 @@ namespace {
 			for (int p = 0; p < g->numParticles; p++) {
 				if (!fp[p] || g->freedom[p] <= 0.0f) continue;
 				const float w = Clamp01(g->freedom[p]);
-				float* pts[2] = { &in->p[p * 3], &in->prev[p * 3] };
+				float* pts[2] = { &in->p[static_cast<size_t>(p) * 3], &in->prev[static_cast<size_t>(p) * 3] };
 				for (int qi = 0; qi < 2; qi++) {
 					float* q = pts[qi];
 					vec3_t r, par, perp, side;
@@ -4118,8 +4197,8 @@ namespace {
 		int np = 0;
 		for (int p = 0; p < g->numParticles; p++) {
 			if (g->freedom[p] > 0.0f) continue;
-			mcAdd(c0, &in->pinPrev[p * 3], c0);
-			mcAdd(c1, &target[p * 3], c1);
+			mcAdd(c0, &in->pinPrev[static_cast<size_t>(p) * 3], c0);
+			mcAdd(c1, &target[static_cast<size_t>(p) * 3], c1);
 			np++;
 		}
 		float angle = 0.0f;
@@ -4130,8 +4209,8 @@ namespace {
 			for (int p = 0; p < g->numParticles; p++) {
 				if (g->freedom[p] > 0.0f) continue;
 				vec3_t a, b, x;
-				mcSub(&in->pinPrev[p * 3], c0, a);
-				mcSub(&target[p * 3], c1, b);
+				mcSub(&in->pinPrev[static_cast<size_t>(p) * 3], c0, a);
+				mcSub(&target[static_cast<size_t>(p) * 3], c1, b);
 				mcMA(a, -mcDot(a, up), up, a);
 				mcMA(b, -mcDot(b, up), up, b);
 				mcCross(a, b, x);
@@ -4150,8 +4229,8 @@ namespace {
 			for (int p = 0; p < g->numParticles; p++) {
 				if (g->freedom[p] > 0.0f) continue;
 				vec3_t a, b;
-				mcSub(&in->pinPrev[p * 3], c0, a);
-				mcSub(&target[p * 3], c1, b);
+				mcSub(&in->pinPrev[static_cast<size_t>(p) * 3], c0, a);
+				mcSub(&target[static_cast<size_t>(p) * 3], c1, b);
 				spread += mcDot(a, a);
 				for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) M[i][j] += a[i] * b[j];
 			}
@@ -4243,8 +4322,8 @@ namespace {
 					for (int p = 0; p < g->numParticles; p++) {
 						if (g->freedom[p] <= 0.5f) continue;
 						vec3_t a, b, x;
-						mcSub(&target[p * 3], c1, a);
-						mcSub(&in->p[p * 3], c1, b);
+						mcSub(&target[static_cast<size_t>(p) * 3], c1, a);
+						mcSub(&in->p[static_cast<size_t>(p) * 3], c1, b);
 						mcMA(a, -mcDot(a, up), up, a);
 						mcMA(b, -mcDot(b, up), up, b);
 						mcCross(a, b, x);
@@ -4277,7 +4356,7 @@ namespace {
 			const float cs = cosf(ca), sn = sinf(ca);
 			for (int p = 0; p < g->numParticles; p++) {
 				if (g->freedom[p] <= 0.0f) continue;
-				float* pts[2] = { &in->p[p * 3], &in->prev[p * 3] };
+				float* pts[2] = { &in->p[static_cast<size_t>(p) * 3], &in->prev[static_cast<size_t>(p) * 3] };
 				for (float* q : pts) {
 					vec3_t r, par, perp, side;
 					mcSub(q, c1, r);
@@ -4296,7 +4375,7 @@ namespace {
 			if (lim <= 0.0f || fabsf(angle) <= lim) continue;
 			const float ex = angle > 0.0f ? angle - lim : angle + lim;
 			const float cs = cosf(ex), sn = sinf(ex);
-			float* pts[2] = { &in->p[p * 3], &in->prev[p * 3] };
+			float* pts[2] = { &in->p[static_cast<size_t>(p) * 3], &in->prev[static_cast<size_t>(p) * 3] };
 			for (float* q : pts) {
 				// rotate about the vertical line through the attached edge's centre
 				vec3_t r, par, perp, side;
@@ -4323,7 +4402,7 @@ namespace {
 		for (size_t t = 0; t + 2 < g->tris.size(); t += 3) {
 			const int i0 = g->tris[t], i1 = g->tris[t + 1], i2 = g->tris[t + 2];
 			if (g->freedom[i0] <= 0.0f && g->freedom[i1] <= 0.0f && g->freedom[i2] <= 0.0f) continue;
-			const float* a = &in->p[i0 * 3], * b = &in->p[i1 * 3], * c = &in->p[i2 * 3];
+			const float* a = &in->p[static_cast<size_t>(i0) * 3], * b = &in->p[static_cast<size_t>(i1) * 3], * c = &in->p[static_cast<size_t>(i2) * 3];
 			vec3_t e1, e2, nn;
 			mcSub(b, a, e1);
 			mcSub(c, a, e2);
@@ -4335,7 +4414,7 @@ namespace {
 			const int id[3] = { i0, i1, i2 };
 			float wf = 0.0f, invW = 0.0f;
 			for (int k = 0; k < 3; k++) {
-				mcSub(&in->p[id[k] * 3], &in->prev[id[k] * 3], vi);
+				mcSub(&in->p[static_cast<size_t>(id[k]) * 3], &in->prev[static_cast<size_t>(id[k]) * 3], vi);
 				mcAdd(u, vi, u);
 				wf += windF ? windF[id[k]] : 1.0f;
 				invW += 1.0f / (g->weight[id[k]] * wetW);
@@ -4358,7 +4437,7 @@ namespace {
 			}
 			const float area = 0.5f * area2;
 			for (int k = 0; k < 3; k++) {
-				mcMA(&in->aeroDv[id[k] * 3], area, dv, &in->aeroDv[id[k] * 3]);
+				mcMA(&in->aeroDv[static_cast<size_t>(id[k]) * 3], area, dv, &in->aeroDv[static_cast<size_t>(id[k]) * 3]);
 				in->aeroW[id[k]] += area;
 			}
 		}
@@ -4409,7 +4488,7 @@ namespace {
 					lowP.assign(g->numParticles, 0);
 					for (int p = 0; p < g->numParticles; p++) {
 						const int an = g->lraAnchor[p];
-						if (an >= 0 && top - mcDot(&in->p[an * 3], in->up) > hip) lowP[p] = 1;
+						if (an >= 0 && top - mcDot(&in->p[static_cast<size_t>(an) * 3], in->up) > hip) lowP[p] = 1;
 					}
 					solve.liftLow = lowP.data();
 				}
@@ -4420,6 +4499,7 @@ namespace {
 		const bool anyFc = FreeCapePoints(g, prm, &fcP);
 		float fcUmax = MC_CAPE_UMAX, fcPeak = MC_CAPE_PEAK, fcSkin = MC_CAPE_SKIN, fcTail = MC_CAPE_TAIL, fcGain = MC_CAPE_GAIN, fcDamp = MC_CAPE_DAMP;
 		float fcBillow = MC_CAPE_BILLOW, fcSpring = MC_CAPE_SPRING, fcArm = MC_CAPE_ARM, fcArmAir = MC_CAPE_ARMAIR, fcPSide = MC_CAPE_PSIDE;
+		float fcCarry = MC_CAPE_CARRY;
 		int fcRules = MC_CAPE_RULES;
 		bool fcLiftOff = true;
 		// r_meshClothFree 2: the calm one - the turn-calm rule and the whole 'spring' stay (the wind's part and no lift limit
@@ -4447,6 +4527,13 @@ namespace {
 		solve.rest = prm->rest != 0;
 		solve.ease = prm->ease != 0;
 		solve.limbLie = prm->limbLie;
+		{	// SJE r_meshClothFree: in wind a free cape is left out of the layer rule (see MC_CAPE_LAYER_U1)
+			vec3_t aw;
+			mcAdd(prm->wind, prm->zoneWind, aw);
+			const float au = mcLen(aw);
+			bool windy = anyFc && (au > MC_CAPE_LAYER_U1 || (in->freeAir && au > MC_CAPE_LAYER_U0));
+			in->freeAir = windy;
+		}
 		// SJE: heavy-cape options ('damp', 'spring', 'bell', 'ring'; only groups with a line that asks for one).
 		solve.armGapOn = prm->armGap;	// SJE r_meshClothArmGap
 		// Per substep each point gets its animated spot (in->anchor): the animated pose, with the hip-carried shape
@@ -4514,7 +4601,7 @@ namespace {
 						mcCopy(&tgtTo[(size_t)p * 3], a1);
 						if (bellStep && g->bellW[p] > 0.0f) {
 							const float w = Clamp01(g->bellW[p] * g->freedom[p]);
-							for (int k = 0; k < 3; k++) { a0[k] += w * (in->bellFrom[p * 3 + k] - a0[k]); a1[k] += w * (in->bellTo[p * 3 + k] - a1[k]); }
+							for (int k = 0; k < 3; k++) { a0[k] += w * (in->bellFrom[static_cast<size_t>(p) * 3 + k] - a0[k]); a1[k] += w * (in->bellTo[static_cast<size_t>(p) * 3 + k] - a1[k]); }
 						}
 						mcSub(a1, a0, dA);
 						mcMA(dA, -MC_DT, in->originVel, dA);
@@ -4652,7 +4739,7 @@ namespace {
 				float lee = 1.0f;
 				if (hs > 0.05f && g->freedom[p] > 0.0f) {
 					vec3_t rv;
-					mcSub(&in->p[p * 3], in->lastOrigin, rv);
+					mcSub(&in->p[static_cast<size_t>(p) * 3], in->lastOrigin, rv);
 					mcMA(rv, -mcDot(rv, in->up), in->up, rv);
 					if (mcNorm(rv) > 1e-3f) {
 						float w = Clamp01((mcDot(ah, rv) / hl + MC_FREE_LEE0) * (1.0f / (MC_FREE_LEE0 + MC_FREE_LEE1)));
@@ -4669,8 +4756,8 @@ namespace {
 					for (int c = 0; c < ncaps; c++) {
 						if (caps[c].hard == 4) continue;	// (not a thing in the hand)
 						vec3_t q, dq;
-						ClosestOnAxis(caps[c], &in->p[p * 3], q);
-						mcSub(&in->p[p * 3], q, dq);
+						ClosestOnAxis(caps[c], &in->p[static_cast<size_t>(p) * 3], q);
+						mcSub(&in->p[static_cast<size_t>(p) * 3], q, dq);
 						const float dc = mcLen(dq) - caps[c].r;
 						if (dc < dmin) dmin = dc;
 					}
@@ -4780,7 +4867,7 @@ namespace {
 							const int sh = g->sheetOf[p];
 							if (sh < 0 || sh >= g->numSheets) continue;
 							vec3_t dp;
-							mcSub(&in->p[p * 3], &tgtTo[(size_t)p * 3], dp);
+							mcSub(&in->p[static_cast<size_t>(p) * 3], &tgtTo[(size_t)p * 3], dp);
 							acc[(size_t)sh * 3] += mcDot(dp, sd) * in->tailUse;
 							acc[(size_t)sh * 3 + 1] += mcDot(dp, fw);
 							acc[(size_t)sh * 3 + 2] += 1.0f;
@@ -4800,7 +4887,7 @@ namespace {
 						if (in->tailD > MC_TAIL_OUT * sc) in->tailWas = true;
 						if (in->tailD > (in->tailWas ? MC_TAIL_OUT_LOW : MC_TAIL_OUT) * sc) in->tailT = 0.0f;
 						else in->tailT += MC_DT;
-						if (in->tailTry < 2 && in->tailT > (in->tailTry == 0 ? tTry : tTry2)) {
+						if (in->tailTry < 2 && in->tailT >(in->tailTry == 0 ? tTry : tTry2)) {
 							// not out on this side: the other one (the cloth has to cross the back first: more time) - or,
 							// after both, the side on which it was further out when it gave up, for good. (Not the furthest it
 							// ever was: on the first side that is the stream it came round with, and it sent the cape back to
@@ -4875,7 +4962,7 @@ namespace {
 					for (int p = 0; kk > 0.0f && p < g->numParticles; p++) {
 						if (g->freedom[p] <= 0.0f || (wornS && (g->wrap[p] || g->under[p]))) continue;
 						vec3_t rv;
-						mcSub(&in->p[p * 3], in->lastOrigin, rv);
+						mcSub(&in->p[static_cast<size_t>(p) * 3], in->lastOrigin, rv);
 						const float hz = mcDot(rv, in->up), lat = mcDot(rv, sd) * sg;
 						float kS = Clamp01((lat - MC_TAIL_L0 * sc) * (1.0f / ((MC_TAIL_L1 - MC_TAIL_L0) * sc)));
 						kS = kS * kS * (3.0f - 2.0f * kS);
@@ -4906,7 +4993,7 @@ namespace {
 							kR = k * kR * kR * (3.0f - 2.0f * kR);
 							if (kR > 0.0f) {
 								vec3_t dd;
-								mcSub(&in->p[p * 3], &tgtFrom[(size_t)p * 3], dd);
+								mcSub(&in->p[static_cast<size_t>(p) * 3], &tgtFrom[(size_t)p * 3], dd);
 								float kD = Clamp01((mcLen(dd) - MC_TAIL_REF_D0 * sc) / ((MC_TAIL_REF_D1 - MC_TAIL_REF_D0) * sc));
 								kR *= kD * kD * (3.0f - 2.0f * kD);
 							}
@@ -4998,7 +5085,7 @@ namespace {
 				for (int p = 0; p < g->numParticles; p++) {
 					if (g->freedom[p] > 0.0f) continue;
 					vec3_t fr;
-					mcSub(&tgtTo[p * 3], prm->floorPt, fr);
+					mcSub(&tgtTo[static_cast<size_t>(p) * 3], prm->floorPt, fr);
 					edgeH[g->sheetOf[p]] += mcDot(fr, prm->floorN);
 					edgeB[g->sheetOf[p]] += g->bindPos[(size_t)p * 3 + 2];	// (bind-pose model units, feet at 0)
 					edgeN[g->sheetOf[p]]++;
@@ -5030,6 +5117,8 @@ namespace {
 		vec3_t windFc = { 0.0f, 0.0f, 0.0f };	// SJE r_meshClothFree: this step's wind for free cloth (from behind: MC_CAPE_TAIL of it)
 		bool fcWind = false;
 		float fcK = 1.0f;	// ... and the scale of the air field for it (see MC_CAPE_UMAX)
+		float fcCarryNow = 0.0f;	// ... and the share of his level travel that carries it from here on (see MC_CAPE_CARRY)
+		vec3_t fcCarryFNow = { 0.0f, 0.0f, 0.0f };	// ... less his travel along this (where the attached edge faces)
 		{
 			const float t = prm->timeSec;
 			const float gs = 1.0f + prm->gust * (0.6f * sinf(t * 1.3f) + 0.4f * sinf(t * 3.7f + 1.1f));
@@ -5058,11 +5147,43 @@ namespace {
 				vec3_t st;
 				mcScale(windFc, gs > 0.05f ? 1.0f / gs : 1.0f, st);
 				if (gs > 0.05f && mcDot(prm->zoneWind, prm->zoneWind) > 0.0f) mcMA(st, 1.0f - 1.0f / gs, prm->zoneWind, st);	// (the pushers' air is not gusted)
+				if (fcCarry > 0.0f && fcUmax > 0.0f) {
+					vec3_t sl;
+					mcMA(st, -mcDot(st, in->up), in->up, sl);
+					const float us = mcLen(sl);
+					if (us > fcUmax) fcCarryNow = fcCarry * (1.0f - (fcUmax / us) * (fcUmax / us));
+					if (fcCarryNow > 1.0f) fcCarryNow = 1.0f;
+					if (fcCarryNow > 0.0f) {
+						// where the attached edge faces, as the tail-side rule has it (MC_TAIL_FWD_LINE): of the two normals of
+						// its line the one on the legs' side; an edge that is no line: the legs' facing
+						mcMA(in->fwd, -mcDot(in->fwd, in->up), in->up, fcCarryFNow);
+						if (in->sideLine > MC_TAIL_FWD_LINE) {
+							vec3_t fa;
+							mcCross(in->side, in->up, fa);
+							if (mcNorm(fa) > 1e-3f) {
+								if (mcDot(fa, fcCarryFNow) < 0.0f) mcScale(fa, -1.0f, fa);
+								mcCopy(fa, fcCarryFNow);
+							}
+						}
+						if (mcNorm(fcCarryFNow) < 1e-3f) fcCarryNow = 0.0f;
+					}
+				}
 				mcSub(st, in->originVel, st);
 				const float ul = mcLen(st);
 				if (ul > fcUmax && fcUmax > 0.0f) fcK = fcUmax / ul;
 			}
 		}
+		// SJE r_meshClothFree: the frame update carried the cape's sheets along with a share of his level travel
+		// (MC_CAPE_CARRY) - that much of their speed over the ground is not in the points' own
+		vec3_t fcCarryVel = { 0.0f, 0.0f, 0.0f };
+		const bool fcCarried = in->capeCarry > 0.0f && (int)in->capeCarryP.size() == g->numParticles;
+		if (fcCarried) {
+			mcMA(in->originVel, -mcDot(in->originVel, in->up), in->up, fcCarryVel);
+			mcMA(fcCarryVel, -mcDot(fcCarryVel, in->capeCarryF), in->capeCarryF, fcCarryVel);
+			mcScale(fcCarryVel, in->capeCarry, fcCarryVel);
+		}
+		in->capeCarry = fcCarryNow;
+		mcCopy(fcCarryFNow, in->capeCarryF);
 		// SJE r_meshClothLiftAir: how far the lift limit opens in this step (SolveConstraints): air from below - the
 		// character's fall against the air, or an updraft - from MC_LIFT_FALL0 to MC_LIFT_FALL1 units/s, or wind over the
 		// ground from MC_LIFT_WIND0 to MC_LIFT_WIND1 (not the character's travel: a run keeps its look). It opens at once
@@ -5127,7 +5248,7 @@ namespace {
 			const float t = prm->timeSec;
 			const float a = flutA;
 			for (int p = 0; p < g->numParticles; p++) {
-				const float* pp = &in->p[p * 3];
+				const float* pp = &in->p[static_cast<size_t>(p) * 3];
 				const float ph = t * 7.3f + pp[0] * 0.045f + pp[1] * 0.037f + pp[2] * 0.051f;
 				windF[p] = 1.0f + a * (0.65f * sinf(ph) + 0.35f * sinf(ph * 2.3f + 1.7f));
 			}
@@ -5192,7 +5313,7 @@ namespace {
 				const float ks = in->linkScale > 1e-3f ? 0.125f / in->linkScale : 0.125f;	// one ripple per ~50 units of cloth
 				for (int p = 0; p < g->numParticles; p++) {
 					vec3_t d;
-					mcSub(&in->p[p * 3], in->lastOrigin, d);
+					mcSub(&in->p[static_cast<size_t>(p) * 3], in->lastOrigin, d);
 					const float ph = in->ripPhase - ks * g->rootDist[p] + 0.07f * mcDot(d, in->side);
 					rip[p] = 1.0f + a * (0.65f * sinf(ph) + 0.35f * sinf(ph * 2.3f + 1.7f));
 				}
@@ -5212,8 +5333,8 @@ namespace {
 					const int a = g->linkA[l], b = g->linkB[l];
 					if (g->freedom[a] <= 0.0f && g->freedom[b] <= 0.0f) continue;
 					vec3_t d, dT;
-					mcSub(&in->p[b * 3], &in->p[a * 3], d);
-					mcSub(&tgtFrom[b * 3], &tgtFrom[a * 3], dT);
+					mcSub(&in->p[static_cast<size_t>(b) * 3], &in->p[static_cast<size_t>(a) * 3], d);
+					mcSub(&tgtFrom[static_cast<size_t>(b) * 3], &tgtFrom[static_cast<size_t>(a) * 3], dT);
 					const float r2 = mcDot(dT, dT);
 					if (r2 < 0.25f) continue;
 					const float s2 = mcDot(d, d) / r2;
@@ -5232,7 +5353,7 @@ namespace {
 				float* b = &breezeV[(size_t)p * 2];
 				const float fr = g->freedom[p];
 				if (fr <= 0.0f) { b[0] = b[1] = 0.0f; continue; }
-				const float* pp = &in->p[p * 3];
+				const float* pp = &in->p[static_cast<size_t>(p) * 3];
 				const float sx = pp[0] * 0.031f + pp[1] * 0.017f + pp[2] * 0.011f, sy = pp[1] * 0.029f - pp[0] * 0.013f + pp[2] * 0.019f;
 				const float gx = 0.50f * sinf(t * 1.07f + sx) + 0.32f * sinf(t * 1.93f + 1.7f + sy * 0.8f) + 0.18f * sinf(t * 3.11f + 0.6f + sx * 1.3f);
 				const float gy = 0.50f * sinf(t * 0.89f + 2.1f + sy) + 0.32f * sinf(t * 1.61f + 0.4f + sx * 0.7f) + 0.18f * sinf(t * 2.71f + 2.9f + sy * 1.2f);
@@ -5294,7 +5415,7 @@ namespace {
 					float* a = &airT[(size_t)p * 3];
 					if (g->freedom[p] <= 0.0f) { a[0] = a[1] = a[2] = 0.0f; continue; }
 					vec3_t r, u = { 0.0f, 0.0f, 0.0f };
-					mcSub(&in->p[p * 3], in->lastOrigin, r);
+					mcSub(&in->p[static_cast<size_t>(p) * 3], in->lastOrigin, r);
 					for (int m = 0; m < MC_TURB_MODES; m++) mcMA(u, in->turbA[m] * cosf(mcDot(in->turbK[m], r) + (float)in->turbPsi[m]), in->turbQ[m], u);
 					float across = mcDot(r, e2) * (1.0f / MC_TURB_SHEARW);
 					across = across < -1.0f ? -1.0f : (across > 1.0f ? 1.0f : across);
@@ -5331,7 +5452,7 @@ namespace {
 				for (int c = 0; c < 3; c++) mid[c] = 0.5f * (A[c] + B[c]);
 				for (int p = 0; p < g->numParticles; p++) {
 					if (g->freedom[p] <= 0.0f) continue;
-					const float* pp = &in->p[p * 3];
+					const float* pp = &in->p[static_cast<size_t>(p) * 3];
 					vec3_t dm;
 					mcSub(pp, mid, dm);
 					if (mcDot(dm, dm) > reach * reach) continue;
@@ -5382,7 +5503,7 @@ namespace {
 				const float reach = len + caps[c].r + MC_CAPE_ARMAIR_R;
 				for (int p = 0; p < g->numParticles; p++) {
 					if (!fcP[p] || g->freedom[p] <= 0.0f) continue;
-					const float* pp = &in->p[p * 3];
+					const float* pp = &in->p[static_cast<size_t>(p) * 3];
 					vec3_t ap, cl, dd;
 					mcSub(pp, caps[c].a, ap);
 					if (mcDot(ap, ap) > reach * reach) continue;
@@ -5436,10 +5557,61 @@ namespace {
 		for (size_t l = 0; l < g->linkA.size(); l++) {
 			if (g->linkBend[l]) continue;
 			vec3_t d;
-			mcSub(&tgtTo[g->linkB[l] * 3], &tgtTo[g->linkA[l] * 3], d);
+			mcSub(&tgtTo[static_cast<size_t>(g->linkB[l]) * 3], &tgtTo[static_cast<size_t>(g->linkA[l]) * 3], d);
 			animSum += mcLen(d);
 		}
 		in->linkScale = g->bindLinkSum > 1e-3f ? animSum / g->bindLinkSum : 1.0f;
+		{	// SJE r_meshClothFreeCut: a free cape keeps the cut it has while its wearer stands (see MC_CAPE_CUT_T)
+			solve.linkRest = nullptr; solve.cutLra = nullptr; solve.cutRing = nullptr;
+			const int cutMode = anyFc ? (int)prm->freeCut : 0;
+			if (cutMode <= 0) { in->capeRest.clear(); in->capeLra.clear(); in->capeRing.clear(); in->capeRestOn = false; }
+			else {
+				const size_t nl = g->linkA.size();
+				const int np = g->numParticles;
+				if (in->capeRest.size() != nl || (int)in->capeLra.size() != np) {
+					in->capeRest.assign(nl, -1.0f); in->capeLra.assign(np, -1.0f); in->capeRing.assign(np, -1.0f);
+					in->capeRestOn = false;
+				}
+				vec3_t lv;
+				mcMA(in->originVel, -mcDot(in->originVel, in->up), in->up, lv);
+				const bool cutAir = in->freeAir || cutMode >= 2;
+				float k;	// how far this step takes the cut towards the animated mesh's
+				if (!cutAir) k = in->capeRestOn ? 1.0f - expf(-MC_DT / MC_CAPE_CUT_BACK) : 1.0f;
+				else k = mcLen(lv) < MC_CAPE_CUT_V && in->turnRate < MC_CAPE_CUT_W ? 1.0f - expf(-MC_DT / MC_CAPE_CUT_T) : 0.0f;
+				float worst = 0.0f;
+				for (size_t l = 0; l < nl; l++) {
+					const int a = g->linkA[l], b = g->linkB[l];
+					float& r = in->capeRest[l];
+					if (!fcP[a] || !fcP[b] || g->freedom[a] < 0.99f || g->freedom[b] < 0.99f) { r = -1.0f; continue; }
+					vec3_t d;
+					mcSub(&tgtTo[static_cast<size_t>(b) * 3], &tgtTo[static_cast<size_t>(a) * 3], d);
+					const float len = mcLen(d);
+					if (r < 0.0f || k >= 1.0f) r = len;
+					else r += (len - r) * k;
+					const float dev = fabsf(r - len);
+					if (dev > worst) worst = dev;
+				}
+				const bool haveRing = (int)g->ringAnchor.size() == np && (int)g->ringLen.size() == np;
+				for (int p = 0; p < np; p++) {
+					if (!fcP[p]) { in->capeLra[p] = -1.0f; in->capeRing[p] = -1.0f; continue; }
+					for (int w = 0; w < 2; w++) {	// the limit from the attached edge, the limit from the ring
+						const int an = w == 0 ? g->lraAnchor[p] : haveRing ? g->ringAnchor[p] : -1;
+						float& r = w == 0 ? in->capeLra[p] : in->capeRing[p];
+						if (an < 0) { r = -1.0f; continue; }
+						vec3_t d;
+						mcSub(&tgtTo[static_cast<size_t>(p) * 3], &tgtTo[static_cast<size_t>(an) * 3], d);
+						float now = (w == 0 ? g->lraLen[p] : g->ringLen[p]) * in->linkScale;
+						const float al = mcLen(d);
+						if (al > now) now = al;
+						if (r < 0.0f || k >= 1.0f) r = now;
+						else r += (now - r) * k;
+					}
+				}
+				if (cutAir) in->capeRestOn = true;
+				else if (in->capeRestOn && worst < 0.02f) in->capeRestOn = false;
+				if (in->capeRestOn) { solve.linkRest = in->capeRest.data(); solve.cutLra = in->capeLra.data(); solve.cutRing = in->capeRing.data(); }
+			}
+		}
 
 		in->target.resize(tgtTo.size());
 		in->push.resize(tgtTo.size());
@@ -5494,7 +5666,7 @@ namespace {
 				for (int p = 0; p < g->numParticles; p++) {
 					if (g->freedom[p] <= 0.0f) continue;
 					vec3_t r, a, tr;
-					mcSub(&in->p[p * 3], in->lastOrigin, r);
+					mcSub(&in->p[static_cast<size_t>(p) * 3], in->lastOrigin, r);
 					mcMA(r, -mcDot(r, in->up), in->up, r);
 					// the frame 'damp' works in, here: his (see the damp lag) and this point's share of the turn about his axis
 					mcCross(in->up, r, tr);
@@ -5514,6 +5686,21 @@ namespace {
 		float physSkin = MC_AIRPHYS_SKIN, physGain = MC_AIRPHYS_GAIN, physLiftK = MC_AIRPHYS_LIFT, physPocket = MC_AIRPHYS_POCKET, physUmax = MC_AIRPHYS_UMAX;
 		bool physBillow = true;	// (the billow push stays: the air that gets under a cape in a run - a point's own drag does not give that)
 		const bool wornCap = prm->wornAir < 1.0f && (int)g->wrap.size() == g->numParticles && (int)g->under.size() == g->numParticles;	// SJE r_meshClothWornAir
+		// SJE r_meshClothWornWind: the quarter was made for the TRAVEL wind of a run (a robe flew up and kinked at the hip);
+		// it took the weather wind as well, and a robe or a hip skirt hung like a column in a storm - a unit or two from
+		// its animated place. Worn OUTER cloth (it wraps its wearer and is no layer under other cloth) catches the wind
+		// by more: its cap rises from wornAir towards wornWind with the wind's share of the air against the wearer, over
+		// the ground - all wind in a stand, next to none in a run through still air. Layers under it stay in its lee.
+		float wornWindK = 0.0f;
+		const float wornWindV = Clamp01(prm->wornWind);
+		if (wornCap && wornWindV > prm->wornAir) {
+			vec3_t lw, lv;
+			mcAdd(prm->wind, prm->zoneWind, lw);
+			mcMA(lw, -mcDot(lw, in->up), in->up, lw);
+			mcMA(in->originVel, -mcDot(in->originVel, in->up), in->up, lv);
+			const float uw = mcLen(lw), uv = mcLen(lv);
+			if (uw > 1.0f) wornWindK = uw / (uw + uv);
+		}
 		bool sinkOn = prm->airFree > 0.0f;	// SJE r_meshClothAirFree: the air's drag on loose cloth's own way down (below)
 		float sinkV = MC_FREE_SINK;
 		// ... and the landing: how strongly, the speed allowed at weight 1, and the wearer's own speed up or down
@@ -5532,15 +5719,62 @@ namespace {
 			const float t1 = (float)(s + 1) / sub;
 			if (s > 0) in->targetSub.assign(in->target.begin(), in->target.end());
 			for (size_t i = 0; i < tgtTo.size(); i++) in->target[i] = tgtFrom[i] + (tgtTo[i] - tgtFrom[i]) * t1;
+			{	// SJE 'backstop D' (r_meshClothBackstop; see SolveConstraints)
+				thread_local static std::vector<float> bsD, bsN, bsSign;
+				if (s == 0) {
+					bsD.clear();
+					bool on = prm->backstop > 0.0f && (int)g->partSurf.size() == g->numParticles;
+					if (on) {
+						bool any = false;
+						for (const mcDef_t* d : g->defs) if (d && d->backstop >= 0.0f) { any = true; break; }
+						if (any) {
+							bsD.assign((size_t)g->numParticles, -1.0f);
+							for (int p = 0; p < g->numParticles; p++) {
+								const int si = g->partSurf[p];
+								if (g->freedom[p] > 0.0f && si >= 0 && si < (int)g->defs.size() && g->defs[si]) bsD[p] = g->defs[si]->backstop;
+							}
+						}
+					}
+				}
+				solve.backD = nullptr; solve.backN = nullptr;
+				if (!bsD.empty()) {
+					// the animated cloth's normals at the end of this substep (by area), for the triangles that have such a point
+					bsN.assign((size_t)g->numParticles * 3, 0.0f);
+					const int nt = (int)(g->tris.size() / 3);
+					for (int ti = 0; ti < nt; ti++) {
+						const int a = g->tris[static_cast<size_t>(ti) * 3], b = g->tris[static_cast<size_t>(ti) * 3 + 1], c = g->tris[static_cast<size_t>(ti) * 3 + 2];
+						if (bsD[a] < 0.0f && bsD[b] < 0.0f && bsD[c] < 0.0f) continue;
+						vec3_t e1, e2, nn;
+						mcSub(&in->target[static_cast<size_t>(b) * 3], &in->target[static_cast<size_t>(a) * 3], e1);
+						mcSub(&in->target[static_cast<size_t>(c) * 3], &in->target[static_cast<size_t>(a) * 3], e2);
+						mcCross(e1, e2, nn);
+						mcAdd(&bsN[static_cast<size_t>(a) * 3], nn, &bsN[static_cast<size_t>(a) * 3]); mcAdd(&bsN[static_cast<size_t>(b) * 3], nn, &bsN[static_cast<size_t>(b) * 3]); mcAdd(&bsN[static_cast<size_t>(c) * 3], nn, &bsN[static_cast<size_t>(c) * 3]);
+					}
+					// 'outwards' = away from the wearer's upright axis, decided per surface (a mesh is wound one way)
+					bsSign.assign(g->defs.size(), 0.0f);
+					for (int p = 0; p < g->numParticles; p++) {
+						if (bsD[p] < 0.0f) continue;
+						if (mcNorm(&bsN[static_cast<size_t>(p) * 3]) < 1e-6f) { bsD[p] = -1.0f; continue; }	// (no surface there: no backstop)
+						vec3_t ro;
+						mcSub(&in->target[static_cast<size_t>(p) * 3], in->lastOrigin, ro);
+						mcMA(ro, -mcDot(ro, in->up), in->up, ro);
+						bsSign[g->partSurf[p]] += mcDot(&bsN[static_cast<size_t>(p) * 3], ro);
+					}
+					for (int p = 0; p < g->numParticles; p++) {
+						if (bsD[p] >= 0.0f && bsSign[g->partSurf[p]] < 0.0f) mcScale(&bsN[static_cast<size_t>(p) * 3], -1.0f, &bsN[static_cast<size_t>(p) * 3]);
+					}
+					solve.backD = bsD.data(); solve.backN = bsN.data();
+				}
+			}
 			if (heavy) {
 				// SJE: each point's animated spot at the end of this substep ('bell' blended in)
 				for (int p = 0; p < g->numParticles; p++) {
-					float* A = &in->anchor[p * 3];
-					mcCopy(&in->target[p * 3], A);
+					float* A = &in->anchor[static_cast<size_t>(p) * 3];
+					mcCopy(&in->target[static_cast<size_t>(p) * 3], A);
 					if (g->freedom[p] <= 0.0f) continue;
 					if (bellStep && g->bellW[p] > 0.0f) {
 						const float w = Clamp01(g->bellW[p] * g->freedom[p]);
-						const float* bf = &in->bellFrom[p * 3], * bt = &in->bellTo[p * 3];
+						const float* bf = &in->bellFrom[static_cast<size_t>(p) * 3], * bt = &in->bellTo[static_cast<size_t>(p) * 3];
 						for (int k = 0; k < 3; k++) A[k] += w * (bf[k] + (bt[k] - bf[k]) * t1 - A[k]);
 					}
 					// never under the floor: a crouch takes the pose (and the hip-carried bell) down through it, and a
@@ -5570,16 +5804,16 @@ namespace {
 			if (aero) TriangleAir(g, in, prm, windNow, flutter ? windF.data() : nullptr, h);
 			for (int p = 0; p < g->numParticles; p++) {
 				const float f = g->freedom[p];
-				float* pp = &in->p[p * 3], * pv = &in->prev[p * 3];
+				float* pp = &in->p[static_cast<size_t>(p) * 3], * pv = &in->prev[static_cast<size_t>(p) * 3];
 				if (f <= 0.0f) {
 					mcCopy(pp, pv);
-					mcCopy(&in->target[p * 3], pp);
+					mcCopy(&in->target[static_cast<size_t>(p) * 3], pp);
 					continue;
 				}
 				vec3_t v;
 				mcSub(pp, pv, v);
 				mcScale(v, damp, v);
-				if (s == 0 && in->impulse.size() == in->p.size()) mcMA(v, h, &in->impulse[p * 3], v);
+				if (s == 0 && in->impulse.size() == in->p.size()) mcMA(v, h, &in->impulse[static_cast<size_t>(p) * 3], v);
 				if (heavy && (kDampH[p] > 0.0f || kDampV[p] > 0.0f)) {
 					// SJE 'damp': the cloth's speed in a frame that travels with the character but
 					// does not turn with him dies out, sideways and up-down apart. So his run is not damped (no head wind
@@ -5594,6 +5828,7 @@ namespace {
 					// by its own weight, as without 'damp'
 					mcMA(va, -mcDot(va, in->up), in->up, va);
 					mcSub(v, va, r);
+					if (fcCarried && in->capeCarryP[p]) mcMA(r, h, fcCarryVel, r);	// SJE r_meshClothFree: a carried sheet (see MC_CAPE_CARRY)
 					const float rv = mcDot(r, in->up);
 					mcMA(r, -rv, in->up, rh);
 					mcMA(v, -kDampH[p], rh, v);
@@ -5639,7 +5874,8 @@ namespace {
 						mcMA(rel, -fcK, aw, rel);
 						if (anyAirB) mcMA(rel, -h * ws, &airB[(size_t)p * 3], rel);
 					}
-					const float* nn = &n[p * 3];
+					if (fcCarried && in->capeCarryP[p]) mcMA(rel, h, fcCarryVel, rel);	// SJE r_meshClothFree: a carried sheet (see MC_CAPE_CARRY)
+					const float* nn = &n[static_cast<size_t>(p) * 3];
 					const float vn = mcDot(rel, nn);
 					float kn = prm->drag * h * invW;
 					if (kn > 1.0f) kn = 1.0f;
@@ -5653,6 +5889,11 @@ namespace {
 						const float tkp = g->tether[p] * (1.0f / MC_AIR_TETHER);
 						float akp = tkp >= 1.0f ? 1.0f : tkp * tkp * tkp;
 						if (wornCap && (g->wrap[p] || g->under[p]) && akp > prm->wornAir) akp = prm->wornAir;
+						if (wornWindK > 0.0f && g->wrap[p] && (!g->under[p] || in->freeAir)) {	// SJE r_meshClothWornWind (under a free cape that is out in the wind there is no lee)
+							// (its tether's part of the air stays as it is: a collar on a short leash is worn cloth too, and crumpled with more)
+							const float full = (tkp >= 1.0f ? 1.0f : tkp * tkp * tkp) * wornWindV;
+							if (full > akp) akp += (full - akp) * wornWindK;
+						}
 						const float lt = mcLen(relT), lr = mcLen(rel), um = (fcPt && fcPeak > 0.0f ? fcUmax * fcPeak : physUmax) * h;	// SJE r_meshClothFree
 						const float uk = lr > um && um > 0.0f ? um / lr : 1.0f;	// (beyond MC_AIRPHYS_UMAX the push grows no further)
 						const float cq = prm->dragQuad * physGain * (fcPt ? fcGain : 1.0f) * invW * akp * uk * uk;
@@ -5664,7 +5905,7 @@ namespace {
 						if (physPocket > 0.0f && (int)g->lraAnchor.size() == g->numParticles && g->lraAnchor[p] >= 0 && g->lraAnchor[p] != p
 							&& !(wornCap && (g->wrap[p] || g->under[p]))) {
 							vec3_t sa, ro;
-							mcSub(&in->p[g->lraAnchor[p] * 3], pp, sa);
+							mcSub(&in->p[static_cast<size_t>(g->lraAnchor[p]) * 3], pp, sa);
 							if (mcNorm(sa) > 1e-3f) {
 								// (the WEARER's speed against the air, not the point's own: the pocket is cape and wearer together. With the
 								// point's own speed every swing downwards pumped the cape outwards - in a plain run the hem stood 12 units
@@ -5696,7 +5937,7 @@ namespace {
 					else if (aero) {
 						// SJE: the triangles' push (normal drag + lift), area-weighted onto this point
 						const float aw = in->aeroW[p];
-						if (aw > 1e-8f) mcMA(v, 1.0f / aw, &in->aeroDv[p * 3], v);
+						if (aw > 1e-8f) mcMA(v, 1.0f / aw, &in->aeroDv[static_cast<size_t>(p) * 3], v);
 					}
 					else {
 						mcMA(v, -vn * kn, nn, v);
@@ -5799,7 +6040,7 @@ namespace {
 				if (sp > 0.0f) {
 					const float k = sp;
 					vec3_t d;
-					mcSub(&in->target[p * 3], pp, d);
+					mcSub(&in->target[static_cast<size_t>(p) * 3], pp, d);
 					mcMA(pp, k * mcDot(d, in->side), in->side, pp);
 				}
 				// optional pull toward the modelled shape (off unless configured)
@@ -5807,13 +6048,13 @@ namespace {
 				if (sh > 0.0f) {
 					const float k = sh;
 					vec3_t d;
-					mcSub(&in->target[p * 3], pp, d);
+					mcSub(&in->target[static_cast<size_t>(p) * 3], pp, d);
 					mcMA(pp, k, d, pp);
 				}
 				if (heavy && kSpring[p] > 0.0f) {
 					// SJE 'spring': pulled toward its animated spot, strong near the attached edge
 					vec3_t d;
-					mcSub(&in->anchor[p * 3], pp, d);
+					mcSub(&in->anchor[static_cast<size_t>(p) * 3], pp, d);
 					mcMA(pp, kSpring[p], d, pp);
 				}
 			}
@@ -5893,17 +6134,17 @@ namespace {
 			for (int p = 0; p < g->numParticles && still; p++) {
 				if (g->freedom[p] <= 0.0f) continue;
 				if (offR && !(g->partUse[p] & ~offR)) continue;	// SJE r_meshClothSleepShown
-				const float* c = &in->pCurStep[p * 3];
+				const float* c = &in->pCurStep[static_cast<size_t>(p) * 3];
 				if (place) {
-					float* lo = &in->restLo[p * 3], * hi = &in->restHi[p * 3];
+					float* lo = &in->restLo[static_cast<size_t>(p) * 3], * hi = &in->restHi[static_cast<size_t>(p) * 3];
 					for (int k = 0; k < 3; k++) { if (c[k] < lo[k]) lo[k] = c[k]; if (c[k] > hi[k]) hi[k] = c[k]; }
 				}
 				vec3_t d;
-				mcSub(c, &in->pPrevStep[p * 3], d);
+				mcSub(c, &in->pPrevStep[static_cast<size_t>(p) * 3], d);
 				if (mcDot(d, d) > s2) {
 					if (place) {
 						vec3_t e;
-						mcSub(&in->restHi[p * 3], &in->restLo[p * 3], e);
+						mcSub(&in->restHi[static_cast<size_t>(p) * 3], &in->restLo[static_cast<size_t>(p) * 3], e);
 						if (mcDot(e, e) <= span2) continue;
 					}
 					still = false;
@@ -5947,8 +6188,8 @@ namespace {
 		int na = 0;
 		for (int p = 0; p < g->numParticles; p++) {
 			if (g->freedom[p] > 0.0f) continue;
-			mcAdd(c0, &in->targetPrev[p * 3], c0);
-			mcAdd(c1, &target[p * 3], c1);
+			mcAdd(c0, &in->targetPrev[static_cast<size_t>(p) * 3], c0);
+			mcAdd(c1, &target[static_cast<size_t>(p) * 3], c1);
 			na++;
 		}
 		if (na < 1) return false;
@@ -5958,8 +6199,8 @@ namespace {
 		for (int p = 0; p < g->numParticles && na >= 3; p++) {
 			if (g->freedom[p] > 0.0f) continue;
 			vec3_t a, b, x;
-			mcSub(&in->targetPrev[p * 3], c0, a);
-			mcSub(&target[p * 3], c1, b);
+			mcSub(&in->targetPrev[static_cast<size_t>(p) * 3], c0, a);
+			mcSub(&target[static_cast<size_t>(p) * 3], c1, b);
 			mcMA(a, -mcDot(a, up), up, a);
 			mcMA(b, -mcDot(b, up), up, b);
 			mcCross(a, b, x);
@@ -5971,11 +6212,11 @@ namespace {
 		float worst = 0.0f;
 		for (int p = 0; p < g->numParticles; p++) {
 			vec3_t r, par, perp, side, w;
-			mcSub(&in->targetPrev[p * 3], c0, r);
+			mcSub(&in->targetPrev[static_cast<size_t>(p) * 3], c0, r);
 			mcScale(up, mcDot(r, up), par);
 			mcSub(r, par, perp);
 			mcCross(up, perp, side);
-			for (int k = 0; k < 3; k++) w[k] = c1[k] + par[k] + perp[k] * cs + side[k] * sn - target[p * 3 + k];
+			for (int k = 0; k < 3; k++) w[k] = c1[k] + par[k] + perp[k] * cs + side[k] * sn - target[static_cast<size_t>(p) * 3 + k];
 			const float d2 = mcDot(w, w);
 			if (d2 > worst) worst = d2;
 		}
@@ -5983,9 +6224,9 @@ namespace {
 			return false;
 		}
 		for (int p = 0; p < g->numParticles; p++) {
-			float* pts[2] = { &in->p[p * 3], &in->prev[p * 3] };
+			float* pts[2] = { &in->p[static_cast<size_t>(p) * 3], &in->prev[static_cast<size_t>(p) * 3] };
 			for (float* q : pts) {
-				if (g->freedom[p] <= 0.0f) { mcCopy(&target[p * 3], q); continue; }
+				if (g->freedom[p] <= 0.0f) { mcCopy(&target[static_cast<size_t>(p) * 3], q); continue; }
 				vec3_t r, par, perp, side;
 				mcSub(q, c0, r);
 				mcScale(up, mcDot(r, up), par);
@@ -6035,10 +6276,10 @@ namespace {
 		const float (*m)[4] = boneFn(boneCtx, prm->hipBone);
 		in->bellNow.resize((size_t)g->numParticles * 3);
 		for (int p = 0; p < g->numParticles; p++) {
-			const float* b = &g->bindPos[p * 3];
+			const float* b = &g->bindPos[static_cast<size_t>(p) * 3];
 			vec3_t l;
 			for (int r = 0; r < 3; r++) l[r] = m[r][0] * b[0] + m[r][1] * b[1] + m[r][2] * b[2] + m[r][3];
-			ToWorld(l, origin, axis, &in->bellNow[p * 3]);
+			ToWorld(l, origin, axis, &in->bellNow[static_cast<size_t>(p) * 3]);
 		}
 	}
 
@@ -6059,11 +6300,35 @@ namespace {
 			for (int i = 0; i < s->numVerts; i++) {
 				const int gv = g->vertBase[si] + i, d = g->vertToDraw[gv];
 				vec3_t pos;
-				SkinVertex(s, i, boneFn, boneCtx, pos, &in->skinNrm[gv * 3]);
-				if (!done[d]) { ToWorld(pos, origin, axis, &drawTarget[d * 3]); done[d] = 1; }
+				SkinVertex(s, i, boneFn, boneCtx, pos, &in->skinNrm[static_cast<size_t>(gv) * 3]);
+				if (!done[d]) { ToWorld(pos, origin, axis, &drawTarget[static_cast<size_t>(d) * 3]); done[d] = 1; }
 			}
 		}
-		for (int p = 0; p < g->numParticles; p++) mcCopy(&drawTarget[g->seedDraw[p] * 3], &target[p * 3]);
+		for (int p = 0; p < g->numParticles; p++) mcCopy(&drawTarget[static_cast<size_t>(g->seedDraw[p]) * 3], &target[static_cast<size_t>(p) * 3]);
+		// SJE (2026-12-03): a "floor" above the body is not under it. The floor is the first solid surface straight
+		// down from the character's origin; hanging from a ledge (ledge grab, cutscenes) the origin is ON the ledge
+		// and the animation hangs the body below it, so the floor found was the ledge's top: the whole cape was
+		// kept above it, resting up on the ledge by his hands, and it never fell back. When even the highest point
+		// the cloth is worn by (shoulders, belt) is more than MC_FLOOR_ABOVE_WORN under the floor plane, this frame
+		// has no floor (lying or kneeling keeps it: the worn points stay about at the floor or above).
+		mcParams_t noFloorPrm;
+		if (prm->floor) {
+			float highest = -1.0e9f;
+			bool anyWorn = false;
+			for (int p = 0; p < g->numParticles; p++) {
+				if (g->freedom[p] > 0.0f) continue;
+				vec3_t df;
+				mcSub(&target[static_cast<size_t>(p) * 3], prm->floorPt, df);
+				const float h = mcDot(df, prm->floorN);
+				if (h > highest) highest = h;
+				anyWorn = true;
+			}
+			if (anyWorn && highest < -MC_FLOOR_ABOVE_WORN) {
+				noFloorPrm = *prm;
+				noFloorPrm.floor = 0;
+				prm = &noFloorPrm;
+			}
+		}
 		// SJE 'bell' (only groups with a line that asks for it): this frame's hip-carried shape. The
 		// steps below take it from where the last step left it to here, as the animated pose (bellFrom / bellTo).
 		in->bellOk = false;
@@ -6072,7 +6337,7 @@ namespace {
 			if (in->bellNow.empty()) return;
 			in->bellPrev = in->bellNow; in->bellSim = in->bellNow; in->bellFrom = in->bellNow; in->bellTo = in->bellNow;
 			in->bellOk = true;
-		};
+			};
 
 		if (in->active) {
 			const int dt = timeMs - in->lastTime;
@@ -6180,10 +6445,10 @@ namespace {
 				mcSub(origin, in->lastOrigin, dO);
 				if (mcDot(dO, dO) > 0.0f) {
 					for (int p = 0; p < g->numParticles; p++) {
-						mcAdd(&in->targetPrev[p * 3], dO, &in->targetPrev[p * 3]);
+						mcAdd(&in->targetPrev[static_cast<size_t>(p) * 3], dO, &in->targetPrev[static_cast<size_t>(p) * 3]);
 						if (g->freedom[p] <= 0.0f) continue;
-						mcAdd(&in->p[p * 3], dO, &in->p[p * 3]);
-						mcAdd(&in->prev[p * 3], dO, &in->prev[p * 3]);
+						mcAdd(&in->p[static_cast<size_t>(p) * 3], dO, &in->p[static_cast<size_t>(p) * 3]);
+						mcAdd(&in->prev[static_cast<size_t>(p) * 3], dO, &in->prev[static_cast<size_t>(p) * 3]);
 					}
 					mcAdd(in->settleTravel, dO, in->settleTravel);
 				}
@@ -6331,7 +6596,7 @@ namespace {
 				int np = 0;
 				for (int p = 0; p < g->numParticles; p++) {
 					if (g->freedom[p] > 0.0f) continue;
-					mcAdd(c, &target[p * 3], c);
+					mcAdd(c, &target[static_cast<size_t>(p) * 3], c);
 					np++;
 				}
 				if (np > 0) {
@@ -6406,6 +6671,23 @@ namespace {
 				// rest sooner in a crouch, but lay into the skirt under it more often and stretched more in falls).
 				thread_local static std::vector<float> sheetRoom;
 				thread_local static std::vector<int> sheetCnt;
+				// SJE r_meshClothFree: a storm over the cap carries the free cape (see MC_CAPE_CARRY)
+				vec3_t capeShift = { 0.0f, 0.0f, 0.0f };
+				bool capeCarried = false;
+				if (in->capeCarry > 0.0f && g->numSheets > 0 && (int)g->sheetOf.size() == g->numParticles) {
+					thread_local static std::vector<unsigned char> fcF, fcSheet;
+					if (FreeCapePoints(g, prm, &fcF)) {
+						fcSheet.assign((size_t)g->numSheets, 0);
+						for (int p = 0; p < g->numParticles; p++) if (fcF[p]) fcSheet[g->sheetOf[p]] = 1;
+						in->capeCarryP.resize((size_t)g->numParticles);
+						for (int p = 0; p < g->numParticles; p++) in->capeCarryP[p] = fcSheet[g->sheetOf[p]];
+						mcMA(dO, -mcDot(dO, in->up), in->up, capeShift);
+						mcMA(capeShift, -mcDot(capeShift, in->capeCarryF), in->capeCarryF, capeShift);	// (not along where its attached edge faces)
+						mcScale(capeShift, in->capeCarry, capeShift);
+						capeCarried = true;
+					}
+				}
+				if (!capeCarried) in->capeCarryP.clear();
 				const float carryDn = mcDot(bodyShift, prm->floorN);
 				const bool carryLim = prm->carryFloor && prm->floor && carryDn < 0.0f && g->numSheets > 0 && (int)g->sheetOf.size() == g->numParticles;
 				if (carryLim) {
@@ -6415,7 +6697,7 @@ namespace {
 					for (int p = 0; p < g->numParticles; p++) {
 						if (g->freedom[p] <= 0.0f) continue;
 						vec3_t fr;
-						mcSub(&in->p[p * 3], prm->floorPt, fr);
+						mcSub(&in->p[static_cast<size_t>(p) * 3], prm->floorPt, fr);
 						const float room = mcDot(fr, prm->floorN) - MC_FLOOR_GAP;
 						const int sh = g->sheetOf[p];
 						if (room < sheetRoom[sh]) sheetRoom[sh] = room;
@@ -6431,6 +6713,7 @@ namespace {
 					vec3_t shift;
 					const float carry = 1.0f - Clamp01(g->inertia[p] >= 0.0f ? g->inertia[p] : prm->inertia);
 					mcScale(dO, carry, shift);
+					if (capeCarried && in->capeCarryP[p]) mcMA(shift, 1.0f - carry, capeShift, shift);	// SJE r_meshClothFree (see MC_CAPE_CARRY)
 					const float amax = g->maxAccel[p] >= 0.0f ? g->maxAccel[p] : prm->maxAccel;
 					if (amax > 0.0f && aLen > amax) {
 						// the part of this frame's move that comes from acceleration over the limit
@@ -6443,11 +6726,11 @@ namespace {
 					// frame's animated position: move that reference by the same
 					// amount, or a jump take-off puts the cloth ahead of its own
 					// attachment for a moment and yanks it
-					mcAdd(&in->targetPrev[p * 3], shift, &in->targetPrev[p * 3]);
-					if (in->simTarget.size() == in->targetPrev.size()) mcAdd(&in->simTarget[p * 3], shift, &in->simTarget[p * 3]);
+					mcAdd(&in->targetPrev[static_cast<size_t>(p) * 3], shift, &in->targetPrev[static_cast<size_t>(p) * 3]);
+					if (in->simTarget.size() == in->targetPrev.size()) mcAdd(&in->simTarget[static_cast<size_t>(p) * 3], shift, &in->simTarget[static_cast<size_t>(p) * 3]);
 					if (bellRun) {	// SJE 'bell': the hip-carried shape is carried along as the animated pose is
-						mcAdd(&in->bellPrev[p * 3], shift, &in->bellPrev[p * 3]);
-						mcAdd(&in->bellSim[p * 3], shift, &in->bellSim[p * 3]);
+						mcAdd(&in->bellPrev[static_cast<size_t>(p) * 3], shift, &in->bellPrev[static_cast<size_t>(p) * 3]);
+						mcAdd(&in->bellSim[static_cast<size_t>(p) * 3], shift, &in->bellSim[static_cast<size_t>(p) * 3]);
 					}
 					if (g->freedom[p] <= 0.0f) continue;
 					vec3_t shiftP;
@@ -6461,16 +6744,16 @@ namespace {
 						const float room = sheetRoom[g->sheetOf[p]];
 						if (-carryDn > room) mcMA(shiftP, -(carryDn + room), prm->floorN, shiftP);
 					}
-					mcAdd(&in->p[p * 3], shiftP, &in->p[p * 3]);
+					mcAdd(&in->p[static_cast<size_t>(p) * 3], shiftP, &in->p[static_cast<size_t>(p) * 3]);
 					if (in->pCurStep.size() == in->p.size()) {
-						mcAdd(&in->pCurStep[p * 3], shiftP, &in->pCurStep[p * 3]);
-						mcAdd(&in->pPrevStep[p * 3], shiftP, &in->pPrevStep[p * 3]);
+						mcAdd(&in->pCurStep[static_cast<size_t>(p) * 3], shiftP, &in->pCurStep[static_cast<size_t>(p) * 3]);
+						mcAdd(&in->pPrevStep[static_cast<size_t>(p) * 3], shiftP, &in->pPrevStep[static_cast<size_t>(p) * 3]);
 					}
 					if (in->restLo.size() == in->p.size() && in->restHi.size() == in->p.size()) {
-						mcAdd(&in->restLo[p * 3], shiftP, &in->restLo[p * 3]);
-						mcAdd(&in->restHi[p * 3], shiftP, &in->restHi[p * 3]);
+						mcAdd(&in->restLo[static_cast<size_t>(p) * 3], shiftP, &in->restLo[static_cast<size_t>(p) * 3]);
+						mcAdd(&in->restHi[static_cast<size_t>(p) * 3], shiftP, &in->restHi[static_cast<size_t>(p) * 3]);
 					}
-					mcAdd(&in->prev[p * 3], shiftP, &in->prev[p * 3]);
+					mcAdd(&in->prev[static_cast<size_t>(p) * 3], shiftP, &in->prev[static_cast<size_t>(p) * 3]);
 				}
 				mcCopy(vNew, in->originVel);
 				in->originTime = timeMs;
@@ -6578,13 +6861,13 @@ namespace {
 				float w = g->freedom[p] <= 0.0f ? 0.0f : (g->freedom[p] >= 1.0f ? 1.0f : g->freedom[p]);
 				if (!g->hangs[p] || MCDBG_OFF("OFFDRAW")) w = 0.0f;	// sleeves and hoods follow their limb exactly
 				for (int k = 0; k < 3; k++) {
-					const size_t i = p * 3 + k;
+					const size_t i = static_cast<size_t>(p) * 3 + k;
 					if (!ok) { off[i] = in->p[i] - target[i]; continue; }
 					const float offA = in->offPrev[i] + (in->offCur[i] - in->offPrev[i]) * a;
 					const float world = in->pPrevStep[i] + (in->pCurStep[i] - in->pPrevStep[i]) * a + oNow[k];
 					off[i] = (1.0f - w) * offA + w * (world - target[i]);
 				}
-				if (g->freedom[p] <= 0.0f) off[p * 3] = off[p * 3 + 1] = off[p * 3 + 2] = 0.0f;
+				if (g->freedom[p] <= 0.0f) off[static_cast<size_t>(p) * 3] = off[static_cast<size_t>(p) * 3 + 1] = off[static_cast<size_t>(p) * 3 + 2] = 0.0f;
 			}
 			// SJE r_meshClothSettle: cloth still settling is drawn in its animated pose; settled cloth is eased in from it
 			if (in->settleLeft > 0 || in->showSteps < MC_SHOW_STEPS) {
@@ -6604,13 +6887,13 @@ namespace {
 				for (size_t l = 0; l < g->linkA.size(); l++) {
 					if (g->linkBend[l]) continue;
 					const int a = g->linkA[l], b = g->linkB[l];
-					mcAdd(&acc[a * 3], &off[b * 3], &acc[a * 3]); cnt[a] += 1.0f;
-					mcAdd(&acc[b * 3], &off[a * 3], &acc[b * 3]); cnt[b] += 1.0f;
+					mcAdd(&acc[static_cast<size_t>(a) * 3], &off[static_cast<size_t>(b) * 3], &acc[static_cast<size_t>(a) * 3]); cnt[a] += 1.0f;
+					mcAdd(&acc[static_cast<size_t>(b) * 3], &off[static_cast<size_t>(a) * 3], &acc[static_cast<size_t>(b) * 3]); cnt[b] += 1.0f;
 				}
 				for (int p = 0; p < g->numParticles; p++) {
 					if (g->freedom[p] <= 0.0f || cnt[p] == 0.0f) continue;
 					const float w = g->smooth[p] * (g->freedom[p] < 1.0f ? g->freedom[p] : 1.0f);
-					for (int k = 0; k < 3; k++) off[p * 3 + k] += w * (acc[p * 3 + k] / cnt[p] - off[p * 3 + k]);
+					for (int k = 0; k < 3; k++) off[static_cast<size_t>(p) * 3 + k] += w * (acc[static_cast<size_t>(p) * 3 + k] / cnt[p] - off[static_cast<size_t>(p) * 3 + k]);
 				}
 			}
 		}
@@ -6622,7 +6905,7 @@ namespace {
 		thread_local static std::vector<float> wrapP;
 		if (wrapDraw) {
 			wrapP.resize((size_t)g->numParticles * 3);
-			for (int q = 0; q < g->numParticles; q++) mcAdd(&target[q * 3], &off[q * 3], &wrapP[q * 3]);
+			for (int q = 0; q < g->numParticles; q++) mcAdd(&target[static_cast<size_t>(q) * 3], &off[static_cast<size_t>(q) * 3], &wrapP[static_cast<size_t>(q) * 3]);
 		}
 		for (int d = 0; d < g->numDraw; d++) {
 			vec3_t o = { 0, 0, 0 };
@@ -6638,9 +6921,9 @@ namespace {
 				for (int j = 0; j < MC_WRAP_K; j++) {
 					const size_t s = (size_t)d * MC_WRAP_K + j;
 					if (g->wrapTri[s] < 0) break;
-					const int* tc = &g->tris[g->wrapTri[s] * 3];
+					const int* tc = &g->tris[static_cast<size_t>(g->wrapTri[s]) * 3];
 					const float* bc = &g->wrapBc[s * 3];
-					const float* pa = &wrapP[tc[0] * 3], * pb = &wrapP[tc[1] * 3], * pc = &wrapP[tc[2] * 3];
+					const float* pa = &wrapP[static_cast<size_t>(tc[0]) * 3], * pb = &wrapP[static_cast<size_t>(tc[1]) * 3], * pc = &wrapP[static_cast<size_t>(tc[2]) * 3];
 					vec3_t e0, e1, nf;
 					mcSub(pb, pa, e0); mcSub(pc, pa, e1); mcCross(e0, e1, nf);
 					const float areaNow = mcNorm(nf);
@@ -6655,21 +6938,21 @@ namespace {
 					fq += w * (ws > 1e-6f ? tq / ws : 0.0f);
 				}
 				if (wUsed > 1e-6f && wUsed < 0.9999f) { mcScale(pos, 1.0f / wUsed, pos); fq /= wUsed; }
-				mcSub(pos, &drawTarget[d * 3], o);
+				mcSub(pos, &drawTarget[static_cast<size_t>(d) * 3], o);
 				if (fq > g->drawFree[d]) mcScale(o, g->drawFree[d] / fq, o);
 			}
 			else if (g->drawFree[d] > 0.0f) {
 				float fq = 0.0f;
 				for (int j = 0; j < 4; j++) {
-					const int q = g->drawIdx[d * 4 + j];
+					const int q = g->drawIdx[static_cast<size_t>(d) * 4 + j];
 					if (q < 0) break;
-					mcMA(o, g->drawW[d * 4 + j], &off[q * 3], o);
-					fq += g->drawW[d * 4 + j] * g->freedom[q];
+					mcMA(o, g->drawW[static_cast<size_t>(d) * 4 + j], &off[static_cast<size_t>(q) * 3], o);
+					fq += g->drawW[static_cast<size_t>(d) * 4 + j] * g->freedom[q];
 				}
 				// near the attached edge a point may be less free than the grid points around it
 				if (g->proxied && fq > g->drawFree[d] && !MCDBG_OFF("NOFREESCALE")) mcScale(o, g->drawFree[d] / fq, o);
 			}
-			mcCopy(o, &out[d * 3]);
+			mcCopy(o, &out[static_cast<size_t>(d) * 3]);
 		}
 		// between grid points the drawn cloth cuts corners. Arms, fists and the saber hilt move
 		// through the cape fast and are thin enough to slip between grid points, so drawn points are
@@ -6685,15 +6968,15 @@ namespace {
 			for (int d = 0; d < g->numDraw && nl; d++) {
 				if (g->drawFree[d] <= 0.0f) continue;
 				vec3_t pp, nrm;
-				mcAdd(&drawTarget[d * 3], &out[d * 3], pp);
+				mcAdd(&drawTarget[static_cast<size_t>(d) * 3], &out[static_cast<size_t>(d) * 3], pp);
 				vec3_t was; mcCopy(pp, was);
-				if (!Collide(pp, &drawTarget[d * 3], limbs, nl, nrm, false, MC_MARGIN)) continue;
+				if (!Collide(pp, &drawTarget[static_cast<size_t>(d) * 3], limbs, nl, nrm, false, MC_MARGIN)) continue;
 				// a short nudge per pass: a point that would have to jump across the arm stays put
 				// rather than tearing away from its neighbours
 				vec3_t mv; mcSub(pp, was, mv);
 				const float ml = mcLen(mv);
 				if (ml > 1.5f) mcMA(was, 1.5f / ml, mv, pp);
-				mcSub(pp, &drawTarget[d * 3], &out[d * 3]);
+				mcSub(pp, &drawTarget[static_cast<size_t>(d) * 3], &out[static_cast<size_t>(d) * 3]);
 			}
 			};
 		pushLimbs();
@@ -6708,12 +6991,12 @@ namespace {
 				cnt.assign(g->numDraw, 0.0f);
 				for (size_t l = 0; l < g->drawLinkA.size(); l++) {
 					const int a = g->drawLinkA[l], b = g->drawLinkB[l];
-					mcAdd(&acc[a * 3], &out[b * 3], &acc[a * 3]); cnt[a] += 1.0f;
-					mcAdd(&acc[b * 3], &out[a * 3], &acc[b * 3]); cnt[b] += 1.0f;
+					mcAdd(&acc[static_cast<size_t>(a) * 3], &out[static_cast<size_t>(b) * 3], &acc[static_cast<size_t>(a) * 3]); cnt[a] += 1.0f;
+					mcAdd(&acc[static_cast<size_t>(b) * 3], &out[static_cast<size_t>(a) * 3], &acc[static_cast<size_t>(b) * 3]); cnt[b] += 1.0f;
 				}
 				for (int d = 0; d < g->numDraw; d++) {
 					if (g->drawFree[d] <= 0.0f || cnt[d] == 0.0f) continue;
-					for (int k = 0; k < 3; k++) out[d * 3 + k] += 0.5f * (acc[d * 3 + k] / cnt[d] - out[d * 3 + k]);
+					for (int k = 0; k < 3; k++) out[static_cast<size_t>(d) * 3 + k] += 0.5f * (acc[static_cast<size_t>(d) * 3 + k] / cnt[d] - out[static_cast<size_t>(d) * 3 + k]);
 				}
 			}
 		}
@@ -6741,11 +7024,11 @@ namespace {
 					hi[k] = (cap.a[k] > cap.b[k] ? cap.a[k] : cap.b[k]) + reach;
 				}
 				for (int t = 0; t < ndt; t++) {
-					const int id[3] = { g->drawTris[t * 3], g->drawTris[t * 3 + 1], g->drawTris[t * 3 + 2] };
+					const int id[3] = { g->drawTris[static_cast<size_t>(t) * 3], g->drawTris[static_cast<size_t>(t) * 3 + 1], g->drawTris[static_cast<size_t>(t) * 3 + 2] };
 					const float fr[3] = { g->drawFree[id[0]], g->drawFree[id[1]], g->drawFree[id[2]] };
 					if (fr[0] <= 0.0f && fr[1] <= 0.0f && fr[2] <= 0.0f) continue;
 					vec3_t P[3];
-					for (int k = 0; k < 3; k++) mcAdd(&drawTarget[id[k] * 3], &out[id[k] * 3], P[k]);
+					for (int k = 0; k < 3; k++) mcAdd(&drawTarget[static_cast<size_t>(id[k]) * 3], &out[static_cast<size_t>(id[k]) * 3], P[k]);
 					bool away = false;
 					for (int a = 0; a < 3 && !away; a++) {
 						const float mn = P[0][a] < P[1][a] ? (P[0][a] < P[2][a] ? P[0][a] : P[2][a]) : (P[1][a] < P[2][a] ? P[1][a] : P[2][a]);
@@ -6766,7 +7049,7 @@ namespace {
 					mcSub(q, s, dir);
 					if (mcNorm(dir) < 1e-3f) {
 						vec3_t qa, sa;
-						for (int k = 0; k < 3; k++) qa[k] = bc[0] * drawTarget[id[0] * 3 + k] + bc[1] * drawTarget[id[1] * 3 + k] + bc[2] * drawTarget[id[2] * 3 + k];
+						for (int k = 0; k < 3; k++) qa[k] = bc[0] * drawTarget[static_cast<size_t>(id[0]) * 3 + k] + bc[1] * drawTarget[static_cast<size_t>(id[1]) * 3 + k] + bc[2] * drawTarget[static_cast<size_t>(id[2]) * 3 + k];
 						ClosestOnAxis(cap, qa, sa);
 						mcSub(qa, sa, dir);
 						if (mcNorm(dir) < 1e-3f) continue;
@@ -6785,10 +7068,10 @@ namespace {
 				float* m = &triMove[(size_t)d * 3];
 				const float ml = mcLen(m);
 				if (ml < 1e-6f) continue;
-				mcMA(&out[d * 3], ml > 1.5f ? 1.5f / ml : 1.0f, m, &out[d * 3]);
+				mcMA(&out[static_cast<size_t>(d) * 3], ml > 1.5f ? 1.5f / ml : 1.0f, m, &out[static_cast<size_t>(d) * 3]);
 			}
 		}
-		for (int d = 0; d < g->numDraw; d++) mcAdd(&drawTarget[d * 3], &out[d * 3], &out[d * 3]);
+		for (int d = 0; d < g->numDraw; d++) mcAdd(&drawTarget[static_cast<size_t>(d) * 3], &out[static_cast<size_t>(d) * 3], &out[static_cast<size_t>(d) * 3]);
 		// SJE r_meshClothShoulders: the drawn cloth is kept over what the shoulder bones carry. A shoulder plate
 		// rides the clavicle and the upper arm; when the arm swings back (a run, a jump) it turns into the cape
 		// that lies over it - in the animated pose itself, right at the cape's attached edge. The simulation holds
@@ -6818,7 +7101,7 @@ namespace {
 			for (int pass = 0; pass < 2; pass++) for (size_t i = 0; i < np; i++) {
 				const mcPlatePair_t& pp = g->platePairs[i];
 				const float* w = &pw[i * 3];
-				float* xs[3] = { &out[pp.a * 3], &out[pp.b * 3], &out[pp.c * 3] };
+				float* xs[3] = { &out[static_cast<size_t>(pp.a) * 3], &out[static_cast<size_t>(pp.b) * 3], &out[static_cast<size_t>(pp.c) * 3] };
 				const int id[3] = { pp.a, pp.b, pp.c };
 				vec3_t e1, e2, n, q, v;
 				mcSub(xs[1], xs[0], e1); mcSub(xs[2], xs[0], e2); mcCross(e1, e2, n);
@@ -6857,7 +7140,7 @@ namespace {
 			if (ns) for (int d = 0; d < g->numDraw; d++) {
 				if (g->drawFree[d] > 0.0f) continue;
 				vec3_t nrm;
-				Collide(&out[d * 3], &drawTarget[d * 3], sh, ns, nrm, true, MC_MARGIN);
+				Collide(&out[static_cast<size_t>(d) * 3], &drawTarget[static_cast<size_t>(d) * 3], sh, ns, nrm, true, MC_MARGIN);
 			}
 		}
 #ifdef MC_DEBUG
@@ -6898,9 +7181,9 @@ namespace {
 				for (int d = 0; d < g->numDraw; d++) {
 					if (g->drawFree[d] <= 0.0f) continue;
 					vec3_t rr;
-					mcSub(&out[d * 3], pt, rr);
+					mcSub(&out[static_cast<size_t>(d) * 3], pt, rr);
 					const float dist = mcDot(rr, pn) - MC_FLOOR_GAP * 0.5f;
-					if (dist < 0.0f) mcMA(&out[d * 3], -dist * Clamp01(g->drawFree[d] * 4.0f), pn, &out[d * 3]);
+					if (dist < 0.0f) mcMA(&out[static_cast<size_t>(d) * 3], -dist * Clamp01(g->drawFree[d] * 4.0f), pn, &out[static_cast<size_t>(d) * 3]);
 				}
 			}
 		}
@@ -6911,9 +7194,9 @@ namespace {
 		in->outLocal.resize((size_t)g->numDraw * 3);
 		in->nrmLocal.resize((size_t)g->numDraw * 3);
 		for (int p = 0; p < g->numDraw; p++) {
-			ToLocal(&out[p * 3], origin, axis, &in->outLocal[p * 3]);
-			DirToLocal(&nw[p * 3], axis, &in->nrmLocal[p * 3]);
-			mcNorm(&in->nrmLocal[p * 3]);
+			ToLocal(&out[static_cast<size_t>(p) * 3], origin, axis, &in->outLocal[static_cast<size_t>(p) * 3]);
+			DirToLocal(&nw[static_cast<size_t>(p) * 3], axis, &in->nrmLocal[static_cast<size_t>(p) * 3]);
+			mcNorm(&in->nrmLocal[static_cast<size_t>(p) * 3]);
 		}
 		in->outTime = timeMs;
 	}
@@ -6998,6 +7281,7 @@ int MC_LoadConfig(const char* text) {
 			else if (!Q_stricmp(tok, "armgap")) { d.armGap = (float)atof(COM_ParseExt(&p, qfalse)); if (d.armGap < 0.0f) d.armGap = 0.0f; if (d.armGap > 4.0f) d.armGap = 4.0f; }	// SJE
 			else if (!Q_stricmp(tok, "wrap")) d.wrap = true;
 			else if (!Q_stricmp(tok, "free")) d.freeC = Clamp01((float)atof(COM_ParseExt(&p, qfalse)));	// SJE r_meshClothFree
+			else if (!Q_stricmp(tok, "backstop")) { d.backstop = (float)atof(COM_ParseExt(&p, qfalse)); if (d.backstop < 0.0f) d.backstop = 0.0f; if (d.backstop > 20.0f) d.backstop = 20.0f; }	// SJE r_meshClothBackstop
 			else if (!Q_stricmp(tok, "spring")) {
 				d.spring = (float)atof(COM_ParseExt(&p, qfalse)); d.springFade = (float)atof(COM_ParseExt(&p, qfalse));
 				d.spring = d.spring < 0.0f ? 0.0f : (d.spring > 0.9f ? 0.9f : d.spring);
@@ -7135,12 +7419,12 @@ namespace {
 			const int n = (int)(P.size() / 3);
 			if (n < 20) continue;
 			float c[3] = { 0, 0, 0 };
-			for (int i = 0; i < n; i++) mcAdd(c, &P[i * 3], c);
+			for (int i = 0; i < n; i++) mcAdd(c, &P[static_cast<size_t>(i) * 3], c);
 			mcScale(c, 1.0f / n, c);
 			// torso, hips, legs and head all stand upright in the bind (T) pose: slice by height
 			const float e1[3] = { 0.0f, 0.0f, 1.0f };
 			std::vector<float> proj(n);
-			for (int i = 0; i < n; i++) { float d[3]; mcSub(&P[i * 3], c, d); proj[i] = mcDot(d, e1); }
+			for (int i = 0; i < n; i++) { float d[3]; mcSub(&P[static_cast<size_t>(i) * 3], c, d); proj[i] = mcDot(d, e1); }
 			std::vector<float> tmp = proj;
 			const float lo = FitPct(tmp, 0.03f), hi = FitPct(tmp, 0.97f);
 			const float len = hi - lo;
@@ -7150,11 +7434,11 @@ namespace {
 			for (int k = 0; k < K; k++) {
 				const float s0 = lo + len * k / K, s1 = lo + len * (k + 1) / K;
 				std::vector<float> S;
-				for (int i = 0; i < n; i++) if (proj[i] >= s0 - 0.5f && proj[i] <= s1 + 0.5f) S.insert(S.end(), &P[i * 3], &P[i * 3] + 3);
+				for (int i = 0; i < n; i++) if (proj[i] >= s0 - 0.5f && proj[i] <= s1 + 0.5f) S.insert(S.end(), &P[static_cast<size_t>(i) * 3], &P[static_cast<size_t>(i) * 3] + 3);
 				const int m = (int)(S.size() / 3);
 				if (m < 6) continue;
 				float sc[3] = { 0, 0, 0 };
-				for (int i = 0; i < m; i++) mcAdd(sc, &S[i * 3], sc);
+				for (int i = 0; i < m; i++) mcAdd(sc, &S[static_cast<size_t>(i) * 3], sc);
 				mcScale(sc, 1.0f / m, sc);
 				float u[3], vv[3];
 				FitMainAxis(S, sc, u, e1);
@@ -7163,7 +7447,7 @@ namespace {
 				// extents each side (the cross-section needn't be centred on the centroid)
 				std::vector<float> pu, nu, pv, nv;
 				for (int i = 0; i < m; i++) {
-					float d[3]; mcSub(&S[i * 3], sc, d);
+					float d[3]; mcSub(&S[static_cast<size_t>(i) * 3], sc, d);
 					const float du = mcDot(d, u), dv = mcDot(d, vv);
 					(du >= 0 ? pu : nu).push_back(fabsf(du));
 					(dv >= 0 ? pv : nv).push_back(fabsf(dv));
@@ -7227,7 +7511,7 @@ namespace {
 			const mdxmSurface_t* cs = g->surfs[si];
 			const mdxmVertex_t* cv = Verts(cs);
 			for (int i = 0; i < cs->numVerts; i++) {
-				const size_t dp = (size_t)g->vertToDraw[g->vertBase[si] + i] * 3;
+				const size_t dp = (size_t)g->vertToDraw[static_cast<size_t>(g->vertBase[si]) + i] * 3;
 				mcCopy(cv[i].vertCoords, &db[dp]);
 			}
 		}
@@ -7238,8 +7522,8 @@ namespace {
 		const int nt = (int)(g->drawTris.size() / 3);
 		float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
 		for (int d = 0; d < g->numDraw; d++) for (int k = 0; k < 3; k++) {
-			if (db[d * 3 + k] < lo[k]) lo[k] = db[d * 3 + k];
-			if (db[d * 3 + k] > hi[k]) hi[k] = db[d * 3 + k];
+			if (db[static_cast<size_t>(d) * 3 + k] < lo[k]) lo[k] = db[static_cast<size_t>(d) * 3 + k];
+			if (db[static_cast<size_t>(d) * 3 + k] > hi[k]) hi[k] = db[static_cast<size_t>(d) * 3 + k];
 		}
 		// the model's own surfaces near the cloth; 'plate': a shoulder bone mostly carries the vertex
 		struct bodyVert_t { const mdxmSurface_t* s; int v; bool plate; };
@@ -7275,9 +7559,9 @@ namespace {
 		for (const bodyVert_t& bv : body) {
 			const float* x = Verts(bv.s)[bv.v].vertCoords;
 			for (int t = 0; t < nt; t++) {
-				const int ia = g->drawTris[t * 3], ib = g->drawTris[t * 3 + 1], ic = g->drawTris[t * 3 + 2];
+				const int ia = g->drawTris[static_cast<size_t>(t) * 3], ib = g->drawTris[static_cast<size_t>(t) * 3 + 1], ic = g->drawTris[static_cast<size_t>(t) * 3 + 2];
 				if (ia == ib || ib == ic || ia == ic) continue;
-				const float* a = &db[ia * 3], * b = &db[ib * 3], * c = &db[ic * 3];
+				const float* a = &db[static_cast<size_t>(ia) * 3], * b = &db[static_cast<size_t>(ib) * 3], * c = &db[static_cast<size_t>(ic) * 3];
 				bool out = false;
 				for (int k = 0; k < 3 && !out; k++) {
 					const float mn = a[k] < b[k] ? (a[k] < c[k] ? a[k] : c[k]) : (b[k] < c[k] ? b[k] : c[k]);
@@ -7307,9 +7591,9 @@ namespace {
 			mcPlatePair_t best[3];
 			float bestD[3] = { 1e9f, 1e9f, 1e9f };
 			for (int t = 0; t < nt; t++) {
-				const int ia = g->drawTris[t * 3], ib = g->drawTris[t * 3 + 1], ic = g->drawTris[t * 3 + 2];
+				const int ia = g->drawTris[static_cast<size_t>(t) * 3], ib = g->drawTris[static_cast<size_t>(t) * 3 + 1], ic = g->drawTris[static_cast<size_t>(t) * 3 + 2];
 				if (ia == ib || ib == ic || ia == ic) continue;
-				const float* a = &db[ia * 3], * b = &db[ib * 3], * c = &db[ic * 3];
+				const float* a = &db[static_cast<size_t>(ia) * 3], * b = &db[static_cast<size_t>(ib) * 3], * c = &db[static_cast<size_t>(ic) * 3];
 				float bc[3];
 				ClosestPtTri(x, a, b, c, bc);
 				vec3_t q, d, e1, e2, e3, n;
@@ -7463,8 +7747,8 @@ namespace {
 		for (const auto& kv : boneCount) if (kv.second > most) { most = kv.second; bone = kv.first; }
 		float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
 		for (int i = 0; i < n; i++) for (int k = 0; k < 3; k++) {
-			if (P[i * 3 + k] < lo[k]) lo[k] = P[i * 3 + k];
-			if (P[i * 3 + k] > hi[k]) hi[k] = P[i * 3 + k];
+			if (P[static_cast<size_t>(i) * 3 + k] < lo[k]) lo[k] = P[static_cast<size_t>(i) * 3 + k];
+			if (P[static_cast<size_t>(i) * 3 + k] > hi[k]) hi[k] = P[static_cast<size_t>(i) * 3 + k];
 		}
 		int ax = 0;
 		for (int k = 1; k < 3; k++) if (hi[k] - lo[k] > hi[ax] - lo[ax]) ax = k;
@@ -7480,7 +7764,7 @@ namespace {
 			int m = 0;
 			for (float w = band; m < 3 && w < len + band; w *= 2.0f) {
 				c[0] = c[1] = c[2] = 0.0f; m = 0;
-				for (int i = 0; i < n; i++) if (fabsf(P[i * 3 + ax] - at) <= w) { mcAdd(c, &P[i * 3], c); m++; }
+				for (int i = 0; i < n; i++) if (fabsf(P[static_cast<size_t>(i) * 3 + ax] - at) <= w) { mcAdd(c, &P[static_cast<size_t>(i) * 3], c); m++; }
 			}
 			if (!m) return;
 			mcScale(c, 1.0f / m, node[j]);
@@ -7493,11 +7777,11 @@ namespace {
 			const float L = mcDot(ab, ab);
 			std::vector<float> d;
 			for (int i = 0; i < n; i++) {
-				if (P[i * 3 + ax] < a[ax] - 0.01f || P[i * 3 + ax] > b[ax] + 0.01f) continue;
+				if (P[static_cast<size_t>(i) * 3 + ax] < a[ax] - 0.01f || P[static_cast<size_t>(i) * 3 + ax] > b[ax] + 0.01f) continue;
 				vec3_t ap, q, e;
-				mcSub(&P[i * 3], a, ap);
+				mcSub(&P[static_cast<size_t>(i) * 3], a, ap);
 				mcMA(a, L > 1e-6f ? Clamp01(mcDot(ap, ab) / L) : 0.0f, ab, q);
-				mcSub(&P[i * 3], q, e);
+				mcSub(&P[static_cast<size_t>(i) * 3], q, e);
 				d.push_back(mcLen(e));
 			}
 			if (d.size() < 4) continue;
@@ -7625,7 +7909,7 @@ void MC_ViewCut(const int frame, const int timeMs, const float* viewOrigin, cons
 		if (degLim < MC_CUT_DEG) degLim = MC_CUT_DEG;
 		if (degLim > MC_CUT_DEG_MAX) degLim = MC_CUT_DEG_MAX;
 		const float cosLim = cosf(degLim * 0.01745329f);
-		for (int i = 0; i < g_viewPrevN && cut; i++) {
+		for (int i = 0; i < g_viewPrevN&& cut; i++) {
 			vec3_t d;
 			mcSub(viewOrigin, g_viewPrev[i].org, d);
 			if (mcDot(d, d) <= distLim * distLim && mcDot(viewForward, g_viewPrev[i].fwd) >= cosLim) cut = false;
@@ -7670,7 +7954,7 @@ bool MC_Prepare(const void* surfacePtr, const void* instanceKey, int timeMs, mcR
 	if (in->settleSeen != timeMs) {
 		in->settleSeen = timeMs;
 		const bool begins = !in->active || in->settleLeft > 0 || timeMs - in->lastTime > MC_STALE_MS || timeMs < in->lastTime;
-		if (begins && in->lod != 2) g_settleCount++;
+		if (begins && in->lod != 3) g_settleCount++;
 		// SJE r_meshClothSettleCut: cloth that starts over in the frame of a camera cut, or the one after, settles at
 		// once while the cut's allowance lasts (by the cloth's size, as the settling steps are shared out). The
 		// distance level is not known yet (in->lod is the last one, from before the cut): cloth that was far away
@@ -7678,7 +7962,7 @@ bool MC_Prepare(const void* surfacePtr, const void* instanceKey, int timeMs, mcR
 		in->settleNow = false;
 		if (begins && g_cutMode > 0 && g_viewFrame - g_cutFrame <= 1 && g_viewFrame >= g_cutFrame && g_cutRoom > 0.0f) {
 			const float size = g->numParticles / MC_SETTLE_POINTS;
-			if (in->lod != 2) g_cutRoom -= size > 0.25f ? size * sqrtf(size) : 0.125f;
+			if (in->lod != 3) g_cutRoom -= size > 0.25f ? size * sqrtf(size) : 0.125f;
 			in->settleNow = true;
 		}
 	}
@@ -7715,10 +7999,11 @@ void MC_Run(const mcRun_t* run, const void* surfacePtr, int timeMs,
 	// light or the sun, every cape was "far away", so a shadow pass drawn first each frame froze it.
 	int lod = 0;
 	if (prm->lodDist < 0.0f) lod = in->lod;
-	else if (prm->lodFar > 0.0f && prm->lodDist > prm->lodFar * (in->lod == 2 ? 0.9f : 1.0f)) lod = 2;
+	else if (prm->lodFar > 0.0f && prm->lodDist > prm->lodFar * MC_FAR_FREEZE * (in->lod == 3 ? 0.9f : 1.0f)) lod = 3;
+	else if (prm->lodFar > 0.0f && prm->lodDist > prm->lodFar * (in->lod >= 2 ? 0.9f : 1.0f)) lod = 2;
 	else if (prm->lodNear > 0.0f && prm->lodDist > prm->lodNear * (in->lod >= 1 ? 0.9f : 1.0f)) lod = 1;
 	in->lod = lod;
-	if (lod == 2) {
+	if (lod == 3) {
 		// far away: not simulated, the surface keeps its animated pose. The cloth
 		// settles again from the pose when the character comes closer.
 		in->active = false;
@@ -7730,23 +8015,24 @@ void MC_Run(const mcRun_t* run, const void* surfacePtr, int timeMs,
 	bool simulate = in->outTime != timeMs || !in->active;
 	// mid distance: at most every MC_LOD_MS, with half the constraint passes. Frames in
 	// between reuse the last result; the fixed 16 ms steps still all run on the next update.
-	if (simulate && lod == 1 && in->active && timeMs >= in->outTime && timeMs - in->outTime < MC_LOD_MS) simulate = false;
+	if (simulate && lod >= 1 && in->active && timeMs >= in->outTime && timeMs - in->outTime < (lod == 2 ? MC_FAR_MS : MC_LOD_MS)) simulate = false;
 	if (simulate) {
 		mcParams_t pt = *prm;
 		pt.timeSec = timeMs * 0.001f;
 		if (lod == 1 && pt.iterations > 1) pt.iterations = (pt.iterations + 1) / 2;
+		else if (lod == 2 && pt.iterations > 1) pt.iterations = (pt.iterations + 2) / 3;	// far (SJE)
 		Simulate(g, in, timeMs, origin, axis, caps, ncaps, &pt, boneFn, boneCtx);
 	}
 
 	const int base = g->vertBase[si];
 	for (int i = 0; i < surface->numVerts; i++) {
-		const int p = g->vertToDraw[base + i];
+		const int p = g->vertToDraw[static_cast<size_t>(base) + i];
 		const float f = g->drawFree[p];
 		if (f <= 0.0f && !(p < (int)in->drawPushed.size() && in->drawPushed[p])) continue;	// (SJE: or moved off a shoulder plate)
-		mcCopy(&in->outLocal[p * 3], xyz[i]);
+		mcCopy(&in->outLocal[static_cast<size_t>(p) * 3], xyz[i]);
 		// keep this vertex's side of the surface (two-sided robes, seams)
-		const float* cn = &in->nrmLocal[p * 3];
-		const float* sn = &in->skinNrm[(base + i) * 3];
+		const float* cn = &in->nrmLocal[static_cast<size_t>(p) * 3];
+		const float* sn = &in->skinNrm[(static_cast<size_t>(base) + i) * 3];
 		const float sgn = mcDot(cn, sn) < 0.0f ? -1.0f : 1.0f;
 		const float b = f < 0.25f ? f * 4.0f : 1.0f;		// fade in near the attached edge
 		for (int k = 0; k < 3; k++) normal[i][k] = normal[i][k] * (1.0f - b) + cn[k] * sgn * b;
@@ -7843,7 +8129,7 @@ float MC_WindLee(const void* key, const int timeMs, const float origin[3], const
 	else if (timeMs - L.look >= MC_LEE_MS) {
 		L.look = timeMs;
 		const float ux = -wind[0] / wl, uy = -wind[1] / wl;	// towards where the wind comes from
-		static const float ray[5][3] = { { 0.0f, -14.0f, 0.25f }, { 0.0f, 4.0f, 0.35f }, { 0.0f, 26.0f, 0.2f }, { 0.436f, 4.0f, 0.1f }, { -0.436f, 4.0f, 0.1f } };	// turn, height, weight
+		static const float ray[5][3] = { { 0.0f, -14.0f, 0.25f },{ 0.0f, 4.0f, 0.35f },{ 0.0f, 26.0f, 0.2f },{ 0.436f, 4.0f, 0.1f },{ -0.436f, 4.0f, 0.1f } };	// turn, height, weight
 		float sum = 0.0f;
 		for (const auto& ry : ray) {
 			const float c = cosf(ry[0]), s = sinf(ry[0]);
@@ -7884,7 +8170,7 @@ void MC_Blast(const float center[3], float strength, float radius, mcVisibleFn_t
 		if (visible) {
 			// one check per character, to the middle of its cloth: a blast behind a wall leaves it alone
 			vec3_t mid = { 0, 0, 0 };
-			for (int p = 0; p < np; p++) mcAdd(mid, &in->p[p * 3], mid);
+			for (int p = 0; p < np; p++) mcAdd(mid, &in->p[static_cast<size_t>(p) * 3], mid);
 			mcScale(mid, 1.0f / np, mid);
 			vec3_t d;
 			mcSub(mid, center, d);
@@ -7893,14 +8179,14 @@ void MC_Blast(const float center[3], float strength, float radius, mcVisibleFn_t
 		if (in->impulse.size() != in->p.size()) in->impulse.assign(in->p.size(), 0.0f);
 		for (int p = 0; p < np; p++) {
 			vec3_t d;
-			mcSub(&in->p[p * 3], center, d);
+			mcSub(&in->p[static_cast<size_t>(p) * 3], center, d);
 			const float dist = mcLen(d);
 			if (dist >= radius || dist < 1e-3f) continue;
 			// falls off with distance; a little upward bias, as blast waves lift cloth
 			const float sp = strength * (1.0f - dist / radius);
 			mcScale(d, sp / dist, d);
 			d[2] += 0.3f * sp;
-			mcAdd(&in->impulse[p * 3], d, &in->impulse[p * 3]);
+			mcAdd(&in->impulse[static_cast<size_t>(p) * 3], d, &in->impulse[static_cast<size_t>(p) * 3]);
 		}
 	}
 }
@@ -7914,7 +8200,7 @@ void MC_Push(const float center[3], const float dir[3], float strength, float ra
 		if (in->impulse.size() != in->p.size()) in->impulse.assign(in->p.size(), 0.0f);
 		for (int p = 0; p < np; p++) {
 			vec3_t d;
-			mcSub(&in->p[p * 3], center, d);
+			mcSub(&in->p[static_cast<size_t>(p) * 3], center, d);
 			const float dist = mcLen(d);
 			if (dist >= radius || dist < 1e-3f) continue;
 			mcScale(d, 1.0f / dist, d);
@@ -7923,7 +8209,7 @@ void MC_Push(const float center[3], const float dir[3], float strength, float ra
 			const float sp = strength * (1.0f - dist / radius);
 			mcScale(d, sp, d);
 			d[2] += 0.15f * fabsf(sp);
-			mcAdd(&in->impulse[p * 3], d, &in->impulse[p * 3]);
+			mcAdd(&in->impulse[static_cast<size_t>(p) * 3], d, &in->impulse[static_cast<size_t>(p) * 3]);
 		}
 	}
 }
@@ -8251,7 +8537,7 @@ int MC_NearCharacters(const float origin[3], mcCapsule_t* out, int max) {
 	int n = 0;
 	const int count = (int)g_charOrigins.size() / 3;
 	for (int i = 0; i < count && n < max; i++) {
-		const float* o = &g_charOrigins[i * 3];
+		const float* o = &g_charOrigins[static_cast<size_t>(i) * 3];
 		const float dx = o[0] - origin[0], dy = o[1] - origin[1], dz = o[2] - origin[2];
 		const float d2 = dx * dx + dy * dy;
 		if (d2 < 1.0f && fabsf(dz) < 1.0f) continue;	// this character itself

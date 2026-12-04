@@ -438,7 +438,7 @@ static localEntity_t* FX_AddOrientedLine(vec3_t start, vec3_t end, vec3_t normal
 	le->color[1] = 1.0;
 	le->color[2] = 1.0;
 	le->color[3] = 1.0;
-	le->lifeRate = 1.0 / (le->endTime - le->startTime);
+	le->lifeRate = 1.0 / ((double)le->endTime - le->startTime);
 
 	return le;
 }
@@ -899,7 +899,6 @@ static void CG_General(centity_t* cent)
 		trap->R_AddLightToScene(org, 225, 1.0f, 1.0f, 1.0f);
 	}
 
-
 	if (cent->currentState.weapon == WP_STUN_BATON)
 	{
 		int i = 0;
@@ -1321,6 +1320,7 @@ static void CG_General(centity_t* cent)
 						POSITIVE_X, NEGATIVE_Y, NEGATIVE_Z, cgs.game_models, 100, cg.time);
 				}
 
+				CG_LimbBodyForget(cent); // (a new model: not the old part's body)
 				trap->G2API_DuplicateGhoul2Instance(cl_ent->ghoul2, &cent->ghoul2);
 			}
 
@@ -1423,6 +1423,10 @@ static void CG_General(centity_t* cent)
 
 		ent.radius = cent->currentState.g2radius;
 		ent.hModel = 0;
+	}
+	if (do_not_set_model && cent->ghoul2 && cent->currentState.weapon == G2_MODEL_PART)
+	{
+		CG_LimbBodyFrame(cent); // its joints give way (cg_limbbody.c, DH 2026-12-03)
 	}
 
 	if (cent->currentState.number >= MAX_CLIENTS &&
@@ -2863,9 +2867,15 @@ static void CG_SaberBodyStickPlace(centity_t* cent)
 			return;
 		}
 	}
-	// the same angles and origin the ragdoll and the player model use (CG_RagDoll)
-	trap->G2API_GetBoltMatrix(body->ghoul2, 0, bolt, &matrix, body->turAngles, body->lerpOrigin, cg.time,
-		cgs.game_models, body->modelScale);
+	// the same angles and origin the ragdoll and the player model use (CG_RagDoll; a held body that swings is drawn
+	// where its ragdoll was put, CG_RagGripSwingPlace - DH 2026-12-03, as single player 02b2c22)
+	{
+		vec3_t body_org = { 0 };
+		VectorCopy(body->lerpOrigin, body_org);
+		CG_RagGripSwingPlace(body, body_org);
+		trap->G2API_GetBoltMatrix(body->ghoul2, 0, bolt, &matrix, body->turAngles, body_org, cg.time,
+			cgs.game_models, body->modelScale);
+	}
 	BG_GiveMeVectorFromMatrix(&matrix, ORIGIN, org);
 	BG_GiveMeVectorFromMatrix(&matrix, POSITIVE_X, axis[0]);
 	BG_GiveMeVectorFromMatrix(&matrix, POSITIVE_Y, axis[1]);
@@ -3046,6 +3056,13 @@ static void CG_Missile(centity_t* cent)
 	if (s1->weapon > WP_NUM_WEAPONS && s1->weapon != G2_MODEL_PART)
 	{
 		s1->weapon = 0;
+	}
+
+	// 2026-12-02: the e-web's shots (and any other WP_TURRET shot) use the turret weapon's media, which was only
+	// registered once a map turret fired: until then the shot flew invisible (sound, muzzle flash and impacts only)
+	if (s1->weapon == WP_TURRET && !cg_weapons[WP_TURRET].registered)
+	{
+		CG_RegisterWeapon(WP_TURRET);
 	}
 
 	if (cent->ghoul2 && s1->weapon == G2_MODEL_PART)
@@ -4457,7 +4474,7 @@ void CG_AddPacketEntities(const qboolean is_portal)
 
 	// the auto-rotating items will all have the same axis
 	cg.autoAngles[0] = 0;
-	cg.autoAngles[1] = (cg.time & 2047) * 360 / 2048.0;
+	cg.autoAngles[1] = (double)(cg.time & 2047) * 360 / 2048.0;
 	cg.autoAngles[2] = 0;
 
 	cg.autoAnglesFast[0] = 0;
@@ -4484,8 +4501,11 @@ void CG_AddPacketEntities(const qboolean is_portal)
 
 		if (veh->currentState.owner == cg.predictedPlayerState.clientNum)
 		{
+			// OpenJK #1350: the vehicle's predicted playerstate never carries iModelScale, keep the scale the snapshot gave
+			const int savedModelScale = veh->currentState.iModelScale;
 			BG_PlayerStateToEntityState(&cg.predictedVehicleState, &veh->currentState, qfalse);
 			veh->currentState.eType = ET_NPC;
+			veh->currentState.iModelScale = savedModelScale;
 
 			veh->currentState.pos.trType = TR_INTERPOLATE;
 		}

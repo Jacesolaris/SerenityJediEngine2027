@@ -518,7 +518,7 @@ static qboolean Pickup_Saber(gentity_t* self, qboolean hadSaber, gentity_t* pick
 				}
 			}
 			if (self->client->ps.torsoAnim == BOTH_BUTTON_HOLD
-				|| self->client->ps.torsoAnim == BOTH_SABERPULL
+				|| (self->client->ps.torsoAnim == BOTH_SABERPULL || self->client->ps.torsoAnim == BOTH_SABERPULL_MAUL || self->client->ps.torsoAnim == BOTH_SABERPULL_VADER || self->client->ps.torsoAnim == BOTH_SABERPULL_YODA)
 				|| self->client->ps.torsoAnim == BOTH_SABERPULL_ALT)
 			{
 				//don't let them attack right away, force them to finish the anim
@@ -910,7 +910,7 @@ void Touch_Item(gentity_t* ent, gentity_t* other, trace_t* trace)
 	}
 
 	// the same pickup rules are used for client side and server side
-	if (!bg_can_item_be_grabbed(&ent->s, &other->client->ps))
+	if (!BG_CanItemBeGrabbed(&ent->s, &other->client->ps))
 	{
 		return;
 	}
@@ -2716,4 +2716,995 @@ void barrier_update(gentity_t* ent)
 	{
 		barrier_shield_push_radius_ents(ent);
 	}
+}
+/*
+==========================================================================================
+MP map entities in SP (2026-12-03)
+
+An MP map loaded in SP spawned none of these ("is not a spawn function"). They now work as
+in their MP modes (the gametype-only ones, info_jedimaster_start, CTF / siege, are dropped
+quietly by G_CallSpawn instead):
+  misc_holocron              - carry it for its power at level 3, dropped on death, returns to its spot
+  item_force_enlighten_light - 25 s of every light / neutral power at level 3 (light side users)
+  item_force_enlighten_dark  - 25 s of every dark / neutral power at level 3 (dark side users)
+  item_force_boon            - 25 s of half force drain and faster regeneration
+  item_ysalimari             - 25 s with no force: can't use it and can't be hit by it
+  item_shield                - the MP portable force field wall, a new inventory item (INV_SHIELDWALL)
+  item_medpac                - the bacta canister (MP's medpac is the same carried heal)
+
+The boosts are added on top of the SP levels and taken off again: G_MPPowerupsUpdate (every
+client frame) keeps the real levels in the gclient and puts them back when the boost ends,
+before a save is written (WriteLevel) and on a load (the boosts are game-only, not saved).
+==========================================================================================
+*/
+
+#define MP_POWERUP_DURATION		25000	// MP: the item quantity, 25 seconds
+#define MP_POWERUP_RESPAWN		120000	// MP RESPAWN_POWERUP
+#define MP_HOLDABLE_RESPAWN		60000	// MP RESPAWN_HOLDABLE
+#define MP_HOLOCRON_RETURN		30000	// MP HOLOCRON_RESPAWN_TIME
+#define MP_HOLOCRON_MAX_CARRY	3		// MP g_maxHolocronCarry
+
+enum
+{
+	MPPU_NONE,
+	MPPU_ENLIGHTEN_LIGHT,
+	MPPU_ENLIGHTEN_DARK,
+	MPPU_BOON,
+	MPPU_YSALAMIRI,
+	MPPU_SHIELD
+};
+
+// MP holocron "count" (the MP force power numbers) -> model; the cgame draws the carried ones
+extern const char* const g_mpHolocronModels[MP_NUM_HOLOCRONS];
+const char* const g_mpHolocronModels[MP_NUM_HOLOCRONS] =
+{
+	"models/map_objects/mp/lt_heal.md3", //FP_HEAL
+	"models/map_objects/mp/force_jump.md3", //FP_LEVITATION
+	"models/map_objects/mp/force_speed.md3", //FP_SPEED
+	"models/map_objects/mp/force_push.md3", //FP_PUSH
+	"models/map_objects/mp/force_pull.md3", //FP_PULL
+	"models/map_objects/mp/lt_telepathy.md3", //FP_TELEPATHY
+	"models/map_objects/mp/dk_grip.md3", //FP_GRIP
+	"models/map_objects/mp/dk_lightning.md3", //FP_LIGHTNING
+	"models/map_objects/mp/dk_rage.md3", //FP_RAGE
+	"models/map_objects/mp/lt_protect.md3", //FP_PROTECT
+	"models/map_objects/mp/lt_absorb.md3", //FP_ABSORB
+	"models/map_objects/mp/lt_healother.md3", //FP_TEAM_HEAL
+	"models/map_objects/mp/dk_powerother.md3", //FP_TEAM_FORCE
+	"models/map_objects/mp/dk_drain.md3", //FP_DRAIN
+	"models/map_objects/mp/force_sight.md3", //FP_SEE
+	"models/map_objects/mp/saber_attack.md3", //FP_SABER_OFFENSE
+	"models/map_objects/mp/saber_defend.md3", //FP_SABER_DEFENSE
+	"models/map_objects/mp/saber_throw.md3" //FP_SABERTHROW
+};
+
+// the MP power numbers in SP's order (SP has no team heal / team force: they give heal / drain)
+static const int mpToSPForcePower[MP_NUM_HOLOCRONS] =
+{
+	FP_HEAL, FP_LEVITATION, FP_SPEED, FP_PUSH, FP_PULL, FP_TELEPATHY, FP_GRIP, FP_LIGHTNING,
+	FP_RAGE, FP_PROTECT, FP_ABSORB, FP_HEAL, FP_DRAIN, FP_DRAIN, FP_SEE,
+	FP_SABER_OFFENSE, FP_SABER_DEFENSE, FP_SABERTHROW
+};
+
+extern int force_power_dark_light[NUM_FORCE_POWERS];
+extern void WP_ForcePowerStop(gentity_t* self, forcePowers_t force_power);
+extern void G_Knockdown(gentity_t* self, gentity_t* attacker, const vec3_t push_dir, float strength,
+	qboolean breakSaberLock);
+extern void G_Throw(gentity_t* targ, const vec3_t new_dir, float push);
+
+void G_MPPowerupsClear(gclient_t* cl)
+{
+	if (!cl)
+	{
+		return;
+	}
+	cl->mpEnlightenTime = 0;
+	cl->mpEnlightenSide = 0;
+	cl->mpBoonTime = 0;
+	cl->mpYsalTime = 0;
+	memset(cl->mpHolocronsCarried, 0, sizeof cl->mpHolocronsCarried);
+	cl->mpBoostActive = qfalse;
+	cl->mpBaseKnown = 0;
+	cl->mpAppliedKnown = 0;
+	memset(cl->mpBaseLevel, 0, sizeof cl->mpBaseLevel);
+	memset(cl->mpAppliedLevel, 0, sizeof cl->mpAppliedLevel);
+}
+
+qboolean G_MPHasYsalamiri(const gentity_t* ent)
+{
+	return ent && ent->client && ent->client->mpYsalTime > level.time ? qtrue : qfalse;
+}
+
+qboolean G_MPHasBoon(const gentity_t* ent)
+{
+	return ent && ent->client && ent->client->mpBoonTime > level.time ? qtrue : qfalse;
+}
+
+// a level the boost did not set is a real change (a level up, a script): keep it as the real level
+static void G_MPAdoptChanges(gclient_t* cl)
+{
+	for (int i = 0; i < NUM_FORCE_POWERS; i++)
+	{
+		if (cl->ps.forcePowerLevel[i] != cl->mpAppliedLevel[i])
+		{
+			cl->mpBaseLevel[i] = cl->ps.forcePowerLevel[i];
+		}
+	}
+	const int added = cl->ps.forcePowersKnown & ~cl->mpAppliedKnown;
+	const int removed = cl->mpAppliedKnown & ~cl->ps.forcePowersKnown;
+	cl->mpBaseKnown = (cl->mpBaseKnown | added) & ~removed;
+}
+
+static void G_MPRestoreBase(gentity_t* ent)
+{
+	gclient_t* cl = ent->client;
+
+	if (!cl->mpBoostActive)
+	{
+		return;
+	}
+	G_MPAdoptChanges(cl);
+	for (int i = 0; i < NUM_FORCE_POWERS; i++)
+	{
+		cl->ps.forcePowerLevel[i] = cl->mpBaseLevel[i];
+	}
+	cl->ps.forcePowersKnown = cl->mpBaseKnown;
+	cl->mpBoostActive = qfalse;
+
+	// a power it no longer has stops
+	for (int i = 0; i < NUM_FORCE_POWERS; i++)
+	{
+		if (cl->ps.forcePowersActive & 1 << i
+			&& (cl->ps.forcePowerLevel[i] <= 0 || !(cl->ps.forcePowersKnown & 1 << i)))
+		{
+			WP_ForcePowerStop(ent, static_cast<forcePowers_t>(i));
+		}
+	}
+}
+
+// the real levels back on every client, before a save is written (the boost goes back on next frame)
+void G_MPPowerupsRestoreAll()
+{
+	for (int i = 0; i < globals.num_entities; i++)
+	{
+		gentity_t* ent = &g_entities[i];
+
+		if (ent->inuse && ent->client)
+		{
+			G_MPRestoreBase(ent);
+		}
+	}
+}
+
+static int G_MPForceSide(const gclient_t* cl)
+{
+	int light = 0, dark = 0;
+
+	for (int i = 0; i < NUM_FORCE_POWERS; i++)
+	{
+		if (!(cl->ps.forcePowersKnown & 1 << i))
+		{
+			continue;
+		}
+		const int lvl = cl->mpBoostActive ? cl->mpBaseLevel[i] : cl->ps.forcePowerLevel[i];
+		if (force_power_dark_light[i] == FORCE_LIGHTSIDE)
+		{
+			light += lvl;
+		}
+		else if (force_power_dark_light[i] == FORCE_DARKSIDE)
+		{
+			dark += lvl;
+		}
+	}
+	if (light > dark)
+	{
+		return FORCE_LIGHTSIDE;
+	}
+	if (dark > light)
+	{
+		return FORCE_DARKSIDE;
+	}
+	return 0; // no side yet: either enlightenment
+}
+
+// called every client frame (WP_ForcePowersUpdate)
+void G_MPPowerupsUpdate(gentity_t* ent)
+{
+	if (!ent || !ent->client)
+	{
+		return;
+	}
+	gclient_t* cl = ent->client;
+
+	if (ent->health <= 0)
+	{
+		// dead: the powerups go (the holocrons drop from their own think)
+		G_MPRestoreBase(ent);
+		cl->mpEnlightenTime = cl->mpBoonTime = cl->mpYsalTime = 0;
+		return;
+	}
+
+	if (cl->mpEnlightenTime && cl->mpEnlightenTime <= level.time)
+	{
+		cl->mpEnlightenTime = 0;
+	}
+	if (cl->mpBoonTime && cl->mpBoonTime <= level.time)
+	{
+		cl->mpBoonTime = 0;
+	}
+	if (cl->mpYsalTime && cl->mpYsalTime <= level.time)
+	{
+		cl->mpYsalTime = 0;
+	}
+
+	int desired[NUM_FORCE_POWERS] = {};
+	qboolean any = qfalse;
+
+	if (cl->mpYsalTime)
+	{
+		// MP: the ysalamiri stops every power but jumping
+		for (int i = 0; i < NUM_FORCE_POWERS; i++)
+		{
+			if (i != FP_LEVITATION && cl->ps.forcePowersActive & 1 << i)
+			{
+				WP_ForcePowerStop(ent, static_cast<forcePowers_t>(i));
+			}
+		}
+	}
+	else
+	{
+		if (cl->mpEnlightenTime)
+		{
+			for (int i = 0; i < MP_NUM_HOLOCRONS; i++)
+			{
+				const int fp = mpToSPForcePower[i];
+				if (force_power_dark_light[fp] == 0 || force_power_dark_light[fp] == cl->mpEnlightenSide)
+				{
+					desired[fp] = FORCE_LEVEL_3;
+					any = qtrue;
+				}
+			}
+		}
+		for (int i = 0; i < MP_NUM_HOLOCRONS; i++)
+		{
+			if (cl->mpHolocronsCarried[i])
+			{
+				desired[mpToSPForcePower[i]] = FORCE_LEVEL_3;
+				any = qtrue;
+			}
+		}
+	}
+
+	if (!any)
+	{
+		G_MPRestoreBase(ent);
+		return;
+	}
+
+	if (!cl->mpBoostActive)
+	{
+		for (int i = 0; i < NUM_FORCE_POWERS; i++)
+		{
+			cl->mpBaseLevel[i] = cl->ps.forcePowerLevel[i];
+		}
+		cl->mpBaseKnown = cl->ps.forcePowersKnown;
+		cl->mpBoostActive = qtrue;
+	}
+	else
+	{
+		G_MPAdoptChanges(cl);
+	}
+
+	int known = cl->mpBaseKnown;
+	for (int i = 0; i < NUM_FORCE_POWERS; i++)
+	{
+		int lvl = cl->mpBaseLevel[i];
+		if (desired[i] > lvl)
+		{
+			lvl = desired[i];
+		}
+		if (desired[i] > 0)
+		{
+			known |= 1 << i;
+		}
+		cl->ps.forcePowerLevel[i] = cl->mpAppliedLevel[i] = lvl;
+	}
+	// a power the boost takes away again stops
+	for (int i = 0; i < NUM_FORCE_POWERS; i++)
+	{
+		if (cl->ps.forcePowersActive & 1 << i && !(known & 1 << i))
+		{
+			WP_ForcePowerStop(ent, static_cast<forcePowers_t>(i));
+		}
+	}
+	cl->ps.forcePowersKnown = cl->mpAppliedKnown = known;
+}
+
+static void G_MPCenterPrint(const gentity_t* other, const char* msg)
+{
+	if (other && other->s.number == 0)
+	{
+		gi.SendServerCommand(0, "cp \"%s\"", msg);
+	}
+}
+
+// the player, or an NPC that can use the force (stormtroopers don't pick up holocrons)
+static qboolean G_MPForceUser(const gentity_t* other)
+{
+	if (!other || !other->client || other->health <= 0)
+	{
+		return qfalse;
+	}
+	if (other->s.number == 0)
+	{
+		return qtrue;
+	}
+	if (other->client->NPC_class == CLASS_VEHICLE)
+	{
+		return qfalse;
+	}
+	return other->client->ps.forcePowersKnown ? qtrue : qfalse;
+}
+
+static void G_MPHide(gentity_t* ent)
+{
+	ent->svFlags |= SVF_NOCLIENT;
+	ent->s.eFlags |= EF_NODRAW;
+	ent->contents = 0;
+	gi.linkentity(ent);
+}
+
+static void G_MPShow(gentity_t* ent)
+{
+	ent->svFlags &= ~SVF_NOCLIENT;
+	ent->s.eFlags &= ~EF_NODRAW;
+	ent->contents = CONTENTS_TRIGGER;
+	gi.linkentity(ent);
+}
+
+static void G_MPSpin(gentity_t* ent, const float yawSpeed)
+{
+	VectorCopy(ent->s.angles, ent->s.apos.trBase);
+	ent->s.apos.trType = TR_LINEAR;
+	ent->s.apos.trTime = level.time;
+	VectorClear(ent->s.apos.trDelta);
+	ent->s.apos.trDelta[YAW] = yawSpeed;
+}
+
+// put an entity on the floor below origin (MP items/holocrons drop to the floor); qfalse if there is none
+static qboolean G_MPDropToFloor(gentity_t* ent, const vec3_t origin, const float raise)
+{
+	trace_t tr;
+	vec3_t start, dest;
+
+	VectorCopy(origin, start);
+	start[2] += 1;
+	VectorCopy(origin, dest);
+	dest[2] -= 2048;
+	gi.trace(&tr, start, ent->mins, ent->maxs, dest, ent->s.number, MASK_SOLID, G2_NOCOLLIDE, 0);
+	if (tr.allsolid || tr.fraction >= 1.0f)
+	{
+		return qfalse;
+	}
+	tr.endpos[2] += raise;
+	G_SetOrigin(ent, tr.endpos);
+	return qtrue;
+}
+
+// MP HolocronPopOut: out of the dead carrier in a random direction, onto the floor
+static void G_MPPopOut(gentity_t* ent, const vec3_t from, const int returnTime)
+{
+	trace_t tr;
+	vec3_t start, end;
+
+	VectorCopy(from, start);
+	start[2] += 24;
+	VectorCopy(start, end);
+	end[0] += Q_irand(0, 1) ? Q_irand(24, 64) : -Q_irand(24, 64);
+	end[1] += Q_irand(0, 1) ? Q_irand(24, 64) : -Q_irand(24, 64);
+	gi.trace(&tr, start, ent->mins, ent->maxs, end, ent->s.number, MASK_SOLID, G2_NOCOLLIDE, 0);
+	if (tr.startsolid || tr.allsolid)
+	{
+		VectorCopy(from, tr.endpos);
+	}
+
+	G_MPShow(ent);
+	if (!G_MPDropToFloor(ent, tr.endpos, 0))
+	{
+		// fell into a pit: straight back to its spot
+		G_SetOrigin(ent, ent->pos1);
+		ent->painDebounceTime = 0;
+	}
+	else
+	{
+		ent->painDebounceTime = level.time + returnTime;
+	}
+	G_MPSpin(ent, 90);
+	gi.linkentity(ent);
+}
+
+static void G_MPReturnHome(gentity_t* ent)
+{
+	ent->enemy = nullptr;
+	ent->painDebounceTime = 0;
+	G_SetOrigin(ent, ent->pos1);
+	G_MPShow(ent);
+	G_MPSpin(ent, 90);
+}
+
+/*
+------------------------------------------
+Enlightenment / boon / ysalamiri / shield pickups
+------------------------------------------
+*/
+void G_MPPickupThink(gentity_t* ent)
+{
+	// respawn
+	G_MPShow(ent);
+	G_MPSpin(ent, 90);
+	ent->e_ThinkFunc = thinkF_NULL;
+	ent->nextthink = 0;
+}
+
+void G_MPPickupTouch(gentity_t* ent, gentity_t* other, trace_t* trace)
+{
+	if (ent->svFlags & SVF_NOCLIENT || !other || !other->client || other->health <= 0)
+	{
+		return;
+	}
+	gclient_t* cl = other->client;
+	const char* snd = nullptr;
+	int respawn = MP_POWERUP_RESPAWN;
+
+	switch (ent->count)
+	{
+	case MPPU_ENLIGHTEN_LIGHT:
+	case MPPU_ENLIGHTEN_DARK:
+	{
+		if (!G_MPForceUser(other) || cl->mpYsalTime)
+		{
+			return;
+		}
+		const int want = ent->count == MPPU_ENLIGHTEN_LIGHT ? FORCE_LIGHTSIDE : FORCE_DARKSIDE;
+		const int side = G_MPForceSide(cl);
+		if (side && side != want)
+		{
+			// MP: only your own side's enlightenment
+			return;
+		}
+		cl->mpEnlightenTime = level.time + MP_POWERUP_DURATION;
+		cl->mpEnlightenSide = want;
+		snd = "sound/player/enlightenment.wav";
+		G_MPCenterPrint(other, want == FORCE_LIGHTSIDE ? "Force Enlightenment" : "Force Endarkenment");
+		break;
+	}
+	case MPPU_BOON:
+		if (!G_MPForceUser(other) || cl->mpYsalTime)
+		{
+			return;
+		}
+		cl->mpBoonTime = level.time + MP_POWERUP_DURATION;
+		snd = "sound/player/boon.wav";
+		G_MPCenterPrint(other, "Force Boon");
+		break;
+	case MPPU_YSALAMIRI:
+		if (other->s.number != 0 && !other->NPC)
+		{
+			return;
+		}
+		// MP: the ysalamiri ends enlightenment and boon
+		cl->mpYsalTime = level.time + MP_POWERUP_DURATION;
+		cl->mpEnlightenTime = 0;
+		cl->mpBoonTime = 0;
+		snd = "sound/player/ysalimari.wav";
+		G_MPCenterPrint(other, "Ysalamiri");
+		break;
+	case MPPU_SHIELD:
+		if (other->s.number != 0 || cl->ps.inventory[INV_SHIELDWALL] > 0)
+		{
+			// MP: one carried at a time
+			return;
+		}
+		cl->ps.inventory[INV_SHIELDWALL] = 1;
+		cl->ps.stats[STAT_ITEMS] |= 1 << INV_SHIELDWALL;
+		snd = "sound/weapons/w_pkup.wav";
+		respawn = MP_HOLDABLE_RESPAWN;
+		G_MPCenterPrint(other, "Portable Shield");
+		break;
+	default:
+		return;
+	}
+
+	if (snd)
+	{
+		G_SoundOnEnt(other, CHAN_ITEM, snd);
+	}
+	G_MPHide(ent);
+	ent->e_ThinkFunc = thinkF_G_MPPickupThink;
+	ent->nextthink = level.time + respawn;
+}
+
+static void SP_MPPickup(gentity_t* ent, const int type, const char* model)
+{
+	ent->count = type;
+	VectorSet(ent->mins, -16, -16, -16);
+	VectorSet(ent->maxs, 16, 16, 16);
+	if (!(ent->spawnflags & 1))
+	{
+		// MP ITMSF_SUSPEND (1) floats, everything else sits on the floor
+		G_MPDropToFloor(ent, ent->s.origin, 0);
+	}
+	else
+	{
+		G_SetOrigin(ent, ent->s.origin);
+	}
+	VectorCopy(ent->currentOrigin, ent->pos1);
+
+	ent->s.eType = ET_GENERAL;
+	ent->s.modelindex = G_ModelIndex(model);
+	ent->s.radius = 30;
+	ent->contents = CONTENTS_TRIGGER;
+	ent->clipmask = 0;
+	ent->e_TouchFunc = touchF_G_MPPickupTouch;
+	G_MPSpin(ent, 90);
+	gi.linkentity(ent);
+}
+
+void SP_item_force_enlighten_light(gentity_t* ent)
+{
+	SP_MPPickup(ent, MPPU_ENLIGHTEN_LIGHT, "models/map_objects/mp/jedi_enlightenment.md3");
+	G_SoundIndex("sound/player/enlightenment.wav");
+}
+
+void SP_item_force_enlighten_dark(gentity_t* ent)
+{
+	SP_MPPickup(ent, MPPU_ENLIGHTEN_DARK, "models/map_objects/mp/dk_enlightenment.md3");
+	G_SoundIndex("sound/player/enlightenment.wav");
+}
+
+void SP_item_force_boon(gentity_t* ent)
+{
+	SP_MPPickup(ent, MPPU_BOON, "models/map_objects/mp/force_boon.md3");
+	G_SoundIndex("sound/player/boon.wav");
+}
+
+void SP_item_ysalimari(gentity_t* ent)
+{
+	SP_MPPickup(ent, MPPU_YSALAMIRI, "models/map_objects/mp/ysalimari.md3");
+	G_SoundIndex("sound/player/ysalimari.wav");
+}
+
+void SP_item_shield(gentity_t* ent)
+{
+	SP_MPPickup(ent, MPPU_SHIELD, "models/map_objects/mp/shield.md3");
+	G_SoundIndex("sound/movers/doors/forcefield_lp.wav");
+	G_SoundIndex("sound/weapons/detpack/stick.wav");
+	G_SoundIndex("sound/movers/doors/forcefield_on.wav");
+	G_SoundIndex("sound/movers/doors/forcefield_off.wav");
+	G_SoundIndex("sound/effects/bumpfield.wav");
+}
+
+void SP_item_medpac(gentity_t* ent)
+{
+	// MP's medpac is the carried bacta: the SP bacta canister pickup
+	gitem_t* item = &bg_itemlist[ITM_BACTA_PICKUP];
+
+	if (!item->classname)
+	{
+		G_FreeEntity(ent);
+		return;
+	}
+	ent->classname = item->classname;
+	G_SpawnItem(ent, item);
+}
+
+/*
+------------------------------------------
+misc_holocron
+------------------------------------------
+*/
+static int G_MPHolocronsCarried(const gclient_t* cl, int* oldest)
+{
+	int n = 0, oldestTime = 0;
+
+	*oldest = -1;
+	for (int i = 0; i < MP_NUM_HOLOCRONS; i++)
+	{
+		if (cl->mpHolocronsCarried[i])
+		{
+			n++;
+			if (*oldest == -1 || cl->mpHolocronsCarried[i] < oldestTime)
+			{
+				*oldest = i;
+				oldestTime = cl->mpHolocronsCarried[i];
+			}
+		}
+	}
+	return n;
+}
+
+void G_MPHolocronTouch(gentity_t* ent, gentity_t* other, trace_t* trace)
+{
+	if (ent->enemy || ent->svFlags & SVF_NOCLIENT || !G_MPForceUser(other))
+	{
+		return;
+	}
+	gclient_t* cl = other->client;
+
+	if (cl->mpHolocronsCarried[ent->count])
+	{
+		return;
+	}
+	if (ent->activator == other && ent->aimDebounceTime > level.time)
+	{
+		// MP holocronCantTouch: the one just dropped for carrying too many
+		return;
+	}
+
+	int oldest;
+	if (G_MPHolocronsCarried(cl, &oldest) >= MP_HOLOCRON_MAX_CARRY && oldest != -1)
+	{
+		// MP g_maxHolocronCarry: the oldest one drops (its think pops it out)
+		cl->mpHolocronsCarried[oldest] = 0;
+	}
+
+	cl->mpHolocronsCarried[ent->count] = level.time;
+	ent->enemy = other;
+	ent->painDebounceTime = 0;
+	G_MPHide(ent);
+	G_SoundOnEnt(other, CHAN_ITEM, "sound/player/holocron.wav");
+}
+
+void G_MPHolocronThink(gentity_t* ent)
+{
+	ent->nextthink = level.time + 100;
+
+	gentity_t* carrier = ent->enemy;
+	if (carrier)
+	{
+		if (!carrier->inuse || !carrier->client)
+		{
+			G_MPReturnHome(ent);
+			return;
+		}
+		if (carrier->health <= 0 || !carrier->client->mpHolocronsCarried[ent->count])
+		{
+			// MP: dropped when the carrier dies, or when it was pushed out by a newer one
+			const qboolean pushedOut = carrier->health > 0 ? qtrue : qfalse;
+			carrier->client->mpHolocronsCarried[ent->count] = 0;
+			ent->enemy = nullptr;
+			if (pushedOut)
+			{
+				ent->activator = carrier;
+				ent->aimDebounceTime = level.time + 5000;
+			}
+			G_MPPopOut(ent, carrier->currentOrigin, MP_HOLOCRON_RETURN);
+		}
+		return;
+	}
+
+	if (ent->painDebounceTime && ent->painDebounceTime < level.time)
+	{
+		// MP HOLOCRON_RESPAWN_TIME: nobody took it, back to its spot
+		G_MPReturnHome(ent);
+	}
+}
+
+void SP_misc_holocron(gentity_t* ent)
+{
+	if (ent->count < 0 || ent->count >= MP_NUM_HOLOCRONS)
+	{
+		gi.Printf(S_COLOR_YELLOW "misc_holocron with a bad count %d @(%s)\n", ent->count, vtos(ent->s.origin));
+		G_FreeEntity(ent);
+		return;
+	}
+
+	VectorSet(ent->mins, -8, -8, -8);
+	VectorSet(ent->maxs, 8, 8, 8);
+	if (!G_MPDropToFloor(ent, ent->s.origin, 0))
+	{
+		G_SetOrigin(ent, ent->s.origin);
+	}
+	VectorCopy(ent->currentOrigin, ent->pos1);
+
+	ent->s.eType = ET_GENERAL;
+	ent->s.modelindex = G_ModelIndex(g_mpHolocronModels[ent->count]);
+	ent->s.radius = 20;
+	ent->contents = CONTENTS_TRIGGER;
+	ent->clipmask = 0;
+	ent->enemy = nullptr;
+	ent->e_TouchFunc = touchF_G_MPHolocronTouch;
+	ent->e_ThinkFunc = thinkF_G_MPHolocronThink;
+	ent->nextthink = level.time + 100;
+	G_MPSpin(ent, 90);
+	G_SoundIndex("sound/player/holocron.wav");
+	gi.linkentity(ent);
+}
+
+/*
+------------------------------------------
+The MP portable shield (item_shield -> INV_SHIELDWALL)
+------------------------------------------
+*/
+#define SHIELD_HEALTH			250
+#define SHIELD_HEALTH_DEC		10		// 25 seconds
+#define MAX_SHIELD_HEIGHT		254
+#define MAX_SHIELD_HALFWIDTH	255
+#define SHIELD_HALFTHICKNESS	4
+#define SHIELD_PLACEDIST		64
+
+enum
+{
+	SHIELDST_CREATE,
+	SHIELDST_ON,
+	SHIELDST_TRYSOLID
+};
+
+static void G_MPShieldRemove(gentity_t* self)
+{
+	G_AddEvent(self, EV_GENERAL_SOUND, G_SoundIndex("sound/movers/doors/forcefield_off.wav"));
+	self->s.loopSound = 0;
+	self->contents = 0;
+	self->takedamage = qfalse;
+	self->s.eFlags |= EF_NODRAW;
+	self->e_ThinkFunc = thinkF_G_FreeEntity;
+	self->nextthink = level.time + 100;
+	gi.linkentity(self);
+}
+
+static void G_MPShieldGoSolid(gentity_t* self)
+{
+	trace_t tr;
+
+	self->health--;
+	if (self->health <= 0)
+	{
+		G_MPShieldRemove(self);
+		return;
+	}
+
+	gi.trace(&tr, self->currentOrigin, self->mins, self->maxs, self->currentOrigin, self->s.number, CONTENTS_BODY,
+		G2_NOCOLLIDE, 0);
+	if (tr.startsolid)
+	{
+		// someone in the way: try again shortly
+		self->count = SHIELDST_TRYSOLID;
+		self->nextthink = level.time + 200;
+		return;
+	}
+
+	self->s.eFlags &= ~EF_NODRAW;
+	self->contents = CONTENTS_SOLID;
+	self->takedamage = qtrue;
+	self->count = SHIELDST_ON;
+	self->nextthink = level.time + 1000;
+	gi.linkentity(self);
+
+	G_AddEvent(self, EV_GENERAL_SOUND, G_SoundIndex("sound/movers/doors/forcefield_on.wav"));
+	self->s.loopSound = G_SoundIndex("sound/movers/doors/forcefield_lp.wav");
+}
+
+static void G_MPShieldGoNotSolid(gentity_t* self)
+{
+	// let a friend through
+	self->contents = 0;
+	self->s.eFlags |= EF_NODRAW;
+	self->takedamage = qfalse;
+	self->count = SHIELDST_TRYSOLID;
+	self->nextthink = level.time + 200;
+	gi.linkentity(self);
+
+	G_AddEvent(self, EV_GENERAL_SOUND, G_SoundIndex("sound/movers/doors/forcefield_off.wav"));
+	self->s.loopSound = 0;
+}
+
+static void G_MPShieldCreate(gentity_t* ent)
+{
+	trace_t tr;
+	vec3_t mins, maxs, end, posEnd, negEnd, start;
+	qboolean xaxis;
+
+	// height
+	VectorCopy(ent->currentOrigin, end);
+	end[2] += MAX_SHIELD_HEIGHT;
+	gi.trace(&tr, ent->currentOrigin, nullptr, nullptr, end, ent->s.number, MASK_SHOT, G2_NOCOLLIDE, 0);
+	int height = static_cast<int>(MAX_SHIELD_HEIGHT * tr.fraction);
+	if (height < 16)
+	{
+		G_MPShieldRemove(ent);
+		return;
+	}
+	height &= ~1;
+
+	VectorCopy(ent->currentOrigin, posEnd);
+	VectorCopy(ent->currentOrigin, negEnd);
+	if (static_cast<int>(ent->s.angles[YAW]) == 0)
+	{
+		// runs along the y axis
+		posEnd[1] += MAX_SHIELD_HALFWIDTH;
+		negEnd[1] -= MAX_SHIELD_HALFWIDTH;
+		xaxis = qfalse;
+	}
+	else
+	{
+		posEnd[0] += MAX_SHIELD_HALFWIDTH;
+		negEnd[0] -= MAX_SHIELD_HALFWIDTH;
+		xaxis = qtrue;
+	}
+
+	VectorCopy(ent->currentOrigin, start);
+	start[2] += height >> 1;
+	posEnd[2] = negEnd[2] = start[2];
+	gi.trace(&tr, start, nullptr, nullptr, posEnd, ent->s.number, MASK_SHOT, G2_NOCOLLIDE, 0);
+	const int posWidth = static_cast<int>(MAX_SHIELD_HALFWIDTH * tr.fraction);
+	gi.trace(&tr, start, nullptr, nullptr, negEnd, ent->s.number, MASK_SHOT, G2_NOCOLLIDE, 0);
+	const int negWidth = static_cast<int>(MAX_SHIELD_HALFWIDTH * tr.fraction);
+	const int halfWidth = (posWidth + negWidth) >> 1;
+
+	// centre it
+	vec3_t center;
+	VectorCopy(start, center);
+	if (xaxis)
+	{
+		center[0] = ent->currentOrigin[0] - negWidth + halfWidth;
+		VectorSet(mins, -halfWidth, -SHIELD_HALFTHICKNESS, -(height >> 1));
+		VectorSet(maxs, halfWidth, SHIELD_HALFTHICKNESS, height >> 1);
+	}
+	else
+	{
+		center[1] = ent->currentOrigin[1] - negWidth + halfWidth;
+		VectorSet(mins, -SHIELD_HALFTHICKNESS, -halfWidth, -(height >> 1));
+		VectorSet(maxs, SHIELD_HALFTHICKNESS, halfWidth, height >> 1);
+	}
+	VectorCopy(mins, ent->mins);
+	VectorCopy(maxs, ent->maxs);
+	G_SetOrigin(ent, center);
+	ent->clipmask = MASK_SHOT;
+
+	// for the cgame (CG_MPShieldWallThink): axis, height and half width
+	ent->s.time2 = xaxis << 24 | (height & 255) << 16 | (halfWidth & 0xffff);
+	ent->health = SHIELD_HEALTH;
+	ent->max_health = SHIELD_HEALTH;
+	ent->e_PainFunc = painF_G_MPShieldPain;
+	ent->e_DieFunc = dieF_G_MPShieldDie;
+	ent->e_TouchFunc = touchF_G_MPShieldTouch;
+	ent->s.eFlags |= EF_NODRAW;
+	ent->contents = 0;
+	gi.linkentity(ent);
+
+	G_MPShieldGoSolid(ent);
+}
+
+void G_MPShieldThink(gentity_t* self)
+{
+	self->s.frame = 0; // the damage flicker is over
+
+	switch (self->count)
+	{
+	case SHIELDST_CREATE:
+		G_MPShieldCreate(self);
+		break;
+	case SHIELDST_TRYSOLID:
+		G_MPShieldGoSolid(self);
+		break;
+	default:
+		// count down its life
+		self->health -= SHIELD_HEALTH_DEC;
+		self->nextthink = level.time + 1000;
+		if (self->health <= 0)
+		{
+			G_MPShieldRemove(self);
+		}
+		break;
+	}
+}
+
+void G_MPShieldPain(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, const vec3_t point, int damage,
+	int mod, int hit_loc)
+{
+	// flicker
+	self->s.frame = 1;
+	self->count = SHIELDST_ON;
+	self->nextthink = level.time + 400;
+	G_AddEvent(self, EV_GENERAL_SOUND, G_SoundIndex("sound/effects/bumpfield.wav"));
+}
+
+void G_MPShieldDie(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, int damage, int mod, int dflags,
+	int hit_loc)
+{
+	G_MPShieldRemove(self);
+}
+
+void G_MPShieldTouch(gentity_t* self, gentity_t* other, trace_t* trace)
+{
+	if (!other || self->count != SHIELDST_ON)
+	{
+		return;
+	}
+	const gentity_t* owner = self->owner;
+
+	if (owner && (other == owner
+		|| other->client && owner->client && other->client->playerTeam == owner->client->playerTeam
+		&& other->client->playerTeam != TEAM_FREE))
+	{
+		// the one who dropped it and his team walk through
+		G_MPShieldGoNotSolid(self);
+		return;
+	}
+	if (!other->client || other->health <= 0)
+	{
+		return;
+	}
+
+	// anyone else is knocked away from it
+	vec3_t stunDir, tempDir;
+	if (self->s.time2 >> 24 & 1)
+	{
+		VectorSet(stunDir, 0, 1, 0);
+	}
+	else
+	{
+		VectorSet(stunDir, 1, 0, 0);
+	}
+	VectorSubtract(self->currentOrigin, other->currentOrigin, tempDir);
+	if (DotProduct(tempDir, stunDir) > 0)
+	{
+		VectorScale(stunDir, -1, stunDir);
+	}
+	stunDir[2] = 0.5f;
+	G_Throw(other, stunDir, 75);
+	G_Knockdown(other, self, stunDir, 300, qtrue);
+}
+
+// Cmd_UseInventory_f: put the shield down in front of him
+qboolean G_MPPlaceShieldWall(gentity_t* playerent)
+{
+	trace_t tr;
+	vec3_t fwd, dest;
+	const vec3_t maxs = { 4, 4, 4 };
+	const vec3_t mins = { -4, -4, 0 };
+
+	AngleVectors(playerent->client->ps.viewangles, fwd, nullptr, nullptr);
+	fwd[2] = 0;
+	VectorNormalize(fwd);
+	VectorMA(playerent->currentOrigin, SHIELD_PLACEDIST, fwd, dest);
+	gi.trace(&tr, playerent->currentOrigin, mins, maxs, dest, playerent->s.number, MASK_SHOT, G2_NOCOLLIDE, 0);
+	if (tr.fraction <= 0.9f)
+	{
+		return qfalse;
+	}
+
+	vec3_t pos;
+	VectorCopy(tr.endpos, pos);
+	VectorSet(dest, pos[0], pos[1], pos[2] - 4096);
+	gi.trace(&tr, pos, mins, maxs, dest, playerent->s.number, MASK_SOLID, G2_NOCOLLIDE, 0);
+	if (tr.startsolid || tr.allsolid)
+	{
+		return qfalse;
+	}
+
+	gentity_t* shield = G_Spawn();
+	if (!shield)
+	{
+		return qfalse;
+	}
+	shield->classname = "item_shield_wall";
+	shield->s.angles[YAW] = fabs(fwd[0]) > fabs(fwd[1]) ? 0 : 90;
+	shield->owner = playerent;
+	shield->s.otherentityNum2 = playerent->client->playerTeam == TEAM_ENEMY ? 1 : 0; // red / blue
+	shield->s.eType = ET_THINKER;
+	shield->e_clThinkFunc = clThinkF_CG_MPShieldWallThink;
+	shield->s.eFlags |= EF_NODRAW;
+	shield->contents = 0;
+	VectorClear(shield->mins);
+	VectorClear(shield->maxs);
+	shield->count = SHIELDST_CREATE;
+	shield->e_ThinkFunc = thinkF_G_MPShieldThink;
+	shield->nextthink = level.time + 500; // MP: powers up after half a second
+	G_SetOrigin(shield, tr.endpos);
+	gi.linkentity(shield);
+
+	G_AddEvent(shield, EV_GENERAL_SOUND, G_SoundIndex("sound/weapons/detpack/stick.wav"));
+	NPC_SetAnim(playerent, SETANIM_TORSO, BOTH_INV_USE, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+	return qtrue;
 }

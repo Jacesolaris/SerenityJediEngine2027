@@ -1036,7 +1036,7 @@ const void* RB_TakeVideoFrameCmd(const void* data)
 
 	qglGetIntegerv(GL_PACK_ALIGNMENT, &pack_align);
 
-	const size_t linelen = cmd->width * 3;
+	const size_t linelen = static_cast<size_t>(cmd->width) * 3;
 
 	// Alignment stuff for glReadPixels
 	const int padwidth = PAD(linelen, pack_align);
@@ -1704,7 +1704,12 @@ static void R_GrassWave_f(void) {
 	R_GrassAddWave(atoi(ri.Cmd_Argv(1)), org, dir, atoi(ri.Cmd_Argv(7)), (float)atof(ri.Cmd_Argv(8)));
 }
 
+extern cvar_t* g2_fastBones; // tr_ghoul2.cpp
+extern cvar_t* g2_fastBonesVerify;
+void G2_FastBonesReport_f(void);
+
 static consoleCommand_t	commands[] = {
+	{ "g2fastreport",		G2_FastBonesReport_f },
 	{ "imagelist",			R_ImageList_f },
 	{ "shaderlist",			R_ShaderList_f },
 	{ "skinlist",			R_SkinList_f },
@@ -1769,7 +1774,7 @@ static void R_Register()
 	r_DynamicGlowSoft = ri.Cvar_Get("r_DynamicGlowSoft", "1", CVAR_ARCHIVE_ND);
 	r_DynamicGlowWidth = ri.Cvar_Get("r_DynamicGlowWidth", "320", CVAR_ARCHIVE_ND | CVAR_LATCH);
 	r_DynamicGlowHeight = ri.Cvar_Get("r_DynamicGlowHeight", "240", CVAR_ARCHIVE_ND | CVAR_LATCH);
-	r_dynamicGlowBloom = ri.Cvar_Get("r_dynamicGlowBloom", "0.0", CVAR_ARCHIVE_ND);
+	r_dynamicGlowBloom = ri.Cvar_Get("r_dynamicGlowBloom", "0.2", CVAR_ARCHIVE_ND);
 	ri.Cvar_CheckRange(r_dynamicGlowBloom, 0.f, 2.f, qfalse);
 	r_dynamicGlowBloomThreshold = ri.Cvar_Get("r_dynamicGlowBloomThreshold", "0.65", CVAR_ARCHIVE_ND);
 	ri.Cvar_CheckRange(r_dynamicGlowBloomThreshold, 0.f, 0.95f, qfalse);
@@ -1918,6 +1923,10 @@ static void R_Register()
 	r_Ghoul2NoBlend = ri.Cvar_Get("r_ghoul2noblend", "0", 0);
 	r_Ghoul2BlendMultiplier = ri.Cvar_Get("r_ghoul2blendmultiplier", "1", 0);
 	r_Ghoul2UnSqashAfterSmooth = ri.Cvar_Get("r_ghoul2unsquashaftersmooth", "1", 0);
+	// g2_fastBones (tr_ghoul2.cpp): reuse bone poses whose inputs are bit-identical (0 = original code);
+	// g2_fastBonesVerify: compute them anyway and compare bit by bit (g2fastreport prints the counts)
+	g2_fastBones = ri.Cvar_Get("g2_fastBones", "1", CVAR_ARCHIVE);
+	g2_fastBonesVerify = ri.Cvar_Get("g2_fastBonesVerify", "0", 0);
 
 	broadsword = ri.Cvar_Get("broadsword", "1", 0);
 	broadsword_kickbones = ri.Cvar_Get("broadsword_kickbones", "1", 0);
@@ -2111,38 +2120,37 @@ void RE_Shutdown(qboolean destroyWindow, qboolean restarting)
 	for (size_t i = 0; i < numCommands; i++)
 		ri.Cmd_RemoveCommand(commands[i].cmd);
 
-	if (r_DynamicGlow && r_DynamicGlow->integer)
+	// The glow / scene / blur shaders and textures are made on every init whatever r_dynamicglow is,
+	// so they are released whatever it is now too (OpenJK PR #1373, Defiant88: they leaked otherwise)
+	// Release the Glow Vertex Shader.
+	if (tr.glowVShader)
 	{
-		// Release the Glow Vertex Shader.
-		if (tr.glowVShader)
-		{
-			qglDeleteProgramsARB(1, &tr.glowVShader);
-		}
-
-		// Release Pixel Shader.
-		if (tr.glowPShader)
-		{
-			if (qglCombinerParameteriNV)
-			{
-				// Release the Glow Regcom call list.
-				qglDeleteLists(tr.glowPShader, 1);
-			}
-			else if (qglGenProgramsARB)
-			{
-				// Release the Glow Fragment Shader.
-				qglDeleteProgramsARB(1, &tr.glowPShader);
-			}
-		}
-
-		// Release the scene glow texture.
-		qglDeleteTextures(1, &tr.screenGlow);
-
-		// Release the scene texture.
-		qglDeleteTextures(1, &tr.sceneImage);
-
-		// Release the blur texture.
-		qglDeleteTextures(1, &tr.blurImage);
+		qglDeleteProgramsARB(1, &tr.glowVShader);
 	}
+
+	// Release Pixel Shader.
+	if (tr.glowPShader)
+	{
+		if (qglCombinerParameteriNV)
+		{
+			// Release the Glow Regcom call list.
+			qglDeleteLists(tr.glowPShader, 1);
+		}
+		else if (qglGenProgramsARB)
+		{
+			// Release the Glow Fragment Shader.
+			qglDeleteProgramsARB(1, &tr.glowPShader);
+		}
+	}
+
+	// Release the scene glow texture.
+	qglDeleteTextures(1, &tr.screenGlow);
+
+	// Release the scene texture.
+	qglDeleteTextures(1, &tr.sceneImage);
+
+	// Release the blur texture.
+	qglDeleteTextures(1, &tr.blurImage);
 
 	// SJE: release the bloom program (created whatever r_dynamicglow is set to)
 	if (tr.bloomPShader && qglDeleteProgramsARB)

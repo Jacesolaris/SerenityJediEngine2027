@@ -553,7 +553,7 @@ static void CG_TouchItem(centity_t* cent)
 		return;
 	}
 
-	if (!bg_can_item_be_grabbed(&cent->currentState, &cg.predictedPlayerState))
+	if (!BG_CanItemBeGrabbed(&cent->currentState, &cg.predictedPlayerState))
 	{
 		return; // can't hold it
 	}

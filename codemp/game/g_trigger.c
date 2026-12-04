@@ -1298,6 +1298,139 @@ void SP_target_push(gentity_t* self)
 }
 
 /*
+=================
+G_ClothWindZones
+
+SJE cg_clothFans (mesh cloth wind, as SP): the map's pushers - trigger_push (jump pads, air streams, fans) and the
+triggers that fire a target_push - as boxes of moving air, so they blow the capes and robes of the characters in them.
+The game knows which pushers are on (the cgame sees only some of them, and not their state), so it lists them in
+CS_CLOTH_ZONES: per zone the box (the trigger's, grown by G_FAN_GROW all round and by G_FAN_REACH along the push - the
+air of a jump pad rises above it) and the push velocity (at most G_FAN_MAX), nine whole numbers. Each client works out
+its stream from that with its own cg_clothFans (CG_ClothWindZones). Looked at every 200 ms; the configstring changes
+only when a pusher does (switched on or off, used up, its aim worked out at the map's start). At most G_FAN_MAX_ZONES
+(the configstring travels in the game state).
+=================
+*/
+#define G_FAN_MAX			2000.0f	// a push faster than this counts as this fast
+#define G_FAN_GROW			8.0f
+#define G_FAN_REACH			96.0f
+#define G_FAN_MAX_ZONES		64
+
+// the velocity a trigger_push gives (trigger_push_touch; RELATIVE: as from the middle of the trigger)
+static void G_TriggerPushVelocity(const gentity_t* ent, vec3_t push)
+{
+	if (ent->spawnflags & PUSH_RELATIVE)
+	{
+		// towards the target_position, whose point is in origin2 (with no speed: the distance as the speed)
+		vec3_t mid;
+		VectorAdd(ent->r.absmin, ent->r.absmax, mid);
+		VectorScale(mid, 0.5f, mid);
+		VectorSubtract(ent->s.origin2, mid, push);
+		if (ent->speed)
+		{
+			VectorNormalize(push);
+			VectorScale(push, ent->speed, push);
+		}
+	}
+	else if (ent->spawnflags & PUSH_LINEAR)
+	{
+		VectorScale(ent->s.origin2, ent->speed, push);	// origin2 is the direction
+	}
+	else
+	{
+		VectorCopy(ent->s.origin2, push);	// a throw at the target's apex: origin2 is the velocity (AimAtTarget)
+	}
+}
+
+// one zone onto the list (qfalse: no push)
+static qboolean G_ClothFanZone(char* list, const size_t size, const vec3_t mins, const vec3_t maxs, const vec3_t pushIn)
+{
+	vec3_t push, dir;
+	VectorCopy(pushIn, push);
+	VectorCopy(pushIn, dir);
+	const float speed = VectorNormalize(dir);
+	if (speed < 1.0f)
+	{
+		return qfalse;
+	}
+	if (speed > G_FAN_MAX)
+	{
+		VectorScale(dir, G_FAN_MAX, push);
+	}
+	float zone[9];
+	for (int k = 0; k < 3; k++)
+	{
+		zone[k] = mins[k] - G_FAN_GROW + (dir[k] < 0.0f ? G_FAN_REACH * dir[k] : 0.0f);
+		zone[3 + k] = maxs[k] + G_FAN_GROW + (dir[k] > 0.0f ? G_FAN_REACH * dir[k] : 0.0f);
+		zone[6 + k] = push[k];
+	}
+	Q_strcat(list, size, va("%s%.0f %.0f %.0f %.0f %.0f %.0f %.0f %.0f %.0f", list[0] ? " " : "", zone[0], zone[1], zone[2],
+		zone[3], zone[4], zone[5], zone[6], zone[7], zone[8]));
+	return qtrue;
+}
+
+void G_ClothWindZones(void)
+{
+	static int lastTime = -1;
+	if (lastTime >= 0 && level.time >= lastTime && level.time - lastTime < 200)
+	{
+		return;
+	}
+	lastTime = level.time;
+
+	static char list[G_FAN_MAX_ZONES * 72];
+	list[0] = '\0';
+	int n = 0;
+	for (int i = MAX_CLIENTS; i < ENTITYNUM_WORLD && n < G_FAN_MAX_ZONES; i++)
+	{
+		const gentity_t* ent = &g_entities[i];
+		if (!ent->inuse || !ent->classname)
+		{
+			continue;
+		}
+		// its aim (origin2) is worked out a moment after the map starts (AimAtTarget)
+		const qboolean aimPending = ent->think == AimAtTarget && ent->nextthink > 0 ? qtrue : qfalse;
+		if (!Q_stricmp(ent->classname, "trigger_push"))
+		{
+			if (ent->touch != trigger_push_touch || ent->flags & FL_INACTIVE || aimPending)
+			{
+				continue;	// off (start off, inactive, used up)
+			}
+			vec3_t push;
+			G_TriggerPushVelocity(ent, push);
+			if (G_ClothFanZone(list, sizeof list, ent->r.absmin, ent->r.absmax, push))
+			{
+				n++;
+			}
+		}
+		else if (!Q_stricmp(ent->classname, "target_push") && ent->targetname && ent->use == Use_target_push && !aimPending)
+		{
+			// a target_push has no room of its own: the triggers that fire it are its zones
+			for (int j = MAX_CLIENTS; j < ENTITYNUM_WORLD && n < G_FAN_MAX_ZONES; j++)
+			{
+				const gentity_t* t = &g_entities[j];
+				if (!t->inuse || !t->classname || !t->target || !t->touch || t->flags & FL_INACTIVE
+					|| Q_stricmpn(t->classname, "trigger_", 8) || !Q_stricmp(t->classname, "trigger_push")
+					|| Q_stricmp(t->target, ent->targetname))
+				{
+					continue;
+				}
+				if (G_ClothFanZone(list, sizeof list, t->r.absmin, t->r.absmax, ent->s.origin2))
+				{
+					n++;
+				}
+			}
+		}
+	}
+	char current[sizeof list];
+	trap->GetConfigstring(CS_CLOTH_ZONES, current, sizeof current);
+	if (strcmp(current, list))
+	{
+		trap->SetConfigstring(CS_CLOTH_ZONES, list);
+	}
+}
+
+/*
 ==============================================================================
 
 trigger_teleport

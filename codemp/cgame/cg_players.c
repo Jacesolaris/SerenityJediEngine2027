@@ -2863,12 +2863,25 @@ static void CG_PlayerFootsteps(centity_t* cent, const footstepType_t foot_step_t
 			break;
 		}
 
-		//FIXME: get yaw orientation of the foot and use on decal
 		trap->G2API_GetBoltMatrix(cent->ghoul2, 0, foot_bolt, &boltMatrix, temp_angles, cent->lerpOrigin,
 			cg.time, cgs.game_models, cent->modelScale);
 		BG_GiveMeVectorFromMatrix(&boltMatrix, ORIGIN, sideOrigin);
 		sideOrigin[2] += 15; //fudge up a bit for coplanar
-		player_foot_step(sideOrigin, cent->pe.legs.yawAngle, 6, cent, foot_step_type);
+		// SP 29d630c: the print points where the foot points: the foot tag's +Z axis runs along the foot (heel -> toes) -
+		// in a side step the feet point to the side while the legs face the front. The legs' yaw if that axis stands up
+		// or down, or lies more than 120 degrees off the legs (a model whose tag lies otherwise).
+		vec3_t foot_dir = { 0 };
+		BG_GiveMeVectorFromMatrix(&boltMatrix, POSITIVE_Z, foot_dir);
+		float print_yaw = cent->pe.legs.yawAngle;
+		if (foot_dir[0] * foot_dir[0] + foot_dir[1] * foot_dir[1] > 0.04f)
+		{
+			const float foot_yaw = vectoyaw(foot_dir);
+			if (fabsf(AngleDelta(foot_yaw, print_yaw)) <= 120.0f)
+			{
+				print_yaw = foot_yaw;
+			}
+		}
+		player_foot_step(sideOrigin, print_yaw, 6, cent, foot_step_type);
 	}
 }
 
@@ -3468,6 +3481,51 @@ CG_SetLerpFrameAnimation
 ===============
 */
 #define GUN_TORSO_BLEND_TIME	250 // msec: blend between a gun's torso poses (CG_SetLerpFrameAnimation)
+// SJE 2026-12-02 (as SP): walking with the saber on, the torso going from the walk into the block pose (block pressed)
+// blends over SP's saberMoveData[LS_READY].blendTime, and back to the walk (block let go) over SP's 100 ms
+// saberBlockingTime hold + its 100 ms blend
+#define SABER_WALK_TO_BLOCK_BLEND_TIME	350
+#define SABER_BLOCK_TO_WALK_BLEND_TIME	200
+
+// SP PM_RightFootStepFrame: the frame of the first right-foot step event (AEV_FOOTSTEP, right foot) of the legs events of
+// the character's animation set within the frames first .. end - 1, or -1
+static int CG_RightFootStepFrame(const centity_t* cent, const int first, const int end)
+{
+	if (cent->eventAnimIndex < 0 || cent->eventAnimIndex >= MAX_ANIM_FILES)
+	{
+		return -1;
+	}
+	const animevent_t* events = bgAllEvents[cent->eventAnimIndex].legsAnimEvents;
+	int best = -1;
+	for (int i = 0; i < MAX_ANIM_EVENTS; i++)
+	{
+		if (events[i].eventType == AEV_FOOTSTEP && events[i].keyFrame >= first && events[i].keyFrame < end
+			&& (events[i].eventData[AED_FOOTSTEP_TYPE] == FOOTSTEP_R || events[i].eventData[AED_FOOTSTEP_TYPE] == FOOTSTEP_HEAVY_R)
+			&& (best < 0 || events[i].keyFrame < best))
+		{
+			best = events[i].keyFrame;
+		}
+	}
+	return best;
+}
+
+// SP PM_SideStepReversal: a side step into the side step to the other side (D <-> A) - the hips turn round
+static qboolean CG_SideStepReversal(const int old_anim, const int new_anim)
+{
+	return old_anim >= 0 && BG_StrafeAnim(old_anim) && BG_StrafeAnim(new_anim)
+		&& !BG_StrafeLeftAnim(old_anim) != !BG_StrafeLeftAnim(new_anim) ? qtrue : qfalse;
+}
+
+static qboolean CG_GaitCycleAnim(const int anim)
+{
+	return PM_WalkingAnim(anim) || PM_RunningAnim(anim) ? qtrue : qfalse;
+}
+
+// SP pm_legsBlendEnd / pm_torsoBlendEnd: until when a bone's blend into a new anim runs, per entity (legs = model_root,
+// torso = lower_lumbar). Ghoul2 drops a running blend whenever the anim is set again: the same anim is not set again (a
+// playback speed change, g_noFootSlide) before this time
+static int cg_legsBlendEnd[MAX_GENTITIES];
+static int cg_torsoBlendEnd[MAX_GENTITIES];
 
 static void CG_SetLerpFrameAnimation(centity_t* cent, clientInfo_t* ci, lerpFrame_t* lf, const int new_animation,
 	const float anim_speed_mult, const qboolean torso_only, const qboolean flip_state)
@@ -3496,6 +3554,7 @@ static void CG_SetLerpFrameAnimation(centity_t* cent, clientInfo_t* ci, lerpFram
 
 	animation_t* anim = &bgAllAnims[cent->localAnimIndex].anims[new_animation];
 
+	const animation_t* old_animation = lf->animation; // (the gait change below needs the old cycle's frames)
 	lf->animation = anim;
 	lf->animationTime = lf->frameTime + abs(anim->frameLerp);
 
@@ -3521,11 +3580,20 @@ static void CG_SetLerpFrameAnimation(centity_t* cent, clientInfo_t* ci, lerpFram
 		}
 	}
 
+	const int blend_ent = cent->currentState.number;
+	if (cent->ghoul2 && new_animation == old_anim && flip_state == lf->lastFlip && blend_ent >= 0 && blend_ent < MAX_GENTITIES
+		&& cg.time < (torso_only ? cg_torsoBlendEnd[blend_ent] : cg_legsBlendEnd[blend_ent]))
+	{// SP PM_SetAnimFinal: the same anim (a new playback speed) is not set again while the blend into it runs - Ghoul2
+	 // would drop the blend and the pose would jump into the new anim. It is set once the blend is over
+		return;
+	}
+
 	if (cent->ghoul2)
 	{
 		int blendTime = 100;
 		qboolean resume_frame = qfalse;
 		int begin_frame = -1;
+		float gait_frame = -1.0f; // SP: the frame a new walk / run cycle starts on (the same point of the step)
 		int first_frame = 0;
 		int last_frame = 0;
 #if 0 //disabled for now
@@ -3596,6 +3664,58 @@ static void CG_SetLerpFrameAnimation(centity_t* cent, clientInfo_t* ci, lerpFram
 			}
 		}
 
+		// SP 4cfc168 (DH 2026-11-27): from one walk / run cycle into another (forward, backward, sideways, walk, run) the legs
+		// and the upper body blend over cg_gaitBlend ms instead of 100, from a side step into the one to the other side
+		// over cg_gaitBlendSide (the hips turn round), and the legs' new cycle starts at the same point of the step: as
+		// far after its right-foot step as the old one was after its own (cg_gaitFootMatch; by share the feet jumped)
+		if (flags & BONE_ANIM_BLEND && old_anim >= 0 && old_anim < MAX_ANIMATIONS && new_animation != old_anim
+			&& CG_GaitCycleAnim(new_animation) && CG_GaitCycleAnim(old_anim) && lf->animation->loopFrames != -1)
+		{
+			if (cg_gaitBlend.integer > blendTime)
+			{
+				blendTime = cg_gaitBlend.integer;
+			}
+			if (cg_gaitBlendSide.integer > blendTime && CG_SideStepReversal(old_anim, new_animation))
+			{
+				blendTime = cg_gaitBlendSide.integer;
+			}
+			if (!torso_only && old_animation && old_animation->numFrames > 1 && anim->numFrames > 1 && animSpeed > 0.0f
+				&& old_animation->frameLerp > 0)
+			{
+				const int body_start = old_animation->firstFrame, body_end = old_animation->firstFrame + old_animation->numFrames;
+				const int anim_start = anim->firstFrame, anim_end = anim->firstFrame + anim->numFrames;
+				float body_current = 0.0f;
+				trap->G2API_GetBoneFrame(cent->ghoul2, "model_root", cg.time, &body_current, NULL, 0);
+				float cycle = (body_current - (float)body_start) / (float)(body_end - body_start);
+				if (cycle < 0.0f || cycle >= 1.0f)
+				{
+					cycle = 0.0f;
+				}
+				else if (cg_gaitFootMatch.integer)
+				{
+					const int old_step = CG_RightFootStepFrame(cent, body_start, body_end);
+					const int new_step = CG_RightFootStepFrame(cent, anim_start, anim_end);
+					if (old_step >= 0 && new_step >= 0)
+					{
+						cycle = (body_current - (float)old_step) / (float)(body_end - body_start)
+							+ (float)(new_step - anim_start) / (float)(anim_end - anim_start);
+						cycle -= floorf(cycle);
+					}
+				}
+				gait_frame = (float)anim_start + cycle * (float)(anim_end - anim_start);
+				if (gait_frame >= (float)anim_end)
+				{
+					gait_frame = (float)anim_start;
+				}
+			}
+			// SP addc17c / fe07e86: ... and the cycle it comes from keeps running during the blend (Ghoul2 held it on one
+			// frame: the legs mixed a frozen pose into the moving one) - cg_gaitBlendRunning
+			if (cg_gaitBlendRunning.integer)
+			{
+				flags |= BONE_ANIM_BLEND_RUNNING;
+			}
+		}
+
 		animSpeed *= anim_speed_mult;
 
 		// dying in water: the death anim plays 25% slower, then the body ragdolls and floats (DH 2026-10-25)
@@ -3620,6 +3740,20 @@ static void CG_SetLerpFrameAnimation(centity_t* cent, clientInfo_t* ci, lerpFram
 			{
 				blendTime *= 1.8f;
 			}
+			// SJE 2026-12-02: the saber walk <-> block pose, as SP (SABER_WALK_TO_BLOCK_BLEND_TIME)
+			if (flags & BONE_ANIM_BLEND && old_anim != -1 && new_animation != old_anim
+				&& cent->currentState.weapon == WP_SABER && cent->currentState.saberMove == LS_READY
+				&& PM_WalkingAnim(cent->currentState.legsAnim))
+			{
+				if (PM_WalkingAnim(old_anim) && !PM_WalkingAnim(new_animation))
+				{
+					blendTime = SABER_WALK_TO_BLOCK_BLEND_TIME;
+				}
+				else if (!PM_WalkingAnim(old_anim) && PM_WalkingAnim(new_animation))
+				{
+					blendTime = SABER_BLOCK_TO_WALK_BLEND_TIME;
+				}
+			}
 		}
 		else
 		{
@@ -3630,6 +3764,14 @@ static void CG_SetLerpFrameAnimation(centity_t* cent, clientInfo_t* ci, lerpFram
 				resume_frame = qtrue;
 			}
 			lf->animationSpeed = anim_speed_mult;
+		}
+
+		// SP PM_SetAnimFinal: the same anim set again at a new playback speed (resume_frame, the walk / run speed follows
+		// the move) goes on from the frame it is at without a blend - with one, every speed change started a new 100 ms
+		// blend, and a walk / run change right after it kept that blend's frozen source instead of its own
+		if (resume_frame)
+		{
+			flags &= ~(BONE_ANIM_BLEND | BONE_ANIM_BLEND_RUNNING);
 		}
 
 		//vehicles may have torso etc but we only want to animate the root bone
@@ -3690,6 +3832,10 @@ static void CG_SetLerpFrameAnimation(centity_t* cent, clientInfo_t* ci, lerpFram
 			trap->G2API_SetBoneAnim(cent->ghoul2, 0, "lower_lumbar", first_frame, last_frame, flags, animSpeed,
 				cg.time,
 				begin_frame, blendTime);
+			if (!resume_frame && flags & BONE_ANIM_BLEND && blend_ent >= 0 && blend_ent < MAX_GENTITIES)
+			{
+				cg_torsoBlendEnd[blend_ent] = cg.time + blendTime;
+			}
 
 			// Update the torso frame with the new animation
 			cent->pe.torso.frame = first_frame;
@@ -3731,8 +3877,16 @@ static void CG_SetLerpFrameAnimation(centity_t* cent, clientInfo_t* ci, lerpFram
 				}
 			}
 
+			if (gait_frame >= (float)first_frame && gait_frame < (float)last_frame)
+			{// SP: the new walk / run cycle starts at the same point of the step (above)
+				begin_frame = (int)gait_frame;
+			}
 			trap->G2API_SetBoneAnim(cent->ghoul2, 0, "model_root", first_frame, last_frame, flags, animSpeed, cg.time,
-				begin_frame, blendTime);
+				gait_frame >= (float)first_frame && gait_frame < (float)last_frame ? gait_frame : (float)begin_frame, blendTime);
+			if (!resume_frame && flags & BONE_ANIM_BLEND && blend_ent >= 0 && blend_ent < MAX_GENTITIES)
+			{
+				cg_legsBlendEnd[blend_ent] = cg.time + blendTime;
+			}
 
 			if (ci)
 			{
@@ -3825,7 +3979,7 @@ static void CG_SetLerpFrameAnimation(centity_t* cent, clientInfo_t* ci, lerpFram
 					newAnimation != BOTH_MELEE_R &&
 					newAnimation != BOTH_MELEEUP &&
 					newAnimation != BOTH_WOOKIE_SLAP &&
-					(newAnimation == TORSO_WEAPONREADY2 || newAnimation == BOTH_ATTACK2 || cent->currentState.weapon < WP_BRYAR_PISTOL))
+					((newAnimation == TORSO_WEAPONREADY2 || newAnimation == TORSO_WEAPONREADY2_CLO || newAnimation == TORSO_WEAPONREADY2_JANGO) || (newAnimation == BOTH_ATTACK2 || newAnimation == BOTH_ATTACK2_CLO || newAnimation == BOTH_ATTACK2_JANGO) || cent->currentState.weapon < WP_BRYAR_PISTOL))
 				{
 					//Now set the left arm to "support" the right one
 					armAnim = &bgAllAnims[cent->localAnimIndex].anims[BOTH_STAND2];
@@ -4375,6 +4529,619 @@ static qboolean CG_SaberStuckInBody(const int ent)
 	return qfalse;
 }
 
+// DH 2026-12-03 (as single player 47db5c2 + d0a5572, G_RagGoneEffectors): the ragdoll's collision points (effectors)
+// that lie beyond this body's cuts - a limb that has been cut off is not drawn any more, but the body still lay on it.
+// By the cut slot of each saber slice (the far side of the cut is gone) and by the classic limbs this client has made
+// (torsoBolt). Named to the solver with RP_DISABLE_EFFECTORS (cg_ragCutLimbs 0 = as before), and the points of a held
+// body's swing on those limbs are not led (CG_RagGripSwing).
+static int CG_RagGoneEffectors(const centity_t* cent)
+{
+	const int head = RE_CRANIUM | RE_CEYEBROW;
+	const int arm_r = RE_RRADIUS | RE_RHAND | RE_RRADIUSX;
+	const int arm_l = RE_LRADIUS | RE_LHAND | RE_LRADIUSX;
+	const int leg_r = RE_RTIBIA | RE_RTALUS | RE_RTARSAL;
+	const int leg_l = RE_LTIBIA | RE_LTALUS | RE_LTARSAL;
+	const int chest = RE_THORACIC | RE_RHUMEROUS | RE_LHUMEROUS | arm_r | arm_l | head;
+	int gone = 0;
+
+	if (cent->saberSliceGhoul2 == cent->ghoul2)
+	{
+		for (int i = 0; i < cent->saberSliceCount && i < MAX_SABER_SLICES; i++)
+		{
+			if (cent->saberSliceInvert & 1 << i)
+			{
+				continue; // (a piece's own cut: the body is on the far side)
+			}
+			switch (cent->saberSliceBone[i])
+			{
+			case SABERSLICE_BONE_RHUMERUS: gone |= arm_r; break; // through the upper arm: the elbow and what hangs on it
+			case SABERSLICE_BONE_LHUMERUS: gone |= arm_l; break;
+			case SABERSLICE_BONE_RRADIUS: gone |= RE_RHAND; break; // through the forearm: the hand
+			case SABERSLICE_BONE_LRADIUS: gone |= RE_LHAND; break;
+			case SABERSLICE_BONE_RFEMUR: gone |= leg_r; break; // through the thigh: the knee and what hangs on it
+			case SABERSLICE_BONE_LFEMUR: gone |= leg_l; break;
+			case SABERSLICE_BONE_RTIBIA: gone |= RE_RTALUS | RE_RTARSAL; break;
+			case SABERSLICE_BONE_LTIBIA: gone |= RE_LTALUS | RE_LTARSAL; break;
+			case SABERSLICE_BONE_CERVICAL:
+			case SABERSLICE_BONE_NECK2:
+			case SABERSLICE_BONE_THORACIC: gone |= head; break; // through the neck, or between chest and neck
+			case SABERSLICE_BONE_UPPER_LUMBAR: gone |= chest; break; // through the trunk: the chest with arms and head
+			case SABERSLICE_BONE_LOWER_LUMBAR: gone |= chest | RE_UPPER_LUMBAR; break;
+			default: break;
+			}
+		}
+	}
+	// The classic limbs: a bit is set only when this client made the limb (cg_ents.c), not for the place a blow
+	// was booked on - single player has to ignore its hit locations on a sliced body (d0a5572), MP needs not.
+	if (cent->torsoBolt & 1 << (G2_MODELPART_HEAD - 10)) gone |= head;
+	if (cent->torsoBolt & 1 << (G2_MODELPART_WAIST - 10)) gone |= chest | RE_UPPER_LUMBAR;
+	if (cent->torsoBolt & 1 << (G2_MODELPART_RARM - 10)) gone |= arm_r | RE_RHUMEROUS;
+	if (cent->torsoBolt & 1 << (G2_MODELPART_LARM - 10)) gone |= arm_l | RE_LHUMEROUS;
+	if (cent->torsoBolt & 1 << (G2_MODELPART_RHAND - 10)) gone |= RE_RHAND;
+	if (cent->torsoBolt & 1 << (G2_MODELPART_RLEG - 10)) gone |= leg_r | RE_RFEMURX | RE_RFEMURYZ;
+	if (cent->torsoBolt & 1 << (G2_MODELPART_LLEG - 10)) gone |= leg_l | RE_LFEMURX | RE_LFEMURYZ;
+	return gone;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A HELD BODY HANGS AND SWINGS (DH 2026-12-03, as single player b811e6f + ff4e2e2; cg_ragGripSwing 1, 0 = as before)
+// A dead body held by Force Grip or Force Grasp (the server's FLAG_RAGHELD, w_force.c DoGripCorpse) hangs by its head.
+// The engine's ragdoll has no momentum, and in the air it keeps a body almost in the pose it lay in: it puts the pelvis
+// where the entity is and lets every point it moves by itself fall by a rule of its own - a held body hung like a plank.
+// Here points of our own carry the body while it is held: the head goes with the entity - straight over where the pelvis
+// hangs at rest -, the pelvis hangs on the head by a stick of the trunk's length and swings as a pendulum; knees and
+// ankles hang on the pelvis, elbows and hands on the chest, each on a stick of its bone's length. They fall, swing, lose
+// a part each second and are stopped by the world. The engine's ragdoll bends the skeleton to our points - the pelvis
+// through the place it is given, every point it moves by itself ("effector") as a goal - and the body is drawn at that
+// place (CG_RagGripSwingPlace). Let go, the body's place goes back to the entity's over RAGSWING_BACK_MS and the
+// engine's ragdoll has it again. A limb that is cut off - before the grip or while the body hangs - is not led.
+// ---------------------------------------------------------------------------------------------------------------------
+#define RAGSWING_POINTS 9 // the pelvis; the knees, the ankles, the elbows, the hands (right, left)
+#define RAGSWING_BODIES 8
+#define RAGSWING_STEP 0.012f // seconds: the longest step
+#define RAGSWING_LEAD_RATE 8.0f // per second: how fast the head goes from where it lay to its place over the entity
+#define RAGSWING_DRAG 1.6f // per second: what a swing loses (the points' way against the head's)
+#define RAGSWING_DRAG_FAST 150.0f // ... and as much again for every so many units a second it is fast
+#define RAGSWING_RUB 8.0f // per second: what a point loses that lies on the world
+#define RAGSWING_FAST 1500.0f // no point is faster
+#define RAGSWING_CHEST 0.25f // the chest's place on the way from head to pelvis, if the skeleton does not say
+#define RAGSWING_TRUNK 22.0f // the least the stick from head to pelvis is long (a body that lies bent)
+#define RAGSWING_FIT 6.0f // per second: how fast the place the ragdoll is given is set right by its real pelvis
+#define RAGSWING_BACK_MS 300
+
+typedef struct ragSwing_s
+{
+	int entNum; // the entity's number + 1; 0: free
+	int lastTime; // of the last step
+	qboolean has[RAGSWING_POINTS];
+	vec3_t head; // where the head is led (world)
+	vec3_t headOff; // ... against its place over the entity: where it was when the grip began, going to nothing
+	float chestPart; // the chest's place on the way from head to pelvis
+	float midPart[4]; // where on its limb the solver's point between two of ours is: the thighs, the forearms (right, left)
+	vec3_t pos[RAGSWING_POINTS], vel[RAGSWING_POINTS];
+	float len[RAGSWING_POINTS]; // of the stick each point hangs on
+	float apart[3]; // the least the knees, the ankles, the elbows are from each other
+	vec3_t toOrigin; // the place the ragdoll is given against its pelvis
+	vec3_t place; // where the ragdoll was put in the last frame: the body is drawn there
+	int placeTime;
+	int backTime; // since when it has been let go (0: held)
+	vec3_t back; // ... and how far its place was from the entity's then
+} ragSwing_t;
+static ragSwing_t s_ragSwing[RAGSWING_BODIES];
+static const char* const s_ragSwingBone[RAGSWING_POINTS] = { "pelvis", "rtibia", "ltibia", "rtalus", "ltalus", "rradius", "lradius", "rhand", "lhand" };
+// what each point hangs on: a point of ours; -1 the head, -2 the chest
+static const signed char s_ragSwingOn[RAGSWING_POINTS] = { -1, 0, 0, 1, 2, -2, -2, 5, 6 };
+static const float s_ragSwingSize[RAGSWING_POINTS] = { 5.0f, 3.0f, 3.0f, 3.0f, 3.0f, 2.5f, 2.5f, 2.0f, 2.0f }; // half the box the world stops
+// (a point whose bone is beyond a cut is not led: the solver's name for it, CG_RagGoneEffectors)
+static const int s_ragSwingGone[RAGSWING_POINTS] = { 0, RE_RTIBIA, RE_LTIBIA, RE_RTALUS, RE_LTALUS, RE_RRADIUS, RE_LRADIUS, RE_RHAND, RE_LHAND };
+// the hang by the head (single player G_RagGripHang): taken on the first frame it is held
+static qboolean s_ragGripHang[MAX_GENTITIES];
+static vec3_t s_ragGripHead[MAX_GENTITIES];
+
+static qboolean CG_RagGripped(const centity_t* cent)
+{
+	return cent->currentState.userInt3 & 1 << FLAG_RAGHELD ? qtrue : qfalse;
+}
+
+static ragSwing_t* CG_RagSwingOf(const centity_t* cent, const qboolean make)
+{
+	ragSwing_t* free_one = NULL;
+	int i;
+	for (i = 0; i < RAGSWING_BODIES; i++)
+	{
+		if (s_ragSwing[i].entNum == cent->currentState.number + 1)
+		{
+			return &s_ragSwing[i];
+		}
+		if (!s_ragSwing[i].entNum && !free_one)
+		{
+			free_one = &s_ragSwing[i];
+		}
+	}
+	if (!make)
+	{
+		return NULL;
+	}
+	if (!free_one)
+	{
+		// (all in use: the one that was stepped longest ago)
+		free_one = &s_ragSwing[0];
+		for (i = 0; i < RAGSWING_BODIES; i++)
+		{
+			if (s_ragSwing[i].lastTime < free_one->lastTime)
+			{
+				free_one = &s_ragSwing[i];
+			}
+		}
+	}
+	memset(free_one, 0, sizeof *free_one);
+	free_one->entNum = cent->currentState.number + 1;
+	return free_one;
+}
+
+static qboolean CG_RagSwingBolt(const centity_t* cent, const char* bone, const vec3_t ragAngles, const vec3_t origin, vec3_t out)
+{
+	mdxaBone_t bolt_matrix = { 0 };
+	const int bolt = trap->G2API_AddBolt(cent->ghoul2, 0, bone);
+	if (bolt < 0)
+	{
+		return qfalse;
+	}
+	vec3_t scale;
+	VectorCopy(cent->modelScale, scale); // (the call takes a non-const scale; cent is const here)
+	trap->G2API_GetBoltMatrix(cent->ghoul2, 0, bolt, &bolt_matrix, ragAngles, origin, cg.time, cgs.game_models, scale);
+	BG_GiveMeVectorFromMatrix(&bolt_matrix, ORIGIN, out);
+	return qtrue;
+}
+
+// 'from' holds 'point' by a stick of 'len'
+static void CG_RagSwingHold(const vec3_t from, vec3_t point, const float len)
+{
+	vec3_t way = { 0 };
+	float is;
+	VectorSubtract(point, from, way);
+	is = VectorLength(way);
+	if (is < 0.01f)
+	{
+		VectorCopy(from, point);
+		point[2] -= len;
+	}
+	else
+	{
+		VectorMA(from, len / is, way, point);
+	}
+}
+
+// two points are no nearer to each other than 'least' ('aside': the way they part if they are in one place)
+static void CG_RagSwingApart(vec3_t right_one, vec3_t left_one, const float least, const vec3_t aside)
+{
+	vec3_t way = { 0 };
+	float is, each;
+	VectorSubtract(right_one, left_one, way);
+	is = VectorLength(way);
+	if (is >= least)
+	{
+		return;
+	}
+	if (is < 0.01f)
+	{
+		VectorCopy(aside, way);
+		is = 1.0f;
+	}
+	each = (least - is) * 0.5f / is;
+	VectorMA(right_one, each, way, right_one);
+	VectorMA(left_one, -each, way, left_one);
+}
+
+// The world stops a point on its way from 'from' to 'to' (a box of 'size'): 'to' becomes where it gets to - along the
+// wall or the floor it met, if it met one. qtrue: it met the world. 'anchor': a place that is free (what the point
+// hangs on) - a point that is inside the world is taken back to the way from there
+static qboolean CG_RagSwingWorld(const centity_t* cent, const vec3_t from, vec3_t to, const float size, const vec3_t anchor)
+{
+	const vec3_t mins = { -size, -size, -size }, maxs = { size, size, size };
+	trace_t tr, slide;
+	vec3_t rest = { 0 }, along = { 0 };
+	CG_Trace(&tr, from, mins, maxs, to, cent->currentState.number, MASK_SOLID);
+	if (tr.startsolid || tr.allsolid)
+	{
+		CG_Trace(&tr, anchor, mins, maxs, to, cent->currentState.number, MASK_SOLID);
+		if (tr.startsolid || tr.allsolid)
+		{
+			return qfalse; // (what it hangs on is inside the world too: left alone)
+		}
+		VectorCopy(tr.endpos, to);
+		return tr.fraction < 1.0f ? qtrue : qfalse;
+	}
+	if (tr.fraction >= 1.0f)
+	{
+		return qfalse;
+	}
+	// the rest of the way, without what goes into the wall
+	VectorSubtract(to, tr.endpos, rest);
+	VectorMA(rest, -DotProduct(rest, tr.plane.normal), tr.plane.normal, rest);
+	VectorMA(tr.endpos, 0.1f, tr.plane.normal, to);
+	VectorAdd(to, rest, along);
+	CG_Trace(&slide, to, mins, maxs, along, cent->currentState.number, MASK_SOLID);
+	if (!slide.startsolid && !slide.allsolid)
+	{
+		VectorCopy(slide.endpos, to);
+	}
+	return qtrue;
+}
+
+// The engine's solver follows goals only as far as its joints' limits and its own pace allow. While a body is held, its
+// turn as a whole is free - the root and the pelvis are no joints, and their limits kept a body that lay from hanging -
+// and every joint follows its goals faster (cg_ragGripSwingPace). Let go, the pace is the solver's own again; the body's
+// turn stays free (it lands as it comes down: put back into its limits, the whole body would jump round in one frame).
+static const char* const s_ragSwingJoint[] = { "model_root", "pelvis", "lower_lumbar", "upper_lumbar", "thoracic", "cranium",
+	"rhumerus", "lhumerus", "rradius", "lradius", "rfemurYZ", "lfemurYZ", "rtibia", "ltibia" };
+static void CG_RagGripSwingLoose(const centity_t* cent, const qboolean held)
+{
+	int i;
+	if (held)
+	{
+		vec3_t low = { -180.0f, -180.0f, -180.0f }, high = { 180.0f, 180.0f, 180.0f };
+		trap->G2API_RagPCJConstraint(cent->ghoul2, "model_root", low, high);
+		trap->G2API_RagPCJConstraint(cent->ghoul2, "pelvis", low, high);
+	}
+	for (i = 0; i < (int)ARRAY_LEN(s_ragSwingJoint); i++)
+	{
+		trap->G2API_RagPCJGradientSpeed(cent->ghoul2, s_ragSwingJoint[i], held ? cg_ragGripSwingPace.value : 0.0f);
+	}
+}
+
+// EVERY point of the ragdoll the solver moves by itself ("effector") is given its place from our points: one that has no
+// goal falls by the solver's own rule and the solver turns the body to let it fall (a held body hung head down over its
+// pelvis). 'from' / 'to': a point of ours (0 - 8), 9 the chest, 10 the head; 'mid': which of the measured places
+// between the two (-1: at 'to')
+typedef struct ragSwingGoal_s
+{
+	const char* bone;
+	int from, to, mid;
+} ragSwingGoal_t;
+static const ragSwingGoal_t s_ragSwingGoal[] = {
+	{ "ceyebrow", 10, 10, -1 }, { "thoracic", 9, 9, -1 },
+	{ "rfemurX", 0, 1, 0 }, { "rtibia", 1, 1, -1 }, { "rtalus", 3, 3, -1 },
+	{ "lfemurX", 0, 2, 1 }, { "ltibia", 2, 2, -1 }, { "ltalus", 4, 4, -1 },
+	{ "rradiusX", 5, 7, 2 }, { "rhand", 7, 7, -1 },
+	{ "lradiusX", 6, 8, 3 }, { "lhand", 8, 8, -1 } };
+static void CG_RagGripSwingGoals(const centity_t* cent, const ragSwing_t* sw, const qboolean on)
+{
+	vec3_t at[RAGSWING_POINTS + 2] = { { 0 } };
+	int k;
+	for (k = 0; k < RAGSWING_POINTS; k++)
+	{
+		VectorCopy(sw->pos[k], at[k]);
+	}
+	VectorSubtract(sw->pos[0], sw->head, at[9]);
+	VectorMA(sw->head, sw->chestPart, at[9], at[9]);
+	VectorCopy(sw->head, at[10]);
+	for (k = 0; k < (int)ARRAY_LEN(s_ragSwingGoal); k++)
+	{
+		const ragSwingGoal_t* goal = &s_ragSwingGoal[k];
+		vec3_t way = { 0 }, to = { 0 };
+		// (a limb that has been cut off is left to the solver)
+		if (!on || (goal->to < RAGSWING_POINTS && !sw->has[goal->to]) || (goal->from < RAGSWING_POINTS && !sw->has[goal->from]))
+		{
+			trap->G2API_RagEffectorGoal(cent->ghoul2, goal->bone, NULL);
+			continue;
+		}
+		VectorSubtract(at[goal->to], at[goal->from], way);
+		VectorMA(at[goal->from], goal->mid >= 0 ? sw->midPart[goal->mid] : 1.0f, way, to);
+		trap->G2API_RagEffectorGoal(cent->ghoul2, goal->bone, to);
+	}
+}
+
+// where on the way from 'from' to 'to' the point 'at' is (0 - 1, kept inside 'least' - 'most')
+static float CG_RagSwingPart(const vec3_t from, const vec3_t to, const vec3_t at, const float least, const float most)
+{
+	vec3_t way = { 0 }, off = { 0 };
+	float all, part;
+	VectorSubtract(to, from, way);
+	VectorSubtract(at, from, off);
+	all = DotProduct(way, way);
+	part = all > 0.01f ? DotProduct(off, way) / all : 0.5f;
+	return part < least ? least : part > most ? most : part;
+}
+
+// Called in CG_RagDoll before the ragdoll is given its place: 'used_org' is the entity's drawn origin and becomes the
+// place the ragdoll is put at (its swinging pelvis, or on its way back after the grip)
+static void CG_RagGripSwing(centity_t* cent, const vec3_t ragAngles, vec3_t used_org)
+{
+	const int num = cent->currentState.number;
+	const int now = cg.time;
+	// (from the frame after the grip began: CG_RagGripHang has taken the head by then)
+	const qboolean held = cg_ragGripSwing.integer && s_ragGripHang[num] && CG_RagGripped(cent) ? qtrue : qfalse;
+	ragSwing_t* sw = CG_RagSwingOf(cent, held);
+	vec3_t drawn_org = { 0 }, chest = { 0 };
+	float scale, dt;
+	int k;
+
+	if (!sw)
+	{
+		return;
+	}
+	VectorCopy(used_org, drawn_org);
+	if (!held)
+	{
+		// let go: the goals are taken off, and the body's place goes back to the entity's
+		float left;
+		if (!sw->backTime)
+		{
+			CG_RagGripSwingGoals(cent, sw, qfalse);
+			CG_RagGripSwingLoose(cent, qfalse);
+			sw->backTime = now;
+			VectorSubtract(sw->place, drawn_org, sw->back);
+		}
+		left = 1.0f - (float)(now - sw->backTime) / (float)RAGSWING_BACK_MS;
+		if (left <= 0.0f || now < sw->backTime)
+		{
+			sw->entNum = 0;
+			return;
+		}
+		VectorMA(drawn_org, left, sw->back, used_org);
+		VectorCopy(used_org, sw->place);
+		sw->placeTime = now;
+		return;
+	}
+
+	scale = cent->modelScale[2] > 0.0f ? cent->modelScale[2] : 1.0f;
+	if (sw->backTime || !sw->lastTime || now < sw->lastTime || now - sw->lastTime > 500)
+	{
+		// the grip has just begun: the points are where the body's joints are DRAWN - its bones against the place it is
+		// drawn at (the entity's drawn origin, or still on its way back from an earlier grip) -, the sticks as long as
+		// its bones are
+		vec3_t start = { 0 }, joint = { 0 };
+		float hip_off[2] = { 0 }, shoulder_off[2] = { 0 };
+		int side;
+		VectorCopy(drawn_org, start);
+		if (sw->placeTime && now >= sw->placeTime && now - sw->placeTime <= 100)
+		{
+			VectorCopy(sw->place, start);
+		}
+		if (!CG_RagSwingBolt(cent, "ceyebrow", ragAngles, start, sw->head)
+			|| !CG_RagSwingBolt(cent, s_ragSwingBone[0], ragAngles, start, sw->pos[0]))
+		{
+			sw->entNum = 0;
+			return;
+		}
+		sw->has[0] = qtrue;
+		for (k = 1; k < RAGSWING_POINTS; k++)
+		{
+			sw->has[k] = CG_RagSwingBolt(cent, s_ragSwingBone[k], ragAngles, start, sw->pos[k]);
+		}
+		sw->len[0] = Distance(sw->head, sw->pos[0]);
+		sw->len[0] = sw->len[0] < RAGSWING_TRUNK * scale ? RAGSWING_TRUNK * scale : sw->len[0];
+		sw->chestPart = CG_RagSwingBolt(cent, "thoracic", ragAngles, start, joint)
+			? CG_RagSwingPart(sw->head, sw->pos[0], joint, 0.1f, 0.6f) : RAGSWING_CHEST;
+		VectorSubtract(sw->pos[0], sw->head, chest);
+		VectorMA(sw->head, sw->chestPart, chest, chest);
+		for (side = 0; side < 2; side++)
+		{
+			const int knee = 1 + side, ankle = 3 + side, elbow = 5 + side, hand = 7 + side;
+			// (the thigh hangs on the hip's joint, beside the pelvis' middle; the upper arm on the shoulder's, beside
+			// the chest's: the stick from the middle is as long as the limb hangs from there)
+			float bone_len = Distance(sw->pos[0], sw->pos[knee]);
+			hip_off[side] = 6.0f * scale;
+			if (CG_RagSwingBolt(cent, side ? "lfemurYZ" : "rfemurYZ", ragAngles, start, joint))
+			{
+				hip_off[side] = Distance(sw->pos[0], joint);
+				bone_len = Distance(joint, sw->pos[knee]);
+			}
+			sw->len[knee] = sqrtf(bone_len * bone_len + hip_off[side] * hip_off[side]);
+			sw->len[ankle] = Distance(sw->pos[knee], sw->pos[ankle]);
+			bone_len = Distance(chest, sw->pos[elbow]);
+			shoulder_off[side] = 8.0f * scale;
+			if (CG_RagSwingBolt(cent, side ? "lhumerus" : "rhumerus", ragAngles, start, joint))
+			{
+				shoulder_off[side] = Distance(chest, joint);
+				bone_len = Distance(joint, sw->pos[elbow]);
+			}
+			sw->len[elbow] = sqrtf(bone_len * bone_len + shoulder_off[side] * shoulder_off[side]);
+			sw->len[hand] = Distance(sw->pos[elbow], sw->pos[hand]);
+			sw->midPart[side] = CG_RagSwingBolt(cent, side ? "lfemurX" : "rfemurX", ragAngles, start, joint)
+				? CG_RagSwingPart(sw->pos[0], sw->pos[knee], joint, 0.1f, 0.9f) : 0.5f;
+			sw->midPart[2 + side] = CG_RagSwingBolt(cent, side ? "lradiusX" : "rradiusX", ragAngles, start, joint)
+				? CG_RagSwingPart(sw->pos[elbow], sw->pos[hand], joint, 0.1f, 0.9f) : 0.5f;
+		}
+		for (k = 1; k < RAGSWING_POINTS; k++)
+		{
+			sw->len[k] = sw->len[k] < 4.0f * scale ? 4.0f * scale : sw->len[k];
+		}
+		sw->apart[0] = (hip_off[0] + hip_off[1]) * 0.8f;
+		sw->apart[1] = sw->apart[0] * 0.6f;
+		sw->apart[2] = (shoulder_off[0] + shoulder_off[1]) * 0.8f;
+		VectorSubtract(start, sw->pos[0], sw->toOrigin);
+		// (the head's place over the entity: straight over where the pelvis hangs at rest)
+		VectorSubtract(drawn_org, sw->toOrigin, joint);
+		joint[2] += sw->len[0];
+		VectorSubtract(sw->head, joint, sw->headOff);
+		// no point begins inside the world (a hand that lies on the floor): taken back to the way from the entity's
+		// middle, which is free
+		for (k = 0; k < RAGSWING_POINTS; k++)
+		{
+			VectorClear(sw->vel[k]);
+			if (sw->has[k])
+			{
+				vec3_t to = { 0 };
+				VectorCopy(sw->pos[k], to);
+				CG_RagSwingWorld(cent, drawn_org, to, s_ragSwingSize[k], drawn_org);
+				VectorCopy(to, sw->pos[k]);
+			}
+		}
+		sw->backTime = 0;
+		sw->lastTime = now;
+	}
+	// (a limb that is cut off - before the grip or while the body hangs - is not led: its points go, and those on them)
+	{
+		const int gone = CG_RagGoneEffectors(cent);
+		for (k = 1; k < RAGSWING_POINTS; k++)
+		{
+			if (sw->has[k] && ((gone & s_ragSwingGone[k]) || (s_ragSwingOn[k] >= 0 && !sw->has[s_ragSwingOn[k]])))
+			{
+				sw->has[k] = qfalse;
+			}
+		}
+	}
+	dt = (float)(now - sw->lastTime) * 0.001f;
+	dt = dt > 0.05f ? 0.05f : dt;
+	sw->lastTime = now;
+	if (dt > 0.0f)
+	{
+		vec3_t real = { 0 }, goal = { 0 }, head_from = { 0 }, head_way = { 0 }, head_vel = { 0 }, aside = { 0 };
+		const float stays = 1.0f - RAGSWING_LEAD_RATE * dt;
+		const int steps = (int)ceilf(dt / RAGSWING_STEP);
+		const float h = dt / (float)steps;
+		const float gravity = cg.predictedPlayerState.gravity > 0 ? (float)cg.predictedPlayerState.gravity : 800.0f;
+		int step;
+		// the place the ragdoll is given is set right by where its pelvis really was in the last frame: the engine's
+		// own rule for the pelvis' place is not ours to know
+		if (CG_RagSwingBolt(cent, s_ragSwingBone[0], ragAngles, sw->place, real))
+		{
+			const float part = RAGSWING_FIT * dt > 1.0f ? 1.0f : RAGSWING_FIT * dt;
+			VectorSubtract(sw->pos[0], real, real);
+			VectorMA(sw->toOrigin, part, real, sw->toOrigin);
+		}
+		// the head goes with the entity: its place is straight over where the pelvis hangs at rest (the engine's own
+		// place for it under the entity's origin), and it comes there from where it lay when the grip began
+		VectorSubtract(drawn_org, sw->toOrigin, goal);
+		goal[2] += sw->len[0];
+		VectorScale(sw->headOff, stays < 0.0f ? 0.0f : stays, sw->headOff);
+		VectorAdd(goal, sw->headOff, goal);
+		VectorCopy(sw->head, head_from);
+		VectorSubtract(goal, sw->head, head_way);
+		VectorScale(head_way, 1.0f / dt, head_vel);
+		AngleVectors(ragAngles, NULL, aside, NULL);
+
+		for (step = 0; step < steps; step++)
+		{
+			vec3_t before[RAGSWING_POINTS] = { { 0 } };
+			int round;
+			VectorMA(head_from, (float)(step + 1) / (float)steps, head_way, sw->head);
+			for (k = 0; k < RAGSWING_POINTS; k++)
+			{
+				vec3_t against = { 0 };
+				float loses;
+				if (!sw->has[k])
+				{
+					continue;
+				}
+				VectorCopy(sw->pos[k], before[k]);
+				// (what the swing loses: its way against the head's - carried evenly, the body does not trail)
+				VectorSubtract(sw->vel[k], head_vel, against);
+				loses = (RAGSWING_DRAG + VectorLength(against) / RAGSWING_DRAG_FAST) * h;
+				VectorMA(head_vel, loses < 1.0f ? 1.0f - loses : 0.0f, against, sw->vel[k]);
+				sw->vel[k][2] -= gravity * h;
+				VectorMA(sw->pos[k], h, sw->vel[k], sw->pos[k]);
+			}
+			for (round = 0; round < 3; round++)
+			{
+				int pair;
+				CG_RagSwingHold(sw->head, sw->pos[0], sw->len[0]);
+				VectorSubtract(sw->pos[0], sw->head, chest);
+				VectorMA(sw->head, sw->chestPart, chest, chest);
+				for (k = 1; k < RAGSWING_POINTS; k++)
+				{
+					if (sw->has[k])
+					{
+						CG_RagSwingHold(s_ragSwingOn[k] == -2 ? chest : sw->pos[s_ragSwingOn[k]], sw->pos[k], sw->len[k]);
+					}
+				}
+				// (legs and arms hang beside each other, not in one place: they all hang on the body's middle here)
+				for (pair = 0; pair < 3; pair++)
+				{
+					const int right_one = 1 + pair * 2;
+					if (sw->has[right_one] && sw->has[right_one + 1])
+					{
+						CG_RagSwingApart(sw->pos[right_one], sw->pos[right_one + 1], sw->apart[pair], aside);
+					}
+				}
+			}
+			for (k = 0; k < RAGSWING_POINTS; k++)
+			{
+				qboolean met;
+				float fast;
+				if (!sw->has[k])
+				{
+					continue;
+				}
+				met = CG_RagSwingWorld(cent, before[k], sw->pos[k], s_ragSwingSize[k],
+					s_ragSwingOn[k] == -1 ? sw->head : s_ragSwingOn[k] == -2 ? chest : sw->pos[s_ragSwingOn[k]]);
+				VectorSubtract(sw->pos[k], before[k], sw->vel[k]);
+				VectorScale(sw->vel[k], 1.0f / h, sw->vel[k]);
+				if (met)
+				{
+					const float keeps = 1.0f - RAGSWING_RUB * h;
+					VectorScale(sw->vel[k], keeps < 0.0f ? 0.0f : keeps, sw->vel[k]);
+				}
+				fast = VectorLength(sw->vel[k]);
+				if (fast > RAGSWING_FAST)
+				{
+					VectorScale(sw->vel[k], RAGSWING_FAST / fast, sw->vel[k]);
+				}
+			}
+		}
+	}
+	VectorAdd(sw->pos[0], sw->toOrigin, sw->place);
+	sw->placeTime = now;
+	VectorCopy(sw->place, used_org);
+	// the ragdoll's step of this frame bends the body to the points
+	CG_RagGripSwingLoose(cent, qtrue);
+	CG_RagGripSwingGoals(cent, sw, qtrue);
+}
+
+// where a held body's ragdoll was put in this frame - the body, and what sits on its bones, is drawn there ('place'
+// comes in as the entity's drawn origin and is left alone when the body does not swing)
+qboolean CG_RagGripSwingPlace(const centity_t* cent, vec3_t place)
+{
+	const ragSwing_t* sw = cent ? CG_RagSwingOf(cent, qfalse) : NULL;
+	if (!sw || !sw->placeTime || cg.time < sw->placeTime || cg.time - sw->placeTime > 100)
+	{
+		return qfalse;
+	}
+	VectorCopy(sw->place, place);
+	return qtrue;
+}
+
+// A held body hangs by the head (single player G_RagGripHang): the head (the ceyebrow effector) stays where it was when
+// the grip took it, moving with the body, or where the swing leads it; the rest of the body dangles. Let go, the head
+// is let go and it falls as a normal ragdoll.
+static void CG_RagGripHang(centity_t* cent, const vec3_t ragAngles)
+{
+	const int num = cent->currentState.number;
+	vec3_t goal = { 0 };
+	const ragSwing_t* sw = NULL;
+
+	if (!cg_ragGripSwing.integer || !CG_RagGripped(cent))
+	{
+		if (s_ragGripHang[num])
+		{
+			trap->G2API_RagEffectorGoal(cent->ghoul2, "ceyebrow", NULL);
+			trap->G2API_RagForceSolve(cent->ghoul2, qfalse);
+			s_ragGripHang[num] = qfalse;
+		}
+		return;
+	}
+	if (!s_ragGripHang[num])
+	{
+		vec3_t head = { 0 };
+		if (!CG_RagSwingBolt(cent, "ceyebrow", ragAngles, cent->lerpOrigin, head))
+		{
+			return;
+		}
+		VectorSubtract(head, cent->lerpOrigin, s_ragGripHead[num]);
+		s_ragGripHang[num] = qtrue;
+	}
+	VectorAdd(cent->lerpOrigin, s_ragGripHead[num], goal);
+	sw = CG_RagSwingOf(cent, qfalse);
+	if (sw && !sw->backTime && sw->lastTime)
+	{
+		VectorCopy(sw->head, goal); // a body that swings: the head is where the swing leads it
+	}
+	trap->G2API_RagEffectorGoal(cent->ghoul2, "ceyebrow", goal);
+	trap->G2API_RagForceSolve(cent->ghoul2, qtrue);
+}
+
 qboolean CG_RagDoll(centity_t* cent, vec3_t forced_angles)
 {
 	vec3_t   used_org = { 0 };
@@ -4404,8 +5171,12 @@ qboolean CG_RagDoll(centity_t* cent, vec3_t forced_angles)
 		return qfalse;
 	}
 
-	// DH 2026-11-01: a thrown saber sticks in this body: a normal death, never a ragdoll (also after it falls out)
-	if (cent->saberStuckNoRag || CG_SaberStuckInBody(cent->currentState.number))
+	// DH 2026-11-01: a thrown saber sticks in this body: a normal death, never a ragdoll (also after it falls out).
+	// DH 2026-12-03 (as single player 02b2c22, cg_saberStuckRag 1): a ragdoll all the same - lifted with Force Grip or
+	// Grasp and killed by the throw it was carried stiff in its death animation, a plank in the air, fell stiff and
+	// stayed stiff. The stuck saber is drawn on the body's chest bone every frame (CG_SaberBodyStickPlace): it follows
+	// the ragdoll.
+	if (!cg_saberStuckRag.integer && (cent->saberStuckNoRag || CG_SaberStuckInBody(cent->currentState.number)))
 	{
 		cent->saberStuckNoRag = qtrue;
 		if (cent->isRagging)
@@ -4680,6 +5451,9 @@ qboolean CG_RagDoll(centity_t* cent, vec3_t forced_angles)
 			BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y, NEGATIVE_Z,
 			cgs.game_models, 0, cg.time);
 
+		// DH 2026-12-03 (as single player b811e6f): a held body swings - the place its ragdoll is put at
+		CG_RagGripSwing(cent, forced_angles, used_org);
+
 		// Fill ragdoll creation params
 		VectorCopy(forced_angles, t_parms.angles);
 		VectorCopy(used_org, t_parms.position);
@@ -4691,6 +5465,19 @@ qboolean CG_RagDoll(centity_t* cent, vec3_t forced_angles)
 		t_parms.fShotStrength = 4.0f;
 
 		trap->G2API_SetRagDoll(cent->ghoul2, &t_parms);
+		{
+			// DH 2026-12-03 (as single player 47db5c2): the collision points of limbs that have been cut off are switched
+			// off (every frame: the solver sets its bones up when the ragdoll begins, and a cut can come later)
+			const int gone_effectors = cg_ragCutLimbs.integer ? CG_RagGoneEffectors(cent) : 0;
+			if (gone_effectors)
+			{
+				sharedRagDollParams_t off_parms = { 0 };
+				off_parms.me = cent->currentState.number;
+				off_parms.RagPhase = RP_DISABLE_EFFECTORS;
+				off_parms.effectorsToTurnOff = gone_effectors;
+				trap->G2API_SetRagDoll(cent->ghoul2, &off_parms);
+			}
+		}
 
 		// Fill ragdoll update params
 		VectorCopy(forced_angles, tu_parms.angles);
@@ -4710,6 +5497,9 @@ qboolean CG_RagDoll(centity_t* cent, vec3_t forced_angles)
 		}
 
 		trap->G2API_AnimateG2Models(cent->ghoul2, cg.time, &tu_parms);
+
+		// DH 2026-12-03 (as single player b811e6f + ff4e2e2): a body held by Force Grip or Grasp hangs by the head
+		CG_RagGripHang(cent, forced_angles);
 
 		// Keep yaw in sync with forced_angles
 		cent->turAngles[YAW] =
@@ -5207,6 +5997,399 @@ static qboolean CG_G2PlayerHeadAnims(const centity_t* cent)
 		return qtrue;
 	}
 	return qfalse;
+}
+
+/*
+==============================================================================
+Turn in place (DH 2026-12-02; cg_turnInPlace 1, 0 = as before, 2 = the own figure only) - as in single player
+(code/cgame/cg_players.cpp CG_TurnInPlace):
+
+Standing still, a figure's legs swung after the view at once: its feet slid round on the floor. Now the legs stay
+where they stand while he looks round - the trunk twists by view against legs, as it does when the legs lag in a run -
+and when the view is cg_turnInPlaceStart degrees (60) off the legs, the legs step round: one of the Master set's
+90-degree turn clips (game/turn_in_place.h: one per leg placement, found by the stance's frames) plays on the pelvis
+bone, and the legs' yaw follows the clip's own curve, so the foot that stands does not slide. He stops looking round
+before 90 degrees: the step ends where he looks (the curve is scaled, 60 .. 90). He turns faster than the clips: past
+cg_turnInPlaceMax degrees (80) the legs are dragged along.
+
+The client's drawing only (called from BG_G2PlayerAngles in the cgame): the animation the server sends stays the
+stance, and the server's own pose of a figure is as before. A set that does not have the clips (an older Master, a
+model with a skeleton of its own): as before.
+==============================================================================
+*/
+typedef struct turnStance_s
+{
+	short stance, left, right;
+} turnStance_t;
+static const turnStance_t cg_turnStances[] = {
+#define TURN_STANCE(stance, left, right) { stance, left, right },
+#include "game/turn_in_place.h"
+#undef TURN_STANCE
+};
+static const float cg_turnCurveLeft[] = {
+#define TURN_CURVE_LEFT(degrees) degrees,
+#include "game/turn_in_place.h"
+#undef TURN_CURVE_LEFT
+};
+static const float cg_turnCurveRight[] = {
+#define TURN_CURVE_RIGHT(degrees) degrees,
+#include "game/turn_in_place.h"
+#undef TURN_CURVE_RIGHT
+};
+typedef struct turnSteps_s
+{
+	short clip, frameA, footA, frameB, footB;
+} turnSteps_t;
+static const turnSteps_t cg_turnSteps[] = {
+#define TURN_STEPS(clip, frame_a, foot_a, frame_b, foot_b) { clip, frame_a, foot_a, frame_b, foot_b },
+#include "game/turn_in_place.h"
+#undef TURN_STEPS
+};
+
+typedef struct turnState_s
+{
+	int callTime; // the time of the last frame this figure was looked at
+	int lastTime; // the time of the last frame its legs were held (0: not in use)
+	float legsYaw; // where the legs stand
+	int dir; // a step is on: 1 to the left, -1 to the right
+	float fromYaw; // the legs' yaw when it began
+	float total; // how far it goes (degrees)
+	int clipFirst, clipFrames;
+	short stepFrame[2], stepFoot[2]; // DH: the clip's two footsteps (frame in the clip, FOOTSTEP_R / _L; -1: none)
+	int stepAt; // ... the last frame of the clip they were looked at for (-1: the step has just begun)
+	qboolean ending; // a step has just reached its clip's last frame: the pelvis still holds that pose
+	int outUntil; // the pelvis is blended back into the legs' own animation until then (0: not)
+	int outFirst; // ... which began at this frame
+	// the stance's clips, looked up when the stance or the table changes
+	const animation_t* forTable;
+	int forAnim, forFirstFrame;
+	short left, right;
+} turnState_t;
+static turnState_t cg_turnState[MAX_GENTITIES];
+// Into a step and out of it the pose is BLENDED (as in single player; DH's video 2026-12-02 19:31, "Das popt so am
+// ende"): a clip's last pose is not every stance's pose - an idle moves the legs - and taking the clip off in one frame
+// made the legs jump. cg_turnInPlaceBlend 0: in one frame, as it first was.
+#define TURN_BLEND_IN_MS 150 // the stance into the step's clip
+#define TURN_BLEND_OUT_MS 220 // the clip's last pose back into the legs' own animation
+
+// The pelvis bone takes the legs' own animation (the root bone's) as it stands right now, frame for frame. 'blend_ms' 0:
+// at once - a blend needs an animation to blend FROM; else blended from what the pelvis plays. qfalse: could not be read
+// (2026-12-04) the pelvis bone back to the legs' animation. G2API_RemoveBone alone does nothing to a bone that still
+// plays an animation of its own (G2_Remove_Bone_Index keeps a bone with flags): the turn clip / the copy of the stance
+// stayed on the pelvis and the legs stood frozen in it when he walked off (SP stops the bone first: StopBoneAnimIndex).
+// The MP cgame has no StopBoneAnim: an animation with no flags takes the old one's flags off, then it can go.
+static void CG_TurnReleasePelvis(void* ghoul2, const int time)
+{
+	trap->G2API_SetBoneAnim(ghoul2, 0, "pelvis", 0, 1, 0, 1.0f, time, -1, 0);
+	trap->G2API_RemoveBone(ghoul2, "pelvis", 0);
+}
+
+static qboolean CG_TurnPelvisToLegs(void* ghoul2, const int time, const int blend_ms, int* first_out)
+{
+	float frame = 0.0f, speed = 0.0f;
+	int first = 0, last = 0, flags = 0;
+	if (!trap->G2API_GetBoneAnim(ghoul2, "model_root", time, &frame, &first, &last, &flags, &speed, NULL, 0) || last <= first)
+	{
+		return qfalse;
+	}
+	frame = frame < (float)first ? (float)first : frame > (float)(last - 1) ? (float)(last - 1) : frame;
+	flags &= ~BONE_ANIM_BLEND;
+	trap->G2API_SetBoneAnim(ghoul2, 0, "pelvis", first, last, blend_ms > 0 ? flags | BONE_ANIM_BLEND : flags, speed, time, frame, blend_ms);
+	if (first_out)
+	{
+		*first_out = first;
+	}
+	return qtrue;
+}
+
+// the turn clips of the stance a figure's legs are in. qfalse: it has none
+static qboolean CG_TurnClips(const entityState_t* es, const int animIndex, turnState_t* st)
+{
+	const int anim = es->legsAnim;
+	if (animIndex < 0 || animIndex >= MAX_ANIM_FILES || !bgAllAnims[animIndex].anims || anim < 0 || anim >= MAX_ANIMATIONS
+		|| !BG_IsHumanoidAnims(bgAllAnims[animIndex].anims))
+	{
+		return qfalse; // a model with a skeleton of its own
+	}
+	// (a character with a style plays that style's copy of the Master set, in which the base stance has the style's
+	// frames: the table's row - a NAME in the Master set - is found by the frames)
+	const animation_t* mine = bgAllAnims[animIndex].anims;
+	if (!mine || mine[anim].numFrames <= 0)
+	{
+		return qfalse;
+	}
+	if (st->forTable == mine && st->forAnim == anim && st->forFirstFrame == mine[anim].firstFrame)
+	{
+		return st->left >= 0 ? qtrue : qfalse;
+	}
+	st->forTable = mine;
+	st->forAnim = anim;
+	st->forFirstFrame = mine[anim].firstFrame;
+	st->left = st->right = -1;
+
+	// SP 1a9d7ed: a gun stance's shot, reload and recharge clips (bg_gunStance) begin and end in the stance and stand as
+	// it stands - they take the stance's turn clips (they were no stances here: while he fired, his legs slid round with
+	// the view)
+	const int gun_stance = BG_GunStanceOfClip(anim);
+	const int stands_as = gun_stance >= 0 && gun_stance < MAX_ANIMATIONS && mine[gun_stance].numFrames > 0 ? gun_stance : anim;
+
+	const turnStance_t* found = NULL;
+	for (size_t i = 0; i < sizeof(cg_turnStances) / sizeof(cg_turnStances[0]); i++)
+	{
+		const turnStance_t* row = &cg_turnStances[i];
+		if (row->stance < 0 || row->stance >= MAX_TOTALANIMATIONS)
+		{
+			continue;
+		}
+		if (bgHumanoidAnimations[row->stance].numFrames > 0 && bgHumanoidAnimations[row->stance].firstFrame == mine[stands_as].firstFrame
+			&& bgHumanoidAnimations[row->stance].numFrames == mine[stands_as].numFrames)
+		{
+			found = row;
+			if (row->stance == stands_as)
+			{
+				break;
+			}
+		}
+	}
+	if (!found || mine[found->left].numFrames < 2 || mine[found->right].numFrames < 2)
+	{
+		return qfalse; // not a stance - or a set without the clips (an older Master)
+	}
+	st->left = found->left;
+	st->right = found->right;
+	return qtrue;
+}
+
+// how much of a step is done at 'frame' of its clip (0 .. 1), by the clip's own curve
+static float CG_TurnCurve(const int dir, const float frame)
+{
+	const float* curve = dir > 0 ? cg_turnCurveLeft : cg_turnCurveRight;
+	const int count = (int)(dir > 0 ? sizeof(cg_turnCurveLeft) / sizeof(cg_turnCurveLeft[0]) : sizeof(cg_turnCurveRight) / sizeof(cg_turnCurveRight[0]));
+	if (count < 2 || !curve[count - 1])
+	{
+		return 1.0f;
+	}
+	const float f = frame < 0.0f ? 0.0f : frame > count - 1 ? (float)(count - 1) : frame;
+	const int i = (int)f;
+	const int j = i + 1 < count ? i + 1 : i;
+	return (curve[i] + (curve[j] - curve[i]) * (f - (float)i)) / curve[count - 1];
+}
+
+// Called from BG_G2PlayerAngles (bg_pmove.c) in the cgame, once the legs' yaw is found. qtrue: the figure stands and
+// its legs are held - '*legsYaw' is where they stand
+qboolean CG_TurnInPlace(void* ghoul2, const entityState_t* es, const int time, const float viewYaw, float* legsYaw, const int animIndex)
+{
+	const int num = es->number;
+	if (!ghoul2 || num < 0 || num >= MAX_GENTITIES)
+	{
+		return qfalse;
+	}
+	turnState_t* st = &cg_turnState[num];
+	if (!st->callTime || time < st->callTime || time - st->callTime > 250)
+	{
+		// this figure was not looked at a moment ago (a new map, out of sight, another figure with this number): what is
+		// remembered is not its own
+		if (st->dir || st->ending || st->outUntil)
+		{
+			CG_TurnReleasePelvis(ghoul2, time);
+		}
+		st->dir = 0;
+		st->lastTime = 0;
+		st->forTable = NULL;
+		st->ending = qfalse;
+		st->outUntil = 0;
+	}
+	st->callTime = time;
+	const int blend_in = cg_turnInPlaceBlend.integer ? TURN_BLEND_IN_MS : 0;
+	const int blend_out = cg_turnInPlaceBlend.integer ? TURN_BLEND_OUT_MS : 0;
+	if (st->outUntil)
+	{
+		// a blend back into the legs' animation: when it is over the pelvis plays what the legs play, and is given back.
+		// (The legs' animation has changed meanwhile: given back at once.)
+		float frame = 0.0f, speed = 0.0f;
+		int first = 0, last = 0, flags = 0;
+		const qboolean same = trap->G2API_GetBoneAnim(ghoul2, "model_root", time, &frame, &first, &last, &flags, &speed, NULL, 0)
+			&& first == st->outFirst ? qtrue : qfalse;
+		if (!same || time >= st->outUntil || time + 2000 < st->outUntil)
+		{
+			CG_TurnReleasePelvis(ghoul2, time);
+			st->outUntil = 0;
+		}
+	}
+
+	const qboolean own = cg.snap && num == cg.snap->ps.clientNum ? qtrue : qfalse;
+	const qboolean stands = cg_turnInPlace.integer && (cg_turnInPlace.integer != 2 || own) && !(es->eFlags & EF_DEAD)
+		&& es->groundEntityNum != ENTITYNUM_NONE && fabsf(es->pos.trDelta[0]) < 1.0f && fabsf(es->pos.trDelta[1]) < 1.0f
+		&& !es->forceFrame && !es->heldByClient && es->weapon != WP_EMPLACED_GUN && CG_TurnClips(es, animIndex, st) ? qtrue : qfalse;
+	if (!stands)
+	{
+		if (st->dir || st->ending)
+		{
+			// he walks off in the middle of a step: the pelvis goes back to the legs' animation - blended from the step's pose
+			if (blend_out && !(es->eFlags & EF_DEAD) && CG_TurnPelvisToLegs(ghoul2, time, blend_out, &st->outFirst))
+			{
+				st->outUntil = time + blend_out + 30;
+			}
+			else
+			{
+				CG_TurnReleasePelvis(ghoul2, time);
+			}
+		}
+		st->dir = 0;
+		st->ending = qfalse;
+		st->lastTime = 0;
+		return qfalse;
+	}
+
+	if (!st->lastTime || time < st->lastTime || time - st->lastTime > 250)
+	{
+		// he has just come to stand: the legs stay as they were drawn last
+		if (st->dir || st->ending)
+		{
+			CG_TurnReleasePelvis(ghoul2, time);
+		}
+		st->legsYaw = *legsYaw;
+		st->dir = 0;
+		st->ending = qfalse;
+	}
+
+	if (st->dir)
+	{
+		// where the clip is: its frame, read back from the pelvis bone
+		float frame = 0.0f, speed = 0.0f;
+		int first = 0, last = 0, flags = 0;
+		if (trap->G2API_GetBoneAnim(ghoul2, "pelvis", time, &frame, &first, &last, &flags, &speed, NULL, 0) && first == st->clipFirst)
+		{
+			const float at = frame - (float)st->clipFirst;
+			// DH 2026-12-03 (Jace: "it's only missing quiet footsteps when the playermodels are turning"): the step's clip
+			// plays on the pelvis bone only - the legs' animation stays the stance - so a turn had no footsteps. The clip's two
+			// landings (TURN_STEPS, measured in each clip: the first frame a foot stands again after its swing) are played
+			// as its frames pass them, quiet ones (FOOTSTEP_R / _L: the walk sounds). Not through animevents.cfg: single
+			// player keeps 1000 events per block (the size is in the saved games), and the Master's LOWEREVENTS with a
+			// style's own lines are about there already - 476 lines more would have been dropped.
+			const int step_at = (int)floorf(at);
+			if (step_at != st->stepAt)
+			{
+				for (int k = 0; k < 2; k++)
+				{
+					if (st->stepFrame[k] > st->stepAt && st->stepFrame[k] <= step_at)
+					{
+						CG_PlayerFootsteps(&cg_entities[num], (footstepType_t)st->stepFoot[k]);
+						if (cg_turnInPlaceDebug.integer && own)
+						{
+							Com_Printf("turn in place: footstep %s at frame %d of the clip\n", st->stepFoot[k] == FOOTSTEP_L ? "left" : "right", st->stepFrame[k]);
+						}
+					}
+				}
+				st->stepAt = step_at;
+			}
+			// how far the step goes: as far as he has looked round since it began, at most 90 degrees - never less
+			// than it was going to be
+			const float looked = AngleSubtract(viewYaw, st->fromYaw) * (float)st->dir;
+			if (looked > st->total)
+			{
+				st->total = looked > 90.0f ? 90.0f : looked;
+			}
+			st->legsYaw = st->fromYaw + (float)st->dir * st->total * CG_TurnCurve(st->dir, at);
+			if (at >= (float)(st->clipFrames - 1) - 0.01f)
+			{
+				// the clip's last frame: the step is done. The pelvis still holds its pose - the next step is blended from
+				// it, or (below) it is blended back into the stance
+				st->legsYaw = st->fromYaw + (float)st->dir * st->total;
+				st->dir = 0;
+				st->ending = qtrue;
+				if (cg_turnInPlaceDebug.integer && own)
+				{
+					Com_Printf("turn in place: step done, legs %.0f view %.0f\n", st->legsYaw, viewYaw);
+				}
+			}
+		}
+		else
+		{
+			st->dir = 0; // (something else took the pelvis bone: the legs stay where they have come to)
+		}
+	}
+
+	float start_at = cg_turnInPlaceStart.value;
+	start_at = start_at < 20.0f ? 20.0f : start_at > 90.0f ? 90.0f : start_at;
+	if (!st->dir)
+	{
+		const float off = AngleSubtract(viewYaw, st->legsYaw);
+		if (fabsf(off) > start_at)
+		{
+			const int clip = off > 0.0f ? st->left : st->right;
+			const animation_t* anim = &st->forTable[clip];
+			if (anim->numFrames >= 2 && anim->frameLerp)
+			{
+				st->dir = off > 0.0f ? 1 : -1;
+				st->fromYaw = st->legsYaw;
+				st->total = fabsf(off) > 90.0f ? 90.0f : fabsf(off);
+				st->clipFirst = anim->firstFrame;
+				st->clipFrames = anim->numFrames;
+				st->stepAt = -1;
+				st->stepFrame[0] = st->stepFrame[1] = -1;
+				for (size_t k = 0; k < sizeof(cg_turnSteps) / sizeof(cg_turnSteps[0]); k++)
+				{
+					const turnSteps_t* row = &cg_turnSteps[k];
+					if (row->clip == clip)
+					{
+						st->stepFrame[0] = row->frameA;
+						st->stepFoot[0] = row->footA;
+						st->stepFrame[1] = row->frameB;
+						st->stepFoot[1] = row->footB;
+						break;
+					}
+				}
+				if (blend_in && !st->ending && !st->outUntil)
+				{
+					// (the pelvis plays nothing of its own yet, and a blend needs an animation to blend FROM: it takes the
+					// legs' own animation first, as it stands right now)
+					CG_TurnPelvisToLegs(ghoul2, time, 0, NULL);
+				}
+				trap->G2API_SetBoneAnim(ghoul2, 0, "pelvis", anim->firstFrame, anim->firstFrame + anim->numFrames,
+					blend_in ? BONE_ANIM_OVERRIDE_FREEZE | BONE_ANIM_BLEND : BONE_ANIM_OVERRIDE_FREEZE, 50.0f / fabsf((float)anim->frameLerp), time, -1, blend_in);
+				st->ending = qfalse;
+				st->outUntil = 0;
+				if (cg_turnInPlaceDebug.integer && own)
+				{
+					Com_Printf("turn in place: step %s, legs %.0f view %.0f, clip %d (%d frames)\n", st->dir > 0 ? "left" : "right", st->legsYaw, viewYaw,
+						clip, anim->numFrames);
+				}
+			}
+		}
+	}
+
+	if (st->ending)
+	{
+		// the step is done and no other follows it: the pelvis goes back into the legs' own animation, blended
+		if (blend_out && CG_TurnPelvisToLegs(ghoul2, time, blend_out, &st->outFirst))
+		{
+			st->outUntil = time + blend_out + 30;
+		}
+		else
+		{
+			CG_TurnReleasePelvis(ghoul2, time);
+		}
+		st->ending = qfalse;
+	}
+
+	// he turns faster than the legs step: they are dragged along
+	{
+		float most = cg_turnInPlaceMax.value;
+		most = most < start_at + 5.0f ? start_at + 5.0f : most;
+		const float off = AngleSubtract(viewYaw, st->legsYaw);
+		if (fabsf(off) > most)
+		{
+			const float pull = off > 0.0f ? off - most : off + most;
+			st->legsYaw += pull;
+			st->fromYaw += pull;
+		}
+	}
+	st->legsYaw = AngleNormalize360(st->legsYaw);
+	st->fromYaw = AngleNormalize360(st->fromYaw);
+	*legsYaw = st->legsYaw;
+	st->lastTime = time;
+	return qtrue;
 }
 
 static void CG_G2PlayerAngles(centity_t* cent, matrix3_t legs, vec3_t legs_angles)
@@ -6020,6 +7203,77 @@ static void CG_ClothForcePush(const centity_t* cent)
 		org[0], org[1], org[2], fwd[0], fwd[1], fwd[2], strength));
 }
 
+// SJE cg_clothFans (1 = on, other values scale how far the stream runs ahead of the push, 0 = off), as SP: the map's
+// pushers - trigger_push (jump pads, air streams, fans) and the triggers that fire a target_push - blow the capes and
+// robes of the characters in them: a stream of air in the push direction (renderer commands meshcloth_windzone /
+// meshcloth_windzones_clear; the renderer keeps it on a character for a moment after a push threw it out of the
+// trigger). The game lists the active pushers in CS_CLOTH_ZONES (G_ClothWindZones: box and push velocity, nine whole
+// numbers each). The stream moves with the push and runs ahead of it by 1.6 times its speed, at most CG_FAN_AHEAD
+// units/s, so cloth carried along by the push still streams its way: a jump pad blows the cape up, not down. Sent
+// again when the list or cg_clothFans changes and at CG_Init (a new map, a new renderer).
+#define CG_FAN_AHEAD 1800.0f
+static qboolean cg_clothZonesUp = qfalse;	// the world is loaded (cg_clothFans' update also runs when it is registered)
+
+void CG_ClothWindZonesUp(void)
+{
+	cg_clothZonesUp = qtrue;
+	CG_ClothWindZones();
+}
+
+void CG_ClothWindZones(void)
+{
+	if (!cg_clothZonesUp)
+	{
+		return;
+	}
+	trap->SendConsoleCommand("meshcloth_windzones_clear\n");
+	if (cg_clothFans.value <= 0.0f)
+	{
+		return;
+	}
+	const char* p = CG_ConfigString(CS_CLOTH_ZONES);
+	for (;;)
+	{
+		float v[9];
+		int k = 0;
+		while (k < 9)
+		{
+			while (*p == ' ')
+			{
+				p++;
+			}
+			if (!*p)
+			{
+				break;
+			}
+			v[k++] = atof(p);
+			while (*p && *p != ' ')
+			{
+				p++;
+			}
+		}
+		if (k < 9)
+		{
+			break;
+		}
+		vec3_t dir, air;
+		VectorCopy(v + 6, dir);
+		const float speed = VectorNormalize(dir);
+		if (speed < 1.0f)
+		{
+			continue;
+		}
+		float ahead = speed * 1.6f;
+		if (ahead > CG_FAN_AHEAD)
+		{
+			ahead = CG_FAN_AHEAD;
+		}
+		VectorScale(dir, speed + ahead * cg_clothFans.value, air);
+		trap->SendConsoleCommand(va("meshcloth_windzone %.0f %.0f %.0f %.0f %.0f %.0f %.0f %.0f %.0f %.0f\n", v[0], v[1], v[2],
+			v[3], v[4], v[5], air[0], air[1], air[2], speed));
+	}
+}
+
 // Grass force waves (2026-10-27): when someone's force push or pull starts (PW_DISINT_4 came on, PW_PULL with it for a
 // pull; not grip) or their repulse blast goes off, tell the renderer (renderer command grass_wave), which sends a wave
 // through the grass in front of them (all round for repulse). r_grassForceWave in the renderer scales it, 0 = off.
@@ -6705,51 +7959,244 @@ static const saberSliceSeg_t* CG_SaberSliceSeg(void* ghoul2, const int slot)
 	return ghoul2 ? SaberSlice_FindSeg(slot, CG_SaberSliceHasBone, ghoul2) : NULL;
 }
 
-// the glowing cut face: the bone's cross section (ellipse) laid on the cut plane
-static void CG_SaberSliceDrawCap(const centity_t* cent, const refEntity_t* ent, const int b, const float* world_plane, const float heat, const float side)
+// DH 2026-12-03 (as SP): the middle of a cut's face on the drawn model - where the bone line of slot b crosses the cut's
+// plane (world) - with the bone's direction u and how straight the plane stands on it (nu, at least 0.3). qfalse: no
+// such segment on this skeleton.
+static qboolean CG_SaberSliceFaceCenter(const centity_t* cent, const refEntity_t* ent, const int b, const float* world_plane, vec3_t center,
+	vec3_t u, float* nu_out)
 {
 	mdxaBone_t m_joint = { 0 }, m_child = { 0 };
-	vec3_t joint = { 0 }, child = { 0 }, j = { 0 }, c = { 0 }, u = { 0 }, n = { 0 }, center = { 0 }, a = { 0 }, c2 = { 0 };
-	polyVert_t verts[16] = { 0 };
-	byte col[4] = { 0 };
-	float nu = 0, r = 0, rx = 0, ry = 0, scale = 1.0f, h = 0;
+	vec3_t joint = { 0 }, child = { 0 }, j = { 0 }, c = { 0 };
+	float nu = 0, t = 0, seg = 0;
 	const saberSliceSeg_t* slice_seg = CG_SaberSliceSeg(cent->ghoul2, b);
 	if (!slice_seg || !CG_SaberSliceBoneModel(cent->ghoul2, slice_seg->bone, &m_joint, NULL)
 		|| !CG_SaberSliceBoneModel(cent->ghoul2, slice_seg->child, &m_child, NULL))
 	{
-		return;
+		return qfalse;
 	}
 	VectorSet(j, m_joint.matrix[0][3], m_joint.matrix[1][3], m_joint.matrix[2][3]);
 	VectorSet(c, m_child.matrix[0][3], m_child.matrix[1][3], m_child.matrix[2][3]);
 	CG_SaberSliceModelToWorld(ent, j, joint);
 	CG_SaberSliceModelToWorld(ent, c, child);
 	VectorSubtract(child, joint, u);
+	seg = VectorNormalize(u);
+	if (seg < 0.5f)
 	{
-		const float seg = VectorNormalize(u);
-		if (seg < 0.5f)
+		return qfalse;
+	}
+	nu = DotProduct(world_plane, u);
+	if (fabs(nu) < 0.3f)
+	{
+		nu = nu < 0.0f ? -0.3f : 0.3f;
+	}
+	// where the bone line crosses the plane
+	t = (world_plane[3] - DotProduct(world_plane, joint)) / nu;
+	if (t < -seg)
+	{
+		t = -seg;
+	}
+	else if (t > seg * 2.0f)
+	{
+		t = seg * 2.0f;
+	}
+	VectorMA(joint, t, u, center);
+	*nu_out = nu;
+	return qtrue;
+}
+
+/*
+Which of the entity's cuts have their face on it (DH 2026-12-03, as SP g_combat.cpp G_SaberSliceFaces). A body and each
+piece are the WHOLE model and the renderer leaves out what the cuts took; a cut's glowing face was drawn on every entity
+that has the cut in its list - also on the body whose stump a later cut gave to a piece (a disc at the unseen bone beside
+the body). MP keeps no owners: each cut's slot decides, as for the saber's hits in the game (g_combat.c
+G_SaberSliceFleshAt): the cut's own segment, and the spine after a trunk cut, by the plane; a limb's later segments go
+with the cut's piece; after a trunk cut every other limb with the side its first joint is on. Asked where the bone line
+crosses the cut - the middle of the face, where CG_SaberSliceDrawCap lays it. Bit s: cut s. All bits when the cuts
+cannot be judged; cg_saberSliceGone 0: all bits.
+*/
+#define CG_SLICEHAS_KEEP	0
+#define CG_SLICEHAS_PLANE	1
+#define CG_SLICEHAS_GONE	2
+
+// is 'later' on the same limb as 'slot', further out (a forearm after its upper arm)? One segment's child bone is the
+// next one's anchor bone.
+static qboolean CG_SaberSliceLater(const saberSliceSeg_t* const* seg, const int slot, const int later)
+{
+	const saberSliceSeg_t* at = slot >= 0 && slot < SABERSLICE_SLOT_COUNT ? seg[slot] : NULL;
+	for (int guard = 0; at && guard < 4; guard++)
+	{
+		const saberSliceSeg_t* next = NULL;
+		for (int b = 0; b < SABERSLICE_SLOT_COUNT && !next; b++)
 		{
-			return;
+			if (seg[b] && seg[b] != at && !SaberSlice_IsTorso(b) && !Q_stricmp(seg[b]->bone, at->child))
+			{
+				if (b == later)
+				{
+					return qtrue;
+				}
+				next = seg[b];
+			}
 		}
-		VectorCopy(world_plane, n);
-		nu = DotProduct(n, u);
+		at = next;
+	}
+	return qfalse;
+}
+
+// the first segment of the limb 'slot' is on (the upper arm for a forearm)
+static int CG_SaberSliceFirst(const saberSliceSeg_t* const* seg, int slot)
+{
+	for (int guard = 0; guard < 4; guard++)
+	{
+		int before = -1;
+		for (int b = 0; b < SABERSLICE_SLOT_COUNT && before < 0; b++)
+		{
+			if (seg[b] && b != slot && !SaberSlice_IsTorso(b) && !SaberSlice_IsNeck(b) && !Q_stricmp(seg[b]->child, seg[slot]->bone))
+			{
+				before = b;
+			}
+		}
+		if (before < 0)
+		{
+			break;
+		}
+		slot = before;
+	}
+	return slot;
+}
+
+// what the cut at 'cut_slot' (its plane in model space) leaves of the segment 'slot' to the side the body keeps
+static int CG_SaberSliceRel(void* ghoul2, const saberSliceSeg_t* const* seg, const int cut_slot, const int slot, const float* plane)
+{
+	if (slot == cut_slot)
+	{
+		return CG_SLICEHAS_PLANE;
+	}
+	if (SaberSlice_IsTorso(cut_slot))
+	{
+		mdxaBone_t m = { 0 };
+		if (SaberSlice_IsTorso(slot) || SaberSlice_IsNeck(slot))
+		{
+			return CG_SLICEHAS_PLANE; // the whole spine is cut by the plane
+		}
+		// a limb goes with the side its first joint is on
+		return CG_SaberSliceBoneModel(ghoul2, seg[CG_SaberSliceFirst(seg, slot)]->bone, &m, NULL)
+			&& m.matrix[0][3] * plane[0] + m.matrix[1][3] * plane[1] + m.matrix[2][3] * plane[2] - plane[3] > 0.0f
+			? CG_SLICEHAS_GONE : CG_SLICEHAS_KEEP;
+	}
+	return CG_SaberSliceLater(seg, cut_slot, slot) ? CG_SLICEHAS_GONE : CG_SLICEHAS_KEEP;
+}
+
+static int CG_SaberSliceFaces(const centity_t* cent, const int count)
+{
+	// asked every frame the entity is drawn: kept a while (a face comes or goes with a new cut, hardly with the pose)
+	static struct
+	{
+		void* ghoul2;
+		int count;
+		int newest;
+		int invert;
+		int time;
+		int faces;
+	} s_faces[MAX_GENTITIES];
+	const saberSliceSeg_t* seg[SABERSLICE_SLOT_COUNT] = { NULL };
+	float plane[MAX_SABER_SLICES][4] = { { 0 } };
+	const int all = (1 << count) - 1;
+	const int num = cent->currentState.number;
+	int faces = 0;
+	if (!cg_saberSliceGone.integer || count <= 1 || num < 0 || num >= MAX_GENTITIES)
+	{
+		return all; // (one cut: its face is always the entity's)
+	}
+	if (s_faces[num].ghoul2 == cent->ghoul2 && s_faces[num].count == count && s_faces[num].newest == cent->saberSliceTime[count - 1]
+		&& s_faces[num].invert == cent->saberSliceInvert && cg.time >= s_faces[num].time && cg.time < s_faces[num].time + 500)
+	{
+		return s_faces[num].faces;
+	}
+	s_faces[num].ghoul2 = cent->ghoul2;
+	s_faces[num].count = count;
+	s_faces[num].newest = cent->saberSliceTime[count - 1];
+	s_faces[num].invert = cent->saberSliceInvert;
+	s_faces[num].time = cg.time;
+	s_faces[num].faces = all;
+	for (int b = 0; b < SABERSLICE_SLOT_COUNT; b++)
+	{
+		seg[b] = CG_SaberSliceSeg(cent->ghoul2, b);
+	}
+	// the cuts' planes in model space
+	for (int k = 0; k < count; k++)
+	{
+		mdxaBone_t m = { 0 };
+		const int slot = cent->saberSliceBone[k];
+		if (slot < 0 || slot >= SABERSLICE_SLOT_COUNT || !seg[slot] || !CG_SaberSliceBoneModel(cent->ghoul2, seg[slot]->bone, &m, NULL)
+			|| !SaberSlice_PlaneFromBone((const float(*)[4])m.matrix, cent->saberSlicePlane[k], plane[k]))
+		{
+			return all;
+		}
+	}
+	for (int s = 0; s < count; s++)
+	{
+		const int slot = cent->saberSliceBone[s];
+		mdxaBone_t m_joint = { 0 }, m_child = { 0 };
+		vec3_t joint = { 0 }, child = { 0 }, u = { 0 }, center = { 0 };
+		qboolean owned = qtrue;
+		float len = 0, nu = 0, t = 0;
+		if (!CG_SaberSliceBoneModel(cent->ghoul2, seg[slot]->bone, &m_joint, NULL) || !CG_SaberSliceBoneModel(cent->ghoul2, seg[slot]->child, &m_child, NULL))
+		{
+			faces |= 1 << s;
+			continue;
+		}
+		VectorSet(joint, m_joint.matrix[0][3], m_joint.matrix[1][3], m_joint.matrix[2][3]);
+		VectorSet(child, m_child.matrix[0][3], m_child.matrix[1][3], m_child.matrix[2][3]);
+		VectorSubtract(child, joint, u);
+		len = VectorNormalize(u);
+		nu = DotProduct(plane[s], u);
 		if (fabs(nu) < 0.3f)
 		{
 			nu = nu < 0.0f ? -0.3f : 0.3f;
 		}
-		// where the bone line crosses the plane
+		t = (plane[s][3] - DotProduct(plane[s], joint)) / nu;
+		t = t < -len ? -len : t > len * 2.0f ? len * 2.0f : t;
+		VectorMA(joint, t, u, center);
+		for (int k = 0; k < count && owned; k++)
 		{
-			float t = (world_plane[3] - DotProduct(n, joint)) / nu;
-			if (t < -seg)
+			const float sign = (cent->saberSliceInvert & 1 << k) ? 1.0f : -1.0f; // a piece has its own cut's far side
+			int rel = 0;
+			if (k == s)
 			{
-				t = -seg;
+				continue;
 			}
-			else if (t > seg * 2.0f)
+			rel = CG_SaberSliceRel(cent->ghoul2, seg, cent->saberSliceBone[k], slot, plane[k]);
+			if (rel == CG_SLICEHAS_PLANE)
 			{
-				t = seg * 2.0f;
+				owned = (DotProduct(plane[k], center) - plane[k][3]) * sign >= -1.0f ? qtrue : qfalse;
 			}
-			VectorMA(joint, t, u, center);
+			else
+			{
+				owned = (rel == CG_SLICEHAS_GONE) == (sign > 0.0f) ? qtrue : qfalse;
+			}
+		}
+		if (owned)
+		{
+			faces |= 1 << s;
 		}
 	}
+	s_faces[num].faces = faces;
+	return faces;
+}
+
+// the glowing cut face: the bone's cross section (ellipse) laid on the cut plane
+static void CG_SaberSliceDrawCap(const centity_t* cent, const refEntity_t* ent, const int b, const float* world_plane, const float heat, const float side)
+{
+	vec3_t u = { 0 }, n = { 0 }, center = { 0 }, a = { 0 }, c2 = { 0 };
+	polyVert_t verts[16] = { 0 };
+	byte col[4] = { 0 };
+	float nu = 0, r = 0, rx = 0, ry = 0, scale = 1.0f, h = 0;
+	const saberSliceSeg_t* slice_seg = CG_SaberSliceSeg(cent->ghoul2, b);
+	if (!slice_seg || !CG_SaberSliceFaceCenter(cent, ent, b, world_plane, center, u, &nu))
+	{
+		return;
+	}
+	VectorCopy(world_plane, n);
 	if (cent->modelScale[2] > 0.0f)
 	{
 		scale = cent->modelScale[2];
@@ -6847,6 +8294,10 @@ qboolean CG_SaberSliceApply(centity_t* cent, refEntity_t* ent)
 	float hottest = 0.0f;
 	qboolean metal = qfalse;
 	static fxHandle_t sparks_fx = 0;
+	// which cuts have their face on this entity, and where the newest cut's face is for its embers (DH 2026-12-03)
+	qboolean gone_on = qfalse, ember_at_face = qfalse;
+	int faces = -1;
+	vec3_t ember_at = { 0 }, ember_dir = { 0 };
 
 	if (!cent || cent->saberSliceCount <= 0 || !ent || !ent->ghoul2 || !cent->ghoul2)
 	{
@@ -6868,6 +8319,8 @@ qboolean CG_SaberSliceApply(centity_t* cent, refEntity_t* ent)
 	caps = CG_SaberSliceUseCaps();
 	cool_time = cg_saberSliceCoolTime.integer > 100 ? cg_saberSliceCoolTime.integer : 100;
 	metal = CG_SaberSliceIsMetal(cent);
+	gone_on = cg_saberSliceGone.integer ? qtrue : qfalse;
+	faces = gone_on ? CG_SaberSliceFaces(cent, count) : -1;
 
 	ent->sliceCount = 0;
 	ent->sliceInvert = 0;
@@ -6901,10 +8354,21 @@ qboolean CG_SaberSliceApply(centity_t* cent, refEntity_t* ent)
 			{
 				hottest = heat;
 			}
-			if (caps)
+			// only a face the entity has: a cut whose stump went with another piece has none here (its disc hung at the
+			// unseen bone beside the body, DH 2026-12-03)
+			if (caps && (faces & 1 << s) != 0)
 			{
 				// the body keeps the negative side, the piece the positive side
 				CG_SaberSliceDrawCap(cent, ent, cent->saberSliceBone[s], ent->slicePlane[n], heat, piece ? 1.0f : -1.0f);
+			}
+			if (gone_on && s == count - 1 && heat > (metal ? 0.6f : 0.25f) && cent->saberSliceFxTime <= cg.time)
+			{
+				// the embers come from the newest cut's face itself, not from its anchor joint: on a piece that joint is
+				// in its unseen rest - they hung beside the piece (DH 2026-12-03). Out of the face, away from the entity.
+				vec3_t u = { 0 };
+				float nu = 0.0f;
+				ember_at_face = CG_SaberSliceFaceCenter(cent, ent, cent->saberSliceBone[s], ent->slicePlane[n], ember_at, u, &nu);
+				VectorScale(ent->slicePlane[n], piece ? -1.0f : 1.0f, ember_dir);
 			}
 			// the renderer places the cut on the skeleton it draws (smoothed, ragdoll), so it gets the bone space
 			// plane; the world plane above was only for the cap disc. Our bolt matrices are unsmoothed: a falling
@@ -6928,12 +8392,16 @@ qboolean CG_SaberSliceApply(centity_t* cent, refEntity_t* ent)
 		mdxaBone_t m = { 0 };
 		const saberSliceSeg_t* seg = CG_SaberSliceSeg(cent->ghoul2, cent->saberSliceBone[count - 1]);
 		cent->saberSliceFxTime = cg.time + 700;
-		if (seg && CG_SaberSliceBoneModel(cent->ghoul2, seg->bone, &m, &bolt) && bolt >= 0)
+		if (metal && !sparks_fx)
 		{
-			if (metal && !sparks_fx)
-			{
-				sparks_fx = trap->FX_RegisterEffect("sparks/spark_nosnd");
-			}
+			sparks_fx = trap->FX_RegisterEffect("sparks/spark_nosnd");
+		}
+		if (ember_at_face)
+		{
+			trap->FX_PlayEffectID(metal && sparks_fx ? sparks_fx : cgs.effects.mSaberlimb_Bolton, ember_at, ember_dir, -1, -1, qfalse);
+		}
+		else if (seg && CG_SaberSliceBoneModel(cent->ghoul2, seg->bone, &m, &bolt) && bolt >= 0)
+		{
 			trap->FX_PlayBoltedEffectID(metal && sparks_fx ? sparks_fx : cgs.effects.mSaberlimb_Bolton, ent->origin, cent->ghoul2, bolt,
 				cent->currentState.number, 0, 0, qtrue);
 		}
@@ -6949,6 +8417,119 @@ static void CG_SaberSliceFreeze(void* ghoul2, const char* bone)
 	{
 		trap->G2API_SetBoneAnim(ghoul2, 0, bone, (int)frame, (int)frame + 1, BONE_ANIM_OVERRIDE_FREEZE, 1.0f, cg.time, frame, 0);
 	}
+}
+
+// SJE 2026-12-02: the piece's model scale (CG_General sets cent->modelScale after this)
+static void CG_SaberSlicePieceScale(const centity_t* cent, vec3_t scale)
+{
+	const float s = cent->currentState.iModelScale ? cent->currentState.iModelScale / 100.0f : 1.0f;
+	VectorSet(scale, s, s, s);
+}
+
+// SJE 2026-12-02: puts the cut bone on lerpOrigin (as G2API_SetNewOrigin did): the model's origin goes back by the
+// bone's model space position, turned with the piece
+static void CG_SaberSlicePieceOrigin(centity_t* cent)
+{
+	mdxaBone_t m = { 0 };
+	vec3_t no_scale = { 0, 0, 0 };
+	vec3_t axis[3] = { { 0 } };
+	vec3_t scale = { 0 };
+	if (cent->saberSliceAnchorBolt < 0
+		|| !trap->G2API_GetBoltMatrix(cent->ghoul2, 0, cent->saberSliceAnchorBolt, &m, vec3_origin, vec3_origin, cg.time,
+			cgs.game_models, no_scale))
+	{
+		return;
+	}
+	AnglesToAxis(cent->lerpAngles, axis);
+	CG_SaberSlicePieceScale(cent, scale);
+	for (int i = 0; i < 3; i++)
+	{
+		VectorMA(cent->lerpOrigin, -m.matrix[i][3] * scale[i], axis[i], cent->lerpOrigin);
+	}
+}
+
+// SJE 2026-12-02 (as SP item 565): a piece that has come to rest ragdolls like a corpse (broadsword), settling towards
+// BOTH_DEADFLOP1 / 2, instead of lying in the stiff pose it was cut in. qfalse = no ragdoll for it.
+static qboolean CG_SaberSlicePieceRagStart(centity_t* cent, const centity_t* body)
+{
+	mdxaBone_t m = { 0 };
+	vec3_t scale = { 0 };
+	int rag_anim = BOTH_DEADFLOP1;
+	int pelvis = 0;
+	const animation_t* anim = NULL;
+
+	if (!broadsword.integer || !body || body->localAnimIndex < 0 || body->localAnimIndex >= MAX_ANIM_FILES
+		|| !bgAllAnims[body->localAnimIndex].anims || !BG_AnimSetIsHumanoid(body->localAnimIndex)
+		|| G_RagDollDisallowedClass(body->currentState.botclass))
+	{
+		return qfalse;
+	}
+	CG_SaberSlicePieceScale(cent, scale);
+	pelvis = trap->G2API_AddBolt(cent->ghoul2, 0, "pelvis");
+	if (pelvis >= 0 && trap->G2API_GetBoltMatrix(cent->ghoul2, 0, pelvis, &m, cent->lerpAngles, cent->lerpOrigin, cg.time,
+		cgs.game_models, scale))
+	{
+		vec3_t dir = { 0 };
+		BG_GiveMeVectorFromMatrix(&m, NEGATIVE_Z, dir);
+		if (dir[2] > 0.1f)
+		{
+			rag_anim = BOTH_DEADFLOP2; // facing up
+		}
+	}
+	anim = &bgAllAnims[body->localAnimIndex].anims[rag_anim];
+	if (anim->numFrames <= 0)
+	{
+		return qfalse;
+	}
+	cent->saberSliceRagStart = anim->firstFrame;
+	cent->saberSliceRagEnd = anim->firstFrame + anim->numFrames;
+	VectorCopy(cent->lerpOrigin, cent->saberSliceRagOrg);
+	VectorCopy(cent->lerpAngles, cent->saberSliceRagAngles);
+
+	// the spine angles would fight the ragdoll, as CG_RagDoll
+	CG_G2SetBoneAngles(cent->ghoul2, 0, "upper_lumbar", vec3_origin, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y,
+		NEGATIVE_Z, cgs.game_models, 0, cg.time);
+	CG_G2SetBoneAngles(cent->ghoul2, 0, "lower_lumbar", vec3_origin, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y,
+		NEGATIVE_Z, cgs.game_models, 0, cg.time);
+	CG_G2SetBoneAngles(cent->ghoul2, 0, "thoracic", vec3_origin, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y,
+		NEGATIVE_Z, cgs.game_models, 0, cg.time);
+	CG_G2SetBoneAngles(cent->ghoul2, 0, "cervical", vec3_origin, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y,
+		NEGATIVE_Z, cgs.game_models, 0, cg.time);
+	cent->saberSliceRagTime = cg.time;
+	return qtrue;
+}
+
+// every frame once it ragdolls: it stays where it came to rest
+static void CG_SaberSlicePieceRagDoll(centity_t* cent)
+{
+	sharedRagDollParams_t t_parms;
+	sharedRagDollUpdateParams_t tu_parms;
+	vec3_t scale = { 0 };
+
+	memset(&t_parms, 0, sizeof t_parms);
+	memset(&tu_parms, 0, sizeof tu_parms);
+	CG_SaberSlicePieceScale(cent, scale);
+	VectorCopy(cent->saberSliceRagOrg, cent->lerpOrigin);
+	VectorCopy(cent->saberSliceRagAngles, cent->lerpAngles);
+
+	t_parms.startFrame = cent->saberSliceRagStart;
+	t_parms.endFrame = cent->saberSliceRagEnd;
+	VectorCopy(cent->lerpAngles, t_parms.angles);
+	VectorCopy(cent->lerpOrigin, t_parms.position);
+	VectorCopy(scale, t_parms.scale);
+	t_parms.me = cent->currentState.number;
+	t_parms.collisionType = 1;
+	t_parms.RagPhase = RP_DEATH_COLLISION;
+	t_parms.fShotStrength = 4.0f;
+	trap->G2API_SetRagDoll(cent->ghoul2, &t_parms);
+
+	VectorCopy(cent->lerpAngles, tu_parms.angles);
+	VectorCopy(cent->lerpOrigin, tu_parms.position);
+	VectorCopy(scale, tu_parms.scale);
+	tu_parms.me = cent->currentState.number;
+	tu_parms.settleFrame = t_parms.endFrame - 1;
+	VectorClear(tu_parms.velocity);
+	trap->G2API_AnimateG2Models(cent->ghoul2, cg.time, &tu_parms);
 }
 
 /*
@@ -6993,6 +8574,7 @@ qboolean CG_SaberSlicePiece(centity_t* cent)
 		{
 			trap->G2API_CleanGhoul2Models(&cent->ghoul2);
 		}
+		CG_LimbBodyForget(cent); // (a new model: not the old piece's body)
 		trap->G2API_DuplicateGhoul2Instance(body->ghoul2, &cent->ghoul2);
 		if (!cent->ghoul2)
 		{
@@ -7003,12 +8585,18 @@ qboolean CG_SaberSlicePiece(centity_t* cent)
 		CG_SaberSliceFreeze(cent->ghoul2, "lower_lumbar");
 		CG_SaberSliceFreeze(cent->ghoul2, "Motion");
 		{
+			// SJE 2026-12-02: the piece turns around the cut bone by moving its origin (CG_SaberSlicePieceOrigin), not
+			// with G2API_SetNewOrigin, which can't be taken off again for the ragdoll
 			const saberSliceSeg_t* seg = CG_SaberSliceSeg(cent->ghoul2, bone);
+			cent->saberSliceAnchorBolt = -1;
 			if (seg && CG_SaberSliceBoneModel(cent->ghoul2, seg->bone, &m, &anchor_bolt) && anchor_bolt >= 0)
 			{
-				trap->G2API_SetNewOrigin(cent->ghoul2, anchor_bolt);
+				cent->saberSliceAnchorBolt = anchor_bolt;
 			}
 		}
+		cent->saberSliceRagTime = 0;
+		cent->saberSliceRestTime = cg.time;
+		VectorCopy(cent->lerpOrigin, cent->saberSliceRestOrg);
 
 		// the piece keeps the body's earlier cuts, plus the new one the other way round
 		cent->saberSliceCount = 0;
@@ -7043,6 +8631,13 @@ qboolean CG_SaberSlicePiece(centity_t* cent)
 		VectorCopy(cent->lerpOrigin, cent->turAngles);
 	}
 
+	// SJE 2026-12-02: ragdolling: it stays where it came to rest
+	if (cent->saberSliceRagTime)
+	{
+		CG_SaberSlicePieceRagDoll(cent);
+		return qtrue;
+	}
+
 	// ExPhys moves the piece in steps: smooth it like the old limbs
 	if (DistanceSquared(cent->turAngles, cent->lerpOrigin) > 18000.0f)
 	{
@@ -7067,6 +8662,19 @@ qboolean CG_SaberSlicePiece(centity_t* cent)
 		const float spin = SaberSlice_IsTorso(bone) ? 40.0f : 160.0f;
 		cent->lerpAngles[PITCH] += spin * tumble * ((seed % 5) - 2) * 0.5f;
 		cent->lerpAngles[ROLL] += spin * tumble * (((seed / 5) % 5) - 2) * 0.5f;
+	}
+
+	// SJE 2026-12-02: come to rest (not moved for 250 ms, the tumble done): ragdoll from here on
+	if (DistanceSquared(cent->lerpOrigin, cent->saberSliceRestOrg) > 1.0f)
+	{
+		VectorCopy(cent->lerpOrigin, cent->saberSliceRestOrg);
+		cent->saberSliceRestTime = cg.time;
+	}
+	CG_SaberSlicePieceOrigin(cent);
+	if (cg.time - cent->saberSliceSpawnTime > 800 && cg.time - cent->saberSliceRestTime > 250
+		&& CG_SaberSlicePieceRagStart(cent, body))
+	{
+		CG_SaberSlicePieceRagDoll(cent);
 	}
 	return qtrue;
 }
@@ -7157,7 +8765,7 @@ static void CG_DrawPlayerShield(const centity_t* cent, vec3_t origin)
 	ent.origin[2] += 10.0;
 	AnglesToAxis(cent->damageAngles, ent.axis);
 
-	int alpha = 255.0f * ((cent->damageTime - cg.time) / MIN_SHIELD_TIME) + Q_flrand(0.1f, 1.0f) * 16;
+	int alpha = 255.0f * (((double)cent->damageTime - cg.time) / MIN_SHIELD_TIME) + Q_flrand(0.1f, 1.0f) * 16;
 	if (alpha > 255)
 		alpha = 255;
 
@@ -17364,7 +18972,7 @@ static void SmoothTrueView(vec3_t eye_angles)
 	}
 
 	//Prevent camera flicker while landing.
-	if (cg.predictedPlayerState.legsAnim == BOTH_LAND1
+	if ((cg.predictedPlayerState.legsAnim == BOTH_LAND1 || cg.predictedPlayerState.legsAnim == BOTH_LAND1_MAUL || cg.predictedPlayerState.legsAnim == BOTH_LAND1_VADER || cg.predictedPlayerState.legsAnim == BOTH_LAND1_YODA)
 		|| cg.predictedPlayerState.legsAnim == BOTH_LAND2
 		|| cg.predictedPlayerState.legsAnim == BOTH_LAND3
 		|| cg.predictedPlayerState.legsAnim == BOTH_LANDBACK1
@@ -17375,12 +18983,12 @@ static void SmoothTrueView(vec3_t eye_angles)
 	}
 
 	//Prevent the camera flicker while switching to the saber.
-	if (cg.predictedPlayerState.torsoAnim == BOTH_STAND2TO1
-		|| cg.predictedPlayerState.torsoAnim == BOTH_STAND1TO2
-		|| cg.predictedPlayerState.torsoAnim == BOTH_S1_S7
-		|| cg.predictedPlayerState.torsoAnim == BOTH_S7_S1
-		|| cg.predictedPlayerState.torsoAnim == BOTH_S1_S6
-		|| cg.predictedPlayerState.torsoAnim == BOTH_S6_S1
+	if ((cg.predictedPlayerState.torsoAnim == BOTH_STAND2TO1 || cg.predictedPlayerState.torsoAnim == BOTH_STAND2TO1_CAL || cg.predictedPlayerState.torsoAnim == BOTH_STAND2TO1_MAUL || cg.predictedPlayerState.torsoAnim == BOTH_STAND2TO1_VADER || cg.predictedPlayerState.torsoAnim == BOTH_STAND2TO1_YODA)
+		|| (cg.predictedPlayerState.torsoAnim == BOTH_STAND1TO2 || cg.predictedPlayerState.torsoAnim == BOTH_S1_S6_GRIEV || cg.predictedPlayerState.torsoAnim == BOTH_STAND1TO2_CAL || cg.predictedPlayerState.torsoAnim == BOTH_STAND1TO2_MAUL || cg.predictedPlayerState.torsoAnim == BOTH_STAND1TO2_VADER || cg.predictedPlayerState.torsoAnim == BOTH_STAND1TO2_YODA)
+		|| (cg.predictedPlayerState.torsoAnim == BOTH_S1_S7 || cg.predictedPlayerState.torsoAnim == BOTH_S1_S7_CAL || cg.predictedPlayerState.torsoAnim == BOTH_S1_S7_MAUL)
+		|| (cg.predictedPlayerState.torsoAnim == BOTH_S7_S1 || cg.predictedPlayerState.torsoAnim == BOTH_S7_S1_MAUL)
+		|| (cg.predictedPlayerState.torsoAnim == BOTH_S1_S6 || cg.predictedPlayerState.torsoAnim == BOTH_S1_S6_MAUL)
+		|| (cg.predictedPlayerState.torsoAnim == BOTH_S6_S1 || cg.predictedPlayerState.torsoAnim == BOTH_S6_S1_MAUL)
 		|| cg.predictedPlayerState.torsoAnim == BOTH_DOOKU_FULLDRAW
 		|| cg.predictedPlayerState.torsoAnim == BOTH_DOOKU_SMALLDRAW
 		|| cg.predictedPlayerState.torsoAnim == BOTH_SABER_IGNITION
@@ -17950,7 +19558,7 @@ static void CG_SaberBlasterArmPose(centity_t* cent) // not const: the Ghoul2 cal
 		&& !PM_FlippingAnim(es->legsAnim)
 		&& !PM_InSaberLock(es->torsoAnim)
 		&& es->torsoAnim != BOTH_RELOAD
-		&& !(es->legsAnim >= BOTH_ROLL_F && es->legsAnim <= BOTH_ROLL_R)
+		&& !(BG_InAnimRange(es->legsAnim, BOTH_ROLL_F, BOTH_ROLL_R))
 		&& es->legsAnim != BOTH_ROLL_F1 && es->legsAnim != BOTH_ROLL_F2
 		&& es->saberMove <= LS_READY // swings, parries, blocks: the body's own anims, the arm only idle or shooting (DH)
 		&& !(es->ManualBlockingFlags & 1 << MBF_HOLDINGBLOCK))
@@ -17967,11 +19575,9 @@ static void CG_SaberBlasterArmPose(centity_t* cent) // not const: the Ghoul2 cal
 				cent->saberBlasterAimUntil = cg.time + SABERBLASTER_AIM_HOLD;
 			}
 			cent->saberBlasterTorsoKey = torso_key;
-			state = cg.time < cent->saberBlasterAimUntil ? 2 : 1;
-			if (state == 1 && BG_SaberBlasterTorsoAnim(es->torsoAnim, es->legsAnim, es->weapon, es->fireflag, charge_start) == BOTH_STAND1)
-			{
-				state = 0; // standing idle: plain BOTH_STAND1 like the other styles (DH)
-			}
+			// SJE 2026-12-02: the arm only comes out to aim (a shot, a charge); the low pose (1) is no longer used: the
+			// body's own anims (stand, walk, run) hold the pistol like the other styles. As SP
+			state = cg.time < cent->saberBlasterAimUntil ? 2 : 0;
 		}
 	}
 
@@ -19687,6 +21293,933 @@ static void CG_DroidWreckFx(centity_t* cent, const refEntity_t* ent)
 	}
 }
 
+/*
+Players and NPCs outside the view (cg_offscreenPlayers, default 1; NicJK Unlimited b1e7db270, 2026-12-01)
+
+One the camera can't have in frame gets none of the work that only matters for drawing: no bone angles, shadow or
+splash traces, model, saber blades, trails, lights or effects. What can be heard is kept: the animation still runs
+(footsteps and other animation sounds come from it), a lit saber still hums and a sphere shield still loops. Nothing
+is unloaded, so there's no hitch when he comes into view. The test is a sphere of 160 units (or the model's own size,
+if bigger) round him against the view, so a saber, shadow or effect reaching in from just outside is still drawn.
+Never skipped: the player being watched, riders and carried players, vehicles, the dead and ragdolls. 0 turns it off.
+*/
+extern qboolean CG_CullPointAndRadius(const vec3_t pt, float radius);
+
+static qboolean CG_PlayerOutsideView(const centity_t* cent, const float model_radius)
+{
+	static vmCvar_t cg_offscreenPlayers;
+	static qboolean registered = qfalse;
+	vec3_t mid = { 0 };
+
+	if (!registered)
+	{
+		trap->Cvar_Register(&cg_offscreenPlayers, "cg_offscreenPlayers", "1", CVAR_ARCHIVE);
+		registered = qtrue;
+	}
+	trap->Cvar_Update(&cg_offscreenPlayers);
+	if (!cg_offscreenPlayers.integer || !cg.snap)
+	{
+		return qfalse;
+	}
+	if (cent->currentState.eType != ET_PLAYER && cent->currentState.eType != ET_NPC
+		|| cent->currentState.eType == ET_NPC && cent->currentState.NPC_class == CLASS_VEHICLE
+		|| cent->currentState.number == cg.snap->ps.clientNum || cent->currentState.number == cg.predictedPlayerState.clientNum
+		|| cent->currentState.m_iVehicleNum || cent->currentState.heldByClient || cg.predictedPlayerState.m_iVehicleNum
+		|| cent->currentState.eFlags & EF_DEAD || cent->isRagging)
+	{
+		return qfalse;
+	}
+	VectorCopy(cent->lerpOrigin, mid);
+	mid[2] += 12;
+	return CG_CullPointAndRadius(mid, model_radius > 160.0f ? model_radius : 160.0f);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// FOOT IK (SP cg_players.cpp CG_FootIK, DH 2026-12-01 .. 12-02; the MP port): a figure's feet sit on the ground
+// under them.
+//   cg_footIK 1 (0 = off), cg_footIKMove 1 (also while he walks / runs), cg_footIKTilt 1 (the foot lies along a slope),
+//   cg_footIKRange 1500, cg_footIKDebug (1 = a FUSSIK line per figure every 200 ms, 2 = every frame + the renderer's
+//   KNIE lines for the own player), cg_footIKRunDrop 1, cg_footIKMoveLift 9, cg_footIKStandLift 18, cg_footIKLean 1,
+//   cg_footIKLeanScale 1 - all as SP. The server's bg_footIK 1 (systeminfo) puts Raven's five slope poses away for it
+//   (bg_pmove.c PM_AdjustStandAnimForSlope, SP CG_FootIKActive); with bg_footIK 0 they are back and the IK is off.
+// The animation takes the ground to be flat, at the bottom of the bounding box. On stairs, a slope or a ledge the box
+// rests on its highest point and the feet hang in the air over the lower ground - or stick in the higher. Every frame
+// the ground under each foot is traced (world and things that stand still, no bodies) and the renderer is given
+// numbers (BONE_FOOT_IK, CBoneCache in tr_ghoul2.cpp): how far the pelvis comes down, how far each ankle is raised
+// against the animation, the ground's normal under each foot, the lean. The renderer bends the legs on the
+// animation's own pose. Eased in and out (160 ms), smoothed; the numbers die 300 ms after they were given.
+//   STANDING: the ground is looked for at spots held while he stands; a foot whose ground changes by a step takes a
+//     small step. The pelvis comes down to the lower ground, but not so far that the foot on the higher ground had
+//     to be raised by more than cg_footIKStandLift; it rolls towards the foot that stands higher.
+//   WALKING / RUNNING: the pelvis goes to the ground under his middle (the mean of five places along his way: a
+//     flight of steps is the ramp he climbs), lower when the ground falls away ahead of him, never so low that a
+//     standing foot had to be raised by more than cg_footIKMoveLift; its height is kept in the world. He leans into
+//     the slope under his way. Running down a flight of stairs (in the air from step to step) he is still led down
+//     while there is ground in the pelvis' reach under the box (SP 3a9adbe).
+// MP differences: the cgame has no G2API_SetBoneAnglesMatrix - the numbers go through G2API_SetBoneIKState with
+// IKS_FOOT_IK (q_shared.h; the MP renderers' G2_API.cpp set them with BONE_FOOT_IK). A figure's state comes from its
+// entity state (the own player: the predicted player state), the feet from its foot tags (G2API_GetBoltMatrix, the
+// pose as it is drawn). Only the drawing has the pose: the server's hit tests keep the animation's legs.
+// Off: the own player in first person, the dead and ragdolls, held / riding figures, ducking, standing on something
+// that moves, clips that are neither a stand nor a walk / run, skeletons of their own (rancor, wampa, droids ...).
+// ---------------------------------------------------------------------------------------------------------------
+extern qboolean PM_StandingAnim(int anim);
+extern qboolean PM_StandingidleAnim(int anim);
+extern qboolean PM_StandingAtReadyAnim(int anim);
+extern qboolean PM_SaberStanceAnim(int anim);
+extern qboolean PM_InSlopeAnim(int anim);
+extern qboolean PM_WalkingAnim(int anim);
+extern qboolean PM_RunningAnim(int anim);
+extern qboolean PM_CrouchAnim(int anim);
+#define FOOTIK_MAX_DROP			18.0f	// the pelvis comes down by at most this (a step is 18)
+#define FOOTIK_MAX_LIFT			18.0f	// an ankle is never raised by more than this
+#define FOOTIK_STAND_MAX_LIFT	18.0f	// standing: an ankle is raised by at most this (cg_footIKStandLift)
+#define FOOTIK_TRACE_UP			20.0f	// the ground is looked for from this far above the box's bottom
+#define FOOTIK_RATE				10.0f	// standing: how fast drop and lift follow, per second
+#define FOOTIK_SETTLE_RATE		20.0f	// ... in the first moment after he has stopped ...
+#define FOOTIK_SETTLE_MS		300		// ... this long
+#define FOOTIK_HIP_ROLL			0.8f	// standing: degrees the pelvis rolls per unit one ankle is raised more than the other
+#define FOOTIK_MAX_HIP_ROLL		8.0f	// ... at most
+#define FOOTIK_LEAN_PER_SLOPE	28.0f	// walking / running: degrees he leans into a slope of 1 (45 degrees)
+#define FOOTIK_MAX_LEAN			15.0f	// ... forward (up the slope) at most
+#define FOOTIK_MAX_LEAN_BACK	8.0f	// ... back (down it) at most
+#define FOOTIK_LEAN_SPEED		220.0f	// ... in full from this speed over the ground
+#define FOOTIK_LEAN_RATE		6.0f	// how fast roll and lean follow, per second
+#define FOOTIK_MOVE_DOWN_RATE	12.0f	// walking / running: the pelvis going down to lower ground
+#define FOOTIK_DOWN_SPEED		90.0f	// ... times his speed over the ground / this (at least 1) ...
+#define FOOTIK_DOWN_SPEED_MOST	3.0f	// ... at most this many times as fast (running down a flight of stairs)
+#define FOOTIK_MOVE_UP_RATE		28.0f	// walking / running: the pelvis coming up (in world height) ...
+#define FOOTIK_MOVE_UP_FAST		40.0f	// ... when it is lower than the feet allow
+#define FOOTIK_MOVE_LIFT_RATE	45.0f	// walking / running: an ankle going up
+#define FOOTIK_MOVE_SINK_RATE	14.0f	// walking / running: an ankle coming down again
+#define FOOTIK_LEAD_TIME		0.07f	// walking / running: a foot's ground is also looked for this far ahead of it (seconds)
+#define FOOTIK_LEAD_MAX			14.0f	// ... at most this far
+#define FOOTIK_SWING_SPEED		30.0f	// walking / running: a foot this much faster over the ground than the other swings
+#define FOOTIK_MOVE_MAX_LIFT	9.0f	// walking / running: an ankle is raised by at most this (cg_footIKMoveLift)
+#define FOOTIK_LINE_STEP		6.4f	// walking / running: the ground under his middle is the mean of five places this far apart
+#define FOOTIK_LINE_AHEAD		12.0f	// walking / running: ground that falls away ahead of him counts as from this far ahead
+#define FOOTIK_TILT_RATE		12.0f	// how fast a foot's tilt follows
+#define FOOTIK_MAX_TILT			35.0f	// degrees
+#define FOOTIK_BLEND_MS			160.0f	// easing in / out
+#define FOOTIK_STILL_SPEED		15.0f	// "stands": slower than this
+#define FOOTIK_EDGE_MS			80		// standing: another ground height counts once it has held this long
+#define FOOTIK_AIR_GRACE_MS		150		// walking: this long in the air is still "on the ground"
+#define FOOTIK_STEP_JUMP		6.0f	// standing: a change of the ground of this much is a step ...
+#define FOOTIK_STEP_MS			300		// ... taken in this time ...
+#define FOOTIK_STEP_ARC			4.0f	// ... with the foot this much higher on the way
+
+typedef struct cgFootIK_s
+{
+	const void* info;	// the model instance this state belongs to
+	int wantTime;		// cg.time it last qualified
+	int lastTime;		// cg.time of the last update
+	int debugTime;
+	int groundTime;		// cg.time he last had ground under him
+	float weight;		// 0 .. 1
+	float drop;			// pelvis shift in use (<= 0)
+	float lift[2];		// ankle lift in use (>= 0): left, right
+	vec3_t normal[2];	// each foot's ground normal in use (world)
+	int stepTime[2];	// standing: when this foot's ground last changed by a step
+	float prevFoot[2][2];	// walking: where each foot was a frame ago (its own speed over the ground)
+	int prevFootTime;
+	int lastMode;		// what the IK was for him a frame ago
+	int standTime;		// cg.time he came to stand (from walking / running)
+	float hipRoll;		// degrees in use: the pelvis' roll (the left hip up) ...
+	float leanPitch;	// ... his lean forward ...
+	float leanSide;		// ... and to his right
+	float pelvisWorld;	// walking / running: the pelvis' height in the WORLD (the box's bottom + drop)
+	float pelvisAim;	// ... and the first step of its smoothing
+	qboolean worldKnown;
+	qboolean sent;		// the renderer holds numbers of ours
+	// the ground under each foot as accepted
+	qboolean groundKnown;
+	float spot[2][2];	// where each foot's ground is looked for (standing: held)
+	vec3_t spotOrigin;
+	float spotYaw;
+	int spotAnim;
+	float ground[2];
+	qboolean groundOk[2];
+	vec3_t groundNormal[2];
+	float cand[2];
+	qboolean candOk[2];
+	int candTime[2];
+} cgFootIK_t;
+static cgFootIK_t cg_footIkState[MAX_GENTITIES];
+static const char* const cg_footIkAnkle[2] = { "ltalus", "rtalus" };
+static const char* const cg_footIkPelvis = "pelvis";
+
+// what CG_FootIK reads of a figure: the own player from the predicted player state, the others from their entity state
+typedef struct cgFootIKFig_s
+{
+	qboolean own;
+	int legs;				// legs anim (unstyled)
+	int ground;				// groundEntityNum
+	const float* velocity;
+	float bottom;			// the box's bottom under the origin (mins[2] < 0)
+	int pmType;
+	qboolean ducked;
+	qboolean riding;
+} cgFootIKFig_t;
+
+// the server's say (bg_footIK, systeminfo): 0 = Raven's slope poses and no foot IK
+static qboolean CG_FootIKAllowed(void)
+{
+	static int checkTime = -1;
+	static qboolean allowed = qtrue;
+	if (cg.time != checkTime)
+	{
+		char buf[8] = { 0 };
+		trap->Cvar_VariableStringBuffer("bg_footIK", buf, sizeof buf);
+		allowed = !buf[0] || atoi(buf) > 0 ? qtrue : qfalse;
+		checkTime = cg.time;
+	}
+	return allowed;
+}
+
+// one bone's numbers for the renderer (SP: G2API_SetBoneAnglesMatrix with BONE_FOOT_IK; the matrix row by row in the
+// four vectors, q_shared.h IKS_FOOT_IK)
+static void CG_FootIKBone(void* ghoul2, const char* bone, const mdxaBone_t* m)
+{
+	sharedSetBoneIKStateParams_t p;
+	float* to[4];
+	memset(&p, 0, sizeof p);
+	to[0] = p.pcjMins;
+	to[1] = p.pcjMaxs;
+	to[2] = p.origin;
+	to[3] = p.angles;
+	for (int k = 0; k < 12; k++)
+	{
+		to[k / 3][k % 3] = m->matrix[k / 4][k % 4];
+	}
+	trap->G2API_SetBoneIKState(ghoul2, cg.time, bone, IKS_FOOT_IK, &p);
+}
+
+// the numbers for the renderer (z and the normals in model space; weight 0 = nothing from now on)
+static void CG_FootIKSend(const centity_t* cent, const float weight, const float drop, const float lift_l, const float lift_r,
+	const vec3_t normal_l, const vec3_t normal_r, const float hip_roll, const float lean_forward, const float lean_side,
+	const qboolean debug_knee)
+{
+	mdxaBone_t m;
+	memset(&m, 0, sizeof m);
+	m.matrix[0][0] = weight;
+	m.matrix[1][0] = (float)cg.time;
+	m.matrix[2][3] = drop;
+	m.matrix[0][2] = hip_roll; // degrees: the pelvis rolls (the left hip up), the spine takes it back
+	m.matrix[1][2] = lean_forward;
+	m.matrix[2][2] = lean_side; // to his right
+	m.matrix[0][1] = debug_knee ? 1.0f : 0.0f; // the renderer prints a KNIE line per solved leg
+	CG_FootIKBone(cent->ghoul2, cg_footIkPelvis, &m);
+	m.matrix[0][2] = m.matrix[1][2] = m.matrix[2][2] = m.matrix[0][1] = 0.0f;
+	m.matrix[2][0] = 1.0f; // an offset from the animation's ankle
+	m.matrix[2][3] = lift_l;
+	m.matrix[0][1] = normal_l[0];
+	m.matrix[1][1] = normal_l[1];
+	m.matrix[2][1] = normal_l[2];
+	CG_FootIKBone(cent->ghoul2, cg_footIkAnkle[0], &m);
+	m.matrix[2][3] = lift_r;
+	m.matrix[0][1] = normal_r[0];
+	m.matrix[1][1] = normal_r[1];
+	m.matrix[2][1] = normal_r[2];
+	CG_FootIKBone(cent->ghoul2, cg_footIkAnkle[1], &m);
+}
+
+static void CG_FootIKOff(const centity_t* cent)
+{
+	const vec3_t up = { 0.0f, 0.0f, 1.0f };
+	CG_FootIKSend(cent, 0.0f, 0.0f, 0.0f, 0.0f, up, up, 0.0f, 0.0f, 0.0f, qfalse);
+}
+
+// skeletons with bones of their own (bg_pmove.c BG_ClassHasBadBones) and the big walkers
+static qboolean CG_FootIKOddClass(const int npc_class)
+{
+	switch (npc_class)
+	{
+	case CLASS_WAMPA:
+	case CLASS_ROCKETTROOPER:
+	case CLASS_SABER_DROID:
+	case CLASS_HAZARD_TROOPER:
+	case CLASS_ASSASSIN_DROID:
+	case CLASS_DROIDEKA:
+	case CLASS_RANCOR:
+	case CLASS_ATST:
+	case CLASS_GALAKMECH:
+	case CLASS_VEHICLE:
+		return qtrue;
+	default:;
+	}
+	return qfalse;
+}
+
+// What is the foot IK for this figure now: 0 nothing, 1 he stands, 2 he walks / runs
+static int CG_FootIKMode(const centity_t* cent, const cgFootIKFig_t* fig, const cgFootIK_t* st)
+{
+	const entityState_t* es = &cent->currentState;
+	if (!cg_footIK.integer || !CG_FootIKAllowed())
+	{
+		return 0;
+	}
+	if (es->eFlags & EF_DEAD || cent->isRagging || es->eFlags & EF_NODRAW)
+	{
+		return 0; // the dead lie
+	}
+	if (fig->own && !cg.renderingThirdPerson)
+	{
+		return 0; // his own eyes: the body under the camera stays as it is
+	}
+	if (fig->pmType != PM_NORMAL || fig->ducked)
+	{
+		return 0;
+	}
+	// riding, held by a monster or carried
+	if (fig->riding || es->eFlags2 & EF2_HELD_BY_MONSTER || es->heldByClient)
+	{
+		return 0;
+	}
+	// rancor, wampa, droids, AT-ST ...: their own skeletons
+	if ((es->eType == ET_NPC && CG_FootIKOddClass(es->NPC_class)) || !BG_IsHumanoidAnims(CG_EntAnims(cent)))
+	{
+		return 0;
+	}
+	if (!fig->own && cg_footIKRange.value > 0.0f
+		&& DistanceSquared(cg.refdef.vieworg, cent->lerpOrigin) > cg_footIKRange.value * cg_footIKRange.value)
+	{
+		return 0;
+	}
+	// nothing that moves under him (a lift, a train, another figure): its place and his are a frame apart
+	const int ground = fig->ground;
+	if (ground != ENTITYNUM_NONE && ground != ENTITYNUM_WORLD && ground >= 0 && ground < MAX_GENTITIES)
+	{
+		const entityState_t* under = &cg_entities[ground].currentState;
+		if (under->pos.trType != TR_STATIONARY || under->apos.trType != TR_STATIONARY)
+		{
+			return 0;
+		}
+	}
+	const int legs = fig->legs;
+	const float* vel = fig->velocity;
+	const float speed_sq = vel[0] * vel[0] + vel[1] * vel[1];
+	const qboolean stand_clip = PM_StandingAnim(legs) || PM_StandingidleAnim(legs) || PM_StandingAtReadyAnim(legs) || PM_SaberStanceAnim(legs)
+		|| BG_GunStancePoseAnim(legs) || BG_GunStanceTimedAnim(legs) || PM_InSlopeAnim(legs) ? qtrue : qfalse;
+	if (ground != ENTITYNUM_NONE && speed_sq <= FOOTIK_STILL_SPEED * FOOTIK_STILL_SPEED && fabsf(vel[2]) <= FOOTIK_STILL_SPEED
+		&& stand_clip)
+	{
+		return 1;
+	}
+	// (a stand clip while he still slides: he has just stopped)
+	if (cg_footIKMove.integer && (PM_WalkingAnim(legs) || PM_RunningAnim(legs) || stand_clip))
+	{
+		// (down a flight of stairs he is in the air for a moment at every step)
+		if (ground != ENTITYNUM_NONE
+			|| st->groundTime > 0 && cg.time >= st->groundTime && cg.time - st->groundTime < FOOTIK_AIR_GRACE_MS && vel[2] > -300.0f)
+		{
+			return 2;
+		}
+		// SP 3a9adbe: RUNNING down a flight the box flies from step to step and is in the air longer than that. In a
+		// walk / run clip, not rising and not falling fast, he is still led down for as long as there is ground within
+		// the pelvis' reach under the box. (Off a real edge there is none; a jump has its own clip.)
+		if (ground == ENTITYNUM_NONE && vel[2] > -300.0f && vel[2] <= 20.0f && (PM_WalkingAnim(legs) || PM_RunningAnim(legs)))
+		{
+			const float bottom = cent->lerpOrigin[2] + fig->bottom;
+			const vec3_t start = { cent->lerpOrigin[0], cent->lerpOrigin[1], bottom + 2.0f };
+			const vec3_t end = { cent->lerpOrigin[0], cent->lerpOrigin[1], bottom - FOOTIK_MAX_DROP - 6.0f };
+			const vec3_t mins = { -4.0f, -4.0f, 0.0f }, maxs = { 4.0f, 4.0f, 1.0f };
+			trace_t tr;
+			CG_Trace(&tr, start, mins, maxs, end, es->number, MASK_SOLID);
+			if (!tr.startsolid && !tr.allsolid && tr.fraction < 1.0f)
+			{
+				return 2;
+			}
+		}
+	}
+	return 0;
+}
+
+static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
+{
+	const entityState_t* es = &cent->currentState;
+	const int num = es->number;
+	if (!cent->ghoul2 || num < 0 || num >= MAX_GENTITIES || !trap->G2_HaveWeGhoul2Models(cent->ghoul2))
+	{
+		return;
+	}
+	const float legs_yaw = root_angles[YAW];
+	const vec3_t up = { 0.0f, 0.0f, 1.0f };
+	cgFootIK_t* st = &cg_footIkState[num];
+	const void* info = cent->ghoul2;
+	if (st->info != info)
+	{
+		memset(st, 0, sizeof *st); // another model instance in this slot (new figure, new model)
+		st->info = info;
+	}
+	if (es->eFlags & EF_DEAD || cent->isRagging)
+	{
+		if (st->sent)
+		{
+			CG_FootIKOff(cent); // dead: at once
+			st->sent = qfalse;
+		}
+		st->weight = st->drop = st->lift[0] = st->lift[1] = st->hipRoll = st->leanPitch = st->leanSide = 0.0f;
+		st->groundKnown = qfalse;
+		st->lastTime = cg.time;
+		return;
+	}
+	int dt = cg.time - st->lastTime;
+	if (st->lastTime == 0 || dt < 0 || dt > 250)
+	{
+		dt = 0;
+		st->weight = st->drop = st->lift[0] = st->lift[1] = st->hipRoll = st->leanPitch = st->leanSide = 0.0f; // not updated for a while: start over
+		st->groundKnown = qfalse;
+		st->stepTime[0] = st->stepTime[1] = 0;
+		st->groundTime = 0;
+	}
+	st->lastTime = cg.time;
+
+	// the figure: the own player from the predicted player state, the others from their entity state
+	cgFootIKFig_t fig;
+	memset(&fig, 0, sizeof fig);
+	fig.own = num == cg.predictedPlayerState.clientNum ? qtrue : qfalse;
+	if (fig.own)
+	{
+		const playerState_t* ps = &cg.predictedPlayerState;
+		fig.legs = BG_UnstyleAnim(ps->legsAnim);
+		fig.ground = ps->groundEntityNum;
+		fig.velocity = ps->velocity;
+		fig.pmType = ps->pm_type;
+		fig.ducked = ps->pm_flags & PMF_DUCKED || PM_CrouchAnim(ps->legsAnim) ? qtrue : qfalse;
+		fig.riding = ps->m_iVehicleNum ? qtrue : qfalse;
+		fig.bottom = MINS_Z;
+	}
+	else
+	{
+		fig.legs = BG_UnstyleAnim(es->legsAnim);
+		fig.ground = es->groundEntityNum;
+		fig.velocity = es->pos.trDelta;
+		fig.pmType = PM_NORMAL;
+		fig.ducked = PM_CrouchAnim(es->legsAnim);
+		fig.riding = es->m_iVehicleNum ? qtrue : qfalse;
+		// (the box as the server links it: x | z down << 8 | z up + 32 << 16)
+		fig.bottom = es->solid && es->solid != SOLID_BMODEL ? -(float)((es->solid >> 8) & 255) : MINS_Z;
+	}
+	if (fig.ground != ENTITYNUM_NONE)
+	{
+		st->groundTime = cg.time;
+	}
+	for (int leg = 0; leg < 2; leg++)
+	{
+		if (VectorLengthSquared(st->normal[leg]) < 0.25f)
+		{
+			VectorCopy(up, st->normal[leg]);
+		}
+	}
+
+	const int mode = CG_FootIKMode(cent, &fig, st);
+	const qboolean want = mode != 0 ? qtrue : qfalse;
+	if (mode == 1 || mode == 2 && !PM_WalkingAnim(fig.legs) && !PM_RunningAnim(fig.legs))
+	{
+		st->wantTime = cg.time;
+	}
+	if (mode == 1 && st->lastMode == 2)
+	{
+		st->standTime = cg.time; // he has just stopped
+	}
+	st->lastMode = mode;
+	const float stand_rate = st->standTime > 0 && cg.time >= st->standTime && cg.time - st->standTime < FOOTIK_SETTLE_MS ? FOOTIK_SETTLE_RATE : FOOTIK_RATE;
+	st->weight += (want ? 1.0f : -1.0f) * (float)dt / FOOTIK_BLEND_MS;
+	if (st->weight > 1.0f)
+	{
+		st->weight = 1.0f;
+	}
+	else if (st->weight < 0.0f)
+	{
+		st->weight = 0.0f;
+	}
+	const qboolean debug = cg_footIKDebug.integer && cg.time - st->debugTime >= (cg_footIKDebug.integer > 1 ? 0 : 200)
+		&& BG_IsHumanoidAnims(CG_EntAnims(cent)) && !(es->eType == ET_NPC && CG_FootIKOddClass(es->NPC_class)) ? qtrue : qfalse;
+	if (!want && st->weight <= 0.0f && !debug)
+	{
+		if (st->sent)
+		{
+			CG_FootIKOff(cent);
+			st->sent = qfalse;
+		}
+		st->drop = st->lift[0] = st->lift[1] = st->hipRoll = st->leanPitch = st->leanSide = 0.0f;
+		st->groundKnown = qfalse;
+		return;
+	}
+
+	// where the feet are: the foot tags in the pose as it is drawn
+	vec3_t foot[2] = { { 0 } };
+	{
+		const int bolt[2] = { trap->G2API_AddBolt(cent->ghoul2, 0, "*l_leg_foot"), trap->G2API_AddBolt(cent->ghoul2, 0, "*r_leg_foot") };
+		for (int leg = 0; leg < 2; leg++)
+		{
+			mdxaBone_t bolt_matrix;
+			if (bolt[leg] < 0 || !trap->G2API_GetBoltMatrix(cent->ghoul2, 0, bolt[leg], &bolt_matrix, root_angles, cent->lerpOrigin,
+				cg.time, cgs.game_models, cent->modelScale))
+			{
+				// (2026-12-04) the feet cannot be read / are far from the body (a jump, a dash: the feet the IK held on
+				// the ground stay behind): the foot IK goes off. Left on, its last knee / ankle angles froze the lower legs
+				if (st->sent)
+				{
+					CG_FootIKOff(cent);
+					st->sent = qfalse;
+				}
+				st->weight = 0.0f;
+				return; // no foot tags
+			}
+			BG_GiveMeVectorFromMatrix(&bolt_matrix, ORIGIN, foot[leg]);
+			for (int i = 0; i < 3; i++)
+			{
+				if (Q_isnan(foot[leg][i]))
+				{
+					if (st->sent)
+					{
+						CG_FootIKOff(cent);
+						st->sent = qfalse;
+					}
+					st->weight = 0.0f;
+					return;
+				}
+			}
+			if (DistanceSquared(foot[leg], cent->lerpOrigin) > 48.0f * 48.0f)
+			{
+				if (st->sent)
+				{
+					CG_FootIKOff(cent);
+					st->sent = qfalse;
+				}
+				st->weight = 0.0f;
+				return;
+			}
+		}
+	}
+
+	// the ground under each foot, as a height over the plane the animation stands on (the box's bottom)
+	const float feet_plane = cent->lerpOrigin[2] + fig.bottom;
+	const float seconds = (float)dt * 0.001f;
+	const qboolean running = mode == 2 && PM_RunningAnim(fig.legs) ? qtrue : qfalse;
+	float lead[2][2] = { { 0.0f, 0.0f }, { 0.0f, 0.0f } };
+	float foot_speed[2] = { 0.0f, 0.0f };
+	if (mode == 2)
+	{
+		// walking / running: a foot that swings is ahead of itself, one that stands is not - its own speed over the
+		// ground, from its place a frame ago
+		if (st->prevFootTime > 0 && cg.time > st->prevFootTime && cg.time - st->prevFootTime < 100)
+		{
+			const float per_second = 1000.0f / (float)(cg.time - st->prevFootTime);
+			for (int leg = 0; leg < 2; leg++)
+			{
+				lead[leg][0] = (foot[leg][0] - st->prevFoot[leg][0]) * per_second * FOOTIK_LEAD_TIME;
+				lead[leg][1] = (foot[leg][1] - st->prevFoot[leg][1]) * per_second * FOOTIK_LEAD_TIME;
+				const float far_ahead = sqrtf(lead[leg][0] * lead[leg][0] + lead[leg][1] * lead[leg][1]);
+				foot_speed[leg] = far_ahead / FOOTIK_LEAD_TIME;
+				if (far_ahead > FOOTIK_LEAD_MAX)
+				{
+					lead[leg][0] *= FOOTIK_LEAD_MAX / far_ahead;
+					lead[leg][1] *= FOOTIK_LEAD_MAX / far_ahead;
+				}
+			}
+		}
+		for (int leg = 0; leg < 2; leg++)
+		{
+			st->spot[leg][0] = foot[leg][0];
+			st->spot[leg][1] = foot[leg][1];
+		}
+		st->groundKnown = qfalse; // (standing again takes its spots anew)
+	}
+	else if (!st->groundKnown || DistanceSquared(st->spotOrigin, cent->lerpOrigin) > 4.0f || fabsf(AngleSubtract(st->spotYaw, legs_yaw)) > 8.0f
+		|| st->spotAnim != fig.legs
+		|| (foot[0][0] - st->spot[0][0]) * (foot[0][0] - st->spot[0][0]) + (foot[0][1] - st->spot[0][1]) * (foot[0][1] - st->spot[0][1]) > 36.0f
+		|| (foot[1][0] - st->spot[1][0]) * (foot[1][0] - st->spot[1][0]) + (foot[1][1] - st->spot[1][1]) * (foot[1][1] - st->spot[1][1]) > 36.0f)
+	{
+		// standing: the spots are taken anew when he has moved, turned, changed his clip, or a foot is far from its spot
+		for (int leg = 0; leg < 2; leg++)
+		{
+			st->spot[leg][0] = foot[leg][0];
+			st->spot[leg][1] = foot[leg][1];
+		}
+		VectorCopy(cent->lerpOrigin, st->spotOrigin);
+		st->spotYaw = legs_yaw;
+		st->spotAnim = fig.legs;
+	}
+	for (int leg = 0; leg < 2; leg++)
+	{
+		st->prevFoot[leg][0] = foot[leg][0];
+		st->prevFoot[leg][1] = foot[leg][1];
+	}
+	st->prevFootTime = cg.time;
+	float lift_ground[2] = { 0.0f, 0.0f }; // the ground a foot has to clear: under it and (walking) a little ahead of it
+	for (int leg = 0; leg < 2; leg++)
+	{
+		const vec3_t start = { st->spot[leg][0], st->spot[leg][1], feet_plane + FOOTIK_TRACE_UP };
+		const vec3_t end = { st->spot[leg][0], st->spot[leg][1], feet_plane - FOOTIK_MAX_DROP - 6.0f };
+		const vec3_t mins = { -2.0f, -2.0f, 0.0f }, maxs = { 2.0f, 2.0f, 1.0f };
+		trace_t tr;
+		CG_Trace(&tr, start, mins, maxs, end, num, MASK_SOLID);
+		const qboolean ok = !tr.startsolid && !tr.allsolid && tr.fraction < 1.0f ? qtrue : qfalse;
+		float raw = ok ? tr.endpos[2] - feet_plane : 0.0f;
+		if (raw > FOOTIK_MAX_LIFT)
+		{
+			raw = FOOTIK_MAX_LIFT;
+		}
+		vec3_t nrm = { 0.0f, 0.0f, 1.0f };
+		if (ok && tr.plane.normal[2] > 0.7f && tr.plane.normal[2] <= 1.0f)
+		{
+			VectorCopy(tr.plane.normal, nrm);
+		}
+		if (mode == 2 || !st->groundKnown)
+		{
+			st->ground[leg] = raw;
+			st->groundOk[leg] = ok;
+			VectorCopy(nrm, st->groundNormal[leg]);
+			st->candTime[leg] = 0;
+		}
+		else if (ok == st->groundOk[leg] && fabsf(raw - st->ground[leg]) < 2.0f)
+		{
+			st->ground[leg] = raw; // the same ground, a little higher or lower
+			VectorCopy(nrm, st->groundNormal[leg]);
+			st->candTime[leg] = 0;
+		}
+		else if (st->candTime[leg] == 0 || ok != st->candOk[leg] || fabsf(raw - st->cand[leg]) >= 2.0f)
+		{
+			st->cand[leg] = raw; // another height: it has to hold a moment
+			st->candOk[leg] = ok;
+			st->candTime[leg] = cg.time;
+		}
+		else if (cg.time - st->candTime[leg] >= FOOTIK_EDGE_MS)
+		{
+			if (mode == 1 && ok && st->groundOk[leg] && fabsf(raw - st->ground[leg]) >= FOOTIK_STEP_JUMP)
+			{
+				st->stepTime[leg] = cg.time; // onto another step: the foot takes it as a step
+			}
+			st->ground[leg] = raw;
+			st->groundOk[leg] = ok;
+			VectorCopy(nrm, st->groundNormal[leg]);
+			st->candTime[leg] = 0;
+		}
+		lift_ground[leg] = st->ground[leg];
+		if (mode == 2 && (fabsf(lead[leg][0]) > 0.5f || fabsf(lead[leg][1]) > 0.5f))
+		{
+			// the step a swinging foot is about to reach: it has to be over it before it is there
+			const vec3_t start2 = { foot[leg][0] + lead[leg][0], foot[leg][1] + lead[leg][1], feet_plane + FOOTIK_TRACE_UP };
+			const vec3_t end2 = { start2[0], start2[1], feet_plane - FOOTIK_MAX_DROP - 6.0f };
+			CG_Trace(&tr, start2, mins, maxs, end2, num, MASK_SOLID);
+			if (!tr.startsolid && !tr.allsolid && tr.fraction < 1.0f)
+			{
+				float ahead = tr.endpos[2] - feet_plane;
+				if (ahead > FOOTIK_MAX_LIFT)
+				{
+					ahead = FOOTIK_MAX_LIFT;
+				}
+				if (!st->groundOk[leg] || ahead > lift_ground[leg])
+				{
+					lift_ground[leg] = ahead;
+				}
+			}
+		}
+	}
+	if (mode != 2)
+	{
+		st->groundKnown = qtrue;
+	}
+	// the pelvis comes down to the lower ground; a foot with no ground in reach (over an edge) is left as animated
+	float want_drop = 0.0f;
+	float centre_ground = 0.0f, floor_drop = -FOOTIK_MAX_DROP;
+	float line_slope = 0.0f, move_dir[2] = { 0.0f, 0.0f };
+	qboolean both_folded = qfalse;
+	int swing = -1;
+	const float max_lift = mode == 2
+		? (cg_footIKMoveLift.value >= 1.0f && cg_footIKMoveLift.value <= FOOTIK_MAX_LIFT ? cg_footIKMoveLift.value : FOOTIK_MOVE_MAX_LIFT)
+		: (cg_footIKStandLift.value >= 1.0f && cg_footIKStandLift.value <= FOOTIK_MAX_LIFT ? cg_footIKStandLift.value : FOOTIK_STAND_MAX_LIFT);
+	const float speed = sqrtf(fig.velocity[0] * fig.velocity[0] + fig.velocity[1] * fig.velocity[1]);
+	if (mode == 2)
+	{
+		// walking / running: the pelvis goes to the ground under his MIDDLE - the mean of five places along his way
+		float dir[2] = { cosf(DEG2RAD(legs_yaw)), sinf(DEG2RAD(legs_yaw)) };
+		if (speed > 20.0f)
+		{
+			dir[0] = fig.velocity[0] / speed;
+			dir[1] = fig.velocity[1] / speed;
+		}
+		float sum = 0.0f, sum_along = 0.0f;
+		int found = 0;
+		for (int i = -2; i <= 2; i++)
+		{
+			const float along = (float)i * FOOTIK_LINE_STEP;
+			const vec3_t start = { cent->lerpOrigin[0] + dir[0] * along, cent->lerpOrigin[1] + dir[1] * along, feet_plane + FOOTIK_TRACE_UP };
+			const vec3_t end = { start[0], start[1], feet_plane - FOOTIK_MAX_DROP - 6.0f };
+			const vec3_t mins = { -2.0f, -2.0f, 0.0f }, maxs = { 2.0f, 2.0f, 1.0f };
+			trace_t tr;
+			CG_Trace(&tr, start, mins, maxs, end, num, MASK_SOLID);
+			if (!tr.startsolid && !tr.allsolid && tr.fraction < 1.0f)
+			{
+				const float height = tr.endpos[2] - feet_plane;
+				sum += height;
+				sum_along += height * along;
+				found++;
+			}
+		}
+		if (found > 0)
+		{
+			centre_ground = sum / (float)found;
+			want_drop = centre_ground;
+			if (found == 5)
+			{
+				// ... and lower when the ground falls away ahead of him (down a flight of stairs, down a slope) ...
+				const float slope = sum_along / (10.0f * FOOTIK_LINE_STEP * FOOTIK_LINE_STEP);
+				if (slope < 0.0f)
+				{
+					want_drop += slope * FOOTIK_LINE_AHEAD;
+				}
+				line_slope = slope;
+				move_dir[0] = dir[0];
+				move_dir[1] = dir[1];
+			}
+			if (want_drop > 0.0f)
+			{
+				want_drop = 0.0f;
+			}
+		}
+		if (want_drop < -FOOTIK_MAX_DROP)
+		{
+			want_drop = -FOOTIK_MAX_DROP;
+		}
+		if (running)
+		{
+			want_drop *= cg_footIKRunDrop.value < 0.0f ? 0.0f : (cg_footIKRunDrop.value > 1.0f ? 1.0f : cg_footIKRunDrop.value);
+		}
+		// ... and never so low that a foot that stands had to be raised by more than max_lift (the foot that swings -
+		// clearly the faster of the two over the ground - does not count)
+		if (fabsf(foot_speed[0] - foot_speed[1]) > FOOTIK_SWING_SPEED)
+		{
+			swing = foot_speed[0] > foot_speed[1] ? 0 : 1;
+		}
+		for (int leg = 0; leg < 2; leg++)
+		{
+			if (leg != swing && st->groundOk[leg] && st->ground[leg] - max_lift > floor_drop)
+			{
+				floor_drop = st->ground[leg] - max_lift;
+			}
+		}
+		if (floor_drop > 0.0f)
+		{
+			floor_drop = 0.0f;
+		}
+		if (want_drop < floor_drop)
+		{
+			want_drop = floor_drop;
+		}
+		both_folded = st->drop < floor_drop - 0.5f ? qtrue : qfalse;
+	}
+	else
+	{
+		// standing: down to the lower ground ...
+		qboolean any = qfalse;
+		float highest = 0.0f;
+		for (int leg = 0; leg < 2; leg++)
+		{
+			if (!st->groundOk[leg])
+			{
+				continue;
+			}
+			if (st->ground[leg] < want_drop)
+			{
+				want_drop = st->ground[leg];
+			}
+			if (!any || st->ground[leg] > highest)
+			{
+				highest = st->ground[leg];
+			}
+			any = qtrue;
+		}
+		// ... but not so far that the foot on the higher ground had to be raised by more than max_lift
+		if (any && want_drop < highest - max_lift)
+		{
+			want_drop = highest - max_lift;
+		}
+		if (want_drop > 0.0f)
+		{
+			want_drop = 0.0f;
+		}
+		if (want_drop < -FOOTIK_MAX_DROP)
+		{
+			want_drop = -FOOTIK_MAX_DROP;
+		}
+	}
+	if (!want)
+	{
+		want_drop = 0.0f;
+	}
+	// The pelvis follows. Walking / running: in WORLD height - a step up of the box does not reach it.
+	if (mode == 2)
+	{
+		if (!st->worldKnown || dt <= 0)
+		{
+			st->pelvisWorld = st->pelvisAim = feet_plane + st->drop; // from where the pelvis is
+			st->worldKnown = qtrue;
+		}
+		// (two steps of smoothing, each twice as fast; down: faster the faster he goes)
+		const float target = feet_plane + want_drop;
+		const float down_by_speed = speed / FOOTIK_DOWN_SPEED < 1.0f ? 1.0f : (speed / FOOTIK_DOWN_SPEED > FOOTIK_DOWN_SPEED_MOST ? FOOTIK_DOWN_SPEED_MOST : speed / FOOTIK_DOWN_SPEED);
+		const float rate = 2.0f * (target > st->pelvisWorld ? (both_folded ? FOOTIK_MOVE_UP_FAST : FOOTIK_MOVE_UP_RATE) : FOOTIK_MOVE_DOWN_RATE * down_by_speed);
+		const float follow = dt > 0 ? 1.0f - expf(-rate * seconds) : 0.0f;
+		st->pelvisAim += (target - st->pelvisAim) * follow;
+		st->pelvisWorld += (st->pelvisAim - st->pelvisWorld) * follow;
+		st->drop = st->pelvisWorld - feet_plane;
+		if (st->drop > 0.0f)
+		{
+			st->drop = 0.0f;
+		}
+		else if (st->drop < -FOOTIK_MAX_DROP)
+		{
+			st->drop = -FOOTIK_MAX_DROP;
+		}
+		st->pelvisWorld = feet_plane + st->drop;
+		if (st->pelvisAim > feet_plane)
+		{
+			st->pelvisAim = feet_plane;
+		}
+	}
+	else
+	{
+		st->worldKnown = qfalse;
+		if (dt > 0)
+		{
+			st->drop += (want_drop - st->drop) * (1.0f - expf(-stand_rate * seconds));
+		}
+	}
+	// each ankle up by what its ground is higher than the pelvis has come down (walking: against where the pelvis IS)
+	for (int leg = 0; leg < 2; leg++)
+	{
+		float want_lift = st->groundOk[leg] || mode == 2 ? lift_ground[leg] - (mode == 2 ? st->drop : want_drop) : 0.0f;
+		if (!want || want_lift < 0.0f)
+		{
+			want_lift = 0.0f;
+		}
+		else if (want_lift > max_lift)
+		{
+			want_lift = max_lift;
+		}
+		const float lift_rate = mode == 2 ? (want_lift > st->lift[leg] ? FOOTIK_MOVE_LIFT_RATE : FOOTIK_MOVE_SINK_RATE) : stand_rate;
+		st->lift[leg] += (want_lift - st->lift[leg]) * (dt > 0 ? 1.0f - expf(-lift_rate * seconds) : 0.0f);
+	}
+	const float follow_tilt = dt > 0 ? 1.0f - expf(-FOOTIK_TILT_RATE * seconds) : 0.0f;
+	const float on = cg_footIK.integer ? st->weight : 0.0f;
+	const float use_drop = st->drop * on;
+	float use_lift[2] = { st->lift[0] * on, st->lift[1] * on };
+	vec3_t fwd = { 0 }, right = { 0 };
+	const vec3_t yaw_angles = { 0.0f, legs_yaw, 0.0f };
+	AngleVectors(yaw_angles, fwd, right, NULL);
+	vec3_t model_normal[2] = { { 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 1.0f } };
+	qboolean tilted = qfalse;
+	const float min_z = cosf(DEG2RAD(FOOTIK_MAX_TILT));
+	for (int leg = 0; leg < 2; leg++)
+	{
+		// a foot that changes to another step while he stands: a small arc on the way
+		if (st->stepTime[leg] > 0 && cg.time >= st->stepTime[leg] && cg.time - st->stepTime[leg] < FOOTIK_STEP_MS)
+		{
+			use_lift[leg] += FOOTIK_STEP_ARC * sinf(M_PI * (float)(cg.time - st->stepTime[leg]) / (float)FOOTIK_STEP_MS) * on;
+		}
+		// the foot along its ground
+		const float* target = want && cg_footIKTilt.integer && st->groundOk[leg] ? st->groundNormal[leg] : up;
+		for (int i = 0; i < 3; i++)
+		{
+			st->normal[leg][i] += (target[i] - st->normal[leg][i]) * follow_tilt;
+		}
+		if (VectorNormalize(st->normal[leg]) < 0.01f)
+		{
+			VectorCopy(up, st->normal[leg]);
+		}
+		vec3_t n = { st->normal[leg][0] * on, st->normal[leg][1] * on, 1.0f + (st->normal[leg][2] - 1.0f) * on };
+		if (VectorNormalize(n) < 0.01f)
+		{
+			VectorCopy(up, n);
+		}
+		if (n[2] < min_z)
+		{
+			// not steeper than FOOTIK_MAX_TILT
+			const float flat = sqrtf(n[0] * n[0] + n[1] * n[1]);
+			const float keep = flat > 0.0001f ? sqrtf(1.0f - min_z * min_z) / flat : 0.0f;
+			n[0] *= keep;
+			n[1] *= keep;
+			n[2] = min_z;
+		}
+		// (model space: forward, left, up)
+		model_normal[leg][0] = DotProduct(n, fwd);
+		model_normal[leg][1] = -DotProduct(n, right);
+		model_normal[leg][2] = n[2];
+		if (n[2] < 0.9999f)
+		{
+			tilted = qtrue;
+		}
+	}
+	// the lean. Standing: the pelvis rolls towards the foot that stands higher. Walking / running: he leans into the
+	// slope under his way - forward up a flight of stairs or a slope, back down it; along his way.
+	float want_roll = 0.0f, want_pitch = 0.0f, want_side = 0.0f;
+	if (want && cg_footIKLean.integer)
+	{
+		if (mode == 1)
+		{
+			want_roll = FOOTIK_HIP_ROLL * (st->lift[0] - st->lift[1]);
+			want_roll = want_roll > FOOTIK_MAX_HIP_ROLL ? FOOTIK_MAX_HIP_ROLL : (want_roll < -FOOTIK_MAX_HIP_ROLL ? -FOOTIK_MAX_HIP_ROLL : want_roll);
+		}
+		else
+		{
+			float lean = line_slope * FOOTIK_LEAN_PER_SLOPE * (speed >= FOOTIK_LEAN_SPEED ? 1.0f : speed / FOOTIK_LEAN_SPEED);
+			lean = lean > FOOTIK_MAX_LEAN ? FOOTIK_MAX_LEAN : (lean < -FOOTIK_MAX_LEAN_BACK ? -FOOTIK_MAX_LEAN_BACK : lean);
+			lean *= cg_footIKLeanScale.value < 0.0f ? 0.0f : (cg_footIKLeanScale.value > 2.0f ? 2.0f : cg_footIKLeanScale.value);
+			want_pitch = lean * (move_dir[0] * fwd[0] + move_dir[1] * fwd[1]);
+			want_side = lean * (move_dir[0] * right[0] + move_dir[1] * right[1]);
+		}
+	}
+	const float follow_lean = dt > 0 ? 1.0f - expf(-FOOTIK_LEAN_RATE * seconds) : 0.0f;
+	st->hipRoll += (want_roll - st->hipRoll) * follow_lean;
+	st->leanPitch += (want_pitch - st->leanPitch) * follow_lean;
+	st->leanSide += (want_side - st->leanSide) * follow_lean;
+	const float use_roll = st->hipRoll * on, use_pitch = st->leanPitch * on, use_side = st->leanSide * on;
+	// given to the renderer
+	const float model_scale = cent->modelScale[2] > 0.0f ? cent->modelScale[2] : 1.0f;
+	if (use_drop < -0.02f || use_lift[0] > 0.02f || use_lift[1] > 0.02f || tilted || fabsf(use_roll) > 0.05f || fabsf(use_pitch) > 0.05f
+		|| fabsf(use_side) > 0.05f)
+	{
+		CG_FootIKSend(cent, 1.0f, use_drop / model_scale, use_lift[0] / model_scale, use_lift[1] / model_scale, model_normal[0], model_normal[1],
+			use_roll, use_pitch, use_side, cg_footIKDebug.integer > 1 && fig.own ? qtrue : qfalse);
+		st->sent = qtrue;
+	}
+	else if (st->sent)
+	{
+		CG_FootIKOff(cent);
+		st->sent = qfalse;
+	}
+
+	if (debug)
+	{
+		st->debugTime = cg.time;
+		// ("under foot": the ground straight under each foot tag, traced for this line alone)
+		float under[2] = { 99.0f, 99.0f };
+		for (int leg = 0; leg < 2; leg++)
+		{
+			const vec3_t start = { foot[leg][0], foot[leg][1], feet_plane + FOOTIK_TRACE_UP + 8.0f };
+			const vec3_t end = { foot[leg][0], foot[leg][1], feet_plane - 64.0f };
+			const vec3_t mins = { -2.0f, -2.0f, 0.0f }, maxs = { 2.0f, 2.0f, 1.0f };
+			trace_t tr;
+			CG_Trace(&tr, start, mins, maxs, end, num, MASK_SOLID);
+			if (!tr.startsolid && !tr.allsolid && tr.fraction < 1.0f)
+			{
+				under[leg] = foot[leg][2] - tr.endpos[2];
+			}
+		}
+		// (the feet as they are drawn: how high each foot tag is over its own ground - on flat ground under 1)
+		Com_Printf("FUSSIK t %d ent %d %s want %d w %.2f legs %s | ground L %.1f%s R %.1f%s | drop %.1f lift %.1f %.1f | drawn foot over its ground L %.1f R %.1f | tilt z %.2f %.2f | under foot L %.1f R %.1f | org %.0f %.0f %.0f yaw %.0f feet %.0f %.0f / %.0f %.0f | mid %.1f floor %.1f swing %d | lean roll %.1f fwd %.1f side %.1f\n",
+			cg.time, num, fig.own ? "player" : (es->eType == ET_NPC ? "npc" : "client"), mode, st->weight,
+			fig.legs >= 0 && fig.legs < MAX_ANIMATIONS && animTable[fig.legs].name ? animTable[fig.legs].name : "?",
+			st->ground[0], st->groundOk[0] ? "" : "(none)", st->ground[1], st->groundOk[1] ? "" : "(none)", use_drop, use_lift[0], use_lift[1],
+			foot[0][2] - feet_plane - st->ground[0], foot[1][2] - feet_plane - st->ground[1], model_normal[0][2], model_normal[1][2],
+			under[0], under[1], cent->lerpOrigin[0], cent->lerpOrigin[1], cent->lerpOrigin[2], legs_yaw, st->spot[0][0], st->spot[0][1], st->spot[1][0], st->spot[1][1],
+			centre_ground, floor_drop, swing, use_roll, use_pitch, use_side);
+	}
+}
+
 void CG_Player(centity_t* cent)
 {
 	clientInfo_t* ci = NULL;
@@ -20505,6 +23038,44 @@ void CG_Player(centity_t* cent)
 	legs.radius = CG_RadiusForCent(cent);
 	VectorClear(legs.angles);
 
+	if (CG_PlayerOutsideView(cent, legs.radius))
+	{
+		// out of frame: keep what can be heard, skip what could only be seen
+		CG_TriggerAnimSounds(cent);
+		CG_PlayerAnimation(cent, &legs.oldframe, &legs.frame, &legs.backlerp,
+			&torso.oldframe, &torso.frame, &torso.backlerp);
+
+		if (cent->currentState.weapon == WP_SABER && cent->currentState.saberHolstered < 2
+			&& !cent->currentState.saberInFlight)
+		{
+			// the hum of a lit saber (its blade length isn't kept up off screen, so by the ignite state)
+			if (ci->saber[0].model[0] && ci->saber[0].soundLoop)
+			{
+				trap->S_AddLoopingSound(cent->currentState.number, cent->lerpOrigin, vec3_origin, ci->saber[0].soundLoop);
+			}
+			if (ci->saber[1].model[0] && ci->saber[1].soundLoop && ci->saber[0].soundLoop != ci->saber[1].soundLoop
+				&& !cent->currentState.saberHolstered)
+			{
+				trap->S_AddLoopingSound(cent->currentState.number, cent->lerpOrigin, vec3_origin, ci->saber[1].soundLoop);
+			}
+		}
+		if (cent->currentState.powerups & (1 << PW_SPHERESHIELDED))
+		{
+			trap->S_AddLoopingSound(cent->currentState.number, cent->lerpOrigin, vec3_origin,
+				trap->S_RegisterSound("sound/barrier/barrier_loop.wav"));
+		}
+		// a blade trail must not be stretched from where the blade was when it left the frame
+		for (int sb = 0; sb < MAX_SABERS; sb++)
+		{
+			for (int bl = 0; bl < MAX_BLADES; bl++)
+			{
+				ci->saber[sb].blade[bl].trail.lastTime = 0;
+				ci->saber[sb].blade[bl].trail.inAction = 0;
+			}
+		}
+		return;
+	}
+
 	if (ci->colorOverride[0] != 0.0f ||
 		ci->colorOverride[1] != 0.0f ||
 		ci->colorOverride[2] != 0.0f)
@@ -20697,10 +23268,19 @@ void CG_Player(centity_t* cent)
 	//CG_PlayerHitFX(cent);
 
 	VectorCopy(cent->lerpOrigin, legs.origin);
+	// DH 2026-12-03 (as single player b811e6f): a held body that swings is drawn where its ragdoll was put
+	// (CG_RagGripSwing) - the ragdoll's bones are kept against that place, not against the entity's origin
+	CG_RagGripSwingPlace(cent, legs.origin);
 
 	VectorCopy(cent->lerpOrigin, legs.lightingOrigin);
 	legs.shadowPlane = shadowPlane;
 	legs.renderfx = renderfx;
+	if (cent->currentState.eFlags & EF_DEAD)
+	{
+		// DH 2026-12-03: a dead body lies or falls - no standing column that pushes the cloth of others
+		// (r_meshClothOthers; a body in its ragdoll or cut was left out already, one in its death animation was not)
+		legs.renderfx |= RF_DEADBODY;
+	}
 	cent->bodyShadowPlane = shadowPlane;
 	cent->bodyShadowRenderfx = renderfx;
 	if (cg_shadows.integer == 2 && renderfx & RF_THIRD_PERSON)
@@ -20896,6 +23476,7 @@ SkipTrueView:
 	}
 
 	ScaleModelAxis(&legs);
+	CG_FootIK(cent, root_angles); // the feet on the ground under them (cg_footIK, SP CG_FootIK)
 	CG_SaberSliceApply(cent, &legs); // saber cuts (g_combat.c G_SaberSlice)
 	CG_DroidWreckFx(cent, &legs); // dead saber droid / remote smoke + scorch marks (item 353)
 

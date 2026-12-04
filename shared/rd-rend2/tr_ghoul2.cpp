@@ -26,6 +26,9 @@
 #include <algorithm>
 #include <functional>
 #include "q_jobs.h"
+#include <cstddef>
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <vector>
 #define	LL(x) x=LittleLong(x)
@@ -312,22 +315,6 @@ public:
 	{}
 };
 
-class CTransformBone
-{
-public:
-	int touch; // for minimal recalculation
-	int touchRender;
-	mdxaBone_t boneMatrix; //final matrix
-	int parent; // only set once
-
-	CTransformBone()
-		: touch(0)
-		, touchRender(0)
-		, boneMatrix()
-		, parent(0)
-	{}
-};
-
 struct SBoneCalc
 {
 	int newFrame;
@@ -338,6 +325,104 @@ struct SBoneCalc
 	bool blendMode;
 	float blendLerp;
 };
+
+/*
+g2_fastBones: bone pose reuse (from NicJK Unlimited, ported)
+
+G2_TransformBone is a pure function of: the bone's incoming SBoneCalc (the root's is reset by
+G2_TransformGhoulBones, every other bone's is its parent's outgoing one), the parent's final matrix
+(the root uses the cache's rootMatrix), the first bone-list entry for the bone (boneNumber up to
+boneBlendStart, and newMatrix), the evaluation time, the animation file, and HackadelicOnClient. Its one side effect is G2_TimingModel clamping or clearing
+fields of the entry.
+
+So every evaluated bone stores those inputs (its "key") next to its outputs, and a version number
+that changes whenever its outputs change bitwise. When the bone is asked for again and every input
+is bit-identical (the parent's version included), the stored outputs are exactly what the original
+code would compute again, and they are reused. A bone whose evaluation changed its entry stores no
+key. All comparisons are bitwise (memcmp / integer), never float compares. g2_fastBonesVerify
+computes the reusable poses anyway and compares them bit by bit.
+*/
+#define G2_KEY_ENTRY_BYTES	(static_cast<int>(offsetof(boneInfo_t, boneBlendStart) + sizeof(int)))	// boneNumber .. boneBlendStart
+
+class CTransformBone
+{
+public:
+	int touch; // for minimal recalculation
+	int touchRender;
+	mdxaBone_t boneMatrix; //final matrix
+	int parent; // only set once
+
+	// g2_fastBones (see above)
+	unsigned int outVer;		// changes when boneMatrix / outCalc change bitwise
+	bool outValid;				// boneMatrix / outCalc hold a pose made under g2_fastBones
+	bool keyValid;				// the key below describes the inputs of that pose
+	bool keyHasEntry;
+	bool keyHackadelic;
+	unsigned int keyParentVer;
+	int keyTime;
+	SBoneCalc outCalc;			// outgoing SBoneCalc of that pose
+	SBoneCalc keyInCalc;		// incoming SBoneCalc (root only; others are covered by keyParentVer)
+	mdxaBone_t keyRoot;			// rootMatrix (root only)
+	unsigned char keyEntry[G2_KEY_ENTRY_BYTES];
+	mdxaBone_t keyNewMatrix;
+
+	CTransformBone()
+		: touch(0)
+		, touchRender(0)
+		, boneMatrix()
+		, parent(0)
+		, outCalc()
+		, keyInCalc()
+		, keyRoot()
+		, keyEntry()
+		, keyNewMatrix()
+	{
+		outVer = 0;
+		outValid = false;
+		keyValid = false;
+		keyHasEntry = false;
+		keyHackadelic = false;
+		keyParentVer = 0;
+		keyTime = 0;
+	}
+};
+
+// bitwise compare of two SBoneCalc, field by field (the struct has padding)
+static bool G2_SameCalc(const SBoneCalc& a, const SBoneCalc& b)
+{
+	return a.newFrame == b.newFrame && a.currentFrame == b.currentFrame &&
+		!memcmp(&a.backlerp, &b.backlerp, sizeof(float)) && !memcmp(&a.blendFrame, &b.blendFrame, sizeof(float)) &&
+		a.blendOldFrame == b.blendOldFrame && a.blendMode == b.blendMode && !memcmp(&a.blendLerp, &b.blendLerp, sizeof(float));
+}
+
+static void G2_CopyCalc(SBoneCalc& to, const SBoneCalc& from)
+{
+	to.newFrame = from.newFrame;
+	to.currentFrame = from.currentFrame;
+	to.backlerp = from.backlerp;
+	to.blendFrame = from.blendFrame;
+	to.blendOldFrame = from.blendOldFrame;
+	to.blendMode = from.blendMode;
+	to.blendLerp = from.blendLerp;
+}
+
+cvar_t* g2_fastBones = nullptr;
+cvar_t* g2_fastBonesVerify = nullptr;
+
+// counters of the fast path, printed by G2_FastBonesReport (g2fastreport). Bones are posed on the
+// render job workers too (r_threads), so they are atomic and only counted while g2_fastBonesVerify is on.
+static struct
+{
+	std::atomic<uint64_t> evals{};			// bones posed (original code) while g2_fastBones was on
+	std::atomic<uint64_t> reused{};		// bones whose stored pose was reused
+	std::atomic<uint64_t> checks{};		// g2_fastBonesVerify: reusable poses that were computed again and compared
+	std::atomic<uint64_t> diffs{};			// ... of which differed (must stay 0)
+	std::atomic<uint64_t> diffWords{};		// floats / fields that differed
+	std::atomic<uint64_t> surfMade{};		// collision surfaces transformed while g2_fastBones was on
+	std::atomic<uint64_t> surfReused{};	// collision surfaces copied from the last identical transform
+	std::atomic<uint64_t> surfChecks{};	// g2_fastBonesVerify: reusable surfaces transformed again and compared
+	std::atomic<uint64_t> surfDiffs{};		// ... of which differed (must stay 0)
+} g2Fast;
 
 class CBoneCache;
 // kjk Q-0080: mixing two bone matrices value by value shrinks a bone turned far between them (to nothing at
@@ -442,9 +527,553 @@ static void G2_ArcLerpBone(mdxaBone_t* out, const mdxaBone_t* a, const mdxaBone_
 }
 
 static void G2_TransformBone(int index, CBoneCache& CB);
+static void G2_TransformBoneIndex(int index, CBoneCache& CB, int boneListIndex);
+
+// (DH 2026-12-01) foot IK: a number the game gave a bone (BONE_FOOT_IK in code/game/ghoul2_shared.h; MP never sets it)
+static constexpr int G2_FOOT_IK_FLAG = 0x20000;
 
 class CBoneCache
 {
+
+	// (DH 2026-12-01) foot IK. The game gives numbers with G2API_SetBoneAnglesMatrix and BONE_FOOT_IK (0x20000):
+	//   pelvis          matrix[2][3] = a shift along the model's up, in model units
+	//   ltalus / rtalus matrix[0..2][3] = that leg's target: with matrix[2][0] = 1 an offset from where the animation
+	//                   has the ankle, with 0 a place in model space
+	//   matrix[0][0] = weight 0..1, matrix[1][0] = the game time it was set (older than 300 ms: not used)
+	// The pelvis is shifted when it is evaluated - everything hangs on it. A leg (hip lfemurYZ / rfemurYZ, knee l/rtibia,
+	// ankle l/rtalus) is solved when its hip is evaluated: knee and ankle are evaluated as the animation has them, hip
+	// and knee are turned so that the ankle reaches the target (the knee stays on its side; out of reach the leg
+	// reaches towards it), the ankle gets the turn back so the foot keeps its angle. No number: as before.
+	int mFootIkBone[2][3] = { { -1, -1, -1 }, { -1, -1, -1 } };
+	int mFootIkPelvis = -1;
+	float mFootIkBase[2][3][3] = {};
+	int mFootIkTouch[2] = { -1, -1 };
+	float mFootIkKneeTurn[2][3][3] = {};
+	float mFootIkKneePivot[2][3] = {};
+	float mFootIkAnkleTurn[2][3][3] = {};
+	float mFootIkAnklePivot[2][3] = {};
+	// the lean (DH 2026-12-02): with the pelvis' number matrix[0][2] = degrees the pelvis rolls (the left hip up; the
+	// spine - lower_lumbar - takes it back), matrix[1][2] = degrees he leans forward, matrix[2][2] = degrees he leans
+	// to his right. The pelvis is turned round its joint; a leg's ankle target and the foot's angle are those of the
+	// pose without the lean.
+	int mFootIkLumbar = -1;
+	float mFootIkPelvisBase[3] = {};
+	float mFootIkLumbarBase[3] = {};
+	int mFootIkLeanTouch = -1;
+	float mFootIkLean[3][3] = {};
+	float mFootIkLeanPivot[3] = {};
+	float mFootIkHipRoll = 0.0f;
+	float mFootIkToeBase[2][3] = {}; // base pose: the ankle bone's own long axis (where the foot points)
+
+	void FootIkInit()
+	{
+		static const char* const names[2][3] = { { "lfemurYZ", "ltibia", "ltalus" }, { "rfemurYZ", "rtibia", "rtalus" } };
+		const mdxaSkelOffsets_t* offs = reinterpret_cast<const mdxaSkelOffsets_t*>(reinterpret_cast<const byte*>(header) + sizeof(mdxaHeader_t));
+		mFootIkPelvis = -1;
+		mFootIkLumbar = -1;
+		for (int i = 0; i < header->numBones; i++)
+		{
+			const mdxaSkel_t* sk = reinterpret_cast<const mdxaSkel_t*>(reinterpret_cast<const byte*>(header) + sizeof(mdxaHeader_t) + offs->offsets[i]);
+			if (mFootIkPelvis < 0 && !Q_stricmp(sk->name, "pelvis"))
+			{
+				mFootIkPelvis = i;
+				for (int k = 0; k < 3; k++)
+				{
+					mFootIkPelvisBase[k] = sk->BasePoseMat.matrix[k][3];
+				}
+			}
+			else if (mFootIkLumbar < 0 && !Q_stricmp(sk->name, "lower_lumbar"))
+			{
+				mFootIkLumbar = i;
+				for (int k = 0; k < 3; k++)
+				{
+					mFootIkLumbarBase[k] = sk->BasePoseMat.matrix[k][3];
+				}
+			}
+		}
+		if (mFootIkLumbar >= 0 && (mFootIkPelvis < 0 || mFinalBones[mFootIkLumbar].parent != mFootIkPelvis))
+		{
+			mFootIkLumbar = -1; // only a spine that hangs on the pelvis
+		}
+		for (int leg = 0; leg < 2; leg++)
+		{
+			for (int j = 0; j < 3; j++)
+			{
+				mFootIkBone[leg][j] = -1;
+				for (int i = 0; i < header->numBones; i++)
+				{
+					const mdxaSkel_t* sk = reinterpret_cast<const mdxaSkel_t*>(reinterpret_cast<const byte*>(header) + sizeof(mdxaHeader_t) + offs->offsets[i]);
+					if (!Q_stricmp(sk->name, names[leg][j]))
+					{
+						mFootIkBone[leg][j] = i;
+						for (int k = 0; k < 3; k++)
+						{
+							mFootIkBase[leg][j][k] = sk->BasePoseMat.matrix[k][3];
+						}
+						break;
+					}
+				}
+			}
+			// where the foot points: the ankle bone's own long axis in the base pose. (The skeleton has no toe bone. Raven's
+			// bones run along their own x to their child - the shin's first base column is the way to the ankle - and the
+			// ankle's first base column runs forward and down along the foot.)
+			mFootIkToeBase[leg][0] = mFootIkToeBase[leg][1] = mFootIkToeBase[leg][2] = 0.0f;
+			if (mFootIkBone[leg][2] >= 0)
+			{
+				const mdxaSkel_t* sk = reinterpret_cast<const mdxaSkel_t*>(reinterpret_cast<const byte*>(header) + sizeof(mdxaHeader_t) + offs->offsets[mFootIkBone[leg][2]]);
+				const float along[3] = { sk->BasePoseMat.matrix[0][0], sk->BasePoseMat.matrix[1][0], sk->BasePoseMat.matrix[2][0] };
+				const float lalong = sqrtf(along[0] * along[0] + along[1] * along[1] + along[2] * along[2]);
+				if (lalong >= 0.001f)
+				{
+					for (int k = 0; k < 3; k++)
+					{
+						mFootIkToeBase[leg][k] = along[k] / lalong;
+					}
+				}
+			}
+			// only a plain chain hip -> knee -> ankle
+			if (mFootIkBone[leg][0] < 0 || mFootIkBone[leg][1] < 0 || mFootIkBone[leg][2] < 0
+				|| mFinalBones[mFootIkBone[leg][1]].parent != mFootIkBone[leg][0] || mFinalBones[mFootIkBone[leg][2]].parent != mFootIkBone[leg][1])
+			{
+				mFootIkBone[leg][0] = mFootIkBone[leg][1] = mFootIkBone[leg][2] = -1;
+			}
+		}
+	}
+
+	static void FootIkPoint(const mdxaBone_t& m, const float* p, float* out)
+	{
+		for (int i = 0; i < 3; i++)
+		{
+			out[i] = m.matrix[i][0] * p[0] + m.matrix[i][1] * p[1] + m.matrix[i][2] * p[2] + m.matrix[i][3];
+		}
+	}
+
+	// the turn that takes the unit vector a to the unit vector b
+	static void FootIkTurn(const float* a, const float* b, float r[3][3])
+	{
+		float ax[3] = { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+		const float s = sqrtf(ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]);
+		const float c = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+		for (int i = 0; i < 3; i++)
+		{
+			for (int j = 0; j < 3; j++)
+			{
+				r[i][j] = i == j ? 1.0f : 0.0f;
+			}
+		}
+		if (s < 1e-6f)
+		{
+			return;
+		}
+		ax[0] /= s;
+		ax[1] /= s;
+		ax[2] /= s;
+		const float k[3][3] = { { 0.0f, -ax[2], ax[1] }, { ax[2], 0.0f, -ax[0] }, { -ax[1], ax[0], 0.0f } };
+		for (int i = 0; i < 3; i++)
+		{
+			for (int j = 0; j < 3; j++)
+			{
+				r[i][j] = (i == j ? c : 0.0f) + s * k[i][j] + (1.0f - c) * ax[i] * ax[j];
+			}
+		}
+	}
+
+	// a bone matrix turned by r round the point p
+	static void FootIkTurnBone(mdxaBone_t& m, const float r[3][3], const float* p)
+	{
+		const mdxaBone_t o = m;
+		for (int i = 0; i < 3; i++)
+		{
+			for (int j = 0; j < 3; j++)
+			{
+				m.matrix[i][j] = r[i][0] * o.matrix[0][j] + r[i][1] * o.matrix[1][j] + r[i][2] * o.matrix[2][j];
+			}
+			m.matrix[i][3] = r[i][0] * (o.matrix[0][3] - p[0]) + r[i][1] * (o.matrix[1][3] - p[1]) + r[i][2] * (o.matrix[2][3] - p[2]) + p[i];
+		}
+	}
+
+	// the number the game gave this bone, when it is fresh
+	const boneInfo_t* FootIkGiven(const int bone, float* weight) const
+	{
+		if (bone < 0 || !rootBoneList)
+		{
+			return nullptr;
+		}
+		const int bi = G2_Find_Bone_In_List(*rootBoneList, bone);
+		if (bi < 0)
+		{
+			return nullptr;
+		}
+		const boneInfo_t& b = (*rootBoneList)[bi];
+		if (!(b.flags & G2_FOOT_IK_FLAG))
+		{
+			return nullptr;
+		}
+		const float w = b.matrix.matrix[0][0];
+		if (!(w > 0.001f) || fabsf(static_cast<float>(incomingTime) - b.matrix.matrix[1][0]) > 300.0f)
+		{
+			return nullptr;
+		}
+		*weight = w > 1.0f ? 1.0f : w;
+		return &b;
+	}
+
+	void FootIk(const int leg)
+	{
+		mFootIkTouch[leg] = -1;
+		float weight = 0.0f;
+		const boneInfo_t* given = FootIkGiven(mFootIkBone[leg][2], &weight);
+		if (!given)
+		{
+			return;
+		}
+		const float target[3] = { given->matrix.matrix[0][3], given->matrix.matrix[1][3], given->matrix.matrix[2][3] };
+		const bool from_animation = given->matrix.matrix[2][0] > 0.5f;
+		const int hip = mFootIkBone[leg][0], knee = mFootIkBone[leg][1], ankle = mFootIkBone[leg][2];
+		EvalLow(knee); // the leg as the animation has it
+		EvalLow(ankle);
+		float h[3], k[3], a[3];
+		FootIkPoint(mFinalBones[hip].boneMatrix, mFootIkBase[leg][0], h);
+		FootIkPoint(mFinalBones[knee].boneMatrix, mFootIkBase[leg][1], k);
+		FootIkPoint(mFinalBones[ankle].boneMatrix, mFootIkBase[leg][2], a);
+		mFinalBones[knee].touch = 0; // evaluated again on the turned hip
+		mFinalBones[ankle].touch = 0;
+		// the animation's ankle before the pelvis' lean: the lean does not carry a foot away
+		float a0[3] = { a[0], a[1], a[2] };
+		const bool lean = mFootIkLeanTouch == mCurrentTouch;
+		if (lean)
+		{
+			for (int i = 0; i < 3; i++)
+			{
+				a0[i] = mFootIkLeanPivot[i] + mFootIkLean[0][i] * (a[0] - mFootIkLeanPivot[0]) + mFootIkLean[1][i] * (a[1] - mFootIkLeanPivot[1])
+					+ mFootIkLean[2][i] * (a[2] - mFootIkLeanPivot[2]);
+			}
+		}
+		float t[3], hk[3], ka[3], d[3];
+		for (int i = 0; i < 3; i++)
+		{
+			t[i] = from_animation ? a0[i] + weight * target[i] : a[i] + weight * (target[i] - a[i]);
+			hk[i] = k[i] - h[i];
+			ka[i] = a[i] - k[i];
+			d[i] = t[i] - h[i];
+		}
+		const float la = sqrtf(hk[0] * hk[0] + hk[1] * hk[1] + hk[2] * hk[2]);
+		const float lb = sqrtf(ka[0] * ka[0] + ka[1] * ka[1] + ka[2] * ka[2]);
+		float dl = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+		if (!(la >= 1.0f) || !(lb >= 1.0f) || !(dl >= 0.001f))
+		{
+			return;
+		}
+		const float dmax = la + lb - 0.25f, dmin = fabsf(la - lb) + 0.25f;
+		const float dc = dl > dmax ? dmax : dl < dmin ? dmin : dl;
+		float u[3] = { d[0] / dl, d[1] / dl, d[2] / dl };
+		for (int i = 0; i < 3; i++)
+		{
+			t[i] = h[i] + u[i] * dc; // out of reach: as far as the leg goes towards it
+		}
+		// the knee's side. As animated: the part of hip -> knee square to hip -> target. A leg that is all but straight
+		// has next to none of it, and what a wide stance leaves of it points out to the side: a foot raised onto a high
+		// step folded the knee out sideways (DH: "das Knie knickt nach links weg, statt nach oben wie bei einem normalen
+		// Menschen"). So the more the leg is shortened against the animation, and the less the animation bends it by
+		// itself, the more the knee goes where the figure faces (model +x, square to hip -> target): forward and up,
+		// as a man lifts his knee onto a step.
+		// (The animation's side is measured on the animation's own leg - hip -> ankle as animated - and turned back with
+		// the pelvis' lean; only then it is made square to hip -> target. Measured against hip -> target a leg that
+		// merely hangs on a pelvis rolled by 8 degrees had its knee 2 units "out to the side", under a pelvis leaning
+		// forward 1.8 units "behind": the straight leg he stands on bowed sideways, up a slope a knee went backwards -
+		// DH: "eventuell geht das Knie auch in die falsche Richtung".)
+		float side[3] = { hk[0], hk[1], hk[2] };
+		const float leg_line[3] = { a[0] - h[0], a[1] - h[1], a[2] - h[2] };
+		const float lline_sq = leg_line[0] * leg_line[0] + leg_line[1] * leg_line[1] + leg_line[2] * leg_line[2];
+		if (lline_sq >= 0.0001f)
+		{
+			const float on_line = (hk[0] * leg_line[0] + hk[1] * leg_line[1] + hk[2] * leg_line[2]) / lline_sq;
+			for (int i = 0; i < 3; i++)
+			{
+				side[i] = hk[i] - on_line * leg_line[i];
+			}
+		}
+		const float bend = sqrtf(side[0] * side[0] + side[1] * side[1] + side[2] * side[2]); // the knee off its own leg's line
+		if (lean)
+		{
+			const float tilted[3] = { side[0], side[1], side[2] };
+			for (int i = 0; i < 3; i++)
+			{
+				side[i] = mFootIkLean[0][i] * tilted[0] + mFootIkLean[1][i] * tilted[1] + mFootIkLean[2][i] * tilted[2];
+			}
+		}
+		const float along = side[0] * u[0] + side[1] * u[1] + side[2] * u[2];
+		float v[3] = { side[0] - along * u[0], side[1] - along * u[1], side[2] - along * u[2] };
+		const float lv = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+		// "Forward" is where the FOOT points (DH: "das Knie muss dem Fuss folgen ... es muss immer in Richtung des Fusses
+		// zeigen") - in a stand the feet are turned out by up to 40 degrees, and a knee straight ahead over such a foot
+		// is a twisted leg. The ankle bone's long axis as the animation has it (the base pose's axis turned with the
+		// bone), the pelvis' lean turned back, laid flat; never more than about 60 degrees off the model's forward.
+		float toe[3] = { 0.0f, 0.0f, 0.0f };
+		for (int i = 0; i < 3; i++)
+		{
+			toe[i] = mFinalBones[ankle].boneMatrix.matrix[i][0] * mFootIkToeBase[leg][0] + mFinalBones[ankle].boneMatrix.matrix[i][1] * mFootIkToeBase[leg][1]
+				+ mFinalBones[ankle].boneMatrix.matrix[i][2] * mFootIkToeBase[leg][2];
+		}
+		if (lean)
+		{
+			const float tilted[3] = { toe[0], toe[1], toe[2] };
+			for (int i = 0; i < 3; i++)
+			{
+				toe[i] = mFootIkLean[0][i] * tilted[0] + mFootIkLean[1][i] * tilted[1] + mFootIkLean[2][i] * tilted[2];
+			}
+		}
+		// (Trusted only while the foot lies about flat and does not point backwards. In a gait it does both: at the
+		// push-off the toes point down, kicked up behind in a run they point backwards - laid flat such a foot "points"
+		// anywhere. Then: the model's forward.)
+		toe[2] = 0.0f;
+		const float ltoe = sqrtf(toe[0] * toe[0] + toe[1] * toe[1]);
+		float trust = (ltoe - 0.3f) / 0.3f;
+		trust = trust < 0.0f ? 0.0f : trust > 1.0f ? 1.0f : trust;
+		if (ltoe >= 0.001f)
+		{
+			toe[0] /= ltoe;
+			toe[1] /= ltoe;
+			const float ahead = toe[0] / 0.5f; // 60 degrees off the model's forward and more: less and less
+			trust *= ahead < 0.0f ? 0.0f : ahead > 1.0f ? 1.0f : ahead;
+		}
+		toe[0] = 1.0f + (toe[0] - 1.0f) * trust;
+		toe[1] *= trust;
+		const float lflat = sqrtf(toe[0] * toe[0] + toe[1] * toe[1]);
+		if (lflat >= 0.001f)
+		{
+			toe[0] /= lflat;
+			toe[1] /= lflat;
+		}
+		else
+		{
+			toe[0] = 1.0f;
+			toe[1] = 0.0f;
+		}
+		const float toe_along = toe[0] * u[0] + toe[1] * u[1];
+		const float front[3] = { toe[0] - toe_along * u[0], toe[1] - toe_along * u[1], -toe_along * u[2] };
+		const float lfront = sqrtf(front[0] * front[0] + front[1] * front[1] + front[2] * front[2]);
+		const bool has_own = lv >= 0.01f, has_front = lfront >= 0.05f;
+		if (!has_own && !has_front)
+		{
+			return; // no side to bend to
+		}
+		// How much the animation's own side counts: by how clear the animation's bend is, and by that alone - under half
+		// a unit off its own leg's line none of it, from 2 units all of it. A leg the animation bends (every leg of a
+		// gait) keeps the animation's knee, however far its ankle is raised. (Up to step 10 the foot's "forward" took
+		// over the more the IK shortened a leg - on stairs, of all places, where a gait's foot points anywhere: "beim
+		// hoch und runterlaufen knicken die knie wieder weg", DH.)
+		const float animated = sqrtf((a[0] - h[0]) * (a[0] - h[0]) + (a[1] - h[1]) * (a[1] - h[1]) + (a[2] - h[2]) * (a[2] - h[2]));
+		float own = (bend - 0.5f) / 1.5f;
+		own = own < 0.0f ? 0.0f : own > 1.0f ? 1.0f : own;
+		if (!has_front)
+		{
+			own = 1.0f; // the leg points straight ahead (a kick): nothing "forward" square to it
+		}
+		else if (!has_own)
+		{
+			own = 0.0f;
+		}
+		for (int i = 0; i < 3; i++)
+		{
+			v[i] = (has_own ? v[i] / lv : 0.0f) * own + (has_front ? front[i] / lfront : 0.0f) * (1.0f - own);
+		}
+		float lside = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+		if (!(lside >= 0.05f))
+		{
+			// (the two cancel each other: the animation's knee points backwards)
+			if (!has_front)
+			{
+				return;
+			}
+			v[0] = front[0];
+			v[1] = front[1];
+			v[2] = front[2];
+			lside = lfront;
+		}
+		v[0] /= lside;
+		v[1] /= lside;
+		v[2] /= lside;
+		{
+			// (the game asks for a line per solved leg: cg_footIKDebug)
+			float pelvis_weight = 0.0f;
+			const boneInfo_t* pelvis_given = FootIkGiven(mFootIkPelvis, &pelvis_weight);
+			if (pelvis_given && pelvis_given->matrix.matrix[0][1] > 0.5f)
+			{
+				Com_Printf("KNIE leg %d bend %.2f short %.2f own %.2f pole %.2f %.2f %.2f toe %.2f %.2f\n", leg, bend, animated - dc, own, v[0], v[1], v[2], toe[0], toe[1]);
+			}
+		}
+		float ca = (la * la + dc * dc - lb * lb) / (2.0f * la * dc);
+		ca = ca > 1.0f ? 1.0f : ca < -1.0f ? -1.0f : ca;
+		const float sa = sqrtf(1.0f - ca * ca);
+		float k2[3], from[3], to[3];
+		for (int i = 0; i < 3; i++)
+		{
+			k2[i] = h[i] + la * (ca * u[i] + sa * v[i]);
+			from[i] = hk[i] / la;
+			to[i] = (k2[i] - h[i]) / la;
+		}
+		float r1[3][3];
+		FootIkTurn(from, to, r1);
+		// the knee: from where the hip's turn takes the ankle to the target
+		float a1[3];
+		for (int i = 0; i < 3; i++)
+		{
+			a1[i] = h[i] + r1[i][0] * (a[0] - h[0]) + r1[i][1] * (a[1] - h[1]) + r1[i][2] * (a[2] - h[2]);
+			from[i] = a1[i] - k2[i];
+			to[i] = t[i] - k2[i];
+		}
+		const float lf = sqrtf(from[0] * from[0] + from[1] * from[1] + from[2] * from[2]);
+		const float lt = sqrtf(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
+		if (!(lf >= 0.001f) || !(lt >= 0.001f))
+		{
+			return;
+		}
+		for (int i = 0; i < 3; i++)
+		{
+			from[i] /= lf;
+			to[i] /= lt;
+		}
+		FootIkTurnBone(mFinalBones[hip].boneMatrix, r1, h);
+		FootIkChanged(hip); // g2_fastBones: not the animation's pose any more
+		FootIkTurn(from, to, mFootIkKneeTurn[leg]);
+		// the ankle: both turns back, round the target, so the foot keeps the animation's angle
+		float r21[3][3];
+		for (int i = 0; i < 3; i++)
+		{
+			for (int j = 0; j < 3; j++)
+			{
+				r21[i][j] = mFootIkKneeTurn[leg][i][0] * r1[0][j] + mFootIkKneeTurn[leg][i][1] * r1[1][j] + mFootIkKneeTurn[leg][i][2] * r1[2][j];
+			}
+		}
+		for (int i = 0; i < 3; i++)
+		{
+			for (int j = 0; j < 3; j++)
+			{
+				mFootIkAnkleTurn[leg][i][j] = r21[j][i];
+			}
+			mFootIkKneePivot[leg][i] = k2[i];
+			mFootIkAnklePivot[leg][i] = t[i];
+		}
+		if (lean)
+		{
+			// ... and the lean's turn back too: the foot's angle is the animation's
+			float both[3][3];
+			for (int i = 0; i < 3; i++)
+			{
+				for (int j = 0; j < 3; j++)
+				{
+					both[i][j] = mFootIkLean[0][i] * mFootIkAnkleTurn[leg][0][j] + mFootIkLean[1][i] * mFootIkAnkleTurn[leg][1][j] + mFootIkLean[2][i] * mFootIkAnkleTurn[leg][2][j];
+				}
+			}
+			memcpy(mFootIkAnkleTurn[leg], both, sizeof(both));
+		}
+		// the foot along its ground: matrix[0..2][1] is the ground's normal in model space ((0, 0, 1) or nothing:
+		// flat) - the foot is turned from "up" to it, round the ankle, after it got its own angle back
+		const float nrm[3] = { given->matrix.matrix[0][1], given->matrix.matrix[1][1], given->matrix.matrix[2][1] };
+		const float nl = sqrtf(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]);
+		if (nl > 0.5f && nl < 1.5f && nrm[2] / nl > 0.7f && nrm[2] / nl < 0.99995f)
+		{
+			const float up_axis[3] = { 0.0f, 0.0f, 1.0f };
+			const float to_axis[3] = { nrm[0] / nl, nrm[1] / nl, nrm[2] / nl };
+			float tilt[3][3], both[3][3];
+			FootIkTurn(up_axis, to_axis, tilt);
+			for (int i = 0; i < 3; i++)
+			{
+				for (int j = 0; j < 3; j++)
+				{
+					both[i][j] = tilt[i][0] * mFootIkAnkleTurn[leg][0][j] + tilt[i][1] * mFootIkAnkleTurn[leg][1][j] + tilt[i][2] * mFootIkAnkleTurn[leg][2][j];
+				}
+			}
+			memcpy(mFootIkAnkleTurn[leg], both, sizeof(both));
+		}
+		mFootIkTouch[leg] = mCurrentTouch;
+	}
+
+	// (MD team) g2_fastBones: a bone the foot IK changed after its evaluation. Its stored pose is no longer the
+	// animation's - a second skeleton build with the same inputs (MP builds one several times a frame: bolts, the
+	// render) reused it and the IK went on top again (the pelvis twice as low) - and the bones under it have to see
+	// a new parent (or the knee kept the hip's pose from before the IK turned it)
+	void FootIkChanged(const int index)
+	{
+		mFinalBones[index].keyValid = false;
+		mFinalBones[index].outVer++;
+	}
+
+	// after a bone is evaluated: the pelvis takes its shift, a leg's hip runs the IK, its knee and ankle put on their turns
+	void FootIkAfter(const int index)
+	{
+		if (index == mFootIkPelvis)
+		{
+			mFootIkLeanTouch = -1;
+			float weight = 0.0f;
+			const boneInfo_t* given = FootIkGiven(mFootIkPelvis, &weight);
+			if (given && fabsf(given->matrix.matrix[2][3]) < 64.0f)
+			{
+				mFinalBones[index].boneMatrix.matrix[2][3] += weight * given->matrix.matrix[2][3];
+				FootIkChanged(index); // g2_fastBones: not the animation's pose any more
+				// the lean: the pelvis round its joint - round "forward" (model x: the left side up, the top to the right)
+				// by the hip roll and the lean to his right, round "left" (model y: the top forward) by the lean forward
+				const float hip_roll = weight * given->matrix.matrix[0][2], forward = weight * given->matrix.matrix[1][2], side = weight * given->matrix.matrix[2][2];
+				if ((fabsf(hip_roll) > 0.01f || fabsf(forward) > 0.01f || fabsf(side) > 0.01f)
+					&& fabsf(hip_roll) < 30.0f && fabsf(forward) < 30.0f && fabsf(side) < 30.0f)
+				{
+					const float rx = (hip_roll + side) * 0.01745329f, ry = forward * 0.01745329f;
+					const float cx = cosf(rx), sx = sinf(rx), cy = cosf(ry), sy = sinf(ry);
+					const float round_x[3][3] = { { 1.0f, 0.0f, 0.0f }, { 0.0f, cx, -sx }, { 0.0f, sx, cx } };
+					const float round_y[3][3] = { { cy, 0.0f, sy }, { 0.0f, 1.0f, 0.0f }, { -sy, 0.0f, cy } };
+					for (int i = 0; i < 3; i++)
+					{
+						for (int j = 0; j < 3; j++)
+						{
+							mFootIkLean[i][j] = round_x[i][0] * round_y[0][j] + round_x[i][1] * round_y[1][j] + round_x[i][2] * round_y[2][j];
+						}
+					}
+					FootIkPoint(mFinalBones[index].boneMatrix, mFootIkPelvisBase, mFootIkLeanPivot);
+					FootIkTurnBone(mFinalBones[index].boneMatrix, mFootIkLean, mFootIkLeanPivot);
+					mFootIkHipRoll = hip_roll * 0.01745329f;
+					mFootIkLeanTouch = mCurrentTouch;
+				}
+			}
+			return;
+		}
+		if (index == mFootIkLumbar && mFootIkLumbar >= 0)
+		{
+			// the spine takes the pelvis' roll back: he stays upright over a tilted pelvis
+			if (mFootIkLeanTouch == mCurrentTouch && fabsf(mFootIkHipRoll) > 0.0001f)
+			{
+				const float c = cosf(-mFootIkHipRoll), sn = sinf(-mFootIkHipRoll);
+				const float back[3][3] = { { 1.0f, 0.0f, 0.0f }, { 0.0f, c, -sn }, { 0.0f, sn, c } };
+				float joint[3];
+				FootIkPoint(mFinalBones[index].boneMatrix, mFootIkLumbarBase, joint);
+				FootIkTurnBone(mFinalBones[index].boneMatrix, back, joint);
+				FootIkChanged(index); // g2_fastBones: not the animation's pose any more
+			}
+			return;
+		}
+		for (int leg = 0; leg < 2; leg++)
+		{
+			if (mFootIkBone[leg][0] < 0)
+			{
+				continue;
+			}
+			if (index == mFootIkBone[leg][0])
+			{
+				FootIk(leg);
+			}
+			else if (index == mFootIkBone[leg][1] && mFootIkTouch[leg] == mCurrentTouch)
+			{
+				FootIkTurnBone(mFinalBones[index].boneMatrix, mFootIkKneeTurn[leg], mFootIkKneePivot[leg]);
+				FootIkChanged(index); // g2_fastBones: not the animation's pose any more
+			}
+			else if (index == mFootIkBone[leg][2] && mFootIkTouch[leg] == mCurrentTouch)
+			{
+				FootIkTurnBone(mFinalBones[index].boneMatrix, mFootIkAnkleTurn[leg], mFootIkAnklePivot[leg]);
+				FootIkChanged(index); // g2_fastBones: not the animation's pose any more
+			}
+		}
+	}
+
 	void EvalLow(int index)
 	{
 		assert(index >= 0 && index < (int)mBones.size());
@@ -471,9 +1100,140 @@ class CBoneCache
 				bone.blendLerp = par.blendLerp;
 			}
 
-			G2_TransformBone(index, *this);
+			if (mFastMode)
+			{
+				EvalFast(index);
+			}
+			else
+			{
+				G2_TransformBone(index, *this);
+			}
 
 			mFinalBones[index].touch = mCurrentTouch;
+			FootIkAfter(index); // (DH) foot IK
+		}
+	}
+
+	// g2_fastBones: evaluate one bone (its parent is already evaluated), reusing its stored pose
+	// when every input is bit-identical to the inputs of that pose
+	void EvalFast(const int index)
+	{
+		CTransformBone& fb = mFinalBones[index];
+		const int parent = fb.parent;
+		const int entryIndex = G2_Find_Bone_In_List(*rootBoneList, index);
+		const boneInfo_t* entry = entryIndex >= 0 ? &(*rootBoneList)[entryIndex] : nullptr;
+		const unsigned int parentVer = parent >= 0 ? mFinalBones[parent].outVer : 0;
+		const bool hackadelic = HackadelicOnClient;
+
+		bool reusable = fb.keyValid && fb.outValid &&
+			fb.keyParentVer == parentVer &&
+			fb.keyHackadelic == hackadelic &&
+			fb.keyHasEntry == (entry != nullptr);
+		if (reusable && entry)
+		{
+			reusable = fb.keyTime == incomingTime &&
+				!memcmp(fb.keyEntry, entry, G2_KEY_ENTRY_BYTES) &&
+				!memcmp(&fb.keyNewMatrix, &entry->newMatrix, sizeof(mdxaBone_t));
+		}
+		if (reusable && index == 0)
+		{
+			reusable = !memcmp(&fb.keyRoot, &rootMatrix, sizeof(mdxaBone_t)) && G2_SameCalc(fb.keyInCalc, mBones[index]);
+		}
+
+		if (reusable && !mVerify)
+		{
+			G2_CopyCalc(mBones[index], fb.outCalc);
+			return;
+		}
+
+		// capture the inputs before the evaluation (G2_TimingModel may change the entry)
+		SBoneCalc inCalc;
+		G2_CopyCalc(inCalc, mBones[index]);
+		unsigned char entryBefore[G2_KEY_ENTRY_BYTES] = {};
+		mdxaBone_t newMatrixBefore = {};
+		if (entry)
+		{
+			memcpy(entryBefore, entry, G2_KEY_ENTRY_BYTES);
+			newMatrixBefore = entry->newMatrix;
+		}
+		const mdxaBone_t oldMatrix = fb.boneMatrix;
+
+		G2_TransformBoneIndex(index, *this, entryIndex);
+		if (mVerify)
+		{
+			g2Fast.evals++;
+		}
+
+		const bool sameOut = fb.outValid &&
+			!memcmp(&oldMatrix, &fb.boneMatrix, sizeof(mdxaBone_t)) && G2_SameCalc(fb.outCalc, mBones[index]);
+		if (reusable)
+		{
+			// g2_fastBonesVerify: the pose would have been reused; it must be bit-identical
+			g2Fast.checks++;
+			if (!sameOut)
+			{
+				int words = 0;
+				for (int k = 0; k < 12; k++)
+				{
+					if (memcmp(&reinterpret_cast<const float*>(&oldMatrix)[k], &reinterpret_cast<const float*>(&fb.boneMatrix)[k], sizeof(float)))
+					{
+						words++;
+					}
+				}
+				if (!G2_SameCalc(fb.outCalc, mBones[index]))
+				{
+					words++;
+				}
+				g2Fast.diffs++;
+				g2Fast.diffWords += words;
+				if (g2Fast.diffs <= 10 && !qjobs::OnWorkerThread()) // the console is main thread only
+				{
+					Com_Printf("G2FAST verify DIFF: model %s bone %d time %d (%d values differ)\n", mod ? mod->name : "?", index, incomingTime, words);
+				}
+			}
+		}
+		if (!sameOut)
+		{
+			fb.outVer++;
+		}
+		fb.outValid = true;
+		G2_CopyCalc(fb.outCalc, mBones[index]);
+
+		// store the key, unless the evaluation changed the entry (then a repeat would not be a no-op)
+		if (entry && (memcmp(entryBefore, entry, G2_KEY_ENTRY_BYTES) || memcmp(&newMatrixBefore, &entry->newMatrix, sizeof(mdxaBone_t))))
+		{
+			fb.keyValid = false;
+			return;
+		}
+		fb.keyValid = true;
+		fb.keyParentVer = parentVer;
+		fb.keyHackadelic = hackadelic;
+		fb.keyHasEntry = entry != nullptr;
+		fb.keyTime = incomingTime;
+		if (entry)
+		{
+			memcpy(fb.keyEntry, entryBefore, G2_KEY_ENTRY_BYTES);
+			fb.keyNewMatrix = newMatrixBefore;
+		}
+		if (index == 0)
+		{
+			fb.keyRoot = rootMatrix;
+			G2_CopyCalc(fb.keyInCalc, inCalc);
+		}
+	}
+
+public:
+	// forget every stored pose (made by the original code since, or for another animation file)
+	void InvalidateKeys()
+	{
+		for (auto& fb : mFinalBones)
+		{
+			fb.keyValid = false;
+			fb.outValid = false;
+		}
+		for (auto& vc : mVertCache)
+		{
+			vc.valid = false;
 		}
 	}
 
@@ -542,6 +1302,26 @@ public:
 	bool mUnsquash;
 	float mSmoothFactor;
 
+	// g2_fastBones state, set by G2_TransformGhoulBones for the evaluations of this touch
+	bool mFastMode;					// reuse poses whose inputs are unchanged
+	bool mVerify;					// ... but compute them anyway and compare (g2_fastBonesVerify)
+	bool mKeysUsable;				// false after a touch evaluated by the original code
+	const mdxaHeader_t* mKeyHeader;	// animation file the stored poses belong to
+	const model_t* mKeyMod;
+
+	// g2_fastBones: the last collision transform of each surface (index = thisSurfaceIndex)
+	struct SVertCache
+	{
+		const mdxmSurface_t* surface;		// mesh the entry belongs to (nullptr = empty)
+		std::vector<int> bones;				// bones the vertex weights read
+		std::vector<unsigned int> boneVers;	// their outVer when verts were made
+		float scale[3];
+		bool valid;							// verts / boneVers / scale describe one transform
+		std::vector<float> verts;			// numVerts * 5, as R_TransformEachSurface writes them
+		SVertCache() : surface(nullptr), scale{}, valid(false) {}
+	};
+	std::vector<SVertCache> mVertCache;
+
 	// GPU Data
 	mat3x4_t boneMatrices[MAX_G2_BONES];
 	int      uboOffset;
@@ -565,6 +1345,11 @@ public:
 		, mSmoothingActive(false)
 		, mUnsquash(false)
 		, mSmoothFactor(0.0f)
+		, mFastMode(false)
+		, mVerify(false)
+		, mKeysUsable(false)
+		, mKeyHeader(nullptr)
+		, mKeyMod(nullptr)
 		, uboOffset(-1)
 		, uboPreviousOffset(-1)
 		, uboGPUFrame(-1)
@@ -584,6 +1369,7 @@ public:
 				(mdxaSkel_t*)((byte*)offsets + offsets->offsets[i]);
 			mFinalBones[i].parent = skel->parent;
 		}
+		FootIkInit(); // (DH) foot IK
 	}
 
 	SBoneCalc& Root()
@@ -1849,7 +2635,132 @@ void G2_RagGetAnimMatrix(CGhoul2Info& ghoul2, const int boneNum, mdxaBone_t& mat
 	matrix = bone.animFrameMatrix;
 }
 
+// (MD team) A blend whose old loop runs on (BONE_ANIM_BLEND_RUNNING - the game marks a change between two walk / run
+// cycles). Ghoul2 blends from ONE frame of the old animation: it stood still for the whole blend, the legs mixed a frozen
+// pose into the moving one. For such a blend the old loop's frames, speed and the time it was at its blend frame are
+// kept here - not in boneInfo_t, which the save game writes as it is - and the blend takes the old loop's frame at the
+// drawing time. Keyed by the bone entry; an entry that no longer matches its bone (the list moved, another blend began)
+// is not used: that blend holds its frame as before.
+static constexpr int G2_BLEND_RUNNING_FLAG = 0x10000; // = BONE_ANIM_BLEND_RUNNING (code/game/ghoul2_shared.h)
+struct G2RunningBlend
+{
+	const boneInfo_t* bone;
+	int boneNumber;
+	float blendFrame; // the bone's blendFrame when the entry was made: the check that it is still this blend
+	int startFrame;   // the old loop
+	int endFrame;
+	float animSpeed;  // frames per 50 ms
+	int refTime;      // the old loop was at refFrame at refTime
+	float refFrame;
+};
+static G2RunningBlend g2RunningBlends[256];
+
+void G2_ForgetRunningBlend(const boneInfo_t& bone)
+{
+	for (G2RunningBlend& e : g2RunningBlends)
+	{
+		if (e.bone == &bone)
+		{
+			e.bone = nullptr;
+		}
+	}
+}
+
+void G2_NoteRunningBlend(const boneInfo_t& bone, const int startFrame, const int endFrame, const float animSpeed,
+	const int refTime, const float refFrame)
+{
+	G2RunningBlend* slot = nullptr;
+	for (G2RunningBlend& e : g2RunningBlends)
+	{
+		if (e.bone == &bone)
+		{
+			slot = &e;
+			break;
+		}
+	}
+	if (!slot)
+	{
+		// a free entry, or one whose blend is long over (no blend lasts 2 s), or the oldest
+		for (G2RunningBlend& e : g2RunningBlends)
+		{
+			if (!e.bone || refTime - e.refTime > 2000 || refTime < e.refTime)
+			{
+				slot = &e;
+				break;
+			}
+			if (!slot || e.refTime < slot->refTime)
+			{
+				slot = &e;
+			}
+		}
+	}
+	slot->bone = &bone;
+	slot->boneNumber = bone.boneNumber;
+	slot->blendFrame = bone.blendFrame;
+	slot->startFrame = startFrame;
+	slot->endFrame = endFrame;
+	slot->animSpeed = animSpeed;
+	slot->refTime = refTime;
+	slot->refFrame = refFrame;
+}
+
+// the old loop's frame at time (and the frame after it, for the lerp); false: no running blend for this bone
+static bool G2_RunningBlendFrame(const boneInfo_t& bone, const int time, float* frame, int* next)
+{
+	if (!(bone.flags & G2_BLEND_RUNNING_FLAG))
+	{
+		return false;
+	}
+	for (const G2RunningBlend& e : g2RunningBlends)
+	{
+		if (e.bone == &bone && e.boneNumber == bone.boneNumber && e.blendFrame == bone.blendFrame)
+		{
+			const int len = e.endFrame - e.startFrame;
+			if (len < 2 || e.animSpeed <= 0.0f || time < e.refTime)
+			{
+				return false;
+			}
+			float f = e.refFrame + static_cast<float>(time - e.refTime) / 50.0f * e.animSpeed;
+			f = static_cast<float>(e.startFrame) + fmodf(f - static_cast<float>(e.startFrame), static_cast<float>(len));
+			if (f < static_cast<float>(e.startFrame))
+			{
+				f += static_cast<float>(len);
+			}
+			int n = static_cast<int>(f) + 1;
+			if (n >= e.endFrame)
+			{
+				n = e.startFrame;
+			}
+			*frame = f;
+			*next = n;
+			return true;
+		}
+	}
+	return false;
+}
+
+// a running blend source that does not run on (a new animation that keeps the source - G2_KeepBlendSource - but is not
+// a running blend): it stands from now on on the frame it is at, not back on the frame it started from
+void G2_StopRunningBlend(boneInfo_t& bone, const int time)
+{
+	float frame = 0.0f;
+	int next = 0;
+	if (G2_RunningBlendFrame(bone, time, &frame, &next))
+	{
+		bone.blendFrame = frame;
+		bone.blendLerpFrame = next;
+	}
+	G2_ForgetRunningBlend(bone);
+}
+
 static void G2_TransformBone(int child, CBoneCache& BC)
+{
+	// should this bone be overridden by a bone in the bone list?
+	G2_TransformBoneIndex(child, BC, G2_Find_Bone_In_List(*BC.rootBoneList, child));
+}
+
+// G2_TransformBone with the bone-list lookup done by the caller (g2_fastBones)
+static void G2_TransformBoneIndex(int child, CBoneCache& BC, const int boneListIndex)
 {
 	SBoneCalc& TB = BC.mBones[child];
 	mdxaBone_t currentBone{};
@@ -1859,8 +2770,6 @@ static void G2_TransformBone(int child, CBoneCache& BC)
 #if DEBUG_G2_TIMING
 	bool printTiming = false;
 #endif
-	// should this bone be overridden by a bone in the bone list?
-	int boneListIndex = G2_Find_Bone_In_List(boneList, child);
 	if (boneListIndex != -1)
 	{
 		// we found a bone in the list - we need to override something here.
@@ -1883,8 +2792,19 @@ static void G2_TransformBone(int child, CBoneCache& BC)
 			// higher up the hiearchy
 			if (blendTime >= 0.0f && blendTime < bone.blendTime)
 			{
-				TB.blendFrame = bone.blendFrame;
-				TB.blendOldFrame = bone.blendLerpFrame;
+				// (MD team) a running blend: the old loop's frame now, not the frame it stood on (G2_RunningBlendFrame)
+				float runningFrame = 0.0f;
+				int runningNext = 0;
+				if (G2_RunningBlendFrame(bone, BC.incomingTime, &runningFrame, &runningNext))
+				{
+					TB.blendFrame = runningFrame;
+					TB.blendOldFrame = runningNext;
+				}
+				else
+				{
+					TB.blendFrame = bone.blendFrame;
+					TB.blendOldFrame = bone.blendLerpFrame;
+				}
 				TB.blendLerp = (blendTime / bone.blendTime);
 				TB.blendMode = true;
 			}
@@ -2235,6 +3155,7 @@ void G2_SetUpBolts(
 */
 
 #define		GHOUL2_RAG_STARTED						0x0010
+#define		GHOUL2_RAG_FORCESOLVE					0x1000 // (G2_bones.cpp)
 //rwwFIXMEFIXME: Move this into the stupid header or something.
 
 static void G2_TransformGhoulBones(boneInfo_v& rootBoneList, const mdxaBone_t& rootMatrix, CGhoul2Info& ghoul2, const int time, const bool smooth = true)
@@ -2294,7 +3215,15 @@ static void G2_TransformGhoulBones(boneInfo_v& rootBoneList, const mdxaBone_t& r
 						boneInfo_t& bone = rootBoneList[k];
 						if (bone.flags & BONE_ANGLES_RAGDOLL)
 						{
-							if (bone.firstCollisionTime &&
+							// DH 2026-12-02: a ragdoll the game leads (G2API_RagForceSolve: held up by a grip, dragged) is drawn with the light
+							// smoothing of a body in the air all the time. The solver sets its "first collision" time anew every second while
+							// such a body moves, and for the 250 ms after it the drawn bones kept 0.9 of their old place - the held body stayed
+							// behind for a quarter of a second and was let go in one frame, a jerk once a second.
+							if (ghoul2.mFlags & GHOUL2_RAG_FORCESOLVE)
+							{
+								val = 0.2f;
+							}
+							else if (bone.firstCollisionTime &&
 								bone.firstCollisionTime > (time - 250) &&
 								bone.firstCollisionTime < time)
 							{
@@ -2328,6 +3257,29 @@ static void G2_TransformGhoulBones(boneInfo_v& rootBoneList, const mdxaBone_t& r
 	}
 
 	ghoul2.mBoneCache->mCurrentTouch++;
+
+	// g2_fastBones: decided per touch, so every bone of one skeleton build follows one mode
+	{
+		CBoneCache& bc = *ghoul2.mBoneCache;
+		const bool fast = g2_fastBones && g2_fastBones->integer;
+		if (fast)
+		{
+			if (!bc.mKeysUsable || bc.mKeyHeader != aHeader || bc.mKeyMod != currentModel)
+			{
+				bc.InvalidateKeys();
+				bc.mKeysUsable = true;
+				bc.mKeyHeader = aHeader;
+				bc.mKeyMod = currentModel;
+			}
+			bc.mVerify = g2_fastBonesVerify && g2_fastBonesVerify->integer;
+		}
+		else
+		{
+			bc.mKeysUsable = false;
+			bc.mVerify = false;
+		}
+		bc.mFastMode = fast;
+	}
 
 	if (HackadelicOnClient)
 	{
@@ -4003,6 +4955,8 @@ static const char* const mcColliderBones[][2] = {
 };
 static const float mcColliderRadius[] = { 6.0f, 4.5f, 3.8f, 5.0f, 3.8f, 5.0f, 3.8f, 2.5f, 2.2f, 2.5f, 2.2f, 4.2f, 4.2f };
 static const int MC_NUM_COLLIDERS = sizeof(mcColliderRadius) / sizeof(mcColliderRadius[0]);
+static const int MC_MAX_LYING_BODIES = 2;	// DH r_meshClothLying: dead bodies whose shapes one character's cloth feels
+static const int MC_MAX_LYING = MC_MAX_LYING_BODIES * MC_NUM_COLLIDERS;
 
 struct mcBoneLookup_t
 {
@@ -4356,6 +5310,8 @@ static void MC_SolverParams(mcParams_t& prm)
 	static cvar_t* brz = nullptr;
 	static cvar_t* bil = nullptr;
 	static cvar_t* wna = nullptr;	// SJE r_meshClothWornAir
+	static cvar_t* wnw = nullptr;	// SJE r_meshClothWornWind
+	static cvar_t* fct = nullptr;	// SJE r_meshClothFreeCut
 	static cvar_t* shn = nullptr;	// SJE r_meshClothShown
 	static cvar_t* cfl = nullptr;	// SJE r_meshClothCarryFloor
 	static cvar_t* nro = nullptr;	// SJE r_meshClothNoRoom
@@ -4391,6 +5347,8 @@ static void MC_SolverParams(mcParams_t& prm)
 		brz = MC_ClothCvar("r_meshClothBreeze", "1", "A light, slowly wandering breeze sways hanging mesh cloth near the camera (strength); 0 off");
 		bil = MC_ClothCvar("r_meshClothBillow", "1", "Mesh cloth fills out in the air stream of its wearer's travel, most a third of the way down its length (strength); 0 off");
 		wna = MC_ClothCvar("r_meshClothWornAir", "0.25", "Mesh cloth worn round the body (a robe, a skirt) catches at most this part of the travel wind; 1 = all of it, as before");
+		wnw = MC_ClothCvar("r_meshClothWornWind", "1", "Mesh cloth worn round the body (a robe, a skirt) catches up to this part of the WIND (weather, fans); its share rises from r_meshClothWornAir with the wind's part of the air against the wearer (0 = as r_meshClothWornAir)");
+		fct = MC_ClothCvar("r_meshClothFreeCut", "1", "A free mesh cloth cape (r_meshClothFree) keeps the cut it has while its wearer stands, instead of taking its lengths from the animated mesh of the moment: 1 = in wind, 2 = always (0 = as before)");
 		shn = MC_ClothCvar("r_meshClothShown", "1", "Mesh cloth: what a character's skin has switched off takes no part - body shapes fitted to the switched-on surfaces only, hidden cloth holds no drawn cloth; 0 = as before");
 		cfl = MC_ClothCvar("r_meshClothCarryFloor", "1", "Mesh cloth: the body carry takes worn cloth (a robe, a skirt, strips under it) down only as far as it has room above the floor, so it is not thrown out over the ground when its wearer drops into a crouch; 0 = as before");
 		nro = MC_ClothCvar("r_meshClothNoRoom", "1", "Mesh cloth worn round the body (a robe, a skirt, strips under it) takes the shape its wearer's pose gives it while it has no room to hang (crouching, kneeling, sitting, lying); the value scales the pull, 0 = off");
@@ -4452,6 +5410,8 @@ static void MC_SolverParams(mcParams_t& prm)
 	prm.breeze = brz && brz->value > 0.0f ? brz->value : 0.0f;
 	prm.billow = bil && bil->value > 0.0f ? bil->value : 0.0f;
 	prm.wornAir = wna ? (wna->value > 0.0f ? (wna->value < 1.0f ? wna->value : 1.0f) : 0.0f) : 0.25f;
+	prm.wornWind = wnw ? wnw->value : 0.0f;
+	prm.freeCut = fct ? fct->value : 0.0f;
 	prm.shown = shn ? shn->integer : 1;
 	prm.carryFloor = cfl ? cfl->integer : 1;
 	prm.noRoom = nro ? (nro->value > 0.0f ? (nro->value < 8.0f ? nro->value : 8.0f) : 0.0f) : 1.0f;
@@ -4782,6 +5742,24 @@ static int MC_CarriedShapes(const trRefdef_t* rd, const trRefEntity_t* ent, mcCa
 	return n;
 }
 
+// DH 2026-12-03: only a character that stands is a column for the cloth of the others (r_meshClothOthers). A body cut by
+// the saber, every piece cut off one, a body in its ragdoll and a dead body in its death animation (RF_DEADBODY, set by
+// the cgame) lie on the floor or hang in a grip - each stood there as a column 40 high and pushed the cape of whoever
+// walked past or stood beside it. r_meshClothOthers 2 = every model, as before.
+static bool MC_StandsThere(const trRefEntity_t* e, const int othersMode)
+{
+	if (othersMode == 2)
+	{
+		return true;
+	}
+	if (e->e.renderfx & (RF_SABERSLICE | RF_DEADBODY))
+	{
+		return false;
+	}
+	CGhoul2Info_v& g2 = *((CGhoul2Info_v*)e->e.ghoul2);
+	return !(g2.IsValid() && g2.size() > 0 && (g2[0].mFlags & GHOUL2_RAG_STARTED));
+}
+
 // r_meshClothOthers (1 = on, 0 = off): the characters of this scene, listed once a frame, so the ones close
 // to a character push its cloth (tr_meshcloth.cpp MC_NearCharacters). Main thread.
 static int MC_OthersNear(const trRefEntity_t* ent, mcCapsule_t* out)
@@ -4789,7 +5767,7 @@ static int MC_OthersNear(const trRefEntity_t* ent, mcCapsule_t* out)
 	static cvar_t* oc = nullptr;
 	if (!oc)
 	{
-		oc = MC_ClothCvar("r_meshClothOthers", "1", "Characters close to each other push each other's mesh cloth (0 off)");
+		oc = MC_ClothCvar("r_meshClothOthers", "1", "Characters close to each other push each other's mesh cloth (0 off; 2 bodies that lie or are cut too, as before)");
 	}
 	if (!oc->integer || (backEnd.refdef.rdflags & RDF_NOWORLDMODEL))
 	{
@@ -4803,7 +5781,7 @@ static int MC_OthersNear(const trRefEntity_t* ent, mcCapsule_t* out)
 		for (int i = 0; i < backEnd.refdef.num_entities; i++)
 		{
 			const trRefEntity_t* e = &backEnd.refdef.entities[i];
-			if (e->e.reType == RT_MODEL && e->e.ghoul2 && !MC_IsCarried((&backEnd.refdef), e))	// SJE r_meshClothCarried
+			if (e->e.reType == RT_MODEL && e->e.ghoul2 && !MC_IsCarried((&backEnd.refdef), e) && MC_StandsThere(e, oc->integer))	// SJE r_meshClothCarried
 			{
 				origins.insert(origins.end(), e->e.origin, e->e.origin + 3);
 				scales.push_back(MC_ShapeScaleOf(e));
@@ -4813,6 +5791,109 @@ static int MC_OthersNear(const trRefEntity_t* ent, mcCapsule_t* out)
 			!s_mcShapeScaleCv || s_mcShapeScaleCv->value > 0.0f ? scales.data() : nullptr);
 	}
 	return MC_NearCharacters(ent->e.origin, out, MC_MAX_OTHERS);
+}
+
+// DH 2026-12-03 r_meshClothLying (1 on, 0 off): a dead body near a character is a shape its cloth lies on. Since only a
+// standing character is a column for the cloth of the others (MC_StandsThere), a cape went through a body on the floor:
+// a character standing in a dead body (bodies are no obstacle for walking, as in the original game) had its cape hang
+// through it. The body is now its bones as the cloth's own body is (mcColliderBones), a little thicker (a body's mesh
+// lies round its bones; the wearer's own capsules are only the core under its fitted shape), posed where and as it is
+// drawn: lying, in its ragdoll, falling, carried in a grip. Hanging cloth is pushed fully out of it (hard 3, as the
+// wearer's fitted body). Only the MC_MAX_LYING_BODIES nearest within MC_LYING_REACH; they come last in the list (the
+// wearer's own shapes keep their room). Left out: bodies cut by the saber and their pieces - their skeleton still has
+// the bones of the part that was cut away. Main thread (the bone matrices of the body are read here).
+static const float MC_LYING_REACH = 110.0f;	// a body reaches about 40 from its origin, a cape about 40 from its wearer's
+static const float mcLyingRadius[] = { 8.0f, 7.0f, 5.0f, 5.5f, 4.5f, 5.5f, 4.5f, 3.5f, 3.0f, 3.5f, 3.0f, 4.5f, 4.5f };
+static int MC_LyingBodies(const trRefdef_t* rd, const trRefEntity_t* ent, mcCapsule_t* out)
+{
+	static cvar_t* lc = nullptr;
+	if (!lc)
+	{
+		lc = MC_ClothCvar("r_meshClothLying", "1", "A dead body near a character is a shape its cloth lies on (its bones, posed as it is drawn): 1 = on, 0 = off (the cloth goes through bodies on the floor)");
+	}
+	if (!lc->integer || !rd || (rd->rdflags & RDF_NOWORLDMODEL) || !ent->e.ghoul2)
+	{
+		return 0;
+	}
+	const trRefEntity_t* best[MC_MAX_LYING_BODIES] = {};
+	float bestD[MC_MAX_LYING_BODIES] = {};
+	int nb = 0;
+	for (int i = 0; i < rd->num_entities; i++)
+	{
+		const trRefEntity_t* e = &rd->entities[i];
+		if (e == ent || e->e.reType != RT_MODEL || !e->e.ghoul2 || e->e.ghoul2 == ent->e.ghoul2 || (e->e.renderfx & RF_SABERSLICE))
+		{
+			continue;
+		}
+		const float dx = e->e.origin[0] - ent->e.origin[0], dy = e->e.origin[1] - ent->e.origin[1], dz = e->e.origin[2] - ent->e.origin[2];
+		const float d2 = dx * dx + dy * dy;
+		if (d2 > MC_LYING_REACH * MC_LYING_REACH || fabsf(dz) > 96.0f || MC_StandsThere(e, 1) || MC_IsCarried(rd, e))
+		{
+			continue;	// too far, standing, or a thing carried by a character
+		}
+		int at = nb;
+		while (at > 0 && bestD[at - 1] > d2)
+		{
+			at--;
+		}
+		if (at >= MC_MAX_LYING_BODIES)
+		{
+			continue;
+		}
+		for (int k = nb < MC_MAX_LYING_BODIES ? nb : MC_MAX_LYING_BODIES - 1; k > at; k--)
+		{
+			best[k] = best[k - 1];
+			bestD[k] = bestD[k - 1];
+		}
+		best[at] = e;
+		bestD[at] = d2;
+		if (nb < MC_MAX_LYING_BODIES)
+		{
+			nb++;
+		}
+	}
+	int n = 0;
+	for (int j = 0; j < nb; j++)
+	{
+		const trRefEntity_t* e = best[j];
+		CGhoul2Info_v& g2 = *((CGhoul2Info_v*)e->e.ghoul2);
+		if (!g2.IsValid() || !g2.size() || !g2[0].mBoneCache || !g2[0].mBoneCache->header)
+		{
+			continue;	// (the bone matrices are there once the body has been drawn)
+		}
+		CBoneCache* bc = g2[0].mBoneCache;
+		const mcBoneLookup_t* lk = MC_Lookup(bc->header);
+		const float s = !s_mcShapeScaleCv || s_mcShapeScaleCv->value > 0.0f ? MC_ShapeScaleOf(e) : 1.0f;
+		for (int k = 0; k < MC_NUM_COLLIDERS && n < MC_MAX_LYING; k++)
+		{
+			if (lk->idx[k][0] < 0 || lk->idx[k][1] < 0)
+			{
+				continue;
+			}
+			mcCapsule_t& c = out[n];
+			for (int en = 0; en < 2; en++)
+			{
+				const int bi = lk->idx[k][en];
+				const float (*m)[4] = MC_BoneFn(bc, bi);
+				const mdxaBone_t& bp = MC_Skel(bc->header, bi)->BasePoseMat;
+				const vec3_t b = { bp.matrix[0][3], bp.matrix[1][3], bp.matrix[2][3] };
+				vec3_t local;
+				for (int r = 0; r < 3; r++)
+				{
+					local[r] = m[r][0] * b[0] + m[r][1] * b[1] + m[r][2] * b[2] + m[r][3];
+				}
+				float* p = en ? c.b : c.a;
+				for (int r = 0; r < 3; r++)
+				{
+					p[r] = e->e.origin[r] + e->e.axis[0][r] * local[0] + e->e.axis[1][r] * local[1] + e->e.axis[2][r] * local[2];
+				}
+			}
+			c.r = mcLyingRadius[k] * s;
+			c.hard = 3;
+			n++;
+		}
+	}
+	return n;
 }
 
 // SJE: r_meshClothHeld (1 on, 0 off): the things bolted to this character - a saber hilt in the hand or on the
@@ -4946,6 +6027,7 @@ static void MC_AirAround(const trRefEntity_t* ent, const void* key, const int ti
 	static cvar_t* whl = nullptr;
 	static cvar_t* aph = nullptr;
 	static cvar_t* frc = nullptr;
+	static cvar_t* bks = nullptr;
 	static cvar_t* af = nullptr;
 	static cvar_t* ts = nullptr;
 	if (!tu)
@@ -4960,6 +6042,8 @@ static void MC_AirAround(const trRefEntity_t* ent, const void* key, const int ti
 		// SJE r_meshClothFree: a cloth line's 'free F' counts - a free cape (tr_meshcloth.cpp, MC_CAPE_UMAX). 0 = ignored (as before),
 		// 1 = free, 2 = calmer, 3 = heavier, 4 = free and it stands out in a fast turn (the default), 5 = the same, stronger
 		frc = MC_ClothCvar("r_meshClothFree", "4", "Mesh cloth: a cloth line's 'free' counts - a free cape (0 = ignored, 1 = free, 2 = calmer, 3 = heavier, 4 = free and it stands out in a fast turn, 5 = the same, stronger)");
+		// SJE r_meshClothBackstop (1 = on, 0 = off): a cloth line's 'backstop D' counts - worn cloth stays in front of its animated place (tr_meshcloth.cpp)
+		bks = MC_ClothCvar("r_meshClothBackstop", "1", "Mesh cloth: a cloth line's 'backstop' counts - worn cloth (a skirt round the hips) does not go behind its animated place into the body (0 = ignored)");
 		// SJE r_meshClothWhirl (1 = on, 0 = off): in a turn that goes on round and round the cape is not flung out level (tr_meshcloth.cpp)
 		// (2 = only the frame 'damp' works in goes round with him; the cloth feels all of the whirl)
 		whl = MC_ClothCvar("r_meshClothWhirl", "1", "Mesh cloth: in a turn that goes on round and round (circling, a spin) the cape streams as in a run and is not flung out level (0 = off, 2 = it feels all of the whirl, only the damping goes round with its wearer)");
@@ -4981,6 +6065,7 @@ static void MC_AirAround(const trRefEntity_t* ent, const void* key, const int ti
 	prm.whirl = whl ? whl->value : 0.0f;
 	prm.airPhys = aph ? aph->value : 0.0f;
 	prm.freeCape = frc ? frc->value : 0.0f;
+	prm.backstop = bks ? bks->value : 0.0f;
 	if (prm.airPhys > 0.0f) {
 		// SJE r_meshClothAirPhys: the cloth falls as everything in the game does - the air model is made for that (how fast
 		// a sheet sinks is root(gravity x weight / drag)). r_meshClothGravity (700) belongs to the older air rules.
@@ -5013,8 +6098,43 @@ static void MC_AirAround(const trRefEntity_t* ent, const void* key, const int ti
 	}
 }
 
+// DH 2026-12-03 r_meshClothFloorBody (1 on, 0 off) - Jace: "can you look in to meshcloth physics when incamera
+// (cut scenes). Test T2_RANCOR map with a cloak on": in the intro the stand-in hangs under a pipe and its cloak
+// stood up over its head. A scripted animation can draw the body far from where the game leads it: there the
+// entity is up in the pipe (origin z 1724, the pipe's floor 1695) and the drawn hips hang at 1645, 50 units under
+// that floor. The floor is a plane, every free cloth point under it is pushed up onto it - the whole cloak went up
+// to the pipe's floor. No body stands, sits or lies with its hips under its floor, so when the drawn hips are
+// more than MC_FLOOR_BODY_UNDER under the floor found under the origin, that floor is not this body's: it is
+// looked for under the hips (as far under the feet as from the origin), and the walls round the chest of the
+// drawn body. Under a hanging body there is often none: its cloak hangs free. Everywhere else nothing changes.
+static const float MC_FLOOR_BODY_UNDER = 4.0f;
+
+// the drawn hips (pelvis bone) of a character in the world; false when its skeleton has no pelvis
+static bool MC_HipsWorld(CBoneCache* bones, const trRefEntity_t* ent, const mcBoneLookup_t& lk, vec3_t out)
+{
+	const int bi = lk.idx[0][0];
+	if (bi < 0 || !bones || !bones->header)
+	{
+		return false;
+	}
+	const float (*m)[4] = MC_BoneFn(bones, bi);
+	const mdxaBone_t& bp = MC_Skel(bones->header, bi)->BasePoseMat;
+	const vec3_t b = { bp.matrix[0][3], bp.matrix[1][3], bp.matrix[2][3] };
+	vec3_t local;
+	for (int r = 0; r < 3; r++)
+	{
+		local[r] = m[r][0] * b[0] + m[r][1] * b[1] + m[r][2] * b[2] + m[r][3];
+	}
+	for (int r = 0; r < 3; r++)
+	{
+		out[r] = ent->e.origin[r] + ent->e.axis[0][r] * local[0] + ent->e.axis[1][r] * local[1] + ent->e.axis[2][r] * local[2];
+	}
+	return true;
+}
+
 // the floor under a character, for its cloth: one trace per character per frame
-static void MC_FloorUnder(const trRefEntity_t* ent, const int timeMs, mcParams_t& prm)
+// (hips: where the body is drawn, or nullptr - see r_meshClothFloorBody)
+static void MC_FloorUnder(const trRefEntity_t* ent, const int timeMs, mcParams_t& prm, const float* hips)
 {
 	// no collision world (menus, character select, UI model views): no floor, never trace
 	if (!tr.world || (backEnd.refdef.rdflags & RDF_NOWORLDMODEL))
@@ -5022,7 +6142,12 @@ static void MC_FloorUnder(const trRefEntity_t* ent, const int timeMs, mcParams_t
 		prm.floor = 0;
 		return;
 	}
-	struct floorCache_t { int time; int ok; float pt[3]; float n[3]; };
+	struct floorCache_t { int time; int ok; float pt[3]; float n[3]; int body; float base[3]; };	// body: traced round base
+	static cvar_t* floorBody = nullptr;
+	if (!floorBody)
+	{
+		floorBody = MC_ClothCvar("r_meshClothFloorBody", "1", "Mesh cloth: when an animation draws the body under the floor found where the game leads it (a scripted scene), the floor and walls are looked for round the drawn body: 1 = on, 0 = off");
+	}
 	static std::unordered_map<const void*, floorCache_t> cache;
 	floorCache_t& c = cache[ent];
 	if (c.time != timeMs)
@@ -5046,11 +6171,46 @@ static void MC_FloorUnder(const trRefEntity_t* ent, const int timeMs, mcParams_t
 			VectorCopy(tr.endpos, c.pt);
 			VectorCopy(tr.plane.normal, c.n);
 		}
-		if (cache.size() > 256) cache.clear();
+		// DH r_meshClothFloorBody: the drawn hips under that floor - it is not under this body (see MC_FLOOR_BODY_UNDER)
+		c.body = 0;
+		if (c.ok && hips && floorBody->integer)
+		{
+			vec3_t d;
+			VectorSubtract(hips, c.pt, d);
+			if (DotProduct(d, c.n) < -MC_FLOOR_BODY_UNDER)
+			{
+				c.body = 1;
+				c.ok = 0;
+				VectorCopy(hips, c.base);
+				VectorCopy(hips, start);
+				VectorCopy(hips, end);
+				end[2] -= 112.0f;	// (the hips are about 40 above the feet: as far under the feet as the trace from the origin)
+#ifdef REND2_SP
+				ri.SV_Trace(&tr, start, nullptr, nullptr, end, ENTITYNUM_NONE, CONTENTS_SOLID, G2_NOCOLLIDE, 0);
+#else
+				ri.CM_BoxTrace(&tr, start, end, vec3_origin, vec3_origin, 0, CONTENTS_SOLID, qfalse);	// MP: world only
+#endif
+				if (tr.startsolid || tr.allsolid)
+				{
+					c.body = 0;	// the hips are in the world (a body sunk into its floor): that floor is its own after all
+					c.ok = 1;
+				}
+				else if (tr.fraction < 1.0f && tr.plane.normal[2] > 0.5f)
+				{
+					c.ok = 1;
+					VectorCopy(tr.endpos, c.pt);
+					VectorCopy(tr.plane.normal, c.n);
+				}
+			}
+		}
+		// (emptied, the cache took this entry with it: it is put back, as the walls' cache does - the lines below
+		// read it, they read freed memory before)
+		if (cache.size() > 256) { const floorCache_t keep = c; cache.clear(); cache[ent] = keep; }
 	}
-	prm.floor = c.ok;
-	VectorCopy(c.pt, prm.floorPt);
-	VectorCopy(c.n, prm.floorN);
+	const floorCache_t& fc = cache[ent];
+	prm.floor = fc.ok;
+	VectorCopy(fc.pt, prm.floorPt);
+	VectorCopy(fc.n, prm.floorN);
 
 	// r_meshClothWalls (KatarnEngine): walls round the character at chest height, so a cape doesn't swing through
 	// them. 8 traces per character per frame, only for characters at full cloth detail (inside r_meshClothLodNear).
@@ -5070,8 +6230,16 @@ static void MC_FloorUnder(const trRefEntity_t* ent, const int timeMs, mcParams_t
 		{
 			trace_t tr;
 			vec3_t start, end;
-			VectorCopy(ent->e.origin, start);
-			start[2] += 30.0f;
+			if (fc.body)
+			{
+				VectorCopy(fc.base, start);	// DH r_meshClothFloorBody: round the chest of the drawn body
+				start[2] += 18.0f;
+			}
+			else
+			{
+				VectorCopy(ent->e.origin, start);
+				start[2] += 30.0f;
+			}
 			const float a = k * (M_PI / 4.0f);
 			VectorSet(end, start[0] + cosf(a) * 48.0f, start[1] + sinf(a) * 48.0f, start[2]);
 #ifdef REND2_SP
@@ -5193,7 +6361,7 @@ static mcR2Surf_t* MC_R2Surface(const mdxmSurface_t* surface)
 	}
 
 	const mdxmTriangle_t* t = reinterpret_cast<const mdxmTriangle_t*>(reinterpret_cast<const byte*>(surface) + surface->ofsTriangles);
-	std::vector<glIndex_t> idx(surface->numTriangles * 3);
+	std::vector<glIndex_t> idx(static_cast<size_t>(surface->numTriangles) * 3);
 	for (int k = 0; k < surface->numTriangles; k++)
 	{
 		for (int e = 0; e < 3; e++)
@@ -5225,24 +6393,24 @@ static mcR2Surf_t* MC_R2Surface(const mdxmSurface_t* surface)
 		std::unordered_map<unsigned long long, int> edges;
 		edges.reserve(static_cast<size_t>(nt) * 2);
 		auto edgePoint = [&](const int a, const int b) -> glIndex_t
-		{
-			const unsigned long long key = a < b ? (static_cast<unsigned long long>(a) << 32) | static_cast<unsigned>(b)
-				: (static_cast<unsigned long long>(b) << 32) | static_cast<unsigned>(a);
-			const auto e = edges.find(key);
-			if (e != edges.end())
 			{
-				return static_cast<glIndex_t>(e->second);
-			}
-			s.edgeA.push_back(a);
-			s.edgeB.push_back(b);
-			edges.emplace(key, s.drawVerts);
-			return static_cast<glIndex_t>(s.drawVerts++);
-		};
+				const unsigned long long key = a < b ? (static_cast<unsigned long long>(a) << 32) | static_cast<unsigned>(b)
+					: (static_cast<unsigned long long>(b) << 32) | static_cast<unsigned>(a);
+				const auto e = edges.find(key);
+				if (e != edges.end())
+				{
+					return static_cast<glIndex_t>(e->second);
+				}
+				s.edgeA.push_back(a);
+				s.edgeB.push_back(b);
+				edges.emplace(key, s.drawVerts);
+				return static_cast<glIndex_t>(s.drawVerts++);
+			};
 		std::vector<glIndex_t> next;
 		next.reserve(idx.size() * 4);
 		for (int k = 0; k < nt; k++)
 		{
-			const glIndex_t a = idx[k * 3], b = idx[k * 3 + 1], c = idx[k * 3 + 2];
+			const glIndex_t a = idx[static_cast<size_t>(k) * 3], b = idx[static_cast<size_t>(k) * 3 + 1], c = idx[static_cast<size_t>(k) * 3 + 2];
 			const glIndex_t ab = edgePoint(a, b), bc = edgePoint(b, c), ca = edgePoint(c, a);
 			const glIndex_t quad[12] = { a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca };
 			next.insert(next.end(), quad, quad + 12);
@@ -5290,7 +6458,7 @@ static mcR2Inst_t* MC_R2Instance(const void* key, const mdxmSurface_t* surface, 
 		// cloth positions: dark, see-through capes in rend2's main menu character views (DH 2026-10-25).
 		const int vertBytes = static_cast<int>(sizeof(g2GoreVert_t)) * drawVerts;
 		const int constBytes = static_cast<int>(sizeof(vec4_t) + sizeof(vec2_t) + sizeof(uint32_t));
-		in.vbo = R_CreateVBO(nullptr, vertBytes + constBytes, VBO_USAGE_DYNAMIC,
+		in.vbo = R_CreateVBO(nullptr, static_cast<size_t>(vertBytes) + constBytes, VBO_USAGE_DYNAMIC,
 			va("meshcloth_vbo_%d", (int)mcR2Insts.size()));
 		{
 			byte constData[sizeof(vec4_t) + sizeof(vec2_t) + sizeof(uint32_t)] = {};
@@ -5441,6 +6609,8 @@ struct g2ClothPrep_t
 	int numHeld = 0;
 	mcCapsule_t carried[MC_MAX_CARRIED]{};	// SJE: things the character carries drawn as models of their own (r_meshClothCarried)
 	int numCarried = 0;
+	mcCapsule_t lying[MC_MAX_LYING]{};	// DH: dead bodies nearby (r_meshClothLying)
+	int numLying = 0;
 	const void* bodyFit = nullptr;	// r_meshClothBodyFit (MC_BodyFit, fitted on the main thread)
 	bool fistAlong = false;			// SJE r_meshClothFist: this character wears cloth hanging from shoulder height (MC_ClothHangsHigh)
 	const void* ownerBones = nullptr;	// SJE: whose this was prepared for (a character's other cloth surfaces take it over)
@@ -5566,12 +6736,15 @@ static void RB_MeshClothPrepare(CBoneCache* bones, const mdxmSurface_t* surface,
 	MC_BreezeInside(ent, prm);	// SJE r_meshClothBreezeInside (after the breeze is read)
 	prm.timeSec = 0.0f;
 	MC_LodParams(ent, prm);
-	MC_FloorUnder(ent, timeMs, prm);
+	vec3_t hips;
+	const bool hipsOk = MC_HipsWorld(bones, ent, cp.lk, hips);
+	MC_FloorUnder(ent, timeMs, prm, hipsOk ? hips : nullptr);	// DH r_meshClothFloorBody: where the body is drawn
 	cp.numOthers = MC_OthersNear(ent, cp.others);
 	cp.numBlades = MC_BladesNear(ent, cp.blades);
 	MC_AirAround(ent, bones, timeMs, prm, cp.blades, cp.numBlades);	// SJE r_meshClothTurbulence / BladeAir / Lee
 	cp.numHeld = MC_HeldShapes(ent, cp.axis, cp.held);
 	cp.numCarried = MC_CarriedShapes((&backEnd.refdef), ent, cp.carried);	// SJE r_meshClothCarried
+	cp.numLying = MC_LyingBodies((&backEnd.refdef), ent, cp.lying);	// DH r_meshClothLying
 	// r_meshClothBodyFit (KatarnEngine): only for characters at full cloth detail (inside r_meshClothLodNear)
 	// SJE r_meshClothShown: the surfaces this character has switched on (main thread; kept for the fit below)
 	static std::vector<unsigned char> mcDrawn;
@@ -5594,7 +6767,7 @@ static bool RB_MeshClothBuild(CBoneCache* bones, const mdxmSurface_t* surface, c
 	const vec3_t* axis = cp.axis;
 
 	// capsules: posed bone origin = skin matrix * bind position, then to world
-	mcCapsule_t caps[MC_NUM_COLLIDERS + 4 + MC_MAX_OTHERS + MC_MAX_BLADES + MC_MAX_HELD + MC_MAX_CARRIED + 96]{};	// + fitted body shapes (r_meshClothBodyFit)
+	mcCapsule_t caps[MC_NUM_COLLIDERS + 4 + MC_MAX_OTHERS + MC_MAX_BLADES + MC_MAX_HELD + MC_MAX_CARRIED + 96 + MC_MAX_LYING]{};	// + fitted body shapes (r_meshClothBodyFit)
 	int ncaps = 0;
 	const mcBoneLookup_t* lk = &cp.lk;	// copied on the main thread (MC_Lookup is a shared cache)
 	for (int k = 0; k < MC_NUM_COLLIDERS; k++)
@@ -5750,8 +6923,13 @@ static bool RB_MeshClothBuild(CBoneCache* bones, const mdxmSurface_t* surface, c
 	{
 		const int nBody = ncaps;
 		ncaps += MC_BodyShapesPose(cp.bodyFit, MC_BoneFn, bones, ent->e.origin, axis, caps + ncaps,
-			static_cast<int>(sizeof(caps) / sizeof(caps[0])) - ncaps);
+			static_cast<int>(sizeof(caps) / sizeof(caps[0])) - MC_MAX_LYING - ncaps);	// (the room of the dead bodies kept)
 		MC_ShapeScale(ent, caps + nBody, ncaps - nBody);	// SJE r_meshClothShapeScale
+	}
+	// dead bodies nearby (r_meshClothLying), last: the wearer's own shapes keep their room
+	for (int i = 0; i < cp.numLying; i++)
+	{
+		caps[ncaps++] = cp.lying[i];
 	}
 
 	if (cp.ok)
@@ -5765,13 +6943,13 @@ static bool RB_MeshClothBuild(CBoneCache* bones, const mdxmSurface_t* surface, c
 	uvBuf.resize(static_cast<std::vector<float, std::allocator<float>>::size_type>(nd) * 3);
 	for (int i = 0; i < n; i++)
 	{
-		uvBuf[i * 3] = tc[i].texCoords[0];
-		uvBuf[i * 3 + 1] = tc[i].texCoords[1];
-		uvBuf[i * 3 + 2] = rs->bindTangent[i * 4 + 3];
+		uvBuf[static_cast<size_t>(i) * 3] = tc[i].texCoords[0];
+		uvBuf[static_cast<size_t>(i) * 3 + 1] = tc[i].texCoords[1];
+		uvBuf[static_cast<size_t>(i) * 3 + 2] = rs->bindTangent[static_cast<size_t>(i) * 4 + 3];
 	}
 	for (int i = n; i < nd; i++)
 	{
-		const int a = rs->edgeA[i - n], b = rs->edgeB[i - n];
+		const int a = rs->edgeA[static_cast<size_t>(i) - n], b = rs->edgeB[static_cast<size_t>(i) - n];
 		vec3_t na = { nrm[a][0], nrm[a][1], nrm[a][2] }, nb = { nrm[b][0], nrm[b][1], nrm[b][2] };
 		MC_Normalize(na);
 		MC_Normalize(nb);
@@ -5781,9 +6959,9 @@ static bool RB_MeshClothBuild(CBoneCache* bones, const mdxmSurface_t* surface, c
 			tan[i][r] = tan[a][r] + tan[b][r];
 		}
 		mainBone[i] = mainBone[a];
-		uvBuf[i * 3] = 0.5f * (uvBuf[a * 3] + uvBuf[b * 3]);
-		uvBuf[i * 3 + 1] = 0.5f * (uvBuf[a * 3 + 1] + uvBuf[b * 3 + 1]);
-		uvBuf[i * 3 + 2] = uvBuf[a * 3 + 2];
+		uvBuf[static_cast<size_t>(i) * 3] = 0.5f * (uvBuf[static_cast<size_t>(a) * 3] + uvBuf[static_cast<size_t>(b) * 3]);
+		uvBuf[static_cast<size_t>(i) * 3 + 1] = 0.5f * (uvBuf[static_cast<size_t>(a) * 3 + 1] + uvBuf[static_cast<size_t>(b) * 3 + 1]);
+		uvBuf[static_cast<size_t>(i) * 3 + 2] = uvBuf[static_cast<size_t>(a) * 3 + 2];
 	}
 
 	// express every vertex in its main bone's space, weight 1
@@ -5814,11 +6992,11 @@ static bool RB_MeshClothBuild(CBoneCache* bones, const mdxmSurface_t* surface, c
 		MC_Mul3(inv, tt, lt);
 		MC_Normalize(lt);
 		o.normal = R_VboPackNormal(ln);
-		vec4_t lt4 = { lt[0], lt[1], lt[2], uvBuf[i * 3 + 2] < 0.0f ? -1.0f : 1.0f };
+		vec4_t lt4 = { lt[0], lt[1], lt[2], uvBuf[static_cast<size_t>(i) * 3 + 2] < 0.0f ? -1.0f : 1.0f };
 		o.tangents = R_VboPackTangent(lt4);
 
-		o.texCoords[0] = uvBuf[i * 3];
-		o.texCoords[1] = uvBuf[i * 3 + 1];
+		o.texCoords[0] = uvBuf[static_cast<size_t>(i) * 3];
+		o.texCoords[1] = uvBuf[static_cast<size_t>(i) * 3 + 1];
 		o.bonerefs[0] = (byte)bi;
 		o.bonerefs[1] = o.bonerefs[2] = o.bonerefs[3] = 0;
 		o.weights[0] = 255;
@@ -6054,7 +7232,7 @@ static void RB_G2R2ClothGroups(const int begin, const int end)
 {
 	for (int gi = begin; gi < end; gi++)
 	{
-		for (int i = s_r2ClothGroups[gi]; i < s_r2ClothGroups[gi + 1]; i++)
+		for (int i = s_r2ClothGroups[gi]; i < s_r2ClothGroups[static_cast<size_t>(gi) + 1]; i++)
 		{
 			const g2R2ClothJob_t& j = s_r2ClothJobs[i];
 			j.in->pendingOk = RB_MeshClothBuild(j.bones, j.surface, j.rs, j.ent, s_r2ClothPrep[j.prep], j.in->pending);
@@ -7584,4 +8762,167 @@ qboolean R_LoadMDXA(model_t* mod, void* buffer, const char* mod_name, qboolean& 
 	}
 
 	return qtrue;
+}
+
+/*
+==============
+G2_VertCacheBegin / G2_VertCacheEnd
+
+g2_fastBones for the collision transform (R_TransformEachSurface). The transformed vertices of a
+surface are a pure function of the mesh, the scale and the final matrices of the bones its vertex
+weights read. Every final matrix made under g2_fastBones carries a version that changes whenever
+the matrix changes bitwise, so if the surface, the scale bits and the versions of all those bones
+equal the ones of the stored transform, the stored vertices are exactly what the transform would
+write again, and they are copied into the freshly allocated vertex space (allocation unchanged).
+
+G2_VertCacheBegin first evaluates exactly the bones the vertex loop would evaluate (in another
+order, which cannot change a pose: each bone depends only on its parent chain and its own entry).
+Returns 0: transform as usual (call G2_VertCacheEnd after), 1: dest was filled, 2: reusable but
+g2_fastBonesVerify is on (transform as usual, G2_VertCacheEnd compares), -1: g2_fastBones off.
+==============
+*/
+int G2_VertCacheBegin(CBoneCache* bc, const mdxmSurface_t* surface, const float* scale, float* dest)
+{
+	if (!bc || !bc->mFastMode)
+	{
+		return -1;
+	}
+	const int si = surface->thisSurfaceIndex;
+	if (si < 0)
+	{
+		return -1;
+	}
+	if (static_cast<int>(bc->mVertCache.size()) <= si)
+	{
+		bc->mVertCache.resize(si + 1);
+	}
+	CBoneCache::SVertCache& vc = bc->mVertCache[si];
+	if (vc.surface != surface)
+	{
+		// bones read by the vertex weights (static mesh data), each once
+		const int* piBoneReferences = reinterpret_cast<const int*>(reinterpret_cast<const byte*>(surface) + surface->ofsBoneReferences);
+		const mdxmVertex_t* v = reinterpret_cast<const mdxmVertex_t*>(reinterpret_cast<const byte*>(surface) + surface->ofsVerts);
+		std::vector<char> seen(bc->mFinalBones.size(), 0);
+		vc.bones.clear();
+		for (int j = 0; j < surface->numVerts; j++, v++)
+		{
+			const int n = G2_GetVertWeights(v);
+			for (int k = 0; k < n; k++)
+			{
+				const int b = piBoneReferences[G2_GetVertBoneIndex(v, k)];
+				if (b >= 0 && b < static_cast<int>(seen.size()))
+				{
+					if (!seen[b])
+					{
+						seen[b] = 1;
+						vc.bones.push_back(b);
+					}
+				}
+				else
+				{
+					vc.bones.push_back(b); // out of range: the original reads it as well; never reused
+				}
+			}
+		}
+		vc.boneVers.assign(vc.bones.size(), 0);
+		vc.surface = surface;
+		vc.valid = false;
+	}
+	bool reusable = vc.valid && !memcmp(vc.scale, scale, sizeof vc.scale);
+	for (size_t i = 0; i < vc.bones.size(); i++)
+	{
+		const int b = vc.bones[i];
+		if (b < 0 || b >= static_cast<int>(bc->mFinalBones.size()))
+		{
+			reusable = false;
+			continue; // left to the original loop
+		}
+		bc->Eval(b);
+		if (bc->mFinalBones[b].outVer != vc.boneVers[i] || !bc->mFinalBones[b].outValid)
+		{
+			reusable = false;
+		}
+	}
+	if (!reusable)
+	{
+		return 0;
+	}
+	if (bc->mVerify)
+	{
+		return 2;
+	}
+	memcpy(dest, vc.verts.data(), vc.verts.size() * sizeof(float));
+	return 1;
+}
+
+void G2_VertCacheEnd(CBoneCache* bc, const mdxmSurface_t* surface, const float* scale, const float* verts, const int begin)
+{
+	CBoneCache::SVertCache& vc = bc->mVertCache[surface->thisSurfaceIndex];
+	const size_t n = static_cast<size_t>(surface->numVerts) * 5;
+	if (bc->mVerify)
+	{
+		g2Fast.surfMade++;
+	}
+	if (begin == 2)
+	{
+		g2Fast.surfChecks++;
+		if (vc.verts.size() != n || memcmp(vc.verts.data(), verts, n * sizeof(float)))
+		{
+			g2Fast.surfDiffs++;
+			if (g2Fast.surfDiffs <= 10)
+			{
+				Com_Printf("G2FAST verify DIFF: collision surface %d of %s\n", surface->thisSurfaceIndex, bc->mod ? bc->mod->name : "?");
+			}
+		}
+	}
+	vc.verts.assign(verts, verts + n);
+	memcpy(vc.scale, scale, sizeof vc.scale);
+	bool ok = true;
+	for (size_t i = 0; i < vc.bones.size(); i++)
+	{
+		const int b = vc.bones[i];
+		if (b < 0 || b >= static_cast<int>(bc->mFinalBones.size()) || !bc->mFinalBones[b].outValid)
+		{
+			ok = false;
+			break;
+		}
+		vc.boneVers[i] = bc->mFinalBones[b].outVer;
+	}
+	vc.valid = ok && n > 0;
+}
+
+/*
+==============
+G2_FastBonesReport
+
+g2_fastBones counters: bones posed, poses reused, collision surfaces reused, and with
+g2_fastBonesVerify the reusable results that were computed again and compared bit by bit
+(differences must stay 0).
+==============
+*/
+static const uint64_t g2FastLookupChecks = 0, g2FastLookupDiffs = 0; // no model handle cache in this renderer
+void G2_FastBonesReport(const char* why)
+{
+	if (!g2Fast.evals && !g2Fast.checks)
+	{
+		Com_Printf("G2FAST %s: nothing counted (the counts are kept while g2_fastBones 1 and g2_fastBonesVerify 1)\n", why);
+		return;
+	}
+	// while verifying nothing is reused: "reused" here counts the poses / surfaces that would have been
+	const uint64_t total = g2Fast.evals;
+	const uint64_t reusable = g2Fast.checks;
+	const uint64_t surfs = g2Fast.surfMade;
+	Com_Printf("G2FAST %s: bone poses %llu, reusable %llu (%.1f%%), verify checks %llu, differences %llu (%llu values); model lookups checked %llu, differences %llu\n",
+		why, static_cast<unsigned long long>(total), static_cast<unsigned long long>(reusable), total ? 100.0 * reusable / total : 0.0,
+		static_cast<unsigned long long>(g2Fast.checks), static_cast<unsigned long long>(g2Fast.diffs), static_cast<unsigned long long>(g2Fast.diffWords),
+		static_cast<unsigned long long>(g2FastLookupChecks), static_cast<unsigned long long>(g2FastLookupDiffs));
+	Com_Printf("G2FAST %s: collision surfaces %llu, reusable %llu (%.1f%%), verify checks %llu, differences %llu\n",
+		why, static_cast<unsigned long long>(surfs), static_cast<unsigned long long>(g2Fast.surfChecks.load()),
+		surfs ? 100.0 * g2Fast.surfChecks / surfs : 0.0,
+		static_cast<unsigned long long>(g2Fast.surfChecks), static_cast<unsigned long long>(g2Fast.surfDiffs));
+}
+
+void G2_FastBonesReport_f(void)
+{
+	G2_FastBonesReport("g2fastreport");
 }

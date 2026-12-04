@@ -22,6 +22,12 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "cm_local.h"
+#include <algorithm>
+
+// cm_accel: set per trace by CM_Trace (whether leaf walks may use the per-leaf brush hierarchy) and
+// the swept volume of the current trace. thread_local: they belong to the trace being run.
+thread_local int cm_accelActive = 0;
+thread_local cmSweep_t cm_sweep;
 
 // always use bbox vs. bbox collision and never capsule vs. bbox or vice versa
 //#define ALWAYS_BBOX_VS_BBOX
@@ -228,10 +234,24 @@ void CM_TestInLeaf(traceWork_t* tw, trace_t& trace, cLeaf_t* leaf, clipMap_t* lo
 {
 	int k = 0;
 
-	// test box position against all brushes in the leaf
-	for (k = 0; k < leaf->numLeafBrushes; k++)
+	// cm_accel: pick the brushes to look at, either the ones the per-leaf hierarchy says can overlap
+	// the trace bounds (in their original leaf order) or the whole leaf
+	static thread_local int candidates[CM_ACCEL_MAX_CANDIDATES]; // 16 KB: not on the stack (C6262); never re-entered
+	int numCandidates = -1;
+	if (leaf->accelRoot && cm_accelActive)
 	{
-		const int brushnum = local->leafbrushes[leaf->firstLeafBrush + k];
+		numCandidates = CM_AccelCollect(local, leaf, tw->bounds[0], tw->bounds[1], nullptr, candidates, CM_ACCEL_MAX_CANDIDATES);
+		if (numCandidates > 1)
+		{
+			std::sort(candidates, candidates + numCandidates);
+		}
+	}
+	const int numBrushes = numCandidates >= 0 ? numCandidates : leaf->numLeafBrushes;
+
+	// test box position against all brushes in the leaf
+	for (k = 0; k < numBrushes; k++)
+	{
+		const int brushnum = local->leafbrushes[leaf->firstLeafBrush + (numCandidates >= 0 ? candidates[k] : k)];
 		cbrush_t* b = &local->brushes[brushnum];
 		if (b->checkcount == local->checkcount)
 		{
@@ -679,10 +699,24 @@ void CM_TraceThroughLeaf(traceWork_t * tw, trace_t & trace, clipMap_t * local, c
 {
 	int k = 0;
 
-	// trace line against all brushes in the leaf
-	for (k = 0; k < leaf->numLeafBrushes; k++)
+	// cm_accel: pick the brushes to look at, either the ones the per-leaf hierarchy says can overlap
+	// the trace bounds (in their original leaf order) or the whole leaf
+	static thread_local int candidates[CM_ACCEL_MAX_CANDIDATES]; // 16 KB: not on the stack (C6262); never re-entered
+	int numCandidates = -1;
+	if (leaf->accelRoot && cm_accelActive)
 	{
-		const int brushnum = local->leafbrushes[leaf->firstLeafBrush + k];
+		numCandidates = CM_AccelCollect(local, leaf, tw->bounds[0], tw->bounds[1], cm_sweep.use ? &cm_sweep : nullptr, candidates, CM_ACCEL_MAX_CANDIDATES);
+		if (numCandidates > 1)
+		{
+			std::sort(candidates, candidates + numCandidates);
+		}
+	}
+	const int numBrushes = numCandidates >= 0 ? numCandidates : leaf->numLeafBrushes;
+
+	// trace line against all brushes in the leaf
+	for (k = 0; k < numBrushes; k++)
+	{
+		const int brushnum = local->leafbrushes[leaf->firstLeafBrush + (numCandidates >= 0 ? candidates[k] : k)];
 
 		cbrush_t* b = &local->brushes[brushnum];
 		if (b->checkcount == local->checkcount)
@@ -694,6 +728,11 @@ void CM_TraceThroughLeaf(traceWork_t * tw, trace_t & trace, clipMap_t * local, c
 		if (!(b->contents & tw->contents))
 		{
 			continue;
+		}
+
+		if (cm_sweep.use && b->boundsUsable && !CM_SweepTouchesBox(&cm_sweep, b->bounds[0], b->bounds[1]))
+		{
+			continue; // cm_accel: the moving volume never reaches this brush
 		}
 
 		CM_TraceThroughBrush(tw, trace, b, false);
@@ -1067,10 +1106,24 @@ void CM_TraceToLeaf(traceWork_t * tw, trace_t & trace, cLeaf_t * leaf, clipMap_t
 {
 	int k = 0;
 
-	// trace line against all brushes in the leaf
-	for (k = 0; k < leaf->numLeafBrushes; k++)
+	// cm_accel: pick the brushes to look at, either the ones the per-leaf hierarchy says can overlap
+	// the trace bounds (in their original leaf order) or the whole leaf
+	static thread_local int candidates[CM_ACCEL_MAX_CANDIDATES]; // 16 KB: not on the stack (C6262); never re-entered
+	int numCandidates = -1;
+	if (leaf->accelRoot && cm_accelActive)
 	{
-		const int brushnum = local->leafbrushes[leaf->firstLeafBrush + k];
+		numCandidates = CM_AccelCollect(local, leaf, tw->bounds[0], tw->bounds[1], cm_sweep.use ? &cm_sweep : nullptr, candidates, CM_ACCEL_MAX_CANDIDATES);
+		if (numCandidates > 1)
+		{
+			std::sort(candidates, candidates + numCandidates);
+		}
+	}
+	const int numBrushes = numCandidates >= 0 ? numCandidates : leaf->numLeafBrushes;
+
+	// trace line against all brushes in the leaf
+	for (k = 0; k < numBrushes; k++)
+	{
+		const int brushnum = local->leafbrushes[leaf->firstLeafBrush + (numCandidates >= 0 ? candidates[k] : k)];
 
 		cbrush_t* b = &local->brushes[brushnum];
 		if (b->checkcount == local->checkcount)
@@ -1082,6 +1135,11 @@ void CM_TraceToLeaf(traceWork_t * tw, trace_t & trace, cLeaf_t * leaf, clipMap_t
 		if (!(b->contents & tw->contents))
 		{
 			continue;
+		}
+
+		if (cm_sweep.use && b->boundsUsable && !CM_SweepTouchesBox(&cm_sweep, b->bounds[0], b->bounds[1]))
+		{
+			continue; // cm_accel: the moving volume never reaches this brush
 		}
 
 		CM_TraceThroughBrush(tw, trace, b, false);
@@ -1291,7 +1349,54 @@ void CM_CalcExtents(const vec3_t start, const vec3_t end, const traceWork_t * tw
 CM_Trace
 ==================
 */
+static void CM_TraceActual(trace_t * trace, const vec3_t start, const vec3_t end,
+	const vec3_t mins, const vec3_t maxs,
+	clipHandle_t model, const vec3_t origin, int brushmask, int capsule, sphere_t * sphere);
+
 void CM_Trace(trace_t * trace, const vec3_t start, const vec3_t end,
+	const vec3_t mins, const vec3_t maxs,
+	clipHandle_t model, const vec3_t origin, const int brushmask, int capsule, sphere_t * sphere)
+{
+#ifndef BSPC
+	cm_accelActive = cm_accel && cm_accel->integer ? 1 : 0;
+
+	if (cm_accelVerify && cm_accelVerify->integer)
+	{
+		// run the trace the stock way and with the hierarchy, compare, and keep the stock result
+		static int checked = 0, mismatches = 0;
+		trace_t ref;
+
+		cm_accelActive = 0;
+		CM_TraceActual(&ref, start, end, mins, maxs, model, origin, brushmask, capsule, sphere);
+		cm_accelActive = 1;
+		CM_TraceActual(trace, start, end, mins, maxs, model, origin, brushmask, capsule, sphere);
+
+		checked++;
+		if (ref.fraction != trace->fraction || ref.allsolid != trace->allsolid || ref.startsolid != trace->startsolid
+			|| ref.contents != trace->contents || ref.surfaceFlags != trace->surfaceFlags
+			|| ref.plane.dist != trace->plane.dist || !VectorCompare(ref.plane.normal, trace->plane.normal)
+			|| !VectorCompare(ref.endpos, trace->endpos))
+		{
+			mismatches++;
+			if (mismatches <= 20)
+			{
+				Com_Printf("cm_accelVerify MISMATCH #%i: frac %f/%f solid %i%i/%i%i contents %x/%x start (%.2f %.2f %.2f) end (%.2f %.2f %.2f)\n",
+					mismatches, ref.fraction, trace->fraction, ref.startsolid, ref.allsolid, trace->startsolid, trace->allsolid,
+					ref.contents, trace->contents, start[0], start[1], start[2], end[0], end[1], end[2]);
+			}
+			*trace = ref;
+		}
+		if (checked % 100000 == 0)
+		{
+			Com_Printf("cm_accelVerify: %i traces compared, %i mismatches\n", checked, mismatches);
+		}
+		return;
+	}
+#endif
+	CM_TraceActual(trace, start, end, mins, maxs, model, origin, brushmask, capsule, sphere);
+}
+
+static void CM_TraceActual(trace_t * trace, const vec3_t start, const vec3_t end,
 	const vec3_t mins, const vec3_t maxs,
 	clipHandle_t model, const vec3_t origin, const int brushmask, int capsule, sphere_t * sphere)
 {
@@ -1424,6 +1529,27 @@ void CM_Trace(trace_t * trace, const vec3_t start, const vec3_t end,
 				tw.bounds[1][i] = tw.start[i] + tw.size[1][i];
 			}
 		}
+	}
+
+	// cm_accel: describe the moving volume for swept culling (only when the hierarchy is in use, so
+	// that cm_accel 0 is exactly the stock code)
+	cm_sweep.use = 0;
+	if (cm_accelActive)
+	{
+		bool moves = false;
+		for (i = 0; i < 3; i++)
+		{
+			cm_sweep.start[i] = tw.start[i];
+			cm_sweep.delta[i] = tw.end[i] - tw.start[i];
+			cm_sweep.invDelta[i] = cm_sweep.delta[i] != 0.0f ? 1.0f / cm_sweep.delta[i] : 0.0f;
+			// tw.bounds already accounts for the box or capsule size; take the half-extent from it
+			cm_sweep.ext[i] = 0.5f * (tw.bounds[1][i] - tw.bounds[0][i] - fabsf(cm_sweep.delta[i])) + CM_SWEEP_MARGIN;
+			if (cm_sweep.delta[i] != 0.0f)
+			{
+				moves = true;
+			}
+		}
+		cm_sweep.use = moves ? 1 : 0;
 	}
 
 	//

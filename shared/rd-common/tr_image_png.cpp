@@ -472,7 +472,7 @@ bool R_DecodePNGThreadSafe(const byte* data, const size_t len, byte** pic, int* 
 		return false;
 	}
 
-	pixels = static_cast<byte*>(malloc(static_cast<size_t>(width32 * height32 * 4)));
+	pixels = static_cast<byte*>(malloc(static_cast<size_t>(static_cast<size_t>(width32) * height32 * 4)));
 	rows = static_cast<png_bytep*>(malloc(sizeof(png_bytep) * (height32 ? height32 : 1)));
 	if (!pixels || !rows)
 	{

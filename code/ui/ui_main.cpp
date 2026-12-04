@@ -396,6 +396,7 @@ using cvarTable_t = struct cvarTable_s
 
 vmCvar_t ui_menuFiles;
 vmCvar_t ui_hudFiles;
+vmCvar_t ui_hudScale; // cg_hudScale, registered here too so the Setup menu's HUD Scale slider has it before cgame has loaded (SJE 2026-12-02)
 
 vmCvar_t ui_char_anim;
 vmCvar_t ui_char_model;
@@ -518,6 +519,8 @@ static cvarTable_t cvarTable[] =
 	{ &ui_menuFiles, "ui_menuFiles", "ui/menus.txt", nullptr, CVAR_ARCHIVE },
 
 	{ &ui_hudFiles, "cg_hudFiles", "ui/sje-hud.txt", nullptr, CVAR_ARCHIVE },
+
+	{ &ui_hudScale, "cg_hudScale", "0.7", nullptr, CVAR_ARCHIVE },
 
 	{ &ui_char_anim, "ui_char_anim", "BOTH_MENUIDLE1", nullptr, 0 },
 
@@ -1190,7 +1193,7 @@ static void UI_BuildCustomSaber_List()
 
 		if (uiInfo.customSabersCount >= uiInfo.customSabersMax)
 		{
-			void* newPtr = realloc(uiInfo.customSabers, uiInfo.customSabersMax * 2 * sizeof(customSaberInfo_t));
+			void* newPtr = realloc(uiInfo.customSabers, static_cast<size_t>(uiInfo.customSabersMax) * 2 * sizeof(customSaberInfo_t));
 			if (!newPtr)
 			{
 				break;
@@ -1235,7 +1238,7 @@ static void UI_BuildCustomSaber_List()
 						break;
 					}
 					skins.skins = static_cast<skinName_t*>(newPtr);
-					memset(skins.skins + skins.max, 0, (newMax - skins.max) * sizeof(skinName_t)); // the new entries start cleared
+					memset(skins.skins + skins.max, 0, (static_cast<size_t>(newMax) - skins.max) * sizeof(skinName_t)); // the new entries start cleared
 					skins.max = newMax;
 				}
 				if (skins.count >= skins.max)
@@ -3970,8 +3973,8 @@ void UI_LoadMenus(const char* menuFile, const qboolean reset)
 	Com_Printf("--------------------- Client Initialization ---------------------\n");
 	Com_Printf("-----------------------------------------------------------------\n");
 	Com_Printf("---------- Genuine SerenityJediEngine-(Solaris Edition)SP--------\n");
-	Com_Printf("---------------------Build date 25/11/2026-----------------------\n"); // build date
-	Com_Printf("---------------------------Build 14------------------------------\n");
+	Com_Printf("---------------------Build date 04/12/2026-----------------------\n"); // build date
+	Com_Printf("---------------------------Build 01------------------------------\n");
 	Com_Printf("-----------------------------------------------------------------\n");
 	Com_Printf("------------------------LightSaber-------------------------------\n");
 	Com_Printf("-----------An elegant weapon for a more civilized age------------\n");
@@ -4555,7 +4558,7 @@ static void UI_Update(const char* name)
 		{
 		case 0: // high quality
 
-			Cvar_SetValue("ui_r_fullScreen", 1);
+			Cvar_SetValue("ui_r_fullScreen", 0);
 			Cvar_SetValue("ui_r_subdivisions", 4);
 			Cvar_SetValue("ui_r_lodbias", 0);
 			Cvar_SetValue("ui_r_colorbits", 32);
@@ -4570,7 +4573,7 @@ static void UI_Update(const char* name)
 			break;
 
 		case 1: // normal
-			Cvar_SetValue("ui_r_fullScreen", 1);
+			Cvar_SetValue("ui_r_fullScreen", 0);
 			Cvar_SetValue("ui_r_subdivisions", 4);
 			Cvar_SetValue("ui_r_lodbias", 0);
 			Cvar_SetValue("ui_r_colorbits", 0);
@@ -4586,7 +4589,7 @@ static void UI_Update(const char* name)
 
 		case 2: // fast
 
-			Cvar_SetValue("ui_r_fullScreen", 1);
+			Cvar_SetValue("ui_r_fullScreen", 0);
 			Cvar_SetValue("ui_r_subdivisions", 12);
 			Cvar_SetValue("ui_r_lodbias", 1);
 			Cvar_SetValue("ui_r_colorbits", 0);
@@ -4602,7 +4605,7 @@ static void UI_Update(const char* name)
 
 		case 3: // fastest
 
-			Cvar_SetValue("ui_r_fullScreen", 1);
+			Cvar_SetValue("ui_r_fullScreen", 0);
 			Cvar_SetValue("ui_r_subdivisions", 20);
 			Cvar_SetValue("ui_r_lodbias", 2);
 			Cvar_SetValue("ui_r_colorbits", 16);

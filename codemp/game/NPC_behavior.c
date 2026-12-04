@@ -584,8 +584,8 @@ qboolean NPC_BSFollowLeader_InFullBodyAttack(void)
 	//check to see if we're melee attacking.  Used to prevent us from accidently hitting
 	//our leader I think.
 	return NPCS.NPC->client->ps.legsAnim == BOTH_ATTACK1 ||
-		NPCS.NPC->client->ps.legsAnim == BOTH_ATTACK2 ||
-		NPCS.NPC->client->ps.legsAnim == BOTH_ATTACK3 ||
+		(NPCS.NPC->client->ps.legsAnim == BOTH_ATTACK2 || NPCS.NPC->client->ps.legsAnim == BOTH_ATTACK2_CLO || NPCS.NPC->client->ps.legsAnim == BOTH_ATTACK2_JANGO) ||
+		(NPCS.NPC->client->ps.legsAnim == BOTH_ATTACK3 || NPCS.NPC->client->ps.legsAnim == BOTH_ATTACK3_BDROID) ||
 		NPCS.NPC->client->ps.legsAnim == BOTH_MELEE1 ||
 		NPCS.NPC->client->ps.legsAnim == BOTH_MELEE2;
 }

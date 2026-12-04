@@ -462,26 +462,26 @@ qboolean R_LoadIQM(model_t* mod, void* buffer, int filesize, const char* mod_nam
 	// allocate the model and copy the data
 	size = sizeof(iqmData_t);
 	size += header->numMeshes * sizeof(srfIQModel_t);
-	size += header->num_joints * 12 * sizeof(float); // joint mats
-	size += header->num_poses * header->numFrames * 12 * sizeof(float); // pose mats
+	size += static_cast<size_t>(header->num_joints) * 12 * sizeof(float); // joint mats
+	size += static_cast<size_t>(header->num_poses) * header->numFrames * 12 * sizeof(float); // pose mats
 	if (header->ofs_bounds)
-		size += header->numFrames * 6 * sizeof(float);	// model bounds
-	size += header->numVertexes * 3 * sizeof(float);	// positions
-	size += header->numVertexes * 2 * sizeof(float);	// texcoords
-	size += header->numVertexes * 3 * sizeof(float);	// normals
-	size += header->numVertexes * 4 * sizeof(float);	// tangents
-	size += header->numVertexes * 4 * sizeof(byte);	// blendIndexes
-	size += header->numVertexes * 4 * sizeof(byte);	// colors
+		size += static_cast<size_t>(header->numFrames) * 6 * sizeof(float);	// model bounds
+	size += static_cast<size_t>(header->numVertexes) * 3 * sizeof(float);	// positions
+	size += static_cast<size_t>(header->numVertexes) * 2 * sizeof(float);	// texcoords
+	size += static_cast<size_t>(header->numVertexes) * 3 * sizeof(float);	// normals
+	size += static_cast<size_t>(header->numVertexes) * 4 * sizeof(float);	// tangents
+	size += static_cast<size_t>(header->numVertexes) * 4 * sizeof(byte);	// blendIndexes
+	size += static_cast<size_t>(header->numVertexes) * 4 * sizeof(byte);	// colors
 	size += header->num_joints * sizeof(int);		// parents
-	size += header->num_triangles * 3 * sizeof(int);	// triangles
+	size += static_cast<size_t>(header->num_triangles) * 3 * sizeof(int);	// triangles
 	size += joint_names;					// joint names
 
 	// blendWeights
 	if (blendWeightsType == IQM_FLOAT) {
-		size += header->numVertexes * 4 * sizeof(float);
+		size += static_cast<size_t>(header->numVertexes) * 4 * sizeof(float);
 	}
 	else {
-		size += header->numVertexes * 4 * sizeof(byte);
+		size += static_cast<size_t>(header->numVertexes) * 4 * sizeof(byte);
 	}
 
 	mod->type = MOD_IQM;

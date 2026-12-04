@@ -2814,7 +2814,7 @@ static void Jedi_CombatDistance(const int enemy_dist)
 	if (enemy_dist < 128 &&
 		enemy &&
 		enemy->client &&
-		(enemy->client->ps.torsoAnim == BOTH_SPINATTACK6 ||
+		((enemy->client->ps.torsoAnim == BOTH_SPINATTACK6 || enemy->client->ps.torsoAnim == BOTH_SPINATTACK6_GRIEV) ||
 			enemy->client->ps.torsoAnim == BOTH_SPINATTACK7 ||
 			enemy->client->ps.torsoAnim == BOTH_SPINATTACKGRIEVOUS))
 	{
@@ -3407,7 +3407,7 @@ static void Jedi_CombatDistance(const int enemy_dist)
 			if (!used_force)
 			{
 				if (NPC->enemy && NPC->enemy->client &&
-					(NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACK6 ||
+					((NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACK6 || NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACK6_GRIEV) ||
 						NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACK7))
 				{
 					// stay put
@@ -5059,6 +5059,7 @@ static qboolean Jedi_InNoAIAnim(const gentity_t* self)
 	case BOTH_FORCELEAP_PALP:
 	case BOTH_ROLL_STAB:
 	case BOTH_SPINATTACK6:
+	case BOTH_SPINATTACK6_GRIEV: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 	case BOTH_SPINATTACK7:
 	case BOTH_SPINATTACKGRIEVOUS:
 	case BOTH_PULL_IMPALE_STAB:
@@ -6012,7 +6013,7 @@ static evasionType_t Jedi_CheckEvadeSpecialAttacks()
 		return EVASION_NONE;
 	}
 
-	if (NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACK6
+	if ((NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACK6 || NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACK6_GRIEV)
 		|| NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACK7
 		|| NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACKGRIEVOUS)
 	{
@@ -11886,21 +11887,21 @@ static void JediExecuteCombo(gentity_t* self, const saberCombo_t& combo)
 		JediPressAttack();
 	}
 	else
-	for (int i = 0; i < combo.length; i++)
-	{
-		saberMoveName_t move = combo.moves[i];
-		if (move == LS_NONE)
+		for (int i = 0; i < combo.length; i++)
 		{
-			break;
-		}
+			saberMoveName_t move = combo.moves[i];
+			if (move == LS_NONE)
+			{
+				break;
+			}
 
-		if (Jedi_SmartDFAOn() && (move == LS_A_FLIP_STAB || move == LS_A_FLIP_SLASH || move == LS_A_JUMP_T__B_))
-		{//item 369: no DFA out of a canned combo (no jump, no opening check), Jedi_TryDFA picks them
-			move = LS_A_T2B;
+			if (Jedi_SmartDFAOn() && (move == LS_A_FLIP_STAB || move == LS_A_FLIP_SLASH || move == LS_A_JUMP_T__B_))
+			{//item 369: no DFA out of a canned combo (no jump, no opening check), Jedi_TryDFA picks them
+				move = LS_A_T2B;
+			}
+			self->client->ps.saberMove = move;
+			JediPressAttack();
 		}
-		self->client->ps.saberMove = move;
-		JediPressAttack();
-	}
 
 	// Optional Force Push finisher
 	if (combo.useForcePushFinisher)
@@ -12543,7 +12544,7 @@ static void Jedi_Attack(void)
 				&& !(ucmd.buttons & BUTTON_WALKING)
 				&& !(ucmd.buttons & BUTTON_ATTACK)
 				&& NPC->client->ps.saberMove == LS_READY
-				&& NPC->client->ps.legsAnim == BOTH_RUN_DUAL)
+				&& (NPC->client->ps.legsAnim == BOTH_RUN_DUAL || NPC->client->ps.legsAnim == BOTH_RUN_DUAL_BDROID))
 			{
 				if (Distance(NPC->enemy->currentOrigin, NPC->currentOrigin) > 80)
 				{
@@ -17289,7 +17290,7 @@ static void Jedi_CombatDistance(const int enemy_dist)
 	if (enemy_dist < 128 &&
 		enemy &&
 		enemy->client &&
-		(enemy->client->ps.torsoAnim == BOTH_SPINATTACK6 ||
+		((enemy->client->ps.torsoAnim == BOTH_SPINATTACK6 || enemy->client->ps.torsoAnim == BOTH_SPINATTACK6_GRIEV) ||
 			enemy->client->ps.torsoAnim == BOTH_SPINATTACK7 ||
 			enemy->client->ps.torsoAnim == BOTH_SPINATTACKGRIEVOUS))
 	{
@@ -17880,7 +17881,7 @@ static void Jedi_CombatDistance(const int enemy_dist)
 			if (!used_force)
 			{
 				if (NPCS.NPC->enemy && NPCS.NPC->enemy->client &&
-					(NPCS.NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACK6 ||
+					((NPCS.NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACK6 || NPCS.NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACK6_GRIEV) ||
 						NPCS.NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACK7))
 				{
 					// stay put
@@ -18902,6 +18903,7 @@ static qboolean Jedi_InNoAIAnim(const gentity_t* self)
 	case BOTH_FORCELEAP_PALP:
 	case BOTH_ROLL_STAB:
 	case BOTH_SPINATTACK6:
+	case BOTH_SPINATTACK6_GRIEV: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 	case BOTH_SPINATTACK7:
 	case BOTH_SPINATTACKGRIEVOUS:
 	case BOTH_PULL_IMPALE_STAB:
@@ -19828,7 +19830,7 @@ static evasionType_t Jedi_CheckEvadeSpecialAttacks(void)
 		return EVASION_NONE;
 	}
 
-	if (NPCS.NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACK6
+	if ((NPCS.NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACK6 || NPCS.NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACK6_GRIEV)
 		|| NPCS.NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACK7
 		|| NPCS.NPC->enemy->client->ps.torsoAnim == BOTH_SPINATTACKGRIEVOUS)
 	{
@@ -25528,21 +25530,21 @@ static void JediExecuteCombo(gentity_t* self, const saberCombo_t* combo)
 		JediPressAttack();
 	}
 	else
-	for (int i = 0; i < combo->length; i++)
-	{
-		saberMoveName_t move = combo->moves[i];
-		if (move == LS_NONE)
+		for (int i = 0; i < combo->length; i++)
 		{
-			break;
-		}
+			saberMoveName_t move = combo->moves[i];
+			if (move == LS_NONE)
+			{
+				break;
+			}
 
-		if (Jedi_SmartDFAOn() && (move == LS_A_FLIP_STAB || move == LS_A_FLIP_SLASH || move == LS_A_JUMP_T__B_))
-		{//item 369: no DFA out of a canned combo (no jump, no opening check), Jedi_TryDFA picks them
-			move = LS_A_T2B;
+			if (Jedi_SmartDFAOn() && (move == LS_A_FLIP_STAB || move == LS_A_FLIP_SLASH || move == LS_A_JUMP_T__B_))
+			{//item 369: no DFA out of a canned combo (no jump, no opening check), Jedi_TryDFA picks them
+				move = LS_A_T2B;
+			}
+			self->client->ps.saberMove = move;
+			JediPressAttack();
 		}
-		self->client->ps.saberMove = move;
-		JediPressAttack();
-	}
 
 	// Optional Force Push finisher
 	if (combo->useForcePushFinisher)
@@ -26183,7 +26185,7 @@ static void Jedi_Attack(void)
 				&& !(NPCS.ucmd.buttons & BUTTON_WALKING)
 				&& !(NPCS.ucmd.buttons & BUTTON_ATTACK)
 				&& NPCS.NPC->client->ps.saberMove == LS_READY
-				&& NPCS.NPC->client->ps.legsAnim == BOTH_RUN_DUAL)
+				&& (NPCS.NPC->client->ps.legsAnim == BOTH_RUN_DUAL || NPCS.NPC->client->ps.legsAnim == BOTH_RUN_DUAL_BDROID))
 			{
 				if (Distance(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin) > 80)
 				{
@@ -27776,6 +27778,7 @@ void Boba_FlyStop(gentity_t* self)
 	self->client->jetPackTime = 0;
 	//stop jet loop sound
 	self->s.loopSound = 0;
+	G_SoundOnEnt(self, CHAN_ITEM, "sound/chars/boba/bf_land.wav"); // SJE 2026-12-03: the jetpack-off sound, as SP
 	if (self->NPC)
 	{
 		self->count = 0; // SEEKER shot ammo count
@@ -27990,7 +27993,7 @@ void Boba_StartFlameThrower(gentity_t* self)
 
 void Boba_DoFlameThrower(gentity_t* self)
 {
-	if (self->client->ps.jetpackFuel < 10)
+	if (!self->NPC && self->client->ps.jetpackFuel < 10) // NPCs have no jetpack fuel: it blocked NPC Boba (2026-12-03)
 	{
 		return;
 	}

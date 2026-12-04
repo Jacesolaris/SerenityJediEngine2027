@@ -641,12 +641,12 @@ void SCR_SetScreenshot(const byte* pbData, const int w, const int h)
 	if (w == SG_SCR_WIDTH && h == SG_SCR_HEIGHT)
 	{
 		screenDataValid = qtrue;
-		memcpy(&bScreenData, pbData, SG_SCR_WIDTH * SG_SCR_HEIGHT * 4);
+		memcpy(&bScreenData, pbData, static_cast<size_t>(SG_SCR_WIDTH) * SG_SCR_HEIGHT * 4);
 	}
 	else
 	{
 		screenDataValid = qfalse;
-		memset(&bScreenData, 0, SG_SCR_WIDTH * SG_SCR_HEIGHT * 4);
+		memset(&bScreenData, 0, static_cast<size_t>(SG_SCR_WIDTH) * SG_SCR_HEIGHT * 4);
 	}
 }
 

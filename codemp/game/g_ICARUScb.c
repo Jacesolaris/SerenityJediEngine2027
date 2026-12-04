@@ -1443,7 +1443,7 @@ static int G_SoundFileMp3Ms(const unsigned char* b, const int n, const int file_
 					}
 				}
 				// bits / kbit per second = ms
-				return (int)((double)(file_len - p) * 8.0 / kbps[mpeg1 ? 0 : 1][rate]);
+				return (int)((double)((double)file_len - p) * 8.0 / kbps[mpeg1 ? 0 : 1][rate]);
 			}
 		}
 	}
@@ -7949,7 +7949,6 @@ static void Q3_SetSaberActive(const int entID, const qboolean active)
 	}
 }
 
-
 // SP's SET_SABER1BLADEON / OFF and SET_SABER2BLADEON / OFF (not in MP's set list, 2026-11-19: the JA scripts turn NPC
 // sabers on and off with them, yavin1, taspir2, t2_rogue, kor2). MP has no per-blade state, only ps.saberHolstered (0
 // all on, 1 the second blade or the second saber off, 2 all off): the first blade of the first saber is the whole saber,
@@ -11351,11 +11350,51 @@ int GetVectorDeclaredVariable(const char* name, vec3_t value)
 SetVar
 -------------------------
 */
+// SP's counter increment (Q3_CheckStringCounterIncrement): set "+N" / "-N" on a number adds N / takes N away.
+// 2026-11-30, t1_fatal: disarmbomb does set ("numBombsDisarmed", "+1"); MP stored the text "+1", so the count read 1
+// every time ("Four more to go" for each bomb) and the level's end never came.
+static qboolean SetVar_CounterIncrement(const char* data, float* incr)
+{
+	if (!data || data[0] != '+' && data[0] != '-' || !data[1])
+	{
+		return qfalse;
+	}
+	*incr = atof(&data[1]) * (data[0] == '-' ? -1.0f : 1.0f);
+	return *incr != 0.0f ? qtrue : qfalse;
+}
+
+// the variable holds a number (or nothing yet): a counter
+static qboolean SetVar_IsNumber(const char* s)
+{
+	char* end = NULL;
+
+	while (*s == ' ')
+	{
+		s++;
+	}
+	if (!*s)
+	{
+		return qtrue;
+	}
+	(void)strtod(s, &end); // only the end pointer is used
+	while (end && *end == ' ')
+	{
+		end++;
+	}
+	return end && !*end ? qtrue : qfalse;
+}
+
 void SetVar(const char* type_name, const char* data)
 {
 	DeclaredVariable_t* var = GetDeclaredVariableFromName(type_name);
+	float incr = 0.0f;
 	if (var != NULL)
 	{
+		if (SetVar_CounterIncrement(data, &incr) && SetVar_IsNumber(var->Data))
+		{
+			Com_sprintf(var->Data, sizeof var->Data, "%g", atof(var->Data) + incr);
+			return;
+		}
 		Q_strncpyz(var->Data, data, sizeof var->Data);
 		return;
 	}
@@ -11368,7 +11407,14 @@ void SetVar(const char* type_name, const char* data)
 	{
 		DeclaredVariable_t* declared_variable_s = &DeclaredVariables[numDeclaredVariables];
 		Q_strncpyz(declared_variable_s->name, type_name, sizeof declared_variable_s->name);
-		Q_strncpyz(declared_variable_s->Data, data, sizeof declared_variable_s->Data);
+		if (SetVar_CounterIncrement(data, &incr))
+		{
+			Com_sprintf(declared_variable_s->Data, sizeof declared_variable_s->Data, "%g", incr); // from 0
+		}
+		else
+		{
+			Q_strncpyz(declared_variable_s->Data, data, sizeof declared_variable_s->Data);
+		}
 		declared_variable_s->inuse = qtrue;
 		numDeclaredVariables++;
 		return;

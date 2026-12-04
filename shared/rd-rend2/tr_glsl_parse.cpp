@@ -101,9 +101,9 @@ GPUProgramDesc ParseProgramSource(Allocator& allocator, const char* text)
 
 			Block* block = blocks + numBlocks++;
 			block->blockHeaderTitle = text + startHeaderTitle;
-			block->blockHeaderTitleLength = endHeaderTitle - startHeaderTitle;
+			block->blockHeaderTitleLength = static_cast<size_t>(endHeaderTitle) - startHeaderTitle;
 			block->blockHeaderText = text + endHeaderTitle + 1;
-			block->blockHeaderTextLength = endHeaderText - endHeaderTitle - 1;
+			block->blockHeaderTextLength = static_cast<size_t>(endHeaderText) - endHeaderTitle - 1;
 			block->blockText = text + endHeaderText + 3;
 			block->blockTextLength = 0;
 			block->blockTextFirstLine = line;

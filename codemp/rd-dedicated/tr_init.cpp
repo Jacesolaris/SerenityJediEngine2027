@@ -347,7 +347,7 @@ void R_Register()
 	r_DynamicGlowSoft = ri.Cvar_Get("r_DynamicGlowSoft", "1", CVAR_ARCHIVE_ND, "");
 	r_DynamicGlowWidth = ri.Cvar_Get("r_DynamicGlowWidth", "320", CVAR_ARCHIVE_ND | CVAR_LATCH, "");
 	r_DynamicGlowHeight = ri.Cvar_Get("r_DynamicGlowHeight", "240", CVAR_ARCHIVE_ND | CVAR_LATCH, "");
-	r_dynamicGlowBloom = ri.Cvar_Get("r_dynamicGlowBloom", "0.0", CVAR_ARCHIVE, "");
+	r_dynamicGlowBloom = ri.Cvar_Get("r_dynamicGlowBloom", "0.2", CVAR_ARCHIVE, "");
 	ri.Cvar_CheckRange(r_dynamicGlowBloom, 0.f, 2.f, qfalse);
 
 	r_picmip = ri.Cvar_Get("r_picmip", "1", CVAR_ARCHIVE | CVAR_LATCH, "");
@@ -587,6 +587,12 @@ refexport_t* GetRefAPI(const int apiVersion, refimport_t* rimp)
 
 	assert(rimp);
 	ri = *rimp;
+
+	// g2_fastBones (tr_ghoul2.cpp): registered here, the dedicated server never runs R_Register
+	extern cvar_t* g2_fastBones;
+	extern cvar_t* g2_fastBonesVerify;
+	g2_fastBones = ri.Cvar_Get("g2_fastBones", "1", CVAR_ARCHIVE_ND, "Ghoul2 skeleton: reuse bone poses, collision transforms and model handles whose inputs are bit-identical to the last time (0 = original code)");
+	g2_fastBonesVerify = ri.Cvar_Get("g2_fastBonesVerify", "0", CVAR_NONE, "With g2_fastBones: compute everything that would be reused anyway and compare it bit by bit (G2FAST lines in the console)");
 
 	memset(&re, 0, sizeof re);
 

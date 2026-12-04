@@ -435,7 +435,6 @@ void NPC_Probe_Pain(SHR_PAIN_PARAMS)
 			}
 #endif
 
-
 			if ((pain_mod == MOD_DEMP2 || pain_mod == MOD_DEMP2_ALT) && attacker)
 			{
 				vec3_t dir = { 0 };

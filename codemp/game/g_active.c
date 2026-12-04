@@ -52,6 +52,7 @@ extern float BG_WaterDeathFrame(const playerState_t* ps, const animation_t* anim
 #include <qcommon\q_shared.h>
 #include <qcommon\q_math.h>
 #include <qcommon\q_platform.h>
+#include "game/bg_modelanims.h" // SJE 2026-12-03: Vader models' taunt, Vader / Yoda sprint speed
 
 extern void player_Cloak(gentity_t* self);
 extern void G_SaberRiposteUpdate(gentity_t* ent); // w_saberblocking.c: riposte window / swing timers (g_saberPerfectParry, 2026-11-09)
@@ -1949,6 +1950,12 @@ static void ClientEvents(gentity_t* ent, int old_event_sequence)
 	int damage = 0;
 
 	gclient_t* Client = ent->client;
+	{
+		// DH 2026-12-03 (as single player, MD9 PR #27): someone who runs kicks the cut-off body parts at his feet along
+		// (g_limbPhysics)
+		extern void G_LimbFeet(const gentity_t* ent); // g_combat.c
+		G_LimbFeet(ent);
+	}
 
 	// ------------------------------------------------------------
 	// CLAMP OLD EVENT SEQUENCE
@@ -2545,6 +2552,10 @@ static void G_CheckClientIdleSabers(gentity_t* ent, usercmd_t* ucmd)
 	{
 		return;
 	}
+	if (BG_GunStanceStanding(&ent->client->ps, (bgEntity_t*)ent, ucmd, G_EntAnims(ent), NULL))
+	{
+		return; // a gun stance has its own idle clip (PM_GunStance) - Raven's rest poses are for the split
+	}
 
 	int buttons = ucmd->buttons;
 
@@ -2595,8 +2606,39 @@ static void G_CheckClientIdleSabers(gentity_t* ent, usercmd_t* ucmd)
 			//if in an idle, break out
 			switch (ent->client->ps.legsAnim)
 			{
+			case BOTH_STAND1IDLE1_YODA:
+			case BOTH_STAND1IDLE1_VADER:
+			case BOTH_STAND1IDLE1_GALEN:
+			case BOTH_STAND1IDLE1_JANGO:
+			case BOTH_STAND1IDLE1_BDROID:
+			case BOTH_STAND1IDLE1_CAL:
+			case BOTH_STAND1IDLE1_GRIEV:
+			case BOTH_STAND1IDLE1_PAL:
+			case BOTH_STAND1IDLE1_MAUL:
+			case BOTH_STAND9IDLE1_ANI:
+			case BOTH_STAND9IDLE1_MD:
+			case BOTH_STAND_SABER_ON_IDLE_DUELS:
+			case BOTH_STAND_SABER_ON_IDLE_STAFF:
+			case BOTH_STAND2IDLE1_ANI:
+			case BOTH_STAND2IDLE1_VADER:
+			case BOTH_STAND2IDLE1_GALEN:
+			case BOTH_STAND2IDLE1_LUKE:
+			case BOTH_STAND2IDLE1_GON:
+			case BOTH_STAND2IDLE1_MACE:
+			case BOTH_STAND2IDLE1_OBI:
+			case BOTH_STAND2IDLE1_KOTOR:
+			case BOTH_STAND2IDLE1_DF2:
+			case BOTH_STAND2IDLE1_OBI3:
+			case BOTH_STAND2IDLE1_REN:
+			case BOTH_STAND2IDLE1_REY:
+			case BOTH_STAND2IDLE1_PAL:
+			case BOTH_STAND3IDLE1_BDROID:
+			case BOTH_STAND3IDLE1_JANGO:
+			case BOTH_STANDYODAIDLE_STICK:
+			case BOTH_STANDYODAIDLE_STICK_YODA:
 			case BOTH_STAND1IDLE1:
 			case BOTH_STAND2IDLE1:
+			case BOTH_SABERDESANN_STANCE_JKA_CAL: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 			case BOTH_STAND2IDLE2:
 			case BOTH_STAND3IDLE1:
 			case BOTH_STAND5IDLE1:
@@ -2608,8 +2650,39 @@ static void G_CheckClientIdleSabers(gentity_t* ent, usercmd_t* ucmd)
 			}
 			switch (ent->client->ps.torsoAnim)
 			{
+			case BOTH_STAND1IDLE1_YODA:
+			case BOTH_STAND1IDLE1_VADER:
+			case BOTH_STAND1IDLE1_GALEN:
+			case BOTH_STAND1IDLE1_JANGO:
+			case BOTH_STAND1IDLE1_BDROID:
+			case BOTH_STAND1IDLE1_CAL:
+			case BOTH_STAND1IDLE1_GRIEV:
+			case BOTH_STAND1IDLE1_PAL:
+			case BOTH_STAND1IDLE1_MAUL:
+			case BOTH_STAND9IDLE1_ANI:
+			case BOTH_STAND9IDLE1_MD:
+			case BOTH_STAND_SABER_ON_IDLE_DUELS:
+			case BOTH_STAND_SABER_ON_IDLE_STAFF:
+			case BOTH_STAND2IDLE1_ANI:
+			case BOTH_STAND2IDLE1_VADER:
+			case BOTH_STAND2IDLE1_GALEN:
+			case BOTH_STAND2IDLE1_LUKE:
+			case BOTH_STAND2IDLE1_GON:
+			case BOTH_STAND2IDLE1_MACE:
+			case BOTH_STAND2IDLE1_OBI:
+			case BOTH_STAND2IDLE1_KOTOR:
+			case BOTH_STAND2IDLE1_DF2:
+			case BOTH_STAND2IDLE1_OBI3:
+			case BOTH_STAND2IDLE1_REN:
+			case BOTH_STAND2IDLE1_REY:
+			case BOTH_STAND2IDLE1_PAL:
+			case BOTH_STAND3IDLE1_BDROID:
+			case BOTH_STAND3IDLE1_JANGO:
+			case BOTH_STANDYODAIDLE_STICK:
+			case BOTH_STANDYODAIDLE_STICK_YODA:
 			case BOTH_STAND1IDLE1:
 			case BOTH_STAND2IDLE1:
+			case BOTH_SABERDESANN_STANCE_JKA_CAL: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 			case BOTH_STAND2IDLE2:
 			case BOTH_STAND3IDLE1:
 			case BOTH_STAND5IDLE1:
@@ -2634,6 +2707,8 @@ static void G_CheckClientIdleSabers(gentity_t* ent, usercmd_t* ucmd)
 
 		switch (ent->client->ps.legsAnim)
 		{
+		case BOTH_STAND1_BDROID:
+		case BOTH_STAND1_REELO:
 		case BOTH_STAND1:
 		case BOTH_STAND6:
 			idleAnim = BOTH_STAND1IDLE1;
@@ -2641,6 +2716,73 @@ static void G_CheckClientIdleSabers(gentity_t* ent, usercmd_t* ucmd)
 		case BOTH_STAND2: //single-saber, medium style
 			idleAnim = BOTH_STAND2IDLE2;
 			break;
+		case BOTH_SABERTAVION_STANCE_JKA_BEN:
+		case BOTH_SABERTAVION_STANCE_JKA_YODA:
+		case BOTH_SABERTAVION_STANCE_JKA_VADER:
+		case BOTH_SABERTAVION_STANCE_JKA_MAUL:
+		case BOTH_SABERTAVION_STANCE_JKA_MACE:
+		case BOTH_SABERTAVION_STANCE_JKA_DF2:
+		case BOTH_SABERTAVION_STANCE_JKA_OBI3:
+		case BOTH_SABERTAVION_STANCE_JKA_REN:
+		case BOTH_SABERDESANN_STANCE_JKA:
+		case BOTH_SABERDESANN_STANCE_JKA_ANI:
+		case BOTH_SABERDESANN_STANCE_JKA_DOOKU:
+		case BOTH_SABERDESANN_STANCE_JKA_MACE:
+		case BOTH_SABERDESANN_STANCE_JKA_DF2:
+		case BOTH_SABERDESANN_STANCE_JKA_CAL:
+		case BOTH_SABERFAST_STANCE_JKA:
+		case BOTH_SABERFAST_STANCE_JKA_ANI:
+		case BOTH_SABERFAST_STANCE_JKA_BEN:
+		case BOTH_SABERFAST_STANCE_JKA_VADER:
+		case BOTH_SABERFAST_STANCE_JKA_PAL:
+		case BOTH_SABERFAST_STANCE_JKA_DOOKU:
+		case BOTH_SABERFAST_STANCE_JKA_MAUL:
+		case BOTH_SABERFAST_STANCE_JKA_LUKE:
+		case BOTH_SABERFAST_STANCE_JKA_MACE:
+		case BOTH_SABERFAST_STANCE_JKA_OBI:
+		case BOTH_SABERFAST_STANCE_JKA_KOTOR:
+		case BOTH_SABERFAST_STANCE_JKA_DF2:
+		case BOTH_SABERFAST_STANCE_JKA_OBI3:
+		case BOTH_SABERFAST_STANCE_JKA_REN:
+		case BOTH_SABERFAST_STANCE_JKA_REY:
+		case BOTH_SABERFAST_STANCE_JKA_CAL:
+		case BOTH_SABERSLOW_STANCE_JKA:
+		case BOTH_SABERSLOW_STANCE_JKA_ANI:
+		case BOTH_SABERSLOW_STANCE_JKA_BEN:
+		case BOTH_SABERSLOW_STANCE_JKA_VADER:
+		case BOTH_SABERSLOW_STANCE_JKA_GALEN:
+		case BOTH_SABERSLOW_STANCE_JKA_LUKE:
+		case BOTH_SABERSLOW_STANCE_JKA_GON:
+		case BOTH_SABERSLOW_STANCE_JKA_OBI:
+		case BOTH_SABERSLOW_STANCE_JKA_KOTOR:
+		case BOTH_SABERSLOW_STANCE_JKA_DF2:
+		case BOTH_SABERSLOW_STANCE_JKA_OBI3:
+		case BOTH_SABERSLOW_STANCE_JKA_REN:
+		case BOTH_SABERSLOW_STANCE_JKA_REY:
+		case BOTH_SABERSLOW_STANCE_JKA_PAL:
+		case BOTH_SABERSLOW_STANCE_JKA_MAUL:
+		case BOTH_SABERDUAL_STANCE_JKA:
+		case BOTH_SABERDUAL_STANCE_JKA_GALEN:
+		case BOTH_SABERDUAL_STANCE_JKA_MD:
+		case BOTH_SABERDUAL_STANCE_JKA_KOTOR:
+		case BOTH_SABERDUAL_STANCE_JKA_DF2:
+		case BOTH_SABERDUAL_STANCE_JKA_CAL:
+		case BOTH_SABERDUAL_STANCE_JKA_GRIEV:
+		case BOTH_SABERDUAL_STANCE_JKA_PAL:
+		case BOTH_SABERDUAL_STANCE_JKA_MAUL:
+		case BOTH_STAND_SABER_ON_DUELS:
+		case BOTH_SABERSTAFF_STANCE_JKA:
+		case BOTH_SABERSTAFF_STANCE_JKA_MD:
+		case BOTH_SABERSTAFF_STANCE_JKA_KOTOR:
+		case BOTH_SABERSTAFF_STANCE_JKA_DF2:
+		case BOTH_SABERSTAFF_STANCE_JKA_BDROID:
+		case BOTH_SABERSTAFF_STANCE_JKA_CAL:
+		case BOTH_SABERSTAFF_STANCE_JKA_MAUL:
+		case BOTH_STAND_SABER_ON_STAFF:
+		case BOTH_SABER_REY_STANCE_MD9:
+		case BOTH_SABERDUAL_STANCE_GRIEVOUS_MD9:
+		case BOTH_SABEREADY_STANCE_MD9:
+		case BOTH_SABERYODA_STANCE_MD9:
 		case BOTH_SABERFAST_STANCE: //single-saber, fast style
 		case BOTH_SABERSLOW_STANCE: //single-saber, strong style
 		case BOTH_SABERSTAFF_STANCE: //saber staff style
@@ -2657,8 +2799,13 @@ static void G_CheckClientIdleSabers(gentity_t* ent, usercmd_t* ucmd)
 			idleAnim = Q_irand(BOTH_STAND2IDLE1, BOTH_STAND2IDLE2);
 			break;
 		case BOTH_STAND3:
+		case BOTH_GUARD_IDLE1_BDROID: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 			idleAnim = BOTH_STAND3IDLE1;
 			break;
+		case BOTH_STAND5_REELO:
+		case BOTH_STAND5_MD9:
+		case BOTH_SABERSTAFF_STANCE_ALT_MD9:
+		case BOTH_SABERSTAFF_STANCE_IDLE_MD9:
 		case BOTH_STAND5:
 		case BOTH_SABERSTANCE_STANCE_ALT: //alt idle
 		case BOTH_SABERSTAFF_STANCE_IDLE: //saber staff style
@@ -2667,16 +2814,50 @@ static void G_CheckClientIdleSabers(gentity_t* ent, usercmd_t* ucmd)
 		case BOTH_SABERDUAL_STANCE_ALT: //alt dual
 			idleAnim = BOTH_STAND5IDLE1;
 			break;
+		case BOTH_STAND1IDLE1_YODA:
+		case BOTH_STAND1IDLE1_VADER:
+		case BOTH_STAND1IDLE1_GALEN:
+		case BOTH_STAND1IDLE1_JANGO:
+		case BOTH_STAND1IDLE1_BDROID:
+		case BOTH_STAND1IDLE1_CAL:
+		case BOTH_STAND1IDLE1_GRIEV:
+		case BOTH_STAND1IDLE1_PAL:
+		case BOTH_STAND1IDLE1_MAUL:
+		case BOTH_STAND9IDLE1_ANI:
+		case BOTH_STAND9IDLE1_MD:
+		case BOTH_STAND_SABER_ON_IDLE_DUELS:
+		case BOTH_STAND_SABER_ON_IDLE_STAFF:
+		case BOTH_STAND2IDLE1_ANI:
+		case BOTH_STAND2IDLE1_VADER:
+		case BOTH_STAND2IDLE1_GALEN:
+		case BOTH_STAND2IDLE1_LUKE:
+		case BOTH_STAND2IDLE1_GON:
+		case BOTH_STAND2IDLE1_MACE:
+		case BOTH_STAND2IDLE1_OBI:
+		case BOTH_STAND2IDLE1_KOTOR:
+		case BOTH_STAND2IDLE1_DF2:
+		case BOTH_STAND2IDLE1_OBI3:
+		case BOTH_STAND2IDLE1_REN:
+		case BOTH_STAND2IDLE1_REY:
+		case BOTH_STAND2IDLE1_PAL:
+		case BOTH_STAND3IDLE1_BDROID:
+		case BOTH_STAND3IDLE1_JANGO:
+		case BOTH_STANDYODAIDLE_STICK:
+		case BOTH_STANDYODAIDLE_STICK_YODA:
 		case BOTH_MENUIDLE1:
 			idleAnim = BOTH_MENUIDLE1;
 			break;
 		case TORSO_WEAPONREADY1:
 			idleAnim = TORSO_WEAPONIDLE1;
 			break;
+		case TORSO_WEAPONREADY2_MD9:
 		case TORSO_WEAPONREADY2:
+		case TORSO_WEAPONREADY2_CLO: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
+		case TORSO_WEAPONREADY2_JANGO: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 			idleAnim = TORSO_WEAPONIDLE2;
 			break;
 		case TORSO_WEAPONREADY3:
+		case TORSO_WEAPONREADY3_BDROID: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 			idleAnim = TORSO_WEAPONIDLE3;
 			break;
 		case TORSO_WEAPONREADY4:
@@ -2825,8 +3006,48 @@ static void G_CheckClientIdleGuns(gentity_t* ent, usercmd_t* ucmd)
 			//if in an idle, break out
 			switch (ent->client->ps.legsAnim)
 			{
+			case BOTH_STAND1IDLE1_YODA:
+			case BOTH_STAND1IDLE1_VADER:
+			case BOTH_STAND1IDLE1_GALEN:
+			case BOTH_STAND1IDLE1_JANGO:
+			case BOTH_STAND1IDLE1_BDROID:
+			case BOTH_STAND1IDLE1_CAL:
+			case BOTH_STAND1IDLE1_GRIEV:
+			case BOTH_STAND1IDLE1_PAL:
+			case BOTH_STAND1IDLE1_MAUL:
+			case BOTH_STAND2IDLE1_ANI:
+			case BOTH_STAND2IDLE1_VADER:
+			case BOTH_STAND2IDLE1_GALEN:
+			case BOTH_STAND2IDLE1_LUKE:
+			case BOTH_STAND2IDLE1_GON:
+			case BOTH_STAND2IDLE1_MACE:
+			case BOTH_STAND2IDLE1_OBI:
+			case BOTH_STAND2IDLE1_KOTOR:
+			case BOTH_STAND2IDLE1_DF2:
+			case BOTH_STAND2IDLE1_OBI3:
+			case BOTH_STAND2IDLE1_REN:
+			case BOTH_STAND2IDLE1_REY:
+			case BOTH_STAND2IDLE1_PAL:
+			case BOTH_STAND3IDLE1_BDROID:
+			case BOTH_STAND3IDLE1_JANGO:
+			case BOTH_STAND9IDLE1_ANI:
+			case BOTH_STAND9IDLE1_MD:
+			case BOTH_STANDYODAIDLE_STICK:
+			case BOTH_STANDYODAIDLE_STICK_YODA:
+			case TORSO_WEAPONREST2:
+			case TORSO_WEAPONREST2_JANGO:
+			case TORSO_WEAPONREST2_CLO:
+			case TORSO_WEAPONREST3:
+			case TORSO_WEAPONREST3_BDROID:
+			case TORSO_WEAPONREST4:
+			case TORSO_WEAPONIDLE2_JANGO:
+			case TORSO_WEAPONIDLE2_CLO:
+			case TORSO_WEAPONIDLE2_REB:
+			case BOTH_WEAPONREST2P:
+			case TORSO_WEAPONIDLE2_MD9:
 			case BOTH_STAND1IDLE1:
 			case BOTH_STAND2IDLE1:
+			case BOTH_SABERDESANN_STANCE_JKA_CAL: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 			case BOTH_STAND2IDLE2:
 			case BOTH_STAND3IDLE1:
 			case BOTH_STAND5IDLE1:
@@ -2834,7 +3055,9 @@ static void G_CheckClientIdleGuns(gentity_t* ent, usercmd_t* ucmd)
 			case BOTH_MENUIDLE1:
 			case TORSO_WEAPONIDLE2:
 			case TORSO_WEAPONIDLE3:
+			case TORSO_WEAPONIDLE3_BDROID: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 			case TORSO_WEAPONIDLE4:
+			case TORSO_WEAPONIDLE4_BDROID: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 				ent->client->ps.legsTimer = 0;
 				broke_out = qtrue;
 				break;
@@ -2842,8 +3065,48 @@ static void G_CheckClientIdleGuns(gentity_t* ent, usercmd_t* ucmd)
 			}
 			switch (ent->client->ps.torsoAnim)
 			{
+			case BOTH_STAND1IDLE1_YODA:
+			case BOTH_STAND1IDLE1_VADER:
+			case BOTH_STAND1IDLE1_GALEN:
+			case BOTH_STAND1IDLE1_JANGO:
+			case BOTH_STAND1IDLE1_BDROID:
+			case BOTH_STAND1IDLE1_CAL:
+			case BOTH_STAND1IDLE1_GRIEV:
+			case BOTH_STAND1IDLE1_PAL:
+			case BOTH_STAND1IDLE1_MAUL:
+			case BOTH_STAND2IDLE1_ANI:
+			case BOTH_STAND2IDLE1_VADER:
+			case BOTH_STAND2IDLE1_GALEN:
+			case BOTH_STAND2IDLE1_LUKE:
+			case BOTH_STAND2IDLE1_GON:
+			case BOTH_STAND2IDLE1_MACE:
+			case BOTH_STAND2IDLE1_OBI:
+			case BOTH_STAND2IDLE1_KOTOR:
+			case BOTH_STAND2IDLE1_DF2:
+			case BOTH_STAND2IDLE1_OBI3:
+			case BOTH_STAND2IDLE1_REN:
+			case BOTH_STAND2IDLE1_REY:
+			case BOTH_STAND2IDLE1_PAL:
+			case BOTH_STAND3IDLE1_BDROID:
+			case BOTH_STAND3IDLE1_JANGO:
+			case BOTH_STAND9IDLE1_ANI:
+			case BOTH_STAND9IDLE1_MD:
+			case BOTH_STANDYODAIDLE_STICK:
+			case BOTH_STANDYODAIDLE_STICK_YODA:
+			case TORSO_WEAPONREST2:
+			case TORSO_WEAPONREST2_JANGO:
+			case TORSO_WEAPONREST2_CLO:
+			case TORSO_WEAPONREST3:
+			case TORSO_WEAPONREST3_BDROID:
+			case TORSO_WEAPONREST4:
+			case TORSO_WEAPONIDLE2_JANGO:
+			case TORSO_WEAPONIDLE2_CLO:
+			case TORSO_WEAPONIDLE2_REB:
+			case BOTH_WEAPONREST2P:
+			case TORSO_WEAPONIDLE2_MD9:
 			case BOTH_STAND1IDLE1:
 			case BOTH_STAND2IDLE1:
+			case BOTH_SABERDESANN_STANCE_JKA_CAL: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 			case BOTH_STAND2IDLE2:
 			case BOTH_STAND3IDLE1:
 			case BOTH_STAND5IDLE1:
@@ -2851,7 +3114,9 @@ static void G_CheckClientIdleGuns(gentity_t* ent, usercmd_t* ucmd)
 			case BOTH_MENUIDLE1:
 			case TORSO_WEAPONIDLE2:
 			case TORSO_WEAPONIDLE3:
+			case TORSO_WEAPONIDLE3_BDROID: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 			case TORSO_WEAPONIDLE4:
+			case TORSO_WEAPONIDLE4_BDROID: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 				ent->client->ps.torsoTimer = 0;
 				//brokeOut = qtrue;
 				break;
@@ -3337,7 +3602,7 @@ void G_SetTauntAnim(gentity_t* ent, int taunt)
 					case SS_STRONG:
 					case SS_DESANN:
 					case SS_BLASTER: // SS_BLASTER (2026-10-14)
-						if (saber1 && saber1->type == SABER_SINGLE_VADER || ent->client->pers.botclass == BCLASS_VADER) //saber kylo
+						if (saber1 && saber1->type == SABER_SINGLE_VADER || ent->client->pers.botclass == BCLASS_VADER || BG_ModelVaderTaunt(ent->client->modelname)) //saber kylo
 						{
 							NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 						}
@@ -3396,7 +3661,7 @@ void G_SetTauntAnim(gentity_t* ent, int taunt)
 			if (ent->client->ps.weapon != WP_SABER) //MP
 			{
 				// 2026-11-10 (audit): "if (PM_WalkingAnim(ent->client->ps.legsAnim) || PM_RunningAnim(ent->client->ps.legsAnim))" had the same code in both branches; kept one
-				if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN)
+				if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN || BG_ModelVaderTaunt(ent->client->modelname))
 				{
 					NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 				}
@@ -3441,7 +3706,7 @@ void G_SetTauntAnim(gentity_t* ent, int taunt)
 				if (PM_WalkingAnim(ent->client->ps.legsAnim) || PM_RunningAnim(ent->client->ps.legsAnim))
 				{
 					//TORSO ONLY
-					if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN)
+					if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN || BG_ModelVaderTaunt(ent->client->modelname))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -3461,7 +3726,7 @@ void G_SetTauntAnim(gentity_t* ent, int taunt)
 				}
 				else
 				{
-					if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN)
+					if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN || BG_ModelVaderTaunt(ent->client->modelname))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -3510,7 +3775,7 @@ void G_SetTauntAnim(gentity_t* ent, int taunt)
 			if (ent->client->ps.weapon != WP_SABER) //MP
 			{
 				// 2026-11-10 (audit): "if (PM_WalkingAnim(ent->client->ps.legsAnim) || PM_RunningAnim(ent->client->ps.legsAnim))" had the same code in both branches; kept one
-				if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN)
+				if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN || BG_ModelVaderTaunt(ent->client->modelname))
 				{
 					NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 				}
@@ -3624,7 +3889,7 @@ void G_SetTauntAnim(gentity_t* ent, int taunt)
 			if (ent->client->ps.weapon != WP_SABER) //MP
 			{
 				// 2026-11-10 (audit): "if (PM_WalkingAnim(ent->client->ps.legsAnim) || PM_RunningAnim(ent->client->ps.legsAnim))" had the same code in both branches; kept one
-				if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN)
+				if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN || BG_ModelVaderTaunt(ent->client->modelname))
 				{
 					NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 				}
@@ -3785,7 +4050,7 @@ void G_SetTauntAnim(gentity_t* ent, int taunt)
 				if (PM_WalkingAnim(ent->client->ps.legsAnim) || PM_RunningAnim(ent->client->ps.legsAnim))
 				{
 					//TORSO ONLY
-					if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN)
+					if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN || BG_ModelVaderTaunt(ent->client->modelname))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -3805,7 +4070,7 @@ void G_SetTauntAnim(gentity_t* ent, int taunt)
 				}
 				else
 				{
-					if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN)
+					if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN || BG_ModelVaderTaunt(ent->client->modelname))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -3836,7 +4101,7 @@ void G_SetTauntAnim(gentity_t* ent, int taunt)
 				if (PM_WalkingAnim(ent->client->ps.legsAnim) || PM_RunningAnim(ent->client->ps.legsAnim))
 				{
 					//TORSO ONLY
-					if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN)
+					if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN || BG_ModelVaderTaunt(ent->client->modelname))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -3847,7 +4112,7 @@ void G_SetTauntAnim(gentity_t* ent, int taunt)
 				}
 				else
 				{
-					if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN)
+					if (ent->client->pers.botclass == BCLASS_VADER || ent->client->pers.botclass == BCLASS_DESANN || BG_ModelVaderTaunt(ent->client->modelname))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -3919,7 +4184,7 @@ void G_SetTauntAnim(gentity_t* ent, int taunt)
 				case SS_STRONG:
 				case SS_DESANN:
 				case SS_BLASTER: // SS_BLASTER (2026-10-14)
-					if (saber1 && saber1->type == SABER_SINGLE_VADER || ent->client->pers.botclass == BCLASS_VADER) //saber kylo
+					if (saber1 && saber1->type == SABER_SINGLE_VADER || ent->client->pers.botclass == BCLASS_VADER || BG_ModelVaderTaunt(ent->client->modelname)) //saber kylo
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -3998,7 +4263,7 @@ void G_SetTauntAnim(gentity_t* ent, int taunt)
 				case SS_STRONG:
 				case SS_DESANN:
 				case SS_BLASTER: // SS_BLASTER (2026-10-14)
-					if (saber1 && saber1->type == SABER_SINGLE_VADER || ent->client->pers.botclass == BCLASS_VADER) //saber kylo
+					if (saber1 && saber1->type == SABER_SINGLE_VADER || ent->client->pers.botclass == BCLASS_VADER || BG_ModelVaderTaunt(ent->client->modelname)) //saber kylo
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -4470,6 +4735,7 @@ static int MagazineSize(const int ammo, gentity_t* ent)
 	return -1;
 }
 
+extern void G_GunStancePlay(gentity_t* ent, int clip); // bg_pmove.c: 4 reload, 5 failed reload, 6 recharge (GUNCLIP_*) (MD9 PR #27)
 void WP_ReloadGun(gentity_t* ent)
 {
 	if (ent->reloadCooldown > level.time)
@@ -4503,6 +4769,7 @@ void WP_ReloadGun(gentity_t* ent)
 			else
 			{
 				NPC_SetAnim(ent, SETANIM_TORSO, BOTH_RELOADFAIL, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+				G_GunStancePlay(ent, 5); // standing in a gun stance: the set's whole-body clip instead (bg_gunStance)
 			}
 			G_SoundOnEnt(ent, CHAN_WEAPON, "sound/weapons/reloadfail.mp3");
 			G_SoundOnEnt(ent, CHAN_VOICE_ATTEN, "*pain25.wav");
@@ -4517,12 +4784,14 @@ void WP_ReloadGun(gentity_t* ent)
 				{
 					ent->client->ps.ammo[AMMO_BLASTER] += MagazineSize(AMMO_BLASTER, ent);
 					NPC_SetAnim(ent, SETANIM_TORSO, BOTH_RELOAD, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+					G_GunStancePlay(ent, 4); // standing in a gun stance: the set's whole-body clip instead (bg_gunStance)
 					G_SoundOnEnt(ent, CHAN_WEAPON, "sound/weapons/reload.mp3");
 					ent->reloadTime = level.time + ReloadTime(ent);
 				}
 				else
 				{
 					NPC_SetAnim(ent, SETANIM_TORSO, BOTH_RECHARGE, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+					G_GunStancePlay(ent, 6); // standing in a gun stance: the set's whole-body clip instead (bg_gunStance)
 					G_SoundOnEnt(ent, CHAN_WEAPON, "sound/weapons/recharge.mp3");
 				}
 			}
@@ -4536,12 +4805,14 @@ void WP_ReloadGun(gentity_t* ent)
 				{
 					ent->client->ps.ammo[AMMO_POWERCELL] += MagazineSize(AMMO_POWERCELL, ent);
 					NPC_SetAnim(ent, SETANIM_TORSO, BOTH_RELOAD, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+					G_GunStancePlay(ent, 4); // standing in a gun stance: the set's whole-body clip instead (bg_gunStance)
 					G_SoundOnEnt(ent, CHAN_WEAPON, "sound/weapons/reload.mp3");
 					ent->reloadTime = level.time + ReloadTime(ent);
 				}
 				else
 				{
 					NPC_SetAnim(ent, SETANIM_TORSO, BOTH_RECHARGE, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+					G_GunStancePlay(ent, 6); // standing in a gun stance: the set's whole-body clip instead (bg_gunStance)
 					G_SoundOnEnt(ent, CHAN_WEAPON, "sound/weapons/recharge.mp3");
 				}
 			}
@@ -4551,12 +4822,14 @@ void WP_ReloadGun(gentity_t* ent)
 				{
 					ent->client->ps.ammo[AMMO_METAL_BOLTS] += MagazineSize(AMMO_METAL_BOLTS, ent);
 					NPC_SetAnim(ent, SETANIM_TORSO, BOTH_RELOAD, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+					G_GunStancePlay(ent, 4); // standing in a gun stance: the set's whole-body clip instead (bg_gunStance)
 					G_SoundOnEnt(ent, CHAN_WEAPON, "sound/weapons/reload.mp3");
 					ent->reloadTime = level.time + ReloadTime(ent);
 				}
 				else
 				{
 					NPC_SetAnim(ent, SETANIM_TORSO, BOTH_RECHARGE, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+					G_GunStancePlay(ent, 6); // standing in a gun stance: the set's whole-body clip instead (bg_gunStance)
 					G_SoundOnEnt(ent, CHAN_WEAPON, "sound/weapons/recharge.mp3");
 				}
 			}
@@ -4566,12 +4839,14 @@ void WP_ReloadGun(gentity_t* ent)
 				{
 					ent->client->ps.ammo[AMMO_ROCKETS] += MagazineSize(AMMO_ROCKETS, ent);
 					NPC_SetAnim(ent, SETANIM_TORSO, BOTH_RELOAD, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+					G_GunStancePlay(ent, 4); // standing in a gun stance: the set's whole-body clip instead (bg_gunStance)
 					G_SoundOnEnt(ent, CHAN_WEAPON, "sound/weapons/reload.mp3");
 					ent->reloadTime = level.time + ReloadTime(ent);
 				}
 				else
 				{
 					NPC_SetAnim(ent, SETANIM_TORSO, BOTH_RECHARGE, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+					G_GunStancePlay(ent, 6); // standing in a gun stance: the set's whole-body clip instead (bg_gunStance)
 					G_SoundOnEnt(ent, CHAN_WEAPON, "sound/weapons/recharge.mp3");
 				}
 			}
@@ -4653,6 +4928,7 @@ void FireOverheatFail(gentity_t* ent)
 		else
 		{
 			NPC_SetAnim(ent, SETANIM_TORSO, BOTH_RELOADFAIL, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+			G_GunStancePlay(ent, 5); // standing in a gun stance: the set's whole-body clip instead (bg_gunStance)
 		}
 		G_SoundOnEnt(ent, CHAN_WEAPON, "sound/weapons/reloadfail.mp3");
 		G_SoundOnEnt(ent, CHAN_VOICE_ATTEN, "*pain25.wav");
@@ -5891,6 +6167,10 @@ static void ClientThink_real(gentity_t* ent)
 				if (!(ent->r.svFlags & SVF_BOT))
 				{
 					if (client->NPC_class == CLASS_VADER) sprintMul *= 1.15f;
+					else if (client->NPC_class != CLASS_YODA && BG_ModelSprintScale(client->modelname) > 0.0f)
+					{
+						sprintMul *= BG_ModelSprintScale(client->modelname); // SJE 2026-12-03: Vader / Yoda models (MD9), as SP
+					}
 					else if (client->NPC_class == CLASS_PROTOCOL) sprintMul *= 1.10f;
 					else if (client->NPC_class == CLASS_GONK) sprintMul *= 1.10f;
 					else if (client->NPC_class == CLASS_YODA) sprintMul *= 1.65f;
@@ -6203,6 +6483,8 @@ static void ClientThink_real(gentity_t* ent)
 	{
 		if (manual_running_and_saberblocking(ent))
 		{
+			// not holding attack here (2026-11-26): the block + attack stance ends
+			client->ps.ManualBlockingFlags &= ~(1 << MBF_HOLDINGBLOCKANDATTACK);
 			if (!(((client->ps.ManualBlockingFlags & 1 << MBF_HOLDINGBLOCK) != 0)))
 			{
 				client->ps.ManualBlockingFlags |= 1 << MBF_HOLDINGBLOCK;

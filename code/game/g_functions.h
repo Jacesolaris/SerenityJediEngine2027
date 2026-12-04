@@ -163,6 +163,11 @@ using thinkFunc_t = enum
 	thinkF_G_VehicleSpawn, // an MP map's ship spawner replacing a lost ship after its "delay" (NPC_VehicleSpawnUse)
 
 	thinkF_G_GrenadeAreaThink, // 2026-11-16: a poison / fire / cryo grenade's lingering area (wp_thermal.cpp)
+
+	// MP map entities in SP (2026-12-03, g_items.cpp)
+	thinkF_G_MPPickupThink,
+	thinkF_G_MPHolocronThink,
+	thinkF_G_MPShieldThink,
 };
 
 // THINK functions...
@@ -294,6 +299,7 @@ using clThinkFunc_t = enum
 	clThinkF_CG_MatrixEffect,
 	clThinkF_CG_Limb,
 	clThinkF_CG_StasisEffect,
+	clThinkF_CG_MPShieldWallThink, // the MP portable shield wall (2026-12-03, cg_ents.cpp)
 };
 
 // CEntity THINK functions...
@@ -302,6 +308,19 @@ extern void CG_DLightThink(const centity_t* cent);
 extern void CG_MatrixEffect(const centity_t* cent);
 extern void CG_Limb(const centity_t* cent);
 extern void CG_StasisEffect(const centity_t* cent);
+extern void CG_MPShieldWallThink(const centity_t* cent);
+
+// MP map entities in SP (2026-12-03, g_items.cpp)
+extern void G_MPPickupThink(gentity_t* ent);
+extern void G_MPHolocronThink(gentity_t* ent);
+extern void G_MPShieldThink(gentity_t* self);
+extern void G_MPPickupTouch(gentity_t* ent, gentity_t* other, trace_t* trace);
+extern void G_MPHolocronTouch(gentity_t* ent, gentity_t* other, trace_t* trace);
+extern void G_MPShieldTouch(gentity_t* self, gentity_t* other, trace_t* trace);
+extern void G_MPShieldPain(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, const vec3_t point, int damage,
+	int mod, int hit_loc = HL_NONE);
+extern void G_MPShieldDie(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, int damage, int mod,
+	int dflags = 0, int hit_loc = HL_NONE);
 
 //	void		(*reached)(gentity_t *self);	// movers call this when hitting endpoint
 using reachedFunc_t = enum
@@ -361,6 +380,9 @@ using touchFunc_t = enum
 	touchF_space_touch,
 	touchF_shipboundary_touch,
 	touchF_hyperspace_touch,
+	touchF_G_MPPickupTouch, // MP map entities in SP (2026-12-03, g_items.cpp)
+	touchF_G_MPHolocronTouch,
+	touchF_G_MPShieldTouch,
 };
 
 // TOUCH functions...
@@ -587,6 +609,7 @@ using painFunc_t = enum
 	painF_TurretPain,
 	painF_eweb_pain,
 	painF_npc_droideka_pain,
+	painF_G_MPShieldPain, // the MP portable shield (2026-12-03, g_items.cpp)
 };
 
 // PAIN functions...
@@ -676,6 +699,7 @@ using dieFunc_t = enum
 	dieF_misc_panel_turret_die,
 	dieF_thermal_die,
 	dieF_eweb_die,
+	dieF_G_MPShieldDie, // the MP portable shield (2026-12-03, g_items.cpp)
 };
 
 // DIE functions...

@@ -1199,6 +1199,10 @@ static int CG_MapTorsoToWeaponFrame(const clientInfo_t* ci, const int frame, con
 
 	switch (animNum)
 	{
+	case TORSO_WEAPONREADY2_JANGO:
+	case TORSO_WEAPONREADY2_CLO:
+	case TORSO_WEAPONREADY3_BDROID:
+	case TORSO_WEAPONREADY2_MD9:
 	case TORSO_WEAPONREADY1:
 	case TORSO_WEAPONREADY2:
 	case TORSO_WEAPONREADY3:
@@ -1221,6 +1225,12 @@ static int CG_MapTorsoToWeaponFrame(const clientInfo_t* ci, const int frame, con
 		}
 		break;
 
+	case BOTH_ATTACK2_JANGO:
+	case BOTH_ATTACK2_CLO:
+	case BOTH_ATTACK3_BDROID:
+	case BOTH_ATTACK_DUAL_JANGO:
+	case BOTH_ATTACK_FP_JANGO:
+	case BOTH_ATTACK2_MD9:
 	case BOTH_ATTACK1:
 	case BOTH_ATTACK2:
 	case BOTH_ATTACK3:
@@ -1377,7 +1387,7 @@ static void CG_CalculateWeaponPosition(vec3_t origin, vec3_t angles)
 		else if (delta < LAND_DEFLECT_TIME + LAND_RETURN_TIME)
 		{
 			origin[2] += cg.landChange * 0.25 *
-				(LAND_DEFLECT_TIME + LAND_RETURN_TIME - delta) / LAND_RETURN_TIME;
+				(static_cast<double>(LAND_DEFLECT_TIME) + LAND_RETURN_TIME - delta) / LAND_RETURN_TIME;
 		}
 	}
 
@@ -1412,7 +1422,7 @@ static void CG_CalculateWeaponPosition(vec3_t origin, vec3_t angles)
 		AnglesSubtract(angles, previousAngles, deltaAngles);
 		VectorScale(deltaAngles, 1.0f, deltaAngles);
 
-		const double dampTime = static_cast<double>(cg.time - previousTime) * (1.0 / static_cast<double>(
+		const double dampTime = static_cast<double>(static_cast<double>(cg.time) - previousTime) * (1.0 / static_cast<double>(
 			cg_gunMomentumInterval.integer));
 		const double dampRatio = std::pow(std::abs(static_cast<double>(cg_gunMomentumDamp.value)), dampTime);
 		VectorMA(previousAngles, dampRatio, deltaAngles, angles);
@@ -1473,7 +1483,7 @@ static void CG_DoMuzzleFlash(centity_t* cent, vec3_t org, vec3_t dir, const weap
 			}
 		}
 
-		if (effect)
+		if (effect && effect[0]) // "" = an SJE gun whose own flash is missing: no stock flash (2026-11-26)
 		{
 			if (cent->gent && cent->gent->NPC || cg.renderingThirdPerson)
 			{
@@ -1899,7 +1909,7 @@ void CG_AddViewWeapon(playerState_t* ps)
 
 	if (cg_fovViewmodel.integer)
 	{
-		float fracDistFOV = tanf(cg.refdef.fov_x * (M_PI / 180) * 0.5f);
+		float fracDistFOV = tanf(cg_fov.value * (M_PI / 180) * 0.5f);
 		float fracWeapFOV = 1.0f / fracDistFOV * tanf(actualFOV * (M_PI / 180) * 0.5f);
 		VectorScale(hand.axis[0], fracWeapFOV, hand.axis[0]);
 	}
@@ -2439,7 +2449,7 @@ void CG_AddViewWeaponDuals(playerState_t* ps)
 
 	if (cg_fovViewmodel.integer)
 	{
-		float fracDistFOV = tanf(cg.refdef.fov_x * (M_PI / 180) * 0.5f);
+		float fracDistFOV = tanf(cg_fov.value * (M_PI / 180) * 0.5f);
 		float fracWeapFOV = 1.0f / fracDistFOV * tanf(actualFOV * (M_PI / 180) * 0.5f);
 		VectorScale(hand.axis[0], fracWeapFOV, hand.axis[0]);
 	}
@@ -4516,6 +4526,15 @@ static const cgWeaponVariantSP_t* CG_WeaponVariantMedia(const int variant, const
 			cwv->shotFx[f] = wv->fire[f].shotFx[0] ? theFxScheduler.RegisterEffect(wv->fire[f].shotFx) : 0;
 			cwv->missFx[f] = wv->fire[f].missFx[0] ? theFxScheduler.RegisterEffect(wv->fire[f].missFx) : 0;
 			cwv->hitFx[f] = wv->fire[f].hitFx[0] ? theFxScheduler.RegisterEffect(wv->fire[f].hitFx) : 0;
+			if (wv->fire[f].muzzleFx[0] && !cwv->muzzleFx[f])
+			{
+				// (2026-11-26) say so: without it the gun has no muzzle flash
+				Com_Printf(S_COLOR_YELLOW "WARNING: weapon variant %s: can't load effect %s\n", wv->name, wv->fire[f].muzzleFx);
+			}
+			if (wv->fire[f].shotFx[0] && !cwv->shotFx[f])
+			{
+				Com_Printf(S_COLOR_YELLOW "WARNING: weapon variant %s: can't load effect %s\n", wv->name, wv->fire[f].shotFx);
+			}
 		}
 	}
 	if (wv_out)
@@ -4623,9 +4642,16 @@ const char* CG_WeaponVariantMuzzleFx(const entityState_t* es, const qboolean alt
 	const cgWeaponVariantSP_t* cwv = CG_WeaponVariantMedia(es->weaponVariant, es->weapon, &wv); // registers its effects
 	const int f = alt_fire ? 1 : 0;
 
-	if (!cwv || !cwv->muzzleFx[f])
+	if (!cwv)
 	{
-		return nullptr; // none, or its file is missing: the stock muzzle flash
+		return nullptr; // not an SJE gun: the stock muzzle flash
+	}
+	if (!cwv->muzzleFx[f])
+	{
+		// 2026-11-26: in SP the stock gun's fire sound is part of its muzzle flash effect (blaster/muzzle_flash.efx), so
+		// falling back to the stock flash played the stock gun's sound over this gun's own (CG_WeaponVariantFireSound).
+		// A gun with its own fire sound gets no flash instead ("" = none); one without keeps the stock flash and sound.
+		return cwv->numSounds[f] > 0 ? "" : nullptr;
 	}
 	return wv->fire[f].muzzleFx;
 }

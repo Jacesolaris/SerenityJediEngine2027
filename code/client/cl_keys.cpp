@@ -577,7 +577,7 @@ void Field_KeyDownEvent(field_t* edit, const int key)
 		if (edit->cursor < len)
 		{
 			memmove(edit->buffer + edit->cursor,
-				edit->buffer + edit->cursor + 1, len - edit->cursor);
+				edit->buffer + edit->cursor + 1, static_cast<size_t>(len) - edit->cursor);
 		}
 		return;
 	}
@@ -655,7 +655,7 @@ void Field_CharEvent(field_t* edit, const int ch)
 		if (edit->cursor > 0)
 		{
 			memmove(edit->buffer + edit->cursor - 1,
-				edit->buffer + edit->cursor, len + 1 - edit->cursor);
+				edit->buffer + edit->cursor, static_cast<size_t>(len) + 1 - edit->cursor);
 			edit->cursor--;
 			if (edit->cursor < edit->scroll)
 			{
@@ -706,7 +706,7 @@ void Field_CharEvent(field_t* edit, const int ch)
 			return; // all full
 		}
 		memmove(edit->buffer + edit->cursor + 1,
-			edit->buffer + edit->cursor, len + 1 - edit->cursor);
+			edit->buffer + edit->cursor, static_cast<size_t>(len) + 1 - edit->cursor);
 		edit->buffer[edit->cursor] = ch;
 		edit->cursor++;
 	}

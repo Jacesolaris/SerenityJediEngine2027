@@ -152,9 +152,9 @@ void GL_TextureMode(const char* string) {
 			qglTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, gl_filter_min);
 			qglTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, gl_filter_max);
 
-			if (r_ext_texture_filter_anisotropic->value > 0.0f)
+			if (glConfig.maxTextureFilterAnisotropy > 0.0f) // upstream rend2 38979a8: anisotropic filtering can be turned off in game
 			{
-				if (glConfig.maxTextureFilterAnisotropy > 1.0f)
+				if (r_ext_texture_filter_anisotropic->value > 1.0f)
 				{
 					qglTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, r_ext_texture_filter_anisotropic->value);
 				}
@@ -1369,7 +1369,7 @@ static void R_MipMap2(byte* in, const int inWidth, const int inheight)
 			}
 		});
 
-	Com_Memcpy(in, temp, outWidth * outHeight * 4);
+	Com_Memcpy(in, temp, static_cast<size_t>(outWidth) * outHeight * 4);
 	Hunk_FreeTempMemory(temp);
 }
 
@@ -1413,7 +1413,7 @@ static void R_MipMapsRGB(byte* in, int inWidth, int inHeight)
 			}
 		});
 
-	Com_Memcpy(in, temp, outWidth * outHeight * 4);
+	Com_Memcpy(in, temp, static_cast<size_t>(outWidth) * outHeight * 4);
 	Hunk_FreeTempMemory(temp);
 }
 
@@ -2157,7 +2157,7 @@ static void Upload32(byte* data, int width, int height, imgType_t type, int flag
 
 			goto done;
 		}
-		Com_Memcpy(scaledBuffer, data, width * height * 4);
+		Com_Memcpy(scaledBuffer, data, static_cast<size_t>(width) * height * 4);
 	}
 	else // rend2 78a610a6: always scale down to the clamped size (picmip / max texture size)
 	{
@@ -2181,7 +2181,7 @@ static void Upload32(byte* data, int width, int height, imgType_t type, int flag
 				height = 1;
 			}
 		}
-		Com_Memcpy(scaledBuffer, data, width * height * 4);
+		Com_Memcpy(scaledBuffer, data, static_cast<size_t>(width) * height * 4);
 	}
 
 	if (!(flags & IMGFLAG_NOLIGHTSCALE))
@@ -2675,7 +2675,7 @@ void R_UpdateSubImage(image_t* image, byte* pic, int x, int y, int width, int he
 			GL_CheckErrors();
 			goto done;
 		}
-		Com_Memcpy(scaledBuffer, data, width * height * 4);
+		Com_Memcpy(scaledBuffer, data, static_cast<size_t>(width) * height * 4);
 	}
 	else
 	{
@@ -2701,7 +2701,7 @@ void R_UpdateSubImage(image_t* image, byte* pic, int x, int y, int width, int he
 				height = 1;
 			}
 		}
-		Com_Memcpy(scaledBuffer, data, width * height * 4);
+		Com_Memcpy(scaledBuffer, data, static_cast<size_t>(width) * height * 4);
 	}
 
 	if (!(image->flags & IMGFLAG_NOLIGHTSCALE))

@@ -2380,7 +2380,7 @@ static void R_CreateWorldVBOs(world_t* worldData)
 	Z_Free(surfacesSorted);
 
 	endTime = ri.Milliseconds();
-	ri.Printf(PRINT_ALL, "world VBOs calculation time = %5.2f seconds\n", (endTime - startTime) / 1000.0);
+	ri.Printf(PRINT_ALL, "world VBOs calculation time = %5.2f seconds\n", (static_cast<double>(endTime) - startTime) / 1000.0);
 }
 
 /*

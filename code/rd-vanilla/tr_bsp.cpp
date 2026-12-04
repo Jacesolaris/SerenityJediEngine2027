@@ -303,7 +303,7 @@ static void R_LoadVisibility(const lump_t* l, world_t& worldData) {
 	}
 	else {
 		const auto dest = static_cast<byte*>(R_Hunk_Alloc(len - 8, qfalse));
-		memcpy(dest, buf + 8, len - 8);
+		memcpy(dest, buf + 8, static_cast<size_t>(len) - 8);
 		worldData.vis = dest;
 	}
 }
@@ -793,7 +793,7 @@ static void R_LoadNodesAndLeafs(const lump_t* nodeLump, const lump_t* leafLump, 
 	const int num_nodes = nodeLump->filelen / sizeof(dnode_t);
 	const int num_leafs = leafLump->filelen / sizeof(dleaf_t);
 
-	mnode_t* out = static_cast<mnode_s*>(R_Hunk_Alloc((num_nodes + num_leafs) * sizeof * out, qtrue));
+	mnode_t* out = static_cast<mnode_s*>(R_Hunk_Alloc((static_cast<size_t>(num_nodes) + num_leafs) * sizeof * out, qtrue));
 
 	worldData.nodes = out;
 	worldData.numnodes = num_nodes + num_leafs;
@@ -910,7 +910,7 @@ static void R_LoadPlanes(const lump_t* l, world_t& worldData)
 	if (l->filelen % sizeof * in)
 		Com_Error(ERR_DROP, "LoadMap: funny lump size in %s", worldData.name);
 	const int count = l->filelen / sizeof * in;
-	cplane_t* out = static_cast<cplane_s*>(R_Hunk_Alloc(count * 2 * sizeof * out, qtrue));
+	cplane_t* out = static_cast<cplane_s*>(R_Hunk_Alloc(static_cast<size_t>(count) * 2 * sizeof * out, qtrue));
 
 	worldData.planes = out;
 	worldData.numplanes = count;
@@ -952,7 +952,7 @@ static void R_LoadFogs(const lump_t* l, const lump_t* brushesLump, const lump_t*
 
 	// create fog strucutres for them
 	worldData.numfogs = count + 1;
-	worldData.fogs = static_cast<fog_t*>(R_Hunk_Alloc((worldData.numfogs + 1) * sizeof * out, qtrue));
+	worldData.fogs = static_cast<fog_t*>(R_Hunk_Alloc((static_cast<size_t>(worldData.numfogs) + 1) * sizeof * out, qtrue));
 	worldData.globalFog = -1;
 	out = worldData.fogs + 1;
 

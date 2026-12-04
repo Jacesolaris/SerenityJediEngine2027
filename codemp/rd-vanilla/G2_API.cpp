@@ -295,8 +295,8 @@ qboolean G2API_OverrideServerWithClientData(CGhoul2Info_v& ghoul2, int modelInde
 }
 
 // must be a power of two
-#define MAX_G2_MODELS (1024)
-#define G2_MODEL_BITS (10)
+#define MAX_G2_MODELS (65536) // was 1024: "Out of ghoul2 info slots" with big NPC scenes on a listen server (server + client share it; NicJK, 2026-12-01)
+#define G2_MODEL_BITS (16)
 #define G2_INDEX_MASK (MAX_G2_MODELS-1)
 
 static size_t GetSizeOfGhoul2Info(const CGhoul2Info& g2Info)
@@ -1253,15 +1253,17 @@ qboolean G2API_SetBoneAnimIndex(CGhoul2Info* ghlInfo, const int index, const int
 	float setFrame = asetFrame;
 	assert(endFrame > 0);
 	assert(startFrame >= 0);
-	assert(endFrame < 100000);
-	assert(startFrame < 100000);
+	// (MovieDuels 2026-12-02: the frame limits in this file were 10000000 - Raven's sanity check for a GLA of some 30000
+	// frames. The Master _humanoid has more than 189000: an animation beyond frame 10000000 was played as frames 0 - 1.)
+	assert(endFrame < 10000000);
+	assert(startFrame < 10000000);
 	assert(setFrame >= 0.0f || setFrame == -1.0f);
-	assert(setFrame <= 100000.0f);
+	assert(setFrame <= 10000000.0f);
 	if (endFrame <= 0)
 	{
 		endFrame = 1;
 	}
-	if (endFrame >= 100000)
+	if (endFrame >= 10000000)
 	{
 		endFrame = 1;
 	}
@@ -1269,7 +1271,7 @@ qboolean G2API_SetBoneAnimIndex(CGhoul2Info* ghlInfo, const int index, const int
 	{
 		startFrame = 0;
 	}
-	if (startFrame >= 100000)
+	if (startFrame >= 10000000)
 	{
 		startFrame = 0;
 	}
@@ -1277,7 +1279,7 @@ qboolean G2API_SetBoneAnimIndex(CGhoul2Info* ghlInfo, const int index, const int
 	{
 		setFrame = 0.0f;
 	}
-	if (setFrame > 100000.0f)
+	if (setFrame > 10000000.0f)
 	{
 		setFrame = 0.0f;
 	}
@@ -1306,16 +1308,16 @@ qboolean G2API_SetBoneAnim(CGhoul2Info_v& ghoul2, const int modelIndex, const ch
 #ifndef _PLEASE_SHUT_THE_HELL_UP
 	assert(endFrame > 0);
 	assert(startFrame >= 0);
-	assert(endFrame < 100000);
-	assert(startFrame < 100000);
+	assert(endFrame < 10000000);
+	assert(startFrame < 10000000);
 	assert(setFrame >= 0.0f || setFrame == -1.0f);
-	assert(setFrame <= 100000.0f);
+	assert(setFrame <= 10000000.0f);
 #endif
 	if (endFrame <= 0)
 	{
 		endFrame = 1;
 	}
-	if (endFrame >= 100000)
+	if (endFrame >= 10000000)
 	{
 		endFrame = 1;
 	}
@@ -1323,7 +1325,7 @@ qboolean G2API_SetBoneAnim(CGhoul2Info_v& ghoul2, const int modelIndex, const ch
 	{
 		startFrame = 0;
 	}
-	if (startFrame >= 100000)
+	if (startFrame >= 10000000)
 	{
 		startFrame = 0;
 	}
@@ -1331,7 +1333,7 @@ qboolean G2API_SetBoneAnim(CGhoul2Info_v& ghoul2, const int modelIndex, const ch
 	{
 		setFrame = 0.0f;
 	}
-	if (setFrame > 100000.0f)
+	if (setFrame > 10000000.0f)
 	{
 		setFrame = 0.0f;
 	}
@@ -1391,7 +1393,7 @@ qboolean G2API_GetBoneAnim(CGhoul2Info_v& ghoul2, const int modelIndex, const ch
 		{
 			*endFrame = 1;
 		}
-		if (*endFrame > 100000)
+		if (*endFrame > 10000000)
 		{
 			*endFrame = 1;
 		}
@@ -1399,7 +1401,7 @@ qboolean G2API_GetBoneAnim(CGhoul2Info_v& ghoul2, const int modelIndex, const ch
 		{
 			*startFrame = 0;
 		}
-		if (*startFrame > 100000)
+		if (*startFrame > 10000000)
 		{
 			*startFrame = 1;
 		}
@@ -1407,7 +1409,7 @@ qboolean G2API_GetBoneAnim(CGhoul2Info_v& ghoul2, const int modelIndex, const ch
 		{
 			*currentFrame = 0.0f;
 		}
-		if (*currentFrame > 100000)
+		if (*currentFrame > 10000000)
 		{
 			*currentFrame = 1;
 		}
@@ -1425,14 +1427,14 @@ qboolean G2API_GetAnimRange(CGhoul2Info* ghlInfo, const char* boneName, int* sta
 		const qboolean ret = G2_Get_Bone_Anim_Range(ghlInfo, ghlInfo->mBlist, boneName, startFrame, endFrame);
 #ifdef _DEBUG
 		assert(*endFrame > 0);
-		assert(*endFrame < 100000);
+		assert(*endFrame < 10000000);
 		assert(*startFrame >= 0);
-		assert(*startFrame < 100000);
+		assert(*startFrame < 10000000);
 		if (*endFrame < 1)
 		{
 			*endFrame = 1;
 		}
-		if (*endFrame > 100000)
+		if (*endFrame > 10000000)
 		{
 			*endFrame = 1;
 		}
@@ -1440,7 +1442,7 @@ qboolean G2API_GetAnimRange(CGhoul2Info* ghlInfo, const char* boneName, int* sta
 		{
 			*startFrame = 0;
 		}
-		if (*startFrame > 100000)
+		if (*startFrame > 10000000)
 		{
 			*startFrame = 1;
 		}
@@ -1823,6 +1825,22 @@ qboolean G2_SetBoneIKState(CGhoul2Info_v& ghoul2, const int time, const char* bo
 
 qboolean G2API_SetBoneIKState(CGhoul2Info_v& ghoul2, const int time, const char* boneName, const int ikState, sharedSetBoneIKStateParams_t* params)
 {
+	if (ikState == IKS_FOOT_IK)
+	{
+		// (MD team) foot IK numbers from the MP cgame (cg_players.c CG_FootIK; q_shared.h IKS_FOOT_IK): the matrix of SP's
+		// G2API_SetBoneAnglesMatrix(..., BONE_FOOT_IK) call, row by row in pcjMins, pcjMaxs, origin, angles
+		if (!boneName || !params || !ghoul2.size() || !ghoul2[0].mFileName[0])
+		{
+			return qfalse;
+		}
+		const float* from[4] = { params->pcjMins, params->pcjMaxs, params->origin, params->angles };
+		mdxaBone_t matrix;
+		for (int k = 0; k < 12; k++)
+		{
+			matrix.matrix[k / 4][k % 4] = from[k / 3][k % 3];
+		}
+		return G2API_SetBoneAnglesMatrix(&ghoul2[0], boneName, matrix, BONE_FOOT_IK, nullptr, 0, time);
+	}
 	return G2_SetBoneIKState(ghoul2, time, boneName, ikState, params);
 }
 
@@ -2890,6 +2908,74 @@ extern timing_c G2PerformanceTimer_G2_SetupModelPointers;
 extern int G2Time_G2_SetupModelPointers;
 #endif
 
+/*
+g2_fastBones: model handle lookup cache for G2_SetupModelPointers (from NicJK Unlimited)
+
+The original looks the model up by file name on every call (the "dedicated" cvar by name, then
+RE_RegisterServerModel: a case-insensitive hash and string compare), several times for every
+Ghoul2 API call. For a name that is already registered RE_RegisterServerModel only returns the
+handle from its table, so a handle it returned for exactly the same name (byte for byte) while the
+table has not changed since (tr_modelHashGeneration) is what it would return again. Only server
+lookups are cached; client lookups (RE_RegisterModel) run as before. Entries are picked by the
+address of the name and checked by content, so a reused slot just misses.
+*/
+extern int tr_modelHashGeneration;
+extern cvar_t* g2_fastBones;
+extern cvar_t* g2_fastBonesVerify;
+#include <cstdint>
+uint64_t g2FastLookupChecks, g2FastLookupDiffs; // g2_fastBonesVerify: cached handles checked / wrong
+
+struct g2ModelLookup_t
+{
+	int generation; // tr_modelHashGeneration when stored (0 = empty)
+	qhandle_t handle;
+	char name[MAX_QPATH];
+};
+
+#define G2_MODEL_LOOKUP_SIZE 1024
+static g2ModelLookup_t g2ModelLookup[G2_MODEL_LOOKUP_SIZE];
+
+static qhandle_t G2_RegisterModelForSetup(const char* fileName)
+{
+	// "dedicated" cannot change while the renderer is loaded (it is latched), so read it once
+	static int dedicatedValue = -1;
+	if (dedicatedValue < 0)
+	{
+		dedicatedValue = ri.Cvar_VariableIntegerValue("dedicated") ? 1 : 0;
+	}
+	if (!dedicatedValue && !G2_ShouldRegisterServer())
+	{
+		return RE_RegisterModel(fileName); // client lookup: as before
+	}
+
+	g2ModelLookup_t* e = &g2ModelLookup[(reinterpret_cast<size_t>(fileName) >> 4) & (G2_MODEL_LOOKUP_SIZE - 1)];
+	if (e->generation == tr_modelHashGeneration && !strcmp(e->name, fileName))
+	{
+		if (g2_fastBonesVerify && g2_fastBonesVerify->integer)
+		{
+			// look it up the original way as well and compare
+			const qhandle_t orig = RE_RegisterServerModel(fileName);
+			g2FastLookupChecks++;
+			if (orig != e->handle)
+			{
+				g2FastLookupDiffs++;
+				Com_Printf("G2FAST verify DIFF: model lookup %s cached %d original %d\n", fileName, e->handle, orig);
+				return orig;
+			}
+		}
+		return e->handle;
+	}
+	const qhandle_t h = RE_RegisterServerModel(fileName);
+	if (h && strlen(fileName) < sizeof e->name)
+	{
+		// only names that are now in the table (a failed load is tried again next time, as before)
+		e->generation = tr_modelHashGeneration;
+		e->handle = h;
+		Q_strncpyz(e->name, fileName, sizeof e->name);
+	}
+	return h;
+}
+
 qboolean G2_SetupModelPointers(CGhoul2Info* ghlInfo) // returns true if the model is properly set up
 {
 #ifdef G2_PERFORMANCE_ANALYSIS
@@ -2911,7 +2997,12 @@ qboolean G2_SetupModelPointers(CGhoul2Info* ghlInfo) // returns true if the mode
 		G2ERROR(ghlInfo->mFileName[0], "empty ghlInfo->mFileName");
 
 		// RJ - experimental optimization!
-		if (!ghlInfo->mModel || true)
+		if (g2_fastBones && g2_fastBones->integer)
+		{
+			ghlInfo->mModel = G2_RegisterModelForSetup(ghlInfo->mFileName);
+			ghlInfo->currentModel = R_GetModelByHandle(ghlInfo->mModel);
+		}
+		else if (!ghlInfo->mModel || true)
 		{
 			if (ri.Cvar_VariableIntegerValue("dedicated") ||
 				G2_ShouldRegisterServer()) //supreme hackery!

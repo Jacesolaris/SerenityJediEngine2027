@@ -1250,7 +1250,7 @@ const void* RB_TakeVideoFrameCmd(const void* data)
 
 	qglGetIntegerv(GL_PACK_ALIGNMENT, &packAlign);
 
-	linelen = cmd->width * 3;
+	linelen = static_cast<size_t>(cmd->width) * 3;
 
 	// Alignment stuff for glReadPixels
 	padwidth = PAD(linelen, packAlign);
@@ -1575,7 +1575,12 @@ static void R_GrassWave_f(void) {
 	R_GrassAddWave(atoi(ri.Cmd_Argv(1)), org, dir, atoi(ri.Cmd_Argv(7)), (float)atof(ri.Cmd_Argv(8)));
 }
 
+extern cvar_t* g2_fastBones; // tr_ghoul2.cpp
+extern cvar_t* g2_fastBonesVerify;
+void G2_FastBonesReport_f(void);
+
 static consoleCommand_t	commands[] = {
+	{ "g2fastreport",		G2_FastBonesReport_f },
 	{ "imagelist",			R_ImageList_f },
 	{ "shaderlist",			R_ShaderList_f },
 	{ "skinlist",			R_SkinList_f },
@@ -1639,7 +1644,7 @@ static void R_Register(void)
 	r_dynamicGlowSoft = ri_Cvar_Get_NoComm("r_dynamicGlowSoft", "1", CVAR_ARCHIVE, "");
 	r_dynamicGlowWidth = ri_Cvar_Get_NoComm("r_dynamicGlowWidth", "320", CVAR_ARCHIVE | CVAR_LATCH, "");
 	r_dynamicGlowHeight = ri_Cvar_Get_NoComm("r_dynamicGlowHeight", "240", CVAR_ARCHIVE | CVAR_LATCH, "");
-	r_dynamicGlowBloom = ri_Cvar_Get_NoComm("r_dynamicGlowBloom", "0.0", CVAR_ARCHIVE, "");
+	r_dynamicGlowBloom = ri_Cvar_Get_NoComm("r_dynamicGlowBloom", "0.2", CVAR_ARCHIVE, "");
 	ri.Cvar_CheckRange(r_dynamicGlowBloom, 0.f, 2.f, qfalse);
 
 	r_debugContext = ri_Cvar_Get_NoComm("r_debugContext", "0", CVAR_LATCH, "");
@@ -1715,7 +1720,7 @@ static void R_Register(void)
 	r_forceSunAmbientScale = ri_Cvar_Get_NoComm("r_forceSunAmbientScale", "0.5", CVAR_CHEAT, "");
 	r_drawSunRays = ri_Cvar_Get_NoComm("r_drawSunRays", "1", CVAR_ARCHIVE | CVAR_LATCH, "");
 	r_sharpen = ri_Cvar_Get_NoComm("r_sharpen", "0.3", CVAR_ARCHIVE, "Contrast-adaptive sharpening of the 3D view, 0 = off, 0.1 .. 1 = strength (try 0.5)");
-	r_ssr = ri_Cvar_Get_NoComm("r_ssr", "2", CVAR_ARCHIVE, "Screen space reflections, 0 = off, 1 = floors and other surfaces facing up, 2 = all surfaces");
+	r_ssr = ri_Cvar_Get_NoComm("r_ssr", "1", CVAR_ARCHIVE, "Screen space reflections, 0 = off, 1 = floors and other surfaces facing up, 2 = all surfaces");
 	r_ssrStrength = ri_Cvar_Get_NoComm("r_ssrStrength", "0.35", CVAR_ARCHIVE, "Screen space reflection strength, 0 .. 1");
 	r_ssrMaxDistance = ri_Cvar_Get_NoComm("r_ssrMaxDistance", "1024", CVAR_ARCHIVE, "Screen space reflection max ray length in world units, 64 .. 8192");
 	r_godRays = ri_Cvar_Get_NoComm("r_godRays", "1", CVAR_ARCHIVE, "Light shafts (god rays) from bright sky towards the sun, 0 = off, 1 = on, 2 = show only the shafts (debug)");
@@ -1869,6 +1874,9 @@ static void R_Register(void)
 	r_meshClothGust = ri.Cvar_Get("r_meshClothGust", "0.5", CVAR_ARCHIVE);
 	r_Ghoul2AnimSmooth = ri_Cvar_Get_NoComm("r_ghoul2animsmooth", "0.3", CVAR_TEMP, "");
 	r_Ghoul2UnSqashAfterSmooth = ri_Cvar_Get_NoComm("r_ghoul2unsqashaftersmooth", "1", CVAR_TEMP, "");
+	// g2_fastBones (tr_ghoul2.cpp)
+	g2_fastBones = ri_Cvar_Get_NoComm("g2_fastBones", "1", CVAR_ARCHIVE_ND, "Ghoul2 skeleton: reuse bone poses and collision transforms whose inputs are bit-identical to the last time (0 = original code)");
+	g2_fastBonesVerify = ri_Cvar_Get_NoComm("g2_fastBonesVerify", "0", 0, "With g2_fastBones: compute everything that would be reused anyway and compare it bit by bit (g2fastreport prints the counts)");
 	broadsword = ri_Cvar_Get_NoComm("broadsword", "1", CVAR_ARCHIVE, "");
 	broadsword_kickbones = ri_Cvar_Get_NoComm("broadsword_kickbones", "1", CVAR_TEMP, "");
 	broadsword_kickorigin = ri_Cvar_Get_NoComm("broadsword_kickorigin", "1", CVAR_TEMP, "");

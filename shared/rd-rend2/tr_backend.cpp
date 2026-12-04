@@ -1153,10 +1153,42 @@ static void RB_BindUniformBlocks(
 	}
 }
 
+// (2026-12-03) Dark squares on effects near bright lights (rend2 only, now and then). Every stage also writes the glow
+// attachment (out_Glow: its colour for a glow stage, else black with its alpha), with the stage's own blend. For a
+// "filter" blend - GL_DST_COLOR / GL_ONE_MINUS_DST_COLOR source or GL_SRC_COLOR / GL_ONE_MINUS_SRC_COLOR destination,
+// the multiply effects like gfx/water/overlay_bubbles or ripple overlays - black in that blend wipes the glow under the
+// WHOLE quad (dst * 0), so the bloom of a saber, a light or a glowing effect behind it vanished in a square. Which
+// particle an effect picks is random, hence "sometimes". A non-glow stage with a filter blend now leaves the glow
+// attachment alone (vanilla has no such buffer: the glow there comes only from glow stages).
+static bool RB_FilterBlend(const uint32_t stateBits)
+{
+	const uint32_t src = stateBits & GLS_SRCBLEND_BITS;
+	const uint32_t dst = stateBits & GLS_DSTBLEND_BITS;
+	return src == GLS_SRCBLEND_DST_COLOR || src == GLS_SRCBLEND_ONE_MINUS_DST_COLOR
+		|| dst == GLS_DSTBLEND_SRC_COLOR || dst == GLS_DSTBLEND_ONE_MINUS_SRC_COLOR;
+}
+
 static void RB_SetRenderState(const RenderState& renderState)
 {
 	GL_Cull(renderState.cullType);
 	GL_State(renderState.stateBits);
+
+	{
+		static bool glowWriteOff = false;
+		const bool off = glState.currentFBO && glState.currentFBO == tr.renderFbo
+			&& !renderState.glowStage
+			&& !(renderState.stateBits & (GLS_COLORMASK_BITS | GLS_COLORMASK_BUF1))
+			&& RB_FilterBlend(renderState.stateBits);
+		if (off)
+		{
+			qglColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+		}
+		else if (glowWriteOff && !(renderState.stateBits & GLS_COLORMASK_BITS))
+		{
+			qglColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		}
+		glowWriteOff = off;
+	}
 
 	// r_ssr material mask (Jace 2026-11-04): attachment 2 of the render FBO is written only by opaque colour draws
 	// (blended decals / effects / fog keep what the surface under them wrote)

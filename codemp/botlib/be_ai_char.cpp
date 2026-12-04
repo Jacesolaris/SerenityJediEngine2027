@@ -729,7 +729,7 @@ void Characteristic_String(const int character, const int index, char* buf, cons
 	//an integer will be converted to a float
 	if (ch->c[index].type == CT_STRING)
 	{
-		strncpy(buf, ch->c[index].value.string, size - 1);
+		strncpy(buf, ch->c[index].value.string, static_cast<size_t>(size) - 1);
 		buf[size - 1] = '\0';
 		return;
 	} //end if

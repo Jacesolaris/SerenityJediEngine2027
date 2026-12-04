@@ -4458,6 +4458,29 @@ extern void TieFighterThink(gentity_t* self);
 
 void G_RancorPitThink(void);
 
+// (Bug 72, DH 2026-12-01; as SP) Sprint costs stamina only while the figure really gets on: its way since the last
+// look, as a speed, is over 5 units a second. Standing with a sprint flag set - pressed against a wall - costs nothing.
+static qboolean G_SprintReallyMoves(const gentity_t* ent)
+{
+	static vec3_t last_org[MAX_GENTITIES];
+	static int last_time[MAX_GENTITIES];
+	const int num = ent->s.number;
+	qboolean moves = qtrue;
+
+	if (num < 0 || num >= MAX_GENTITIES)
+	{
+		return qtrue;
+	}
+	if (last_time[num] && level.time > last_time[num] && level.time - last_time[num] <= 1000)
+	{
+		const float way = Distance(ent->client->ps.origin, last_org[num]);
+		moves = way * 1000.0f / (float)(level.time - last_time[num]) > 5.0f ? qtrue : qfalse;
+	}
+	VectorCopy(ent->client->ps.origin, last_org[num]);
+	last_time[num] = level.time;
+	return moves;
+}
+
 void G_RunFrame(const int levelTime)
 {
 	int i = 0;
@@ -4589,6 +4612,8 @@ void G_RunFrame(const int levelTime)
 	level.previousTime = level.time;
 	level.time = levelTime;
 	G_Pazaak_RunFrame();
+	extern void WP_RagHeldExpire(void);
+	WP_RagHeldExpire(); // a body no longer held by Force Grip / Grasp: its clients' ragdoll lets go (w_force.c)
 	extern void G_FighterRoute_Frame(void);
 	G_FighterRoute_Frame(); // AI pilots for the empty ships, ship_wp_show (ai_fighter.c)
 	extern void Pilot_Update(void);
@@ -4639,7 +4664,7 @@ void G_RunFrame(const int levelTime)
 	// get any cvar changes
 	G_UpdateCvars();
 
-	G_RancorPitThink(); // the rancor that lives on mp/duel7 (NPC_spawn.c)
+	G_RancorPitThink(); // the rancor on mp/duel7, the wampa on mp/ctf2 + mp/duel9 (NPC_spawn.c)
 
 #ifdef _G_FRAME_PERFANAL
 	trap->PrecisionTimer_Start(&timer_ItemRun);
@@ -4972,7 +4997,8 @@ void G_RunFrame(const int levelTime)
 				PEF_WEAPONSPRINTING)
 			{
 				//using jetpack, drain fuel
-				if (ent->client->sprintDebReduce < level.time)
+				// (sprint fuel: only while he really moves - G_SprintReallyMoves)
+				if (ent->client->sprintDebReduce < level.time && G_SprintReallyMoves(ent))
 				{
 					ent->client->ps.sprintFuel--;
 
@@ -5180,6 +5206,9 @@ void G_RunFrame(const int levelTime)
 
 	// for tracking changes
 	CheckCvars();
+
+	// SJE cg_clothFans: the map's pushers as wind for mesh cloth (CS_CLOTH_ZONES, when they change)
+	G_ClothWindZones();
 
 #ifdef _G_FRAME_PERFANAL
 	iTimer_GameChecks = trap->PrecisionTimer_End(timer_GameChecks);

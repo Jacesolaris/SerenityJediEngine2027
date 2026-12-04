@@ -974,6 +974,7 @@ static qboolean R_LoadMD3(model_t* mod, int lod, void* buffer, const char* name,
 */
 void RE_BeginRegistration(glconfig_t* glconfigOut) {
 	PROFILE_ZONE("Load: renderer begin registration");
+	RB_SliceMemoClear(); // SJE r_saberSliceFast 16: a new level may load other models where the old ones were
 	ri.Hunk_ClearToMark();
 
 	R_Init();

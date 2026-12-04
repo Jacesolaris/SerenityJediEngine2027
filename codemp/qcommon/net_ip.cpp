@@ -369,7 +369,7 @@ void Sys_SendPacket(const int length, const void* data, netadr_t to)
 		memcpy(&socksBuf[4], &addr.sin_addr, 4);
 		memcpy(&socksBuf[8], &addr.sin_port, 2);
 		memcpy(&socksBuf[10], data, length);
-		ret = sendto(ip_socket, socksBuf, length + 10, 0, reinterpret_cast<sockaddr*>(&socksRelayAddr), sizeof socksRelayAddr);
+		ret = sendto(ip_socket, socksBuf, static_cast<size_t>(length) + 10, 0, reinterpret_cast<sockaddr*>(&socksRelayAddr), sizeof socksRelayAddr);
 	}
 	else
 	{
@@ -657,7 +657,7 @@ static void NET_OpenSocks(const int port)
 		}
 
 		// send it
-		if (send(socks_socket, reinterpret_cast<const char*>(buf), 3 + ulen + plen, 0) == SOCKET_ERROR)
+		if (send(socks_socket, reinterpret_cast<const char*>(buf), static_cast<size_t>(3) + ulen + plen, 0) == SOCKET_ERROR)
 		{
 			Com_Printf("NET_OpenSocks: send: %s\n", NET_ErrorString());
 			return;

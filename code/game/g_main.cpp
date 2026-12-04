@@ -168,6 +168,15 @@ cvar_t* g_synchSplitAnims;
 cvar_t* g_AnimWarning;
 #endif
 cvar_t* g_noFootSlide;
+cvar_t* g_gaitFootMatch;
+cvar_t* g_gaitBlend;
+cvar_t* g_jumpAirLoop;
+cvar_t* g_gaitBlendRunning;
+cvar_t* g_gaitBlendSide;
+cvar_t* g_blockedStandTime;
+cvar_t* g_landKeepSpeed;
+cvar_t* g_aimConverge;
+cvar_t* g_gunStance;
 cvar_t* g_noFootSlideRunScale;
 cvar_t* g_noFootSlideWalkScale;
 
@@ -730,6 +739,15 @@ static void G_InitCvars()
 	g_AnimWarning = gi.cvar("g_AnimWarning", "1", 0);
 #endif
 	g_noFootSlide = gi.cvar("g_noFootSlide", "1", 0);
+	g_gaitFootMatch = gi.cvar("g_gaitFootMatch", "1", 0); // a new walk / run cycle starts at the step the old one was at (bg_panimate.cpp)
+	g_gaitBlend = gi.cvar("g_gaitBlend", "250", 0); // ms the legs blend from one walk / run cycle into another (bg_panimate.cpp; 0 = 100 as before)
+	g_jumpAirLoop = gi.cvar("g_jumpAirLoop", "250", 0); // ms of the blend from a jump's take-off into the in-air loop once it has played out (bg_pmove.cpp; 0 = the last frame stays)
+	g_gaitBlendRunning = gi.cvar("g_gaitBlendRunning", "1", 0); // the walk / run cycle blended from keeps running during the blend (0 = held on one frame as before)
+	g_gaitBlendSide = gi.cvar("g_gaitBlendSide", "400", 0); // ms of the blend from a side step into the one to the other side (bg_panimate.cpp; 0 = g_gaitBlend)
+	g_blockedStandTime = gi.cvar("g_blockedStandTime", "200", 0); // ms the player presses against something without getting on before he stands and his sprint ends (bg_pmove.cpp; 0 = off)
+	g_landKeepSpeed = gi.cvar("g_landKeepSpeed", "1", 0); // a landing after walking / running off an edge (no jump, no landing animation: a step of a staircase) keeps the speed over the ground (bg_pmove.cpp PM_CrashLand; 0 = every landing stops him dead, as before)
+	g_aimConverge = gi.cvar("g_aimConverge", "1", 0); // a gun's shot goes from the muzzle AT what the shooter aims at, whatever the pose (g_weapon.cpp; 0 = along the view angles as before)
+	g_gunStance = gi.cvar("g_gunStance", "2", 0); // standing with a gun plays the whole-body stance / fire / reload clips of the weapon set (bg_pmove.cpp; 0 = Raven's split poses, 1 = the player only, 2 = NPCs in a fight too)
 	g_noFootSlideRunScale = gi.cvar("g_noFootSlideRunScale", "150.0", 0);
 	g_noFootSlideWalkScale = gi.cvar("g_noFootSlideWalkScale", "50.0", 0);
 
@@ -779,7 +797,7 @@ static void G_InitCvars()
 
 	g_saberRealisticImpact = gi.cvar("g_saberRealisticImpact", "1", CVAR_ARCHIVE); //makes collision more realistic
 
-	g_AIsurrender = gi.cvar("g_AIsurrender", "0", CVAR_CHEAT);
+	g_AIsurrender = gi.cvar("g_AIsurrender", "1", CVAR_CHEAT);
 	g_numEntities = gi.cvar("g_numEntities", "0", 0);
 	com_outcast = gi.cvar("com_outcast", "0", CVAR_ARCHIVE | CVAR_SAVEGAME);
 	// Items
@@ -980,7 +998,7 @@ static void G_InitCvars()
 	gi.cvar("g_npcLastKnownSearch", "1", CVAR_ARCHIVE);
 	gi.cvar("g_npcDangerAvoid", "1", CVAR_ARCHIVE);
 	gi.cvar("g_allyTactics", "1", CVAR_ARCHIVE);
-	gi.cvar("g_dynamicDifficulty", "0", CVAR_ARCHIVE);
+	gi.cvar("g_dynamicDifficulty", "1", CVAR_ARCHIVE);
 	gi.cvar("g_dynamicDifficultyDebug", "0", 0);
 	g_saberAIRecover = gi.cvar("g_saberAIRecover", "1", CVAR_ARCHIVE);
 	g_saberAITactics = gi.cvar("g_saberAITactics", "1", CVAR_ARCHIVE);
@@ -1107,6 +1125,10 @@ static void init_game(const char* mapname, const char* spawntarget, const int ch
 		WP_SaberLoadParms();
 	}
 	//Set up NPC init data
+	{
+		extern void G_LimbBodyReset(); // g_combat.cpp (g_limbbody.h): no cut-off part is a body yet
+		G_LimbBodyReset();
+	}
 	NPC_InitGame();
 	G_Pazaak_Init();
 
@@ -1783,14 +1805,554 @@ int g_deathImpulseRagTime[MAX_GENTITIES]; // until when a thrown body starts its
 
 static qboolean G_RagGripped(const gentity_t* ent)
 {
-	if (ent->client->ps.eFlags & EF_FORCE_GRIPPED)
+	// DH 2026-12-02: Force Grasp holds a body as Force Grip does (the grasped flag - EF_FORCE_GRABBED in SJE; the player's
+	// FP_GRASP on the same entity field). Only the grip was known here: a body lifted with Force Grasp kept its ragdoll
+	// off and was carried stiff in the pose it lay in.
+	if (ent->client->ps.eFlags & (EF_FORCE_GRIPPED | EF_FORCE_GRABBED))
 	{
 		return qtrue;
 	}
 	const gentity_t* player = &g_entities[0];
 	return static_cast<qboolean>(player->inuse && player->client
-		&& player->client->ps.forcePowersActive & 1 << FP_GRIP
+		&& player->client->ps.forcePowersActive & (1 << FP_GRIP | 1 << FP_GRASP)
 		&& player->client->ps.forceGripentity_num == ent->s.number);
+}
+
+static int G_RagGoneEffectors(const gentity_t* ent);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A HELD BODY SWINGS (DH 2026-12-02; g_ragGripSwing 1, 0 = as before)
+// The engine's ragdoll has no momentum, and in the air it keeps a body almost in the pose it lay in: it puts the pelvis
+// where the entity is and lets every point it moves by itself fall by a rule of its own. A held body hung over its
+// pelvis like a plank. Here points of our own carry the body while it is held: the head goes with the entity - straight
+// over where the pelvis hangs at rest -, the pelvis hangs on the head by a stick of the trunk's length and swings as a
+// pendulum; knees and ankles hang on the pelvis, elbows and hands on the chest, each on a stick of its bone's length.
+// They fall, swing, lose a part each second and are stopped by the world. The engine's ragdoll is left the work it can
+// do: it bends the skeleton to our points - the pelvis through the place it is given, every point it moves by itself
+// ("effector") as a goal. The cgame draws the body at the place the ragdoll was given (G_RagGripSwingPlace: the
+// ragdoll's bones are kept against that place). At rest the pelvis hangs where the engine puts it anyway: the body's
+// place is the entity's, and hits and cuts find it. Let go, the body's place goes back to the entity's over
+// RAGSWING_BACK_MS and the engine's ragdoll has it again. Not saved: a held body of a loaded game begins again from
+// where it hangs.
+// ---------------------------------------------------------------------------------------------------------------------
+constexpr int RAGSWING_POINTS = 9; // the pelvis; the knees, the ankles, the elbows, the hands (right, left)
+constexpr int RAGSWING_BODIES = 8;
+constexpr float RAGSWING_STEP = 0.012f; // seconds: the longest step
+constexpr float RAGSWING_LEAD_RATE = 8.0f; // per second: how fast the head goes from where it lay to its place over the entity
+constexpr float RAGSWING_DRAG = 1.6f; // per second: what a swing loses (the points' way against the head's; a held part: LIMB_HOLD_DRAG)
+constexpr float RAGSWING_DRAG_FAST = 150.0f; // ... and as much again for every so many units a second it is fast (a body does not go round and round its head)
+constexpr float RAGSWING_RUB = 8.0f; // per second: what a point loses that lies on the world
+constexpr float RAGSWING_FAST = 1500.0f; // no point is faster
+constexpr float RAGSWING_CHEST = 0.25f; // the chest's place on the way from head to pelvis, if the skeleton does not say
+constexpr float RAGSWING_TRUNK = 22.0f; // the least the stick from head to pelvis is long (a body that lies bent)
+constexpr float RAGSWING_FIT = 6.0f; // per second: how fast the place the ragdoll is given is set right by its real pelvis
+constexpr int RAGSWING_BACK_MS = 300;
+
+struct ragSwing_t
+{
+	int entNum; // the entity's number + 1; 0: free
+	int lastTime; // of the last step
+	qboolean has[RAGSWING_POINTS];
+	vec3_t head; // where the head is led (world)
+	vec3_t headOff; // ... against its place over the entity: where it was when the grip began, going to nothing
+	float chestPart; // the chest's place on the way from head to pelvis
+	float midPart[4]; // where on its limb the solver's point between two of ours is: the thighs, the forearms (right, left)
+	vec3_t pos[RAGSWING_POINTS], vel[RAGSWING_POINTS];
+	float len[RAGSWING_POINTS]; // of the stick each point hangs on
+	float apart[3]; // the least the knees, the ankles, the elbows are from each other
+	vec3_t toOrigin; // the place the ragdoll is given against its pelvis
+	// where the ragdoll was put in the last frame: the cgame draws the body there (G_RagGripSwingPlace)
+	vec3_t place;
+	int placeTime;
+	int backTime; // since when it has been let go (0: held)
+	vec3_t backGame, backDrawn; // ... and how far its place was from the entity's then (the game's origin, the drawn one)
+};
+static ragSwing_t s_ragSwing[RAGSWING_BODIES];
+static const char* const s_ragSwingBone[RAGSWING_POINTS] = { "pelvis", "rtibia", "ltibia", "rtalus", "ltalus", "rradius", "lradius", "rhand", "lhand" };
+// what each point hangs on: a point of ours; -1 the head, -2 the chest
+static const signed char s_ragSwingOn[RAGSWING_POINTS] = { -1, 0, 0, 1, 2, -2, -2, 5, 6 };
+static const float s_ragSwingSize[RAGSWING_POINTS] = { 5.0f, 3.0f, 3.0f, 3.0f, 3.0f, 2.5f, 2.5f, 2.0f, 2.0f }; // half the box the world stops
+// (a point whose bone is beyond a cut is not led: the solver's name for it, G_RagGoneEffectors)
+static const int s_ragSwingGone[RAGSWING_POINTS] = { 0, CRagDollParams::RE_RTIBIA, CRagDollParams::RE_LTIBIA, CRagDollParams::RE_RTALUS,
+	CRagDollParams::RE_LTALUS, CRagDollParams::RE_RRADIUS, CRagDollParams::RE_LRADIUS, CRagDollParams::RE_RHAND, CRagDollParams::RE_LHAND };
+
+static ragSwing_t* G_RagSwingOf(const gentity_t* ent, const qboolean make)
+{
+	ragSwing_t* free_one = nullptr;
+	for (auto& known : s_ragSwing)
+	{
+		if (known.entNum == ent->s.number + 1)
+		{
+			return &known;
+		}
+		if (!known.entNum && !free_one)
+		{
+			free_one = &known;
+		}
+	}
+	if (!make)
+	{
+		return nullptr;
+	}
+	if (!free_one)
+	{
+		// (all in use: the one that was stepped longest ago)
+		free_one = &s_ragSwing[0];
+		for (auto& known : s_ragSwing)
+		{
+			if (known.lastTime < free_one->lastTime)
+			{
+				free_one = &known;
+			}
+		}
+	}
+	memset(free_one, 0, sizeof(*free_one));
+	free_one->entNum = ent->s.number + 1;
+	return free_one;
+}
+
+static qboolean G_RagSwingBolt(gentity_t* ent, const char* bone, vec3_t ragAngles, vec3_t origin, vec3_t out)
+{
+	const int bolt = gi.G2API_AddBolt(&ent->ghoul2[ent->playerModel], bone);
+	if (bolt < 0)
+	{
+		return qfalse;
+	}
+	mdxaBone_t bolt_matrix = {};
+	gi.G2API_GetBoltMatrix(ent->ghoul2, ent->playerModel, bolt, &bolt_matrix, ragAngles, origin, cg.time ? cg.time : level.time,
+		nullptr, ent->s.modelScale);
+	vec3_t at = {};
+	gi.G2API_GiveMeVectorFromMatrix(bolt_matrix, ORIGIN, at);
+	VectorCopy(at, out);
+	return qtrue;
+}
+
+// 'from' holds 'point' by a stick of 'len'
+static void G_RagSwingHold(const vec3_t from, vec3_t point, const float len)
+{
+	vec3_t way = {};
+	VectorSubtract(point, from, way);
+	const float is = VectorLength(way);
+	if (is < 0.01f)
+	{
+		VectorCopy(from, point);
+		point[2] -= len;
+	}
+	else
+	{
+		VectorMA(from, len / is, way, point);
+	}
+}
+
+// two points are no nearer to each other than 'least' ('aside': the way they part if they are in one place)
+static void G_RagSwingApart(vec3_t right_one, vec3_t left_one, const float least, const vec3_t aside)
+{
+	vec3_t way = {};
+	VectorSubtract(right_one, left_one, way);
+	float is = VectorLength(way);
+	if (is >= least)
+	{
+		return;
+	}
+	if (is < 0.01f)
+	{
+		VectorCopy(aside, way);
+		is = 1.0f;
+	}
+	const float each = (least - is) * 0.5f / is;
+	VectorMA(right_one, each, way, right_one);
+	VectorMA(left_one, -each, way, left_one);
+}
+
+// The world stops a point on its way from 'from' to 'to' (a box of 'size'): 'to' becomes where it gets to - along the
+// wall or the floor it met, if it met one. qtrue: it met the world. 'anchor': a place that is free (what the point
+// hangs on) - a point that is inside the world is taken back to the way from there
+static qboolean G_RagSwingWorld(const gentity_t* ent, const vec3_t from, vec3_t to, const float size, const vec3_t anchor)
+{
+	const vec3_t mins = { -size, -size, -size }, maxs = { size, size, size };
+	trace_t tr;
+	gi.trace(&tr, from, mins, maxs, to, ent->s.number, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
+	if (tr.startsolid || tr.allsolid)
+	{
+		gi.trace(&tr, anchor, mins, maxs, to, ent->s.number, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
+		if (tr.startsolid || tr.allsolid)
+		{
+			return qfalse; // (what it hangs on is inside the world too: left alone)
+		}
+		VectorCopy(tr.endpos, to);
+		return tr.fraction < 1.0f ? qtrue : qfalse;
+	}
+	if (tr.fraction >= 1.0f)
+	{
+		return qfalse;
+	}
+	// the rest of the way, without what goes into the wall
+	vec3_t rest = {}, along = {};
+	VectorSubtract(to, tr.endpos, rest);
+	VectorMA(rest, -DotProduct(rest, tr.plane.normal), tr.plane.normal, rest);
+	VectorMA(tr.endpos, 0.1f, tr.plane.normal, to);
+	VectorAdd(to, rest, along);
+	trace_t slide;
+	gi.trace(&slide, to, mins, maxs, along, ent->s.number, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
+	if (!slide.startsolid && !slide.allsolid)
+	{
+		VectorCopy(slide.endpos, to);
+	}
+	return qtrue;
+}
+
+// The engine's solver follows goals only as far as its joints' limits and its own pace allow. While a body is held, its
+// turn as a whole is free - the root and the pelvis are no joints, and their limits (90 / 45 degrees about the pose it
+// lay in) kept a body that lay from hanging - and every joint follows its goals faster. The joints' own limits stay.
+// Let go, the pace is the solver's own again; the body's turn stays free (it lands as it comes down: put back into
+// its limits, the whole body would jump round in one frame).
+static const char* const s_ragSwingJoint[] = { "model_root", "pelvis", "lower_lumbar", "upper_lumbar", "thoracic", "cranium",
+	"rhumerus", "lhumerus", "rradius", "lradius", "rfemurYZ", "lfemurYZ", "rtibia", "ltibia" };
+static void G_RagGripSwingLoose(gentity_t* ent, const qboolean held)
+{
+	if (held)
+	{
+		vec3_t low = { -180.0f, -180.0f, -180.0f }, high = { 180.0f, 180.0f, 180.0f };
+		gi.G2API_RagPCJConstraint(ent->ghoul2, "model_root", low, high);
+		gi.G2API_RagPCJConstraint(ent->ghoul2, "pelvis", low, high);
+	}
+	// (the solver's pace for a held body's joints: its own is 0.4, a dragged arm's 1.5. Measured on the held body, 1.5
+	// against 2.5: the head 10 / 7 units from where it is led at rest, the foot 14 / 8, as smooth; 4 was rougher)
+	static cvar_t* pace_cv = nullptr;
+	if (!pace_cv)
+	{
+		pace_cv = gi.cvar("g_ragGripSwingPace", "2.5", 0);
+	}
+	for (const char* joint : s_ragSwingJoint)
+	{
+		gi.G2API_RagPCJGradientSpeed(ent->ghoul2, joint, held ? pace_cv->value : 0.0f);
+	}
+}
+
+// EVERY point of the ragdoll the solver moves by itself ("effector") is given its place from our points. One that has
+// no goal falls by the solver's own rule, faster and faster while it meets nothing - and the solver turns the body to
+// let them all fall: with only the head, the feet and the hands led, a held body hung head down over its pelvis (the
+// chest and the arms outweigh the one head; hidden run ls_b3). 'from' / 'to': a point of ours (0 - 8), 9 the chest,
+// 10 the head; 'mid': which of the measured places between the two (-1: at 'to')
+struct ragSwingGoal_t
+{
+	const char* bone;
+	int from, to, mid;
+};
+static const ragSwingGoal_t s_ragSwingGoal[] = {
+	{ "ceyebrow", 10, 10, -1 }, { "thoracic", 9, 9, -1 },
+	{ "rfemurX", 0, 1, 0 }, { "rtibia", 1, 1, -1 }, { "rtalus", 3, 3, -1 },
+	{ "lfemurX", 0, 2, 1 }, { "ltibia", 2, 2, -1 }, { "ltalus", 4, 4, -1 },
+	{ "rradiusX", 5, 7, 2 }, { "rhand", 7, 7, -1 },
+	{ "lradiusX", 6, 8, 3 }, { "lhand", 8, 8, -1 } };
+static void G_RagGripSwingGoals(gentity_t* ent, const ragSwing_t* sw, const qboolean on)
+{
+	vec3_t at[RAGSWING_POINTS + 2] = {};
+	for (int k = 0; k < RAGSWING_POINTS; k++)
+	{
+		VectorCopy(sw->pos[k], at[k]);
+	}
+	VectorSubtract(sw->pos[0], sw->head, at[9]);
+	VectorMA(sw->head, sw->chestPart, at[9], at[9]);
+	VectorCopy(sw->head, at[10]);
+	for (const ragSwingGoal_t& goal : s_ragSwingGoal)
+	{
+		// (a limb that has been cut off is left to the solver)
+		if (!on || (goal.to < RAGSWING_POINTS && !sw->has[goal.to]) || (goal.from < RAGSWING_POINTS && !sw->has[goal.from]))
+		{
+			gi.G2API_RagEffectorGoal(ent->ghoul2, goal.bone, nullptr);
+			continue;
+		}
+		vec3_t way = {}, to = {};
+		VectorSubtract(at[goal.to], at[goal.from], way);
+		VectorMA(at[goal.from], goal.mid >= 0 ? sw->midPart[goal.mid] : 1.0f, way, to);
+		gi.G2API_RagEffectorGoal(ent->ghoul2, goal.bone, to);
+	}
+}
+
+// where on the way from 'from' to 'to' the point 'at' is (0 - 1, kept inside 'least' - 'most')
+static float G_RagSwingPart(const vec3_t from, const vec3_t to, const vec3_t at, const float least, const float most)
+{
+	vec3_t way = {}, off = {};
+	VectorSubtract(to, from, way);
+	VectorSubtract(at, from, off);
+	const float all = DotProduct(way, way);
+	const float part = all > 0.01f ? DotProduct(off, way) / all : 0.5f;
+	return part < least ? least : part > most ? most : part;
+}
+
+// Called in G_RagDoll before the ragdoll is given its place: 'used_org' is the entity's origin and becomes the place the
+// ragdoll is put at (its swinging pelvis, or on its way back after the grip)
+static void G_RagGripSwing(gentity_t* ent, vec3_t ragAngles, vec3_t used_org)
+{
+	static cvar_t* swing_cv = nullptr;
+	if (!swing_cv)
+	{
+		swing_cv = gi.cvar("g_ragGripSwing", "1", CVAR_ARCHIVE);
+	}
+	gclient_t* cl = ent->client;
+	const int now = cg.time ? cg.time : level.time;
+	// (from the frame after the grip began: G_RagGripHang has taken the head by then)
+	const qboolean held = swing_cv->integer && cl->ragGripHang && G_RagGripped(ent) ? qtrue : qfalse;
+	ragSwing_t* sw = G_RagSwingOf(ent, held);
+	if (!sw)
+	{
+		return;
+	}
+	// the entity's origin as it is drawn: it goes evenly from frame to frame (the game's own goes in the game's steps -
+	// a head led by those would be jerked 20 times a second)
+	vec3_t drawn_org = {};
+	VectorCopy(used_org, drawn_org);
+	if (cg.time && ent->s.number >= 0 && ent->s.number < MAX_GENTITIES && cg_entities[ent->s.number].gent == ent)
+	{
+		VectorCopy(cg_entities[ent->s.number].lerpOrigin, drawn_org);
+	}
+	if (!held)
+	{
+		// let go: the goals are taken off, and the body's place goes back to the entity's
+		if (!sw->backTime)
+		{
+			G_RagGripSwingGoals(ent, sw, qfalse);
+			G_RagGripSwingLoose(ent, qfalse);
+			sw->backTime = now;
+			VectorSubtract(sw->place, used_org, sw->backGame);
+			VectorSubtract(sw->place, drawn_org, sw->backDrawn);
+		}
+		const float left = 1.0f - static_cast<float>(now - sw->backTime) / static_cast<float>(RAGSWING_BACK_MS);
+		if (left <= 0.0f || now < sw->backTime)
+		{
+			sw->entNum = 0;
+			return;
+		}
+		VectorMA(used_org, left, sw->backGame, used_org);
+		VectorMA(drawn_org, left, sw->backDrawn, sw->place);
+		sw->placeTime = now;
+		return;
+	}
+
+	const float scale = ent->s.modelScale[2] > 0.0f ? ent->s.modelScale[2] : 1.0f;
+	vec3_t chest = {};
+	if (sw->backTime || !sw->lastTime || now < sw->lastTime || now - sw->lastTime > 500)
+	{
+		// the grip has just begun: the points are where the body's joints are DRAWN - its bones against the place it is
+		// drawn at (the entity's drawn origin, or still on its way back from an earlier grip) -, the sticks as long as
+		// its bones are
+		vec3_t start = {};
+		VectorCopy(drawn_org, start);
+		if (sw->placeTime && now >= sw->placeTime && now - sw->placeTime <= 100)
+		{
+			VectorCopy(sw->place, start);
+		}
+		if (!G_RagSwingBolt(ent, "ceyebrow", ragAngles, start, sw->head)
+			|| !G_RagSwingBolt(ent, s_ragSwingBone[0], ragAngles, start, sw->pos[0]))
+		{
+			sw->entNum = 0;
+			return;
+		}
+		sw->has[0] = qtrue;
+		for (int k = 1; k < RAGSWING_POINTS; k++)
+		{
+			sw->has[k] = G_RagSwingBolt(ent, s_ragSwingBone[k], ragAngles, start, sw->pos[k]);
+		}
+		sw->len[0] = Distance(sw->head, sw->pos[0]);
+		sw->len[0] = sw->len[0] < RAGSWING_TRUNK * scale ? RAGSWING_TRUNK * scale : sw->len[0];
+		vec3_t joint = {};
+		sw->chestPart = G_RagSwingBolt(ent, "thoracic", ragAngles, start, joint)
+			? G_RagSwingPart(sw->head, sw->pos[0], joint, 0.1f, 0.6f) : RAGSWING_CHEST;
+		VectorSubtract(sw->pos[0], sw->head, chest);
+		VectorMA(sw->head, sw->chestPart, chest, chest);
+		float hip_off[2] = {}, shoulder_off[2] = {};
+		for (int side = 0; side < 2; side++)
+		{
+			const int knee = 1 + side, ankle = 3 + side, elbow = 5 + side, hand = 7 + side;
+			// (the thigh hangs on the hip's joint, beside the pelvis' middle; the upper arm on the shoulder's, beside
+			// the chest's: the stick from the middle is as long as the limb hangs from there)
+			float bone_len = Distance(sw->pos[0], sw->pos[knee]);
+			hip_off[side] = 6.0f * scale;
+			if (G_RagSwingBolt(ent, side ? "lfemurYZ" : "rfemurYZ", ragAngles, start, joint))
+			{
+				hip_off[side] = Distance(sw->pos[0], joint);
+				bone_len = Distance(joint, sw->pos[knee]);
+			}
+			sw->len[knee] = sqrtf(bone_len * bone_len + hip_off[side] * hip_off[side]);
+			sw->len[ankle] = Distance(sw->pos[knee], sw->pos[ankle]);
+			bone_len = Distance(chest, sw->pos[elbow]);
+			shoulder_off[side] = 8.0f * scale;
+			if (G_RagSwingBolt(ent, side ? "lhumerus" : "rhumerus", ragAngles, start, joint))
+			{
+				shoulder_off[side] = Distance(chest, joint);
+				bone_len = Distance(joint, sw->pos[elbow]);
+			}
+			sw->len[elbow] = sqrtf(bone_len * bone_len + shoulder_off[side] * shoulder_off[side]);
+			sw->len[hand] = Distance(sw->pos[elbow], sw->pos[hand]);
+			sw->midPart[side] = G_RagSwingBolt(ent, side ? "lfemurX" : "rfemurX", ragAngles, start, joint)
+				? G_RagSwingPart(sw->pos[0], sw->pos[knee], joint, 0.1f, 0.9f) : 0.5f;
+			sw->midPart[2 + side] = G_RagSwingBolt(ent, side ? "lradiusX" : "rradiusX", ragAngles, start, joint)
+				? G_RagSwingPart(sw->pos[elbow], sw->pos[hand], joint, 0.1f, 0.9f) : 0.5f;
+		}
+		for (int k = 1; k < RAGSWING_POINTS; k++)
+		{
+			sw->len[k] = sw->len[k] < 4.0f * scale ? 4.0f * scale : sw->len[k];
+		}
+		sw->apart[0] = (hip_off[0] + hip_off[1]) * 0.8f;
+		sw->apart[1] = sw->apart[0] * 0.6f;
+		sw->apart[2] = (shoulder_off[0] + shoulder_off[1]) * 0.8f;
+		VectorSubtract(start, sw->pos[0], sw->toOrigin);
+		// (the head's place over the entity: straight over where the pelvis hangs at rest)
+		VectorSubtract(drawn_org, sw->toOrigin, joint);
+		joint[2] += sw->len[0];
+		VectorSubtract(sw->head, joint, sw->headOff);
+		// no point begins inside the world (a hand that lies on the floor): taken back to the way from the entity's
+		// middle, which is free
+		for (int k = 0; k < RAGSWING_POINTS; k++)
+		{
+			VectorClear(sw->vel[k]);
+			if (sw->has[k])
+			{
+				vec3_t to = {};
+				VectorCopy(sw->pos[k], to);
+				G_RagSwingWorld(ent, drawn_org, to, s_ragSwingSize[k], drawn_org);
+				VectorCopy(to, sw->pos[k]);
+			}
+		}
+		sw->backTime = 0;
+		sw->lastTime = now;
+	}
+	// (a limb that is cut off - before the grip or while the body hangs - is not led: its points go, and those on them)
+	{
+		const int gone = G_RagGoneEffectors(ent);
+		for (int k = 1; k < RAGSWING_POINTS; k++)
+		{
+			if (sw->has[k] && ((gone & s_ragSwingGone[k]) || (s_ragSwingOn[k] >= 0 && !sw->has[s_ragSwingOn[k]])))
+			{
+				sw->has[k] = qfalse;
+			}
+		}
+	}
+	float dt = static_cast<float>(now - sw->lastTime) * 0.001f;
+	dt = dt > 0.05f ? 0.05f : dt;
+	sw->lastTime = now;
+	if (dt > 0.0f)
+	{
+		// the place the ragdoll is given is set right by where its pelvis really was in the last frame: the engine's
+		// own rule for the pelvis' place is not ours to know
+		vec3_t real = {};
+		if (G_RagSwingBolt(ent, s_ragSwingBone[0], ragAngles, sw->place, real))
+		{
+			VectorSubtract(sw->pos[0], real, real);
+			const float part = RAGSWING_FIT * dt > 1.0f ? 1.0f : RAGSWING_FIT * dt;
+			VectorMA(sw->toOrigin, part, real, sw->toOrigin);
+		}
+		// the head goes with the entity: its place is straight over where the pelvis hangs at rest (the engine's own
+		// place for it under the entity's origin), and it comes there from where it lay when the grip began
+		vec3_t goal = {}, head_from = {}, head_way = {}, head_vel = {}, aside = {};
+		VectorSubtract(drawn_org, sw->toOrigin, goal);
+		goal[2] += sw->len[0];
+		const float stays = 1.0f - RAGSWING_LEAD_RATE * dt;
+		VectorScale(sw->headOff, stays < 0.0f ? 0.0f : stays, sw->headOff);
+		VectorAdd(goal, sw->headOff, goal);
+		VectorCopy(sw->head, head_from);
+		VectorSubtract(goal, sw->head, head_way);
+		VectorScale(head_way, 1.0f / dt, head_vel);
+		AngleVectors(ragAngles, nullptr, aside, nullptr);
+
+		const int steps = static_cast<int>(ceilf(dt / RAGSWING_STEP));
+		const float h = dt / static_cast<float>(steps);
+		const float gravity = cl->ps.gravity > 0 ? static_cast<float>(cl->ps.gravity) : 800.0f;
+		for (int step = 0; step < steps; step++)
+		{
+			vec3_t before[RAGSWING_POINTS] = {};
+			VectorMA(head_from, static_cast<float>(step + 1) / static_cast<float>(steps), head_way, sw->head);
+			for (int k = 0; k < RAGSWING_POINTS; k++)
+			{
+				if (!sw->has[k])
+				{
+					continue;
+				}
+				VectorCopy(sw->pos[k], before[k]);
+				// (what the swing loses: its way against the head's - carried evenly, the body does not trail)
+				vec3_t against = {};
+				VectorSubtract(sw->vel[k], head_vel, against);
+				const float loses = (RAGSWING_DRAG + VectorLength(against) / RAGSWING_DRAG_FAST) * h;
+				VectorMA(head_vel, loses < 1.0f ? 1.0f - loses : 0.0f, against, sw->vel[k]);
+				sw->vel[k][2] -= gravity * h;
+				VectorMA(sw->pos[k], h, sw->vel[k], sw->pos[k]);
+			}
+			for (int round = 0; round < 3; round++)
+			{
+				G_RagSwingHold(sw->head, sw->pos[0], sw->len[0]);
+				VectorSubtract(sw->pos[0], sw->head, chest);
+				VectorMA(sw->head, sw->chestPart, chest, chest);
+				for (int k = 1; k < RAGSWING_POINTS; k++)
+				{
+					if (sw->has[k])
+					{
+						G_RagSwingHold(s_ragSwingOn[k] == -2 ? chest : sw->pos[s_ragSwingOn[k]], sw->pos[k], sw->len[k]);
+					}
+				}
+				// (legs and arms hang beside each other, not in one place: they all hang on the body's middle here)
+				for (int pair = 0; pair < 3; pair++)
+				{
+					const int right_one = 1 + pair * 2;
+					if (sw->has[right_one] && sw->has[right_one + 1])
+					{
+						G_RagSwingApart(sw->pos[right_one], sw->pos[right_one + 1], sw->apart[pair], aside);
+					}
+				}
+			}
+			for (int k = 0; k < RAGSWING_POINTS; k++)
+			{
+				if (!sw->has[k])
+				{
+					continue;
+				}
+				const qboolean met = G_RagSwingWorld(ent, before[k], sw->pos[k], s_ragSwingSize[k],
+					s_ragSwingOn[k] == -1 ? sw->head : s_ragSwingOn[k] == -2 ? chest : sw->pos[s_ragSwingOn[k]]);
+				VectorSubtract(sw->pos[k], before[k], sw->vel[k]);
+				VectorScale(sw->vel[k], 1.0f / h, sw->vel[k]);
+				if (met)
+				{
+					const float keeps = 1.0f - RAGSWING_RUB * h;
+					VectorScale(sw->vel[k], keeps < 0.0f ? 0.0f : keeps, sw->vel[k]);
+				}
+				const float fast = VectorLength(sw->vel[k]);
+				if (fast > RAGSWING_FAST)
+				{
+					VectorScale(sw->vel[k], RAGSWING_FAST / fast, sw->vel[k]);
+				}
+			}
+		}
+	}
+	VectorAdd(sw->pos[0], sw->toOrigin, sw->place);
+	sw->placeTime = now;
+	VectorCopy(sw->place, used_org);
+	// the ragdoll's step of this frame bends the body to the points
+	G_RagGripSwingLoose(ent, qtrue);
+	G_RagGripSwingGoals(ent, sw, qtrue);
+}
+
+// cg_players.cpp (CG_Player): where a held body's ragdoll was put in this frame - the body is drawn there ('place' comes
+// in as the entity's drawn origin). qfalse: it is where the entity is
+qboolean G_RagGripSwingPlace(const gentity_t* ent, vec3_t place)
+{
+	const ragSwing_t* sw = ent && ent->client ? G_RagSwingOf(ent, qfalse) : nullptr;
+	const int now = cg.time ? cg.time : level.time;
+	if (!sw || !sw->placeTime || now < sw->placeTime || now - sw->placeTime > 100)
+	{
+		return qfalse;
+	}
+	VectorCopy(sw->place, place);
+	return qtrue;
+}
+
+// G_RagGripHang: where the head of a body that swings is led ('head' is left alone if it does not)
+static void G_RagGripSwingHead(const gentity_t* ent, vec3_t head)
+{
+	const ragSwing_t* sw = G_RagSwingOf(ent, qfalse);
+	if (sw && !sw->backTime && sw->lastTime)
+	{
+		VectorCopy(sw->head, head);
+	}
 }
 
 // A force gripped corpse hangs by the head: the head (the ceyebrow effector) stays where it was when the ragdoll began,
@@ -1829,11 +2391,208 @@ static void G_RagGripHang(gentity_t* ent, vec3_t ragAngles)
 
 	vec3_t goal = {};
 	VectorAdd(cl->ps.origin, cl->ragGripHead, goal);
+	G_RagGripSwingHead(ent, goal); // DH 2026-12-02: a body that swings - the head is where the swing leads it
 	gi.G2API_RagEffectorGoal(ent->ghoul2, "ceyebrow", goal);
 	gi.G2API_RagForceSolve(ent->ghoul2, qtrue);
 }
 
 extern qboolean WP_SaberBodyNoCut(const gentity_t* body);
+
+// DH 2026-11-30: the ragdoll's collision points (effectors) that lie beyond this body's cuts - a limb that has been cut
+// off is not drawn any more, but the body still lay on it. By the cut slot of each saber slice (the far side of the
+// cut is gone) and by the classic dismemberment's locationDamage. Named to the solver with RP_DISABLE_EFFECTORS.
+extern qboolean G_SaberSliceBoneModes(gentity_t* ent, int cut, const char* const* bones, int count, signed char* modes); // g_combat.cpp
+static int G_RagGoneEffectors(const gentity_t* ent)
+{
+	constexpr int head = CRagDollParams::RE_CRANIUM | CRagDollParams::RE_CEYEBROW;
+	constexpr int arm_r = CRagDollParams::RE_RRADIUS | CRagDollParams::RE_RHAND | CRagDollParams::RE_RRADIUSX;
+	constexpr int arm_l = CRagDollParams::RE_LRADIUS | CRagDollParams::RE_LHAND | CRagDollParams::RE_LRADIUSX;
+	constexpr int leg_r = CRagDollParams::RE_RTIBIA | CRagDollParams::RE_RTALUS | CRagDollParams::RE_RTARSAL;
+	constexpr int leg_l = CRagDollParams::RE_LTIBIA | CRagDollParams::RE_LTALUS | CRagDollParams::RE_LTARSAL;
+	constexpr int chest = CRagDollParams::RE_THORACIC | CRagDollParams::RE_RHUMEROUS | CRagDollParams::RE_LHUMEROUS | arm_r | arm_l | head;
+	constexpr int OWNED_BONES = 18;
+	static const char* const owned_names[OWNED_BONES] = { "cranium", "ceyebrow", "thoracic", "upper_lumbar", "rhumerus", "lhumerus", "rradius",
+		"lradius", "rradiusX", "lradiusX", "rhand", "lhand", "rtibia", "ltibia", "rtalus", "ltalus", "rtarsal", "ltarsal" };
+	static const int owned_effector[OWNED_BONES] = { CRagDollParams::RE_CRANIUM, CRagDollParams::RE_CEYEBROW, CRagDollParams::RE_THORACIC,
+		CRagDollParams::RE_UPPER_LUMBAR, CRagDollParams::RE_RHUMEROUS, CRagDollParams::RE_LHUMEROUS, CRagDollParams::RE_RRADIUS,
+		CRagDollParams::RE_LRADIUS, CRagDollParams::RE_RRADIUSX, CRagDollParams::RE_LRADIUSX, CRagDollParams::RE_RHAND, CRagDollParams::RE_LHAND,
+		CRagDollParams::RE_RTIBIA, CRagDollParams::RE_LTIBIA, CRagDollParams::RE_RTALUS, CRagDollParams::RE_LTALUS, CRagDollParams::RE_RTARSAL,
+		CRagDollParams::RE_LTARSAL };
+	int gone = 0;
+	for (int i = 0; i < ent->saberSliceCount && i < MAX_SABER_SLICES; i++)
+	{
+		int by_slot = 0;
+		switch (ent->saberSliceBone[i])
+		{
+		case SABERSLICE_BONE_RHUMERUS: by_slot |= arm_r; break; // through the upper arm: the elbow and what hangs on it
+		case SABERSLICE_BONE_LHUMERUS: by_slot |= arm_l; break;
+		case SABERSLICE_BONE_RRADIUS: by_slot |= CRagDollParams::RE_RHAND; break; // through the forearm: the hand
+		case SABERSLICE_BONE_LRADIUS: by_slot |= CRagDollParams::RE_LHAND; break;
+		case SABERSLICE_BONE_RFEMUR: by_slot |= leg_r; break; // through the thigh: the knee and what hangs on it
+		case SABERSLICE_BONE_LFEMUR: by_slot |= leg_l; break;
+		case SABERSLICE_BONE_RTIBIA: by_slot |= CRagDollParams::RE_RTALUS | CRagDollParams::RE_RTARSAL; break;
+		case SABERSLICE_BONE_LTIBIA: by_slot |= CRagDollParams::RE_LTALUS | CRagDollParams::RE_LTARSAL; break;
+		case SABERSLICE_BONE_CERVICAL:
+		case SABERSLICE_BONE_NECK2:
+		case SABERSLICE_BONE_THORACIC: by_slot |= head; break; // through the neck, or between chest and neck
+		case SABERSLICE_BONE_UPPER_LUMBAR: by_slot |= chest; break; // through the trunk: the chest with arms and head
+		case SABERSLICE_BONE_LOWER_LUMBAR: by_slot |= chest | CRagDollParams::RE_UPPER_LUMBAR; break;
+		default: break;
+		}
+		// DH 2026-12-02: a cut whose owners the game decided as it cut (g_combat.cpp G_SaberSliceBoneModes): a bone that
+		// went with the piece is gone and one that stayed is there, whatever the slot says in general - the arm below a
+		// slanted cut through the chest stays on the body and lies on the floor with it, a forearm that went with the
+		// head is not lain on any more. (A bone the plane itself cuts: as the slot says.)
+		signed char modes[OWNED_BONES] = {};
+		if (G_SaberSliceBoneModes(const_cast<gentity_t*>(ent), i, owned_names, OWNED_BONES, modes))
+		{
+			for (int k = 0; k < OWNED_BONES; k++)
+			{
+				if (modes[k] == 2)
+				{
+					by_slot |= owned_effector[k];
+				}
+				else if (modes[k] == 0)
+				{
+					by_slot &= ~owned_effector[k];
+				}
+			}
+		}
+		gone |= by_slot;
+	}
+	if (ent->saberSliceCount > 0)
+	{
+		// A body with saber slices is judged by its slices alone: G_SaberSlice also marks the blow's HIT LOCATION in
+		// locationDamage (so the classic dismemberment leaves it alone), and that is not where the slice went - a blow
+		// booked on the waist very often slices a thigh or an arm. Read as "the chest is gone" it switched the upper
+		// body of a body that still has one out of its ragdoll (DH 2026-12-02).
+		return gone;
+	}
+	if (ent->locationDamage[HL_HAND_RT] >= Q3_INFINITE) gone |= CRagDollParams::RE_RHAND;
+	if (ent->locationDamage[HL_HAND_LT] >= Q3_INFINITE) gone |= CRagDollParams::RE_LHAND;
+	if (ent->locationDamage[HL_ARM_RT] >= Q3_INFINITE) gone |= arm_r | CRagDollParams::RE_RHUMEROUS;
+	if (ent->locationDamage[HL_ARM_LT] >= Q3_INFINITE) gone |= arm_l | CRagDollParams::RE_LHUMEROUS;
+	if (ent->locationDamage[HL_FOOT_RT] >= Q3_INFINITE) gone |= CRagDollParams::RE_RTALUS | CRagDollParams::RE_RTARSAL;
+	if (ent->locationDamage[HL_FOOT_LT] >= Q3_INFINITE) gone |= CRagDollParams::RE_LTALUS | CRagDollParams::RE_LTARSAL;
+	if (ent->locationDamage[HL_LEG_RT] >= Q3_INFINITE) gone |= leg_r | CRagDollParams::RE_RFEMURX | CRagDollParams::RE_RFEMURYZ;
+	if (ent->locationDamage[HL_LEG_LT] >= Q3_INFINITE) gone |= leg_l | CRagDollParams::RE_LFEMURX | CRagDollParams::RE_LFEMURYZ;
+	if (ent->locationDamage[HL_HEAD] >= Q3_INFINITE) gone |= head;
+	if (ent->locationDamage[HL_WAIST] >= Q3_INFINITE) gone |= chest | CRagDollParams::RE_UPPER_LUMBAR;
+	return gone;
+}
+
+/*
+SJE 2026-12-02: saber slice pieces ragdoll
+
+A saber cut piece (g_combat.cpp G_SaberSlice) is a copy of the body, frozen in the pose it was cut in. Once it has
+landed (LimbThink) it ragdolls like a corpse (g_broadsword), so cut off legs fold over instead of standing up stiff.
+G_SaberSlicePieceRagStart sets it up, the cgame (CG_General) runs it every frame with G_SaberSlicePieceRagDoll.
+alt_fire on the piece: 0 no ragdoll, 1 settles towards BOTH_DEADFLOP1 (face down), 2 BOTH_DEADFLOP2 (face up).
+*/
+extern qboolean ValidAnimFileIndex(int index);
+
+static qboolean G_SaberSlicePieceCanRag(const gentity_t* piece)
+{
+	return piece && piece->inuse && piece->count == -1 && piece->ghoul2.size() > 0 && g_broadsword->integer
+		&& piece->owner && piece->owner->inuse && piece->owner->client
+		&& ValidAnimFileIndex(piece->owner->client->clientInfo.animFileIndex)
+		&& !G_RagDollDisallowedClass(piece->owner->client->NPC_class)
+		? qtrue
+		: qfalse;
+}
+
+qboolean G_SaberSlicePieceRagStart(gentity_t* piece)
+{
+	if (!G_SaberSlicePieceCanRag(piece) || piece->alt_fire || !G_RagWantsHumanoidsOnly(&piece->ghoul2[0]))
+	{
+		return qfalse;
+	}
+	CGhoul2Info* g2 = &piece->ghoul2[0];
+	const int time = cg.time ? cg.time : level.time;
+	mdxaBone_t matrix = {};
+
+	// the copy was turned around the cut bone (G2API_SetNewOrigin), with that bone on the piece's origin. The
+	// ragdoll works from the model's own origin: drop the new origin and move the piece so it doesn't jump.
+	if (g2->mFlags & GHOUL2_NEWORIGIN)
+	{
+		const int anchor = g2->mNewOrigin;
+		g2->mFlags &= ~GHOUL2_NEWORIGIN;
+		g2->mNewOrigin = -1;
+		if (anchor >= 0)
+		{
+			vec3_t anchor_pos = {};
+			vec3_t org = {};
+			gi.G2API_GetBoltMatrix(piece->ghoul2, 0, anchor, &matrix, piece->currentAngles, piece->currentOrigin, time,
+				nullptr, piece->s.modelScale);
+			gi.G2API_GiveMeVectorFromMatrix(matrix, ORIGIN, anchor_pos);
+			VectorSubtract(piece->currentOrigin, anchor_pos, org);
+			VectorAdd(piece->currentOrigin, org, org);
+			G_SetOrigin(piece, org);
+			gi.linkentity(piece);
+		}
+	}
+
+	// face up or down, as G_RagAnimForPositioning
+	piece->alt_fire = static_cast<qboolean>(1);
+	const int pelvis = gi.G2API_AddBolt(g2, "pelvis");
+	if (pelvis >= 0)
+	{
+		vec3_t dir = {};
+		gi.G2API_GetBoltMatrix(piece->ghoul2, 0, pelvis, &matrix, piece->currentAngles, piece->currentOrigin, time,
+			nullptr, piece->s.modelScale);
+		gi.G2API_GiveMeVectorFromMatrix(matrix, NEGATIVE_Z, dir);
+		if (dir[2] > 0.1f)
+		{
+			piece->alt_fire = static_cast<qboolean>(2);
+		}
+	}
+
+	// the spine angles (looking, aiming) would fight the ragdoll, as G_RagDoll
+	const char* spine[] = { "upper_lumbar", "lower_lumbar", "thoracic", "cervical" };
+	for (const char* bone : spine)
+	{
+		gi.G2API_SetBoneAngles(g2, bone, vec3_origin, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y, NEGATIVE_Z, nullptr,
+			100, time);
+	}
+	return qtrue;
+}
+
+// every frame from the cgame: angles and origin are the ones the piece is drawn with
+void G_SaberSlicePieceRagDoll(gentity_t* piece, const vec3_t angles, const vec3_t origin)
+{
+	if (!piece || !piece->alt_fire || !G_SaberSlicePieceCanRag(piece))
+	{
+		return;
+	}
+	const animation_t& anim = level.knownAnimFileSets[piece->owner->client->clientInfo.animFileIndex].animations[
+		piece->alt_fire == 2 ? BOTH_DEADFLOP2 : BOTH_DEADFLOP1];
+	const int time = cg.time ? cg.time : level.time;
+
+	CRagDollParams t_parms = CRagDollParams();
+	t_parms.startFrame = anim.firstFrame;
+	t_parms.endFrame = anim.firstFrame + anim.numFrames;
+	VectorCopy(angles, t_parms.angles);
+	VectorCopy(origin, t_parms.position);
+	VectorCopy(piece->s.modelScale, t_parms.scale);
+	t_parms.me = piece->s.number;
+	t_parms.groundEnt = ENTITYNUM_WORLD;
+	t_parms.collisionType = 1;
+	t_parms.RagPhase = CRagDollParams::RP_DEATH_COLLISION;
+	t_parms.fShotStrength = 4.0f;
+	gi.G2API_SetRagDoll(piece->ghoul2, &t_parms);
+
+	CGameRagDollUpdateParams tu_parms = CGameRagDollUpdateParams();
+	tu_parms.hasEffectorData = qfalse;
+	VectorClear(tu_parms.effectorTotal);
+	VectorCopy(angles, tu_parms.angles);
+	VectorCopy(origin, tu_parms.position);
+	VectorCopy(piece->s.modelScale, tu_parms.scale);
+	tu_parms.me = piece->s.number;
+	tu_parms.settleFrame = t_parms.endFrame - 1;
+	tu_parms.groundEnt = ENTITYNUM_WORLD;
+	VectorClear(tu_parms.velocity);
+	gi.G2API_AnimateG2Models(piece->ghoul2, time, &tu_parms);
+}
 
 qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
 {
@@ -1870,10 +2629,22 @@ qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
 		return qfalse;
 	}
 
-	if (!ent->client->isRagging && WP_SaberBodyNoCut(ent))
-	{// a thrown saber is stuck in this body: a normal death, never a ragdoll, also after it falls out (DH 2026-11-01)
-		ent->client->noRagTime = -1;
-		return qfalse;
+	{
+		// DH 2026-12-02 (his word: "wenn er stirbt waehrend das lichtschwert in ihm ist muss es dennoch ragdollen, trotz
+		// lichtschwert"): a body a thrown saber is stuck in becomes a ragdoll as any other body does. Since 2026-11-01
+		// it died a normal death and never was one, also after the saber had fallen out: lifted with the grip and killed
+		// by the throw, it was carried stiff in its death animation - a plank lying in the air. The saber goes with the
+		// ragdoll's chest (wp_saber.cpp WP_SaberBodyBoneFrame). g_saberStuckRag 0 = as before.
+		static cvar_t* stuck_rag = nullptr;
+		if (!stuck_rag)
+		{
+			stuck_rag = gi.cvar("g_saberStuckRag", "1", 0);
+		}
+		if (!stuck_rag->integer && !ent->client->isRagging && WP_SaberBodyNoCut(ent))
+		{
+			ent->client->noRagTime = -1;
+			return qfalse;
+		}
 	}
 
 	VectorCopy(forcedAngles, G2Angles);
@@ -2114,6 +2885,9 @@ qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
 			POSITIVE_X, NEGATIVE_Y, NEGATIVE_Z,
 			NULL, 100, cg.time ? cg.time : level.time);
 
+		// DH 2026-12-02: a held body swings - the place its ragdoll is put at (G_RagGripSwing)
+		G_RagGripSwing(ent, G2Angles, usedOrg);
+
 		// Fill ragdoll params
 		VectorCopy(G2Angles, tParms.angles);
 		VectorCopy(usedOrg, tParms.position);
@@ -2125,6 +2899,20 @@ qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
 		tParms.fShotStrength = 4.0f;
 
 		gi.G2API_SetRagDoll(ent->ghoul2, &tParms);
+		{
+			// DH 2026-11-30: the collision points of limbs that have been cut off are switched off (every frame: the
+			// solver sets its bones up when the ragdoll begins, and a cut can come later)
+			extern qboolean G_LimbPhysicsOn(); // g_combat.cpp (g_limbPhysics)
+			const int gone_effectors = G_LimbPhysicsOn() ? G_RagGoneEffectors(ent) : 0;
+			if (gone_effectors)
+			{
+				CRagDollParams off_parms = CRagDollParams();
+				off_parms.me = ent->s.number;
+				off_parms.RagPhase = CRagDollParams::RP_DISABLE_EFFECTORS;
+				off_parms.effectorsToTurnOff = static_cast<CRagDollParams::ERagEffector>(gone_effectors);
+				gi.G2API_SetRagDoll(ent->ghoul2, &off_parms);
+			}
+		}
 
 		// Update params
 		tuParms.hasEffectorData = qfalse;
@@ -2402,7 +3190,7 @@ void G_RunFrame(const int levelTime)
 	Rail_Update();
 	Troop_Update();
 	extern void G_RancorPitThink();
-	G_RancorPitThink(); // the rancor that lives on mp/duel7 (NPC_spawn.cpp)
+	G_RancorPitThink(); // the rancor on mp/duel7, the wampa on mp/ctf2 + mp/duel9 (NPC_spawn.cpp)
 	Pilot_Update();
 	extern void G_FighterRoute_Frame();
 	G_FighterRoute_Frame(); // ship_wp_show
@@ -2641,7 +3429,9 @@ void G_RunFrame(const int levelTime)
 				PEF_WEAPONSPRINTING)
 			{
 				//using jetpack, drain fuel
-				if (ent->client->sprintDebReduce < level.time)
+				// (only while he really moves - lastMoveTime is kept by Pmove from the way he really got on. Standing with a
+				// sprint flag left set, e.g. pressed against a wall, cost stamina all the time; Bug 72, DH 2026-12-01, MD9 PR #27)
+				if (ent->client->sprintDebReduce < level.time && level.time - ent->lastMoveTime <= 250)
 				{
 					ent->client->ps.sprintFuel--;
 

@@ -423,6 +423,14 @@ static void CG_General(centity_t* cent)
 		return;
 	}
 
+	if (cent->gent && cent->gent->activator)
+	{
+		// DH 2026-12-02: a thrown saber that is stuck in a body which has become a ragdoll is drawn by the body's bones
+		// of this frame (the game moves the saber's entity ten times a second only)
+		extern qboolean WP_SaberBodyStuckDrawn(gentity_t* saber, vec3_t origin, vec3_t angles); // wp_saber.cpp
+		WP_SaberBodyStuckDrawn(cent->gent, cent->lerpOrigin, cent->lerpAngles);
+	}
+
 	memset(&ent, 0, sizeof ent);
 
 	// set frame
@@ -570,8 +578,8 @@ static void CG_General(centity_t* cent)
 		//-------------------------------------------------------
 		// Start of chair
 		//-------------------------------------------------------
-		if (cent->gent->s.weapon == WP_EMPLACED_GUN || cent->gent->activator && cent->gent->activator->owner &&
-			cent->gent->activator->s.eFlags & EF_LOCKED_TO_WEAPON)
+		if (cent->gent && (cent->gent->s.weapon == WP_EMPLACED_GUN || cent->gent->activator && cent->gent->activator->owner &&
+			cent->gent->activator->s.eFlags & EF_LOCKED_TO_WEAPON))
 		{
 			vec3_t temp = {};
 
@@ -610,7 +618,7 @@ static void CG_General(centity_t* cent)
 			}
 		}
 
-		if (cent->gent->activator && cent->gent->activator->owner &&
+		if (cent->gent && cent->gent->activator && cent->gent->activator->owner &&
 			cent->gent->activator->s.eFlags & EF_LOCKED_TO_WEAPON &&
 			cent->gent->activator->owner->s.number == cent->currentState.number)
 			// gun number must be same as current entities number
@@ -743,7 +751,7 @@ static void CG_General(centity_t* cent)
 	//apply modelscale, if any
 	ScaleModelAxis(&ent);
 
-	if (cent->gent->ghoul2.size())
+	if (cent->gent && cent->gent->ghoul2.size())
 	{
 		//FIXME: use a flag for this, not a strcmp
 		if (cent->gent->classname && Q_stricmp("limb", cent->gent->classname) == 0)
@@ -752,6 +760,11 @@ static void CG_General(centity_t* cent)
 			ent.shaderRGBA[0] = cent->gent->startRGBA[0];
 			ent.shaderRGBA[1] = cent->gent->startRGBA[1];
 			ent.shaderRGBA[2] = cent->gent->startRGBA[2];
+			// DH 2026-12-02: a part whose joints hang (a trunk's arms and head, an elbow, a knee) - they are drawn between the
+			// game's last two states of it, as its place is. (They were turned 20 times a second: in the grip, swung about,
+			// its arm and head moved in steps while the part itself moved smoothly.)
+			extern void G_LimbBodyDrawPose(gentity_t* ent, int draw_time); // g_combat.cpp (g_limbbody.h)
+			G_LimbBodyDrawPose(cent->gent, cg.time);
 		}
 		if (s1->weapon == WP_SABER && cent->gent && cent->gent->owner && cent->gent->owner->inuse)
 		{
@@ -923,6 +936,13 @@ static void CG_General(centity_t* cent)
 	{
 		//FIXME: if I'm a rather large model, this will look kind of stupid...
 		CG_ForcePushBlur(cent->lerpOrigin);
+	}
+	// SJE 2026-12-02: a saber cut piece that has landed ragdolls like a corpse (g_main.cpp G_SaberSlicePieceRagDoll)
+	if (cent->gent && cent->gent->alt_fire && cent->gent->count == -1 && cent->gent->saberSliceCount > 0 && ent.ghoul2
+		&& cent->gent->classname && !Q_stricmp(cent->gent->classname, "limb"))
+	{
+		extern void G_SaberSlicePieceRagDoll(gentity_t * piece, const vec3_t angles, const vec3_t origin);
+		G_SaberSlicePieceRagDoll(cent->gent, cent->lerpAngles, ent.origin);
 	}
 	if (cent->gent && cent->gent->saberSliceCount > 0 && ent.ghoul2 && !CG_SaberSliceApply(cent->gent, &ent))
 	{
@@ -2002,6 +2022,7 @@ CG_CalcEntityLerpPositions
 ===============
 */
 extern char* vtos(const vec3_t v);
+extern qboolean G_LimbPhysicsOn(); // g_combat.cpp (g_limbPhysics)
 #if 1
 void CG_CalcEntityLerpPositions(centity_t* cent)
 {
@@ -2096,11 +2117,32 @@ void CG_CalcEntityLerpPositions(centity_t* cent)
 	if (pos_data)
 	{
 		EvaluateTrajectory(pos_data, cg.time, cent->lerpOrigin);
+		// DH 2026-11-30: a cut-off body part is never drawn past what stops it on its way from where the game last had
+		// it. (Between two thinks of the game its trajectory runs on through the floor or a wall: the part dipped in
+		// and jumped back out when the next think found the impact.)
+		const gentity_t* limb = &g_entities[cent->currentState.number];
+		if (limb->inuse && limb->e_ThinkFunc == thinkF_LimbThink && limb->s.pos.trType != TR_LINEAR_STOP && G_LimbPhysicsOn())
+		{
+			trace_t limb_tr;
+			gi.trace(&limb_tr, limb->currentOrigin, limb->mins, limb->maxs, cent->lerpOrigin,
+				limb->owner ? limb->owner->s.number : ENTITYNUM_NONE, limb->clipmask, static_cast<EG2_Collision>(0), 0);
+			if (!limb_tr.startsolid && limb_tr.fraction < 1.0f)
+			{
+				VectorCopy(limb_tr.endpos, cent->lerpOrigin);
+			}
+		}
 	}
 
 	// this will stomp an apos trType of TR_INTERPOLATE!!
-	EvaluateTrajectory(&cent->currentState.apos, cg.time, cent->lerpAngles);
 
+	{
+		// DH 2026-11-30: a cut-off body part that is a body (g_limbBody) is drawn by trajectories from its last state to
+		// this one. Its angles from the entity itself then, as its place above: the snapshot's copy is a frame older and
+		// has run out - the part turned in steps of 50 ms.
+		const gentity_t* limb_ent = &g_entities[cent->currentState.number];
+		EvaluateTrajectory(limb_ent->inuse && limb_ent->e_ThinkFunc == thinkF_LimbThink && limb_ent->s.apos.trType == TR_LINEAR_STOP
+			? &limb_ent->s.apos : &cent->currentState.apos, cg.time, cent->lerpAngles);
+	}
 	// adjust for riding a mover
 	CG_AdjustPositionForMover(cent->lerpOrigin, cent->currentState.groundEntityNum, cg.time, cent->lerpOrigin);
 }
@@ -2764,6 +2806,55 @@ void CG_StasisEffect(const centity_t* cent)
 	}
 }
 
+/*
+==================
+CG_MPShieldWallThink
+
+The MP portable shield wall (g_items.cpp G_MPPlaceShieldWall, 2026-12-03), MP FX_DrawPortableShield:
+a quad of the shield's size, red for an enemy's, flickering when hit.
+==================
+*/
+void CG_MPShieldWallThink(const centity_t* cent)
+{
+	if (cent->currentState.eFlags & EF_NODRAW || !cent->currentState.time2)
+	{
+		return;
+	}
+
+	const int xaxis = cent->currentState.time2 >> 24 & 1;
+	const float halfHeight = (cent->currentState.time2 >> 16 & 255) * 0.5f;
+	const float halfWidth = static_cast<float>(cent->currentState.time2 & 0xffff);
+	const qboolean red = cent->currentState.otherentityNum2 ? qtrue : qfalse;
+	const qboolean hit = cent->currentState.frame ? qtrue : qfalse;
+
+	const qhandle_t shader = cgi_R_RegisterShader(red
+		? hit ? "gfx/misc/red_dmgshield" : "gfx/misc/red_portashield"
+		: hit ? "gfx/misc/blue_dmgshield" : "gfx/misc/blue_portashield");
+
+	vec3_t side = { 0, 0, 0 };
+	side[xaxis ? 0 : 1] = halfWidth;
+
+	polyVert_t verts[4] = {};
+	const float corner[4][3] = { { -1, -1, 0 },{ 1, -1, 1 },{ 1, 1, 1 },{ -1, 1, 0 } };
+	for (int i = 0; i < 4; i++)
+	{
+		VectorMA(cent->lerpOrigin, corner[i][0], side, verts[i].xyz);
+		verts[i].xyz[2] += corner[i][1] * halfHeight;
+		verts[i].st[0] = corner[i][0] > 0 ? 1.0f : 0.0f;
+		verts[i].st[1] = corner[i][1] > 0 ? 0.0f : 1.0f;
+		verts[i].modulate[0] = verts[i].modulate[1] = verts[i].modulate[2] = verts[i].modulate[3] = 255;
+	}
+	cgi_R_AddPolyToScene(shader, 4, verts);
+
+	// and the back face
+	polyVert_t back[4];
+	for (int i = 0; i < 4; i++)
+	{
+		back[i] = verts[3 - i];
+	}
+	cgi_R_AddPolyToScene(shader, 4, back);
+}
+
 static void CG_Think(const centity_t* cent)
 {
 	if (!cent->gent)
@@ -2912,6 +3003,47 @@ static void CG_AddCEntity(centity_t* cent)
 }
 
 /*
+DH 2026-12-02: the piece of a saber cut is drawn from the first frame on.
+A body's cuts are read from the game as they are in this frame (CG_SaberSliceApply), its piece is an entity of its own
+and comes with a snapshot: the one the game makes after its next frame when the player's saber cut (his moves run
+between two frames), and the cgame draws up to one frame behind the game. For 50 - 100 ms the cut-away half was drawn
+by no one (a picture series: the legs of a held body hang, its upper body is gone for two pictures, then there again).
+Until a snapshot has it, a new piece is drawn by the game's state of it - drawn only: its effects, its sounds and its
+client think begin with the snapshot as before.
+*/
+constexpr int SABERSLICE_PIECE_NEW_MS = 250; // so long after its cut at most (a piece out of sight is in no snapshot either)
+
+static void CG_AddNewSlicePieces()
+{
+	extern int g_saberSliceNewTime; // g_combat.cpp
+	if (cg.time >= g_saberSliceNewTime + SABERSLICE_PIECE_NEW_MS || cg.time < g_saberSliceNewTime - SABERSLICE_PIECE_NEW_MS)
+	{
+		return; // no new piece
+	}
+	for (int i = MAX_CLIENTS; i < ENTITYNUM_WORLD; i++)
+	{
+		gentity_t* piece = &g_entities[i];
+		if (!piece->inuse || !piece->saberSliceInvert || piece->saberSliceCount <= 0 || piece->saberSliceCount > MAX_SABER_SLICES
+			|| piece->s.eType != ET_THINKER || !piece->ghoul2.IsValid())
+		{
+			continue;
+		}
+		const int cut_time = piece->saberSliceTime[piece->saberSliceCount - 1]; // (a piece's own cut is its last one: G_SaberSlice)
+		centity_t* cent = &cg_entities[i];
+		if (cg.time >= cut_time + SABERSLICE_PIECE_NEW_MS || cg.time < cut_time - SABERSLICE_PIECE_NEW_MS
+			|| cent->snapShotTime == cg.time || cent->currentValid || !cent->gent)
+		{
+			continue; // an old one, or the snapshot has it (CG_AddCEntity has drawn it)
+		}
+		cent->currentState = piece->s;
+		cent->interpolate = qfalse;
+		CG_CalcEntityLerpPositions(cent);
+		trap_G2_SetGhoul2ModelIndexes(piece->ghoul2, cgs.model_draw, cgs.skins);
+		CG_General(cent);
+	}
+}
+
+/*
 ===============
 CG_AddPacketEntities
 
@@ -2980,6 +3112,7 @@ void CG_AddPacketEntities(const qboolean is_portal)
 
 		CG_AddCEntity(cent);
 	}
+	CG_AddNewSlicePieces(); // (DH 2026-12-02: the pieces of saber cuts no snapshot has yet)
 
 	for (num = 0; num < cg_numpermanents; num++)
 	{

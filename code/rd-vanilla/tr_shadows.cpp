@@ -291,7 +291,7 @@ void RB_DoShadowTessEnd(vec3_t light_pos)
 	}
 #endif
 	// decide which triangles face the light
-	memset(numEdgeDefs, 0, 4 * tess.numVertexes);
+	memset(numEdgeDefs, 0, static_cast<size_t>(4) * tess.numVertexes);
 
 	num_tris = tess.numIndexes / 3;
 	for (i = 0; i < num_tris; i++) {

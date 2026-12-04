@@ -4302,7 +4302,7 @@ void AAS_Reachability_WalkOffLedge(const int areanum)
 void AAS_StoreReachability(void)
 {
 	if (aasworld.reachability) FreeMemory(aasworld.reachability);
-	aasworld.reachability = static_cast<aas_reachability_t*>(GetClearedMemory((numlreachabilities + 10) * sizeof(aas_reachability_t)));
+	aasworld.reachability = static_cast<aas_reachability_t*>(GetClearedMemory((static_cast<size_t>(numlreachabilities) + 10) * sizeof(aas_reachability_t)));
 	aasworld.reachabilitysize = 1;
 	for (int i = 0; i < aasworld.numareas; i++)
 	{

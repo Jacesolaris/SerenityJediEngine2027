@@ -437,13 +437,13 @@ srfGridMesh_t* R_SubdividePatchToGrid(int width, int height,
 	MakeMeshNormals(width, height, ctrl);
 
 	// copy the results out to a grid
-	grid = static_cast<srfGridMesh_s*>(R_Hunk_Alloc((width * height - 1) * sizeof(drawVert_t) + sizeof * grid, qtrue));
+	grid = static_cast<srfGridMesh_s*>(R_Hunk_Alloc((static_cast<size_t>(width) * height - 1) * sizeof(drawVert_t) + sizeof * grid, qtrue));
 
 	grid->widthLodError = static_cast<float*>(R_Hunk_Alloc(width * 4, qfalse));
-	memcpy(grid->widthLodError, errorTable[0], width * 4);
+	memcpy(grid->widthLodError, errorTable[0], static_cast<size_t>(width) * 4);
 
 	grid->heightLodError = static_cast<float*>(R_Hunk_Alloc(height * 4, qfalse));
-	memcpy(grid->heightLodError, errorTable[1], height * 4);
+	memcpy(grid->heightLodError, errorTable[1], static_cast<size_t>(height) * 4);
 
 	grid->width = width;
 	grid->height = height;

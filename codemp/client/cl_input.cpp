@@ -1313,6 +1313,38 @@ static cvar_t* cl_fighterPilot;
 static cvar_t* in_padStickKeysOff;
 static constexpr float FIGHTER_PAD_THROTTLE = 0.25f; // left stick part up / down that works the throttle
 
+/*
+=================
+CL_SpeederPadMove
+
+(2026-12-03) controller riding for ground vehicles: swoops, speeder bikes and riding animals (cl_speederPad 1).
+A ground vehicle faces where its rider looks. Before this the sticks only pressed keys there: the left stick's left /
+right was a strafe, and a short flick of it (under 0.3 s: easy with a stick that crosses its dead zone while going
+diagonal) started a strafe ram, which locks the steering until it ends, so turning while accelerating broke.
+Now, as arcade racers / Battlefront's speeder bikes: left stick left / right steers (deg/s at full deflection,
+cl_speederPadYawRate, eased in and out over cl_speederPadSteerEase ms so the bike does not twitch), left stick up /
+down = throttle / brake and reverse, right stick = look (left / right steers too, up / down pitches the aim,
+cl_speederPadLookRate). The dead zone and curve are the fighter pad's (cl_fighterPadDeadzone / Expo / Invert).
+The sticks press no keys meanwhile (in_padStickKeysOff); strafe and the strafe ram stay on the strafe keys (the d-pad
+when bound), the buttons work as before.
+=================
+*/
+static cvar_t* cl_speederPad;
+static cvar_t* cl_speederPadYawRate;
+static cvar_t* cl_speederPadLookRate;
+static cvar_t* cl_speederPadSteerEase;
+static cvar_t* cl_speederPilot;
+static float speederPadSteer = 0.0f; // the eased steering, -1 .. 1
+
+static qboolean CL_SpeederPadActive(void)
+{
+	return static_cast<qboolean>(cl_speederPad && cl_speederPad->integer
+		&& cl_speederPilot->integer
+		&& cls.state == CA_ACTIVE
+		&& cl.snap.valid && cl.snap.ps.m_iVehicleNum && !cl.snap.ps.generic1
+		&& !(Key_GetCatcher() & (KEYCATCH_UI | KEYCATCH_CONSOLE)));
+}
+
 static qboolean CL_FighterPadActive(void)
 {
 	return static_cast<qboolean>(cl_fighterPad && cl_fighterPad->integer
@@ -1325,7 +1357,7 @@ static qboolean CL_FighterPadActive(void)
 // while a controller flies a fighter its sticks press no keys (sdl_input.cpp); every frame, also when not connected
 static void CL_FighterPadKeys(void)
 {
-	const int off = CL_FighterPadActive() ? 1 : 0;
+	const int off = CL_FighterPadActive() || CL_SpeederPadActive() ? 1 : 0;
 
 	if (in_padStickKeysOff && in_padStickKeysOff->integer != off)
 	{
@@ -1404,6 +1436,68 @@ static void CL_FighterPadMove(usercmd_t* cmd)
 	}
 }
 
+static void CL_SpeederPadMove(usercmd_t* cmd)
+{
+	float stick[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	float lx = 0.0f, ly = 0.0f, rx = 0.0f, ry = 0.0f;
+
+	if (!CL_SpeederPadActive())
+	{
+		speederPadSteer = 0.0f;
+		return;
+	}
+
+	if (cl_fighterPadSim->string[0])
+	{
+		//test: fixed stick deflections
+		if (sscanf(cl_fighterPadSim->string, "%f %f %f %f", &stick[0], &stick[1], &stick[2], &stick[3]) < 1)
+		{
+			return;
+		}
+	}
+	else
+	{
+		for (int i = 0; i < 4; i++)
+		{
+			stick[i] = IN_GamepadStick(i);
+		}
+	}
+
+	const float dt = 0.001f * cls.frametime;
+	CL_FighterPadStick(stick[0], stick[1], &lx, &ly);
+	CL_FighterPadStick(stick[2], stick[3], &rx, &ry);
+
+	//steering: either stick's left / right, eased
+	const float target = Com_Clamp(-1.0f, 1.0f, lx + rx);
+	if (cl_speederPadSteerEase->value > 0.0f)
+	{
+		float k = dt * 1000.0f / cl_speederPadSteerEase->value;
+		if (k > 1.0f)
+		{
+			k = 1.0f;
+		}
+		speederPadSteer += (target - speederPadSteer) * k;
+	}
+	else
+	{
+		speederPadSteer = target;
+	}
+	cl.viewangles[YAW] -= speederPadSteer * cl_speederPadYawRate->value * dt;
+
+	//right stick up / down: aim
+	cl.viewangles[PITCH] += (cl_fighterPadInvert->integer ? -ry : ry) * cl_speederPadLookRate->value * dt;
+
+	//left stick up / down: throttle, brake and reverse
+	if (ly < -FIGHTER_PAD_THROTTLE)
+	{
+		cmd->forwardmove = 127;
+	}
+	else if (ly > FIGHTER_PAD_THROTTLE)
+	{
+		cmd->forwardmove = -127;
+	}
+}
+
 /*
 =================
 CL_MouseMove
@@ -1417,8 +1511,8 @@ static void CL_MouseMove(usercmd_t* cmd)
 	// allow mouse smoothing
 	if (m_filter->integer)
 	{
-		mx = (cl.mouseDx[0] + cl.mouseDx[1]) * 0.5;
-		my = (cl.mouseDy[0] + cl.mouseDy[1]) * 0.5;
+		mx = (static_cast<double>(cl.mouseDx[0]) + cl.mouseDx[1]) * 0.5;
+		my = (static_cast<double>(cl.mouseDy[0]) + cl.mouseDy[1]) * 0.5;
 	}
 	else
 	{
@@ -1751,6 +1845,9 @@ static usercmd_t CL_CreateCmd(void)
 
 	// (2026-10-13) a controller flying a fighter
 	CL_FighterPadMove(&cmd);
+
+	// (2026-12-03) a controller riding a ground vehicle
+	CL_SpeederPadMove(&cmd);
 
 	// check to make sure the angles haven't wrapped
 	if (cl.viewangles[PITCH] - oldAngles[PITCH] > 90)
@@ -2269,6 +2366,12 @@ void CL_InitInput(void)
 	cl_fighterPadInvert = Cvar_Get("cl_fighterPadInvert", "0", CVAR_ARCHIVE); // 1 = stick up pitches down
 	cl_fighterPadSim = Cvar_Get("cl_fighterPadSim", "", CVAR_CHEAT | CVAR_TEMP); // test: "lx ly rx ry", -1 .. 1, y down
 	cl_fighterPilot = Cvar_Get("cl_fighterPilot", "0", CVAR_ROM | CVAR_TEMP); // set by the cgame
+	// (2026-12-03) a controller riding a ground vehicle (CL_SpeederPadMove)
+	cl_speederPad = Cvar_Get("cl_speederPad", "1", CVAR_ARCHIVE);
+	cl_speederPadYawRate = Cvar_Get("cl_speederPadYawRate", "140", CVAR_ARCHIVE); // deg/s at full deflection
+	cl_speederPadLookRate = Cvar_Get("cl_speederPadLookRate", "90", CVAR_ARCHIVE); // aim up / down, deg/s
+	cl_speederPadSteerEase = Cvar_Get("cl_speederPadSteerEase", "120", CVAR_ARCHIVE); // ms, 0 = none
+	cl_speederPilot = Cvar_Get("cl_speederPilot", "0", CVAR_ROM | CVAR_TEMP); // set by the cgame
 	in_padStickKeysOff = Cvar_Get("in_padStickKeysOff", "0", CVAR_ROM | CVAR_TEMP);
 }
 

@@ -1718,6 +1718,8 @@ qboolean PM_AdjustAnglesForStabDown(gentity_t* ent, usercmd_t* ucmd)
 				ucmd->forwardmove = 127;
 			}
 			break;
+		case BOTH_STABDOWN_STAFF_MD9:
+		case BOTH_STABDOWN_BACKHAND_MD9:
 		case BOTH_STABDOWN_BACKHAND:
 		case BOTH_STABDOWN_STAFF:
 			if (elapsed_time > 400 && elapsed_time < 950)
@@ -1775,7 +1777,7 @@ qboolean PM_AdjustAnglesForStabDown(gentity_t* ent, usercmd_t* ucmd)
 
 qboolean PM_AdjustAnglesForSpinProtect(gentity_t* ent, usercmd_t* ucmd)
 {
-	if (ent->client->ps.torsoAnim == BOTH_A6_SABERPROTECT || ent->client->ps.torsoAnim == BOTH_GRIEVOUS_PROTECT)
+	if ((ent->client->ps.torsoAnim == BOTH_A6_SABERPROTECT || ent->client->ps.torsoAnim == BOTH_A6_SABERPROTECT_GRIEV) || ent->client->ps.torsoAnim == BOTH_GRIEVOUS_PROTECT)
 	{
 		//in the dual spin thing
 		if (ent->client->ps.torsoAnimTimer)

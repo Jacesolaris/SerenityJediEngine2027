@@ -2462,7 +2462,7 @@ static void ammo_generic_power_converter_use(gentity_t* self, gentity_t* other, 
 
 			if (activator->client->ps.eFlags & EF_DOUBLE_AMMO)
 			{
-				add = ammoData[i].max * 2 * 0.05;
+				add = (double)ammoData[i].max * 2 * 0.05;
 			}
 			else
 			{
@@ -2790,7 +2790,7 @@ void ammo_power_converter_use(gentity_t* self, gentity_t* other, gentity_t* acti
 
 				if (activator->client->ps.eFlags & EF_DOUBLE_AMMO)
 				{
-					add = ammoData[i].max * 2 * 0.1;
+					add = (double)ammoData[i].max * 2 * 0.1;
 				}
 				else
 				{

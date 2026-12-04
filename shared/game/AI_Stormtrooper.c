@@ -53,7 +53,6 @@ extern qboolean in_camera;
 #include "game/g_functions.h"
 #endif
 
-
 extern void G_AddVoiceEvent(const gentity_t* self, int event, int speak_debounce_time);
 extern void AI_GroupUpdateSquadstates(AIGroupInfo_t* group, const gentity_t* member, int newSquadState);
 extern qboolean AI_GroupContainsEntNum(const AIGroupInfo_t* group, int entNum);

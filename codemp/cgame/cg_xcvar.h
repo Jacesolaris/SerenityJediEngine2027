@@ -67,6 +67,8 @@ XCVAR_DEF(cg_drawEnemyInfo, "0", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_drawFPS, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_clothForcePush, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_clothExplosion, "1", NULL, CVAR_ARCHIVE)
+XCVAR_DEF(cg_clothMapExplosion, "1", NULL, CVAR_ARCHIVE)	// the map's explosions (crates, barrels, breakables) blow capes and robes (0 = off, 2 = twice as strong)
+XCVAR_DEF(cg_clothFans, "1", CG_ClothWindZones, CVAR_ARCHIVE)	// the map's pushers (jump pads, air streams) blow capes and robes (0 = off, 2 = stream twice as far ahead of the push)
 XCVAR_DEF(cg_traceCull, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_weather, "1", CG_WeatherCvarChanged, CVAR_ARCHIVE) // 0: show no weather at all (r_weather picks which)
 XCVAR_DEF(r_weather, "0", CG_WeatherCvarChanged, CVAR_ARCHIVE) // menu weather selector: 0 the map's / server's, 1-9 own preset
@@ -81,6 +83,7 @@ XCVAR_DEF(cg_drawRewards, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_drawScores, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_drawSnapshot, "0", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_drawStatus, "1", NULL, CVAR_ARCHIVE)
+XCVAR_DEF(cg_hudScale, "0.7", NULL, CVAR_ARCHIVE) // HUD size, 0.25 .. 1.1 (1 = the original size; SJE 2026-12-01, menu slider 0.6 .. 1.1)
 XCVAR_DEF(cg_drawTeamOverlay, "0", CG_TeamOverlayChange, CVAR_ARCHIVE)
 XCVAR_DEF(cg_drawTimer, "0", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_drawVehLeadIndicator, "1", NULL, CVAR_ARCHIVE)
@@ -89,6 +92,10 @@ XCVAR_DEF(cg_adaptiveCrosshair, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(g_saberTargetLock, "0", NULL, CVAR_ARCHIVE) // hold block with a saber: the view turns to the enemy nearest the crosshair (cg_draw.c CG_SaberTargetLock)
 XCVAR_DEF(cg_dynamicCrosshairPrecision, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_debugAnim, "0", NULL, CVAR_CHEAT)
+XCVAR_DEF(cg_gaitBlend, "250", NULL, CVAR_ARCHIVE) // ms legs + upper body blend from one walk / run cycle into another (SP g_gaitBlend; 0 = 100 as before)
+XCVAR_DEF(cg_gaitBlendSide, "400", NULL, CVAR_ARCHIVE) // ms of the blend from a side step into the one to the other side (SP g_gaitBlendSide; 0 = cg_gaitBlend)
+XCVAR_DEF(cg_gaitBlendRunning, "1", NULL, CVAR_ARCHIVE) // the walk / run cycle blended from keeps running during the blend (SP g_gaitBlendRunning; 0 = held on one frame as before)
+XCVAR_DEF(cg_gaitFootMatch, "1", NULL, CVAR_ARCHIVE) // a new walk / run cycle starts at the same point of the step, by the right-foot step events (SP g_gaitFootMatch)
 XCVAR_DEF(cg_debugGun, "0", NULL, CVAR_CHEAT)
 XCVAR_DEF(cg_debugSaber, "0", NULL, CVAR_CHEAT)
 XCVAR_DEF(cg_debugPosition, "0", NULL, CVAR_CHEAT)
@@ -97,6 +104,13 @@ XCVAR_DEF(cg_duelHeadAngles, "0", NULL, CVAR_NONE)
 XCVAR_DEF(cg_dismember, "2", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_saberSliceCaps, "0", NULL, CVAR_ARCHIVE) // old saber slice cut face discs: 0 off (the renderers draw the inside of the model), 1 vanilla renderer only, 2 always
 XCVAR_DEF(cg_saberSliceCoolTime, "6000", NULL, CVAR_ARCHIVE) // ms for a saber cut face to cool from orange to dark red
+XCVAR_DEF(cg_saberSliceGone, "1", NULL, CVAR_ARCHIVE) // DH 2026-12-03: a cut's glowing face and embers only where the body or piece has that face (0 = as before)
+XCVAR_DEF(cg_ragGripSwing, "1", NULL, CVAR_ARCHIVE) // DH 2026-12-03: a dead body held by Force Grip / Grasp hangs by the head and swings (0 = as before)
+XCVAR_DEF(cg_ragGripSwingPace, "2.5", NULL, CVAR_NONE) // ... how fast its joints follow while it is held (the solver's own pace: 0.4)
+XCVAR_DEF(cg_limbLimp, "1", NULL, CVAR_ARCHIVE) // DH 2026-12-03: a cut-off part's joints give way - an arm bends at the elbow, a trunk's arms and head hang (cg_limbbody.c; 0 = every part one rigid piece)
+XCVAR_DEF(cg_limbHoldSwing, "1", NULL, CVAR_ARCHIVE) // DH 2026-12-04: a cut-off part in the grip hangs on the point it was taken by and swings (cg_limbbody.c; 0 = carried stiff)
+XCVAR_DEF(cg_ragCutLimbs, "1", NULL, CVAR_ARCHIVE) // DH 2026-12-03: a body's ragdoll has no collision points on limbs that have been cut off (0 = as before)
+XCVAR_DEF(cg_saberStuckRag, "1", NULL, CVAR_ARCHIVE) // DH 2026-12-03: a body with a thrown saber stuck in it becomes a ragdoll all the same (0 = never a ragdoll, as before)
 XCVAR_DEF(cg_deferPlayers, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_errorDecay, "100", NULL, CVAR_NONE)
 XCVAR_DEF(cg_fallingBob, "1", NULL, CVAR_ARCHIVE)
@@ -162,6 +176,11 @@ XCVAR_DEF(cg_thirdPersonCameraDamp, "0.3", NULL, CVAR_NONE)
 XCVAR_DEF(cg_thirdPersonHorzOffset, "0", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_thirdPersonPitchOffset, "0", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_thirdPersonRange, "90", NULL, CVAR_ARCHIVE)
+XCVAR_DEF(cg_turnInPlace, "1", NULL, CVAR_ARCHIVE) // standing, the legs stay and step round with a turn clip: 0 as before, 1 every figure, 2 the own figure only
+XCVAR_DEF(cg_turnInPlaceBlend, "1", NULL, CVAR_NONE) // into and out of a step the pose is blended; 0: in one frame
+XCVAR_DEF(cg_turnInPlaceDebug, "0", NULL, CVAR_NONE) // prints the own figure's steps
+XCVAR_DEF(cg_turnInPlaceMax, "80", NULL, CVAR_NONE) // degrees view against legs past which the legs are dragged along
+XCVAR_DEF(cg_turnInPlaceStart, "60", NULL, CVAR_NONE) // degrees view against legs at which the legs step round
 XCVAR_DEF(cg_thirdPersonSpecialCam, "0", NULL, CVAR_NONE)
 XCVAR_DEF(cg_thirdPersonTargetDamp, "0.5", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_thirdPersonVertOffset, "16", NULL, CVAR_ARCHIVE)
@@ -310,4 +329,15 @@ XCVAR_DEF(cg_drawfatiguepointbar, "0", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_lightningFxInterval, "50", NULL, CVAR_ARCHIVE) // force lightning (DH 2026-11-02): ms between new copies of the bolt effect from the hands (fewer overlapping lines); 16 = as before
 XCVAR_DEF(cg_lightningMarks, "1", NULL, CVAR_ARCHIVE) // force lightning leaves fading scorch marks on walls and burn marks on bodies (DH 2026-11-02); 0 = off
 XCVAR_DEF(cg_lightningMarkInterval, "100", NULL, CVAR_ARCHIVE) // ms between lightning scorch marks per caster
+XCVAR_DEF(cg_footIK, "1", NULL, CVAR_ARCHIVE) // a figure's feet sit on the ground under them (cg_players.c CG_FootIK, SP cg_footIK; 0 = off; the server's bg_footIK 0 turns it off too)
+XCVAR_DEF(cg_footIKMove, "1", NULL, CVAR_ARCHIVE) // ... also while he walks / runs
+XCVAR_DEF(cg_footIKTilt, "1", NULL, CVAR_ARCHIVE) // ... the foot lies along a slope
+XCVAR_DEF(cg_footIKRange, "1500", NULL, CVAR_ARCHIVE) // ... for figures nearer than this (0 = all)
+XCVAR_DEF(cg_footIKDebug, "0", NULL, CVAR_NONE) // 1 = a FUSSIK line per figure every 200 ms, 2 = every frame + the renderer's KNIE lines for the own player
+XCVAR_DEF(cg_footIKRunDrop, "1", NULL, CVAR_NONE) // 0 .. 1: how much of the pelvis' way down he takes while he runs
+XCVAR_DEF(cg_footIKMoveLift, "9", NULL, CVAR_NONE) // the most an ankle is raised while he walks / runs
+XCVAR_DEF(cg_footIKStandLift, "18", NULL, CVAR_NONE) // the most an ankle is raised while he stands
+XCVAR_DEF(cg_footIKLean, "1", NULL, CVAR_ARCHIVE) // he leans into the slope under his way; standing, the pelvis rolls towards the higher foot
+XCVAR_DEF(cg_footIKLeanScale, "1", NULL, CVAR_NONE) // 0 .. 2 times that lean
+XCVAR_DEF(cg_thirdPersonStepSmooth, "1", NULL, CVAR_ARCHIVE) // third person: a step up comes into the picture smoothly (cg_view.c, SP; 0 = as before, +2 = a KAMSTUFE line per frame)
 #undef XCVAR_DEF

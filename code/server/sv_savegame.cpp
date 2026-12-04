@@ -876,7 +876,7 @@ static bool SG_ReadScreenshot(
 				::memcpy(
 					screenshot_ptr,
 					image,
-					SG_SCR_WIDTH * SG_SCR_HEIGHT * 4);
+					static_cast<size_t>(SG_SCR_WIDTH) * SG_SCR_HEIGHT * 4);
 			}
 
 			if (set_as_loading_screen)
@@ -964,7 +964,7 @@ static void SG_WriteScreenshot(qboolean qbAutosave, const char* psMapName)
 		//
 		int iWidth = SG_SCR_WIDTH;
 		int iHeight = SG_SCR_HEIGHT;
-		const size_t	bySize = SG_SCR_WIDTH * SG_SCR_HEIGHT * 4;
+		const size_t	bySize = static_cast<size_t>(SG_SCR_WIDTH) * SG_SCR_HEIGHT * 4;
 
 		byBlank = new byte[bySize];
 		// qfalse = no vertical flip (OpenJK e791a477: the renderers' GetScreenShot already stores the shot the right way up)
@@ -993,7 +993,7 @@ static void SG_WriteScreenshot(qboolean qbAutosave, const char* psMapName)
 			delete[] byBlank;
 		}
 
-		const size_t bySize = SG_SCR_WIDTH * SG_SCR_HEIGHT * 3;
+		const size_t bySize = static_cast<size_t>(SG_SCR_WIDTH) * SG_SCR_HEIGHT * 3;
 
 		byBlank = new byte[bySize];
 		pbRawScreenShot = SCR_GetScreenshot(0);
@@ -1018,7 +1018,7 @@ static void SG_WriteScreenshot(qboolean qbAutosave, const char* psMapName)
 	}
 
 	size_t iJPGDataSize = 0;
-	size_t bufSize = SG_SCR_WIDTH * SG_SCR_HEIGHT * 3;
+	size_t bufSize = static_cast<size_t>(SG_SCR_WIDTH) * SG_SCR_HEIGHT * 3;
 	byte* pJPGData = (byte*)Z_Malloc(static_cast<int>(bufSize), TAG_TEMP_WORKSPACE, qfalse, 4);
 
 	constexpr bool flip_vertical = false; // OpenJK e791a477

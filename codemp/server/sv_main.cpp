@@ -127,6 +127,19 @@ void SV_AddServerCommand(client_t* client, const char* cmd)
 		return;
 	}
 
+	// A client still loading the map (gamestate sent, not in the game yet) can't acknowledge anything. With many
+	// bots / NPCs and a long load (MD's big maps) the per-event commands sent meanwhile (kill / chat lines and the
+	// game's "kls", "ircg", "kg2" model-state events) filled his 256-command queue and he was dropped with "Server
+	// command overflow" (a hang at "awaiting gamestate"). They describe moments he never saw, so they aren't queued
+	// for him; configstrings, centre prints (mission objectives) and everything else still are.
+	// (NicJK Unlimited 798e4390a, 2026-12-01)
+	if (client->state == CS_PRIMED && client->netchan.remoteAddress.type != NA_BOT
+		&& (!Q_strncmp(cmd, "print", 5) || !Q_strncmp(cmd, "chat", 4)
+			|| !Q_strncmp(cmd, "kls ", 4) || !Q_strncmp(cmd, "ircg ", 5) || !Q_strncmp(cmd, "kg2 ", 4)))
+	{
+		return;
+	}
+
 	client->reliableSequence++;
 	// if we would be losing an old command that hasn't been acknowledged,
 	// we must drop the connection
@@ -1336,6 +1349,10 @@ Player movement occurs as a result of packet events, which
 happen before SV_Frame is called
 ==================
 */
+#ifdef DEDICATED
+void G2_FastBonesReport(const char* why); // rd-dedicated/tr_ghoul2.cpp
+#endif
+
 void SV_Frame(const int msec)
 {
 	PROFILE_ZONE("Server frame (game)");
@@ -1355,6 +1372,22 @@ void SV_Frame(const int msec)
 	}
 
 	// allow pause if only the local client is connected
+#ifdef DEDICATED
+	{
+		// g2_fastBones counters (poses reused, verify checks / differences) once a minute while verifying
+		static int g2FastNextReport = 0;
+		const int now = Sys_Milliseconds();
+		if (now - g2FastNextReport >= 0)
+		{
+			if (g2FastNextReport && Cvar_VariableIntegerValue("g2_fastBonesVerify"))
+			{
+				G2_FastBonesReport("periodic");
+			}
+			g2FastNextReport = now + 60000;
+		}
+	}
+#endif
+
 	if (SV_CheckPaused())
 	{
 		return;

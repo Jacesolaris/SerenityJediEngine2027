@@ -3266,6 +3266,19 @@ static void CollapseStagesToLightall(shaderStage_t* stage, shaderStage_t* lightm
 	stage->glslShaderIndex = defs;
 }
 
+// (2026-12-03) Squares on effects with r_forceSun 1 (rend2 only). A stage with rgbGen vertex is turned into a lit
+// "lightall" vertex-lit stage, which takes the sun (and its shadows) on top of the vertex colour. A blended stage
+// whose blend has no fog colour adjustment left to this point - the "filter" multiplies (GL_DST_COLOR GL_SRC_COLOR:
+// gfx/water/overlay_bubbles*, ripple overlays, whose mid grey 128 must stay neutral) and GL_SRC_ALPHA GL_ONE /
+// GL_DST_COLOR GL_ONE_MINUS_SRC_ALPHA effects - is an effect, not a lit surface: sunlight on it showed the whole quad
+// as a lighter or darker square. Such stages keep the generic program and their exact vertex colour, as vanilla.
+// (Opaque and lightmap stages are converted as before; alpha blended and GL_ONE GL_ONE stages never got here.)
+static qboolean R_StageBlendNotLit(const shaderStage_t* pStage)
+{
+	const uint32_t blendBits = pStage->stateBits & (GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS);
+	return blendBits != 0 && blendBits != (GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO) ? qtrue : qfalse;
+}
+
 static qboolean CollapseStagesToGLSL(void)
 {
 	int i = 0, j = 0, numStages = 0;
@@ -3458,6 +3471,8 @@ static qboolean CollapseStagesToGLSL(void)
 				}
 			}
 
+			const qboolean pairedVertexLit = vertexlit; // a vertex lighting stage after it (world vertex lit surface)
+
 			tcgen = qfalse;
 			if (diffuse->bundle[0].tcGen == TCGEN_ENVIRONMENT_MAPPED
 				|| diffuse->bundle[0].tcGen == TCGEN_ENVIRONMENT_MAPPED_SP
@@ -3478,6 +3493,13 @@ static qboolean CollapseStagesToGLSL(void)
 			if (diffuse->rgbGen == CGEN_VERTEX_LIT || diffuse->rgbGen == CGEN_EXACT_VERTEX_LIT || diffuse->rgbGen == CGEN_VERTEX || diffuse->rgbGen == CGEN_EXACT_VERTEX)
 			{
 				vertexlit = qtrue;
+			}
+
+			// (2026-12-03) a blended effect stage on its own (no lightmap, no vertex lighting stage, not entity lit) stays
+			// generic: see R_StageBlendNotLit (r_forceSun squares)
+			if (lightmap == NULL && !pairedVertexLit && !diffuselit && R_StageBlendNotLit(diffuse))
+			{
+				continue;
 			}
 
 			CollapseStagesToLightall(diffuse, lightmap, diffuselit, vertexlit, tcgen);
@@ -3645,13 +3667,18 @@ static qboolean CollapseStagesToGLSL(void)
 				pStage->bundle[TB_DIFFUSEMAP].isLightmap = qfalse;
 				pStage->bundle[TB_DIFFUSEMAP].tcGen = TCGEN_TEXTURE;
 			}
-			else if (pStage->rgbGen == CGEN_VERTEX_LIT
+			else if ((pStage->rgbGen == CGEN_VERTEX_LIT
 				|| pStage->rgbGen == CGEN_EXACT_VERTEX_LIT
 				|| pStage->rgbGen == CGEN_VERTEX
 				|| pStage->rgbGen == CGEN_EXACT_VERTEX)
+				&& !R_StageBlendNotLit(pStage))
 			{
 				pStage->glslShaderGroup = tr.lightallShader;
 				pStage->glslShaderIndex = LIGHTDEF_USE_LIGHT_VERTEX;
+
+				// upstream rend2 69c3a04 (SomaZ 2026-11-10): vertex lit stages with tcGen and / or tcMods
+				if (pStage->bundle[0].tcGen != TCGEN_TEXTURE || pStage->bundle[0].numTexMods != 0)
+					pStage->glslShaderIndex |= LIGHTDEF_USE_TCGEN_AND_TCMOD;
 			}
 
 			if (pStage->rgbGen == CGEN_LIGHTING_DIFFUSE ||

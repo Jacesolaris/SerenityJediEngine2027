@@ -47,6 +47,10 @@ using modelHash_t = struct modelHash_s
 #define FILE_HASH_SIZE		1024
 static modelHash_t* mhHashTable[FILE_HASH_SIZE];
 
+// changes whenever the name -> handle table above changes (models added, table cleared); lets
+// G2_SetupModelPointers keep a model handle it looked up while the table is unchanged (g2_fastBones)
+int tr_modelHashGeneration = 1;
+
 /*
 Ghoul2 Insert End
 */
@@ -612,6 +616,7 @@ void RE_InsertModelIntoHash(const char* name, const model_t* mod)
 	mh->handle = mod->index;
 	strcpy(mh->name, name);
 	mhHashTable[hash] = mh;
+	tr_modelHashGeneration++;
 }
 
 /*
@@ -1729,6 +1734,7 @@ void R_ModelInit(void)
 	// leave a space for NULL model
 	tr.numModels = 0;
 	memset(mhHashTable, 0, sizeof mhHashTable);
+	tr_modelHashGeneration++;
 
 	model_t* mod = R_AllocModel();
 	mod->type = MOD_BAD;
@@ -1742,6 +1748,7 @@ void RE_HunkClearCrap(void)
 	KillTheShaderHashTable();
 	tr.numModels = 0;
 	memset(mhHashTable, 0, sizeof mhHashTable);
+	tr_modelHashGeneration++;
 	tr.numShaders = 0;
 	tr.numSkins = 0;
 }

@@ -512,7 +512,7 @@ size_t RE_SaveJPGToBuffer(byte* buffer, size_t bufSize, int quality, int image_w
 
 void RE_SaveJPG(const char* filename, const int quality, const int image_width, const int image_height, byte* image_buffer, const int padding)
 {
-	size_t bufSize = image_width * image_height * 3;
+	size_t bufSize = static_cast<size_t>(image_width) * image_height * 3;
 	const auto out = static_cast<byte*>(Hunk_AllocateTempMemory(bufSize));
 
 	bufSize = RE_SaveJPGToBuffer(out, bufSize, quality, image_width, image_height, image_buffer, padding);

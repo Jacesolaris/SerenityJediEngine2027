@@ -956,6 +956,10 @@ static void WriteGEntities(const qboolean qbAutosave)
 	}
 }
 
+// MP map powerups in SP (2026-12-03, g_items.cpp): game-only, not saved
+extern void G_MPPowerupsRestoreAll();
+extern void G_MPPowerupsClear(gclient_t* cl);
+
 // Only saber[].name is restored as a string (savefields_gClient). The other char*
 // fields were written as 32-bit placeholders, so after loading they hold truncated,
 // invalid pointers. G_ReloadSaberData() rebuilds them - but only for sabers that have
@@ -1103,6 +1107,7 @@ static void ReadGEntities(const qboolean qbAutosave)
 			delete tempGClient;
 
 			ClearSaberStringPointers(pEnt->client);
+			G_MPPowerupsClear(pEnt->client); // game-only, not in the save (g_items.cpp)
 
 			if (pEnt->s.number)
 			{
@@ -1232,6 +1237,9 @@ static void ReadGEntities(const qboolean qbAutosave)
 extern void CG_WriteTheEvilCGHackStuff();
 void WriteLevel(const qboolean qbAutosave)
 {
+	// the MP map powerups are not saved: write the real force levels (2026-12-03, g_items.cpp)
+	G_MPPowerupsRestoreAll();
+
 	if (!qbAutosave) //-always save the client
 	{
 		// write out one client - us!
@@ -1303,6 +1311,7 @@ void ReadLevel(const qboolean qbAutosave, const qboolean qbLoadTransition)
 
 			// the player is not a "-2" client, so ReadGEntities() does not clear these
 			ClearSaberStringPointers(&level.clients[0]);
+			G_MPPowerupsClear(&level.clients[0]); // game-only, not in the save (g_items.cpp)
 
 			ReadLevelLocals();
 		}

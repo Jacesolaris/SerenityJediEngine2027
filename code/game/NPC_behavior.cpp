@@ -554,10 +554,10 @@ static bool NPC_BSFollowLeader_CanAttack()
 static bool NPC_BSFollowLeader_InFullBodyAttack()
 {
 	return NPC->client->ps.legsAnim == BOTH_ATTACK1 ||
-		NPC->client->ps.legsAnim == BOTH_ATTACK2 ||
-		NPC->client->ps.legsAnim == BOTH_ATTACK_DUAL ||
-		NPC->client->ps.legsAnim == BOTH_ATTACK_FP ||
-		NPC->client->ps.legsAnim == BOTH_ATTACK3 ||
+		(NPC->client->ps.legsAnim == BOTH_ATTACK2 || NPC->client->ps.legsAnim == BOTH_ATTACK2_CLO || NPC->client->ps.legsAnim == BOTH_ATTACK2_JANGO) ||
+		(NPC->client->ps.legsAnim == BOTH_ATTACK_DUAL || NPC->client->ps.legsAnim == BOTH_ATTACK_DUAL_JANGO) ||
+		(NPC->client->ps.legsAnim == BOTH_ATTACK_FP || NPC->client->ps.legsAnim == BOTH_ATTACK_FP_JANGO) ||
+		(NPC->client->ps.legsAnim == BOTH_ATTACK3 || NPC->client->ps.legsAnim == BOTH_ATTACK3_BDROID) ||
 		NPC->client->ps.legsAnim == BOTH_MELEE1 ||
 		NPC->client->ps.legsAnim == BOTH_MELEE2 ||
 		NPC->client->ps.legsAnim == BOTH_MELEE3 ||

@@ -112,138 +112,145 @@ struct mcCapsule_t {
 const int MC_MAX_BLADE_AIR = 4;	// SJE r_meshClothBladeAir: lit blades whose air one character's cloth feels
 
 struct mcParams_t {
-	float	gravity;		// units / s^2
-	float	drag;			// air resistance along the cloth normal
-	int		iterations;		// constraint passes per step
-	float	shapeScale;		// multiplies each surface's shape value
-	float	inertia;		// 0..1 how much of the character's own travel the cloth feels
-	float	maxAccel;		// units/s^2 of character acceleration the cloth feels (0 = no limit)
-	float	airDrag;		// 1/s drag on all motion relative to the air: capes trail when running and lift when falling
+	float	gravity = 0.0f;		// units / s^2
+	float	drag = 0.0f;			// air resistance along the cloth normal
+	int		iterations = 0;		// constraint passes per step
+	float	shapeScale = 0.0f;		// multiplies each surface's shape value
+	float	inertia = 0.0f;		// 0..1 how much of the character's own travel the cloth feels
+	float	maxAccel = 0.0f;		// units/s^2 of character acceleration the cloth feels (0 = no limit)
+	float	airDrag = 0.0f;		// 1/s drag on all motion relative to the air: capes trail when running and lift when falling
 	int		layers = 0;		// SJE r_meshClothLayers: 1 = a character's cloth layers keep their order (a cape stays over a robe); 2 = without the body tests
 	float	twistFree = 540.0f;	// SJE r_meshClothTwistFree: deg/s of the attached edge's turn about up that the cloth lags by itself
 	float	twistLag = 20.0f;	// SJE r_meshClothTwistLag: degrees the free cloth may be behind a faster turn before it is carried along
-							// (under 0 = carried at once, wherever the cloth is: as before). For a flick: in a turn that goes on
-							// in one direction the allowance runs out (MC_TWIST_FLICK0 / 1).
+	// (under 0 = carried at once, wherever the cloth is: as before). For a flick: in a turn that goes on
+	// in one direction the allowance runs out (MC_TWIST_FLICK0 / 1).
 	float	twistCarry = 1.0f;	// SJE r_meshClothTwistCarry: the part of the excess that is carried (1 = all)
 	int		resumeMs = 0;		// SJE r_meshClothResume: cloth not simulated for up to this long carries on where it was, moved with its
-							// character, instead of settling anew from the pose (0 = off)
+	// character, instead of settling anew from the pose (0 = off)
 	float	settle = 0.0f;		// SJE r_meshClothSettle: cloth that starts over (first seen, back in view, back in range) used to settle
-							// with MC_SETTLE_STEPS steps in that one frame (30 ms for a cape, up to 160 ms for a robe). Over 0: at
-							// most this many of those steps per 16 ms for a cloth of 200 points (heavier cloth fewer), over the
-							// next frames; meanwhile the cloth is drawn in its animated pose, then eased into the simulation.
-							// 0 = all at once, as before
+	// with MC_SETTLE_STEPS steps in that one frame (30 ms for a cape, up to 160 ms for a robe). Over 0: at
+	// most this many of those steps per 16 ms for a cloth of 200 points (heavier cloth fewer), over the
+	// next frames; meanwhile the cloth is drawn in its animated pose, then eased into the simulation.
+	// 0 = all at once, as before
 	int		settleJobs = 1;		// ... and the number of job workers: more cloth settling at once than they take without the frame
-							// growing shares the frame's steps
+	// growing shares the frame's steps
 	float	bodyCarry = 1.0f;	// SJE r_meshClothBodyCarry: over 0 = the cloth is carried along with the body's own fast travel
-							// inside its animation (a landing brings the body down 40-65 units in a few frames)
+	// inside its animation (a landing brings the body down 40-65 units in a few frames)
 	float	dragQuad = 0.0f;	// SJE r_meshClothDragQuad: air resistance through the cloth that grows with the square of the
-							//   speed (1/unit), as real air does: a cape streams out behind a runner and falls back
-							//   when he stops, instead of lying against him at any speed. 0 = off (linear drag only)
-	float	wind[3];		// world wind velocity, units/s (still air = 0 0 0)
+	//   speed (1/unit), as real air does: a cape streams out behind a runner and falls back
+	//   when he stops, instead of lying against him at any speed. 0 = off (linear drag only)
+	float	wind[3] = { 0.0f, 0.0f, 0.0f };		// world wind velocity, units/s (still air = 0 0 0)
 	float	zoneWind[3] = { 0.0f, 0.0f, 0.0f };	// SJE r_meshClothFans: the air of the pushers (fans, jump pads, air streams)
-							//   the character is in or was just thrown by (world, units/s; MC_ZoneAir). Added to the wind,
-							//   but not varied by 'gust': it is made to outrun the push by a set amount
-	float	gust;			// 0..1 how much the wind strength varies over time
-	float	flutter;		// 0..1 how much the wind ripples across the cloth (r_meshClothFlutter; 0 = it pushes it evenly)
-	float	timeSec;		// current time for gusts (filled in by MC_Apply)
+	//   the character is in or was just thrown by (world, units/s; MC_ZoneAir). Added to the wind,
+	//   but not varied by 'gust': it is made to outrun the push by a set amount
+	float	gust = 0.0f;			// 0..1 how much the wind strength varies over time
+	float	flutter = 0.0f;		// 0..1 how much the wind ripples across the cloth (r_meshClothFlutter; 0 = it pushes it evenly)
+	float	timeSec = 0.0f;		// current time for gusts (filled in by MC_Apply)
 	int		xpbd = 0;		// r_meshClothXPBD: 1 = XPBD constraints (compliance, substep independent), 0 = old projection
 	int		xpbdIters = 1;	// r_meshClothXPBDIter: XPBD solver passes per substep
 	float	frictionScale = 1.0f;	// r_meshClothFriction: multiplies every surface's friction (0 = frictionless)
 	float	liftLimit = -2.0f;	// r_meshClothLift: overrides every surface's 'lift': -2 = use the config, -1 = no limit, N = units
 	float	liftAir = 1.0f;		// SJE r_meshClothLiftAir: air from below (a fall, an updraft) and strong wind open the lift limit
-							// behind the attached edge, so a cape's hem may flip up (0 = closed, as before)
+	// behind the attached edge, so a cape's hem may flip up (0 = closed, as before)
 	float	liftSlope = 0.3f;	// SJE r_meshClothLiftSlope: the lift limit drops by this much per unit of cloth length from the
-							// attached edge (0 = level with it, as before): no flat sheet at shoulder height in a jump
+	// attached edge (0 = level with it, as before): no flat sheet at shoulder height in a jump
 	float	breeze = 1.0f;	// SJE r_meshClothBreeze: a light, slowly wandering breeze sways hanging cloth near the camera
-							// (1 = about a unit at the hem of a long cape, 0 = off: still air, the cloth hangs frozen)
+	// (1 = about a unit at the hem of a long cape, 0 = off: still air, the cloth hangs frozen)
 	float	billow = 1.0f;	// SJE r_meshClothBillow: a cape in the air stream of its wearer's travel fills out (pushed
-							// outwards, most a third of the way down its length; 0 = off: only dragged straight back)
+	// outwards, most a third of the way down its length; 0 = off: only dragged straight back)
 	float	wornAir = 0.25f;	// SJE r_meshClothWornAir: cloth worn round the body (a robe, a skirt: it wraps its wearer, who
-							//   stands in the wind's way) and loose layers under it catch at most this part of the travel
-							//   wind (dragQuad, billow), whatever their tether; 1 = all of it, as before
+	//   stands in the wind's way) and loose layers under it catch at most this part of the travel
+	//   wind (dragQuad, billow), whatever their tether; 1 = all of it, as before
+	float	wornWind = 1.0f;	// SJE r_meshClothWornWind: ... but of WIND (weather, pushers) worn outer cloth catches up to this part:
+	//   its cap rises from wornAir towards it with the wind's share of the air against the wearer; 0 = as wornAir
+	float	freeCut = 1.0f;	// SJE r_meshClothFreeCut: free cloth (r_meshClothFree) keeps the cut it has while its wearer stands -
+	//   1 = in wind, 2 = always; 0 = its lengths are the animated mesh's of the moment, as before
 	int		shown = 1;		// SJE r_meshClothShown: 1 = what the character's skin has switched off takes no part: the body
-							//   shapes are fitted to the switched-on surfaces only, and switched-off cloth surfaces hold no
-							//   drawn cloth through the layer rule; 0 = as before (the model's own flags, all cloth)
+	//   shapes are fitted to the switched-on surfaces only, and switched-off cloth surfaces hold no
+	//   drawn cloth through the layer rule; 0 = as before (the model's own flags, all cloth)
 	int		carryFloor = 1;	// SJE r_meshClothCarryFloor: 1 = the body carry (bodyCarry) takes cloth worn round the body (a robe,
-							//   a skirt) and loose layers under it down only as far as its lowest point has room above the
-							//   floor: not into the ground when its wearer drops into a crouch; 0 = as before
+	//   a skirt) and loose layers under it down only as far as its lowest point has room above the
+	//   floor: not into the ground when its wearer drops into a crouch; 0 = as before
 	float	noRoom = 1.0f;	// SJE r_meshClothNoRoom: over 0 = cloth worn round the body (a robe, a skirt) and loose layers
-							//   under it take the shape their wearer's pose gives them while they have no room to hang
-							//   (crouching, kneeling, sitting, lying: the attached edge is nearer the floor than the cloth is
-							//   long); the value scales the pull. 0 = as before
+	//   under it take the shape their wearer's pose gives them while they have no room to hang
+	//   (crouching, kneeling, sitting, lying: the attached edge is nearer the floor than the cloth is
+	//   long); the value scales the pull. 0 = as before
 	int		garment = 1;	// SJE r_meshClothGarment: 1 = a body part that is itself a skirt (a tube round both legs, not made
-							//   cloth: an inner robe) takes no part in the body fit - stiff, it swings with the legs and its
-							//   fitted shapes shook the cloth worn over it at a run; 0 = as before
+	//   cloth: an inner robe) takes no part in the body fit - stiff, it swings with the legs and its
+	//   fitted shapes shook the cloth worn over it at a run; 0 = as before
 	int		shoulders = 1;	// SJE r_meshClothShoulders: 1 = the drawn cloth is kept over what the shoulder bones carry
-							//   (a shoulder plate turns with the arm, into the cape lying over it); with faceCol only
+	//   (a shoulder plate turns with the arm, into the cape lying over it); with faceCol only
 	int		overArms = 1;	// SJE r_meshClothOverArms: 1 = cloth that hangs from shoulder height (a cape, a cloak) lies over
-							//   arms and hands: a hand put behind the back stays under it; with faceCol only
+	//   arms and hands: a hand put behind the back stays under it; with faceCol only
 	int		edgeCol = 0;	// r_meshClothEdgeCol: 1 = cloth edges are also pushed off arms, fists and hilts
 	int		faceCol = 0;	// r_meshClothFaceCol: 1 = the cloth's triangles (not only their corners) are kept out of the whole
-							//   body and on their own side of it (replaces edgeCol: the triangles' edges are tested too)
+	//   body and on their own side of it (replaces edgeCol: the triangles' edges are tested too)
 	int		sleepShown = 1;	// SJE r_meshClothSleepShown: 1 = cloth the skin has switched off (shown) does not keep the rest awake
 	int		armGap = 1;		// SJE r_meshClothArmGap: 1 = a group whose lines have 'armgap G' is kept G further off the arms (0 = ignored)
 	int		limbLie = 1;	// SJE r_meshClothLimbLie: 1 = cloth lying against a still arm is not thrown as 'gone through' it
 	int		inside = 1;		// SJE r_meshClothInside: 1 = in strong wind a loose layer the model has under worn cloth (tunic strips under a
-							//   robe) stays inside that cloth: blown out through it, it is put back; 0 = as before
+	//   robe) stays inside that cloth: blown out through it, it is put back; 0 = as before
 	int		sleep = 0;		// r_meshClothSleep: 1 = cloth at rest on a character standing still stops simulating until something moves it
 	int		selfSub = 0;	// r_meshClothSelfSub: 1 = self-collision ('self' surfaces) in every substep, with cloth-on-cloth friction
 	int		rest = 1;		// SJE r_meshClothRest: 1 = cloth lying on a body that holds still is left to rest by the triangle test:
-							//   no throw 'back to its own side' for cloth that lay clear on a shape's far side when the step began,
-							//   and cloth the animation partly holds is not held further off an arm than the pose drapes it
+	//   no throw 'back to its own side' for cloth that lay clear on a shape's far side when the step began,
+	//   and cloth the animation partly holds is not held further off an arm than the pose drapes it
 	int		ease = 1;		// SJE r_meshClothEase: 1 = a point the shake watchdog let go comes back gently: while the pose holds it
-							//   still the body's triangle test moves it by a small step per call, not at full strength (no throw
-							//   of several units every few seconds where two body shapes dispute a piece of cloth)
+	//   still the body's triangle test moves it by a small step per call, not at full strength (no throw
+	//   of several units every few seconds where two body shapes dispute a piece of cloth)
 	int		calm = 1;		// SJE r_meshClothCalm: 1 = cloth on a body that holds still comes to rest: a self-collision pair that
-							//   shakes loses its closing speed (not where a limb moves the cloth), and a point that only
-							//   trembles in place counts as at rest. 0 = off
+	//   shakes loses its closing speed (not where a limb moves the cloth), and a point that only
+	//   trembles in place counts as at rest. 0 = off
 	int		bendModel = 0;	// r_meshClothBendModel: 0 = bend links (default), 1 = isometric (cotangent) bending
 	float	fine = 0.0f;	// SJE r_meshClothFine: self-colliding cloth (a cape, a cloak) whose spacing (the median length of
-							//   its edges, units) is under this counts as fine. Then (1) with bendModel 0 its loose sheets bend
-							//   by their curvature - bend links hold less the finer the mesh is - (2) the layer rule measures a
-							//   heap pose by the cloth area under the floor, not by the points, and (3) its self-collision keeps
-							//   two points only as far apart as the pose lays them, a touching pair losing its closing speed.
-							//   0 = off (as before)
+	//   its edges, units) is under this counts as fine. Then (1) with bendModel 0 its loose sheets bend
+	//   by their curvature - bend links hold less the finer the mesh is - (2) the layer rule measures a
+	//   heap pose by the cloth area under the floor, not by the points, and (3) its self-collision keeps
+	//   two points only as far apart as the pose lays them, a touching pair losing its closing speed.
+	//   0 = off (as before)
 	int		aero = 0;		// r_meshClothAero: 1 = the air pushes each triangle (drag + lift, area-weighted) instead of each point
-	int		floor;			// 1: floorPt / floorN hold the floor plane under the character (world)
-	float	floorPt[3];
-	float	floorN[3];
+	int		floor = 0;			// 1: floorPt / floorN hold the floor plane under the character (world)
+	float	floorPt[3] = { 0.0f, 0.0f, 0.0f };
+	float	floorN[3] = { 0.0f, 0.0f, 0.0f };
 	int		numWalls = 0;	// r_meshClothWalls: walls round the character (world planes the cloth stays in front of)
-	float	wallPt[8][3];
-	float	wallN[8][3];
-	float	lodDist;		// distance level of detail: the character's distance from the camera
-	float	lodNear;		//   (scaled by the field of view). Beyond lodNear: half the constraint passes,
-	float	lodFar;			//   updated at most every 32 ms. Beyond lodFar: not simulated. 0 = no limit.
-	// water and rain (r_meshClothWater, r_meshClothRain); zero = dry, as before
+	float	wallPt[8][3] = {};
+	float	wallN[8][3] = {};
+	float	lodDist = 0.0f;		// distance level of detail: the character's distance from the camera
+	float	lodNear = 0.0f;		//   (scaled by the field of view). Beyond lodNear: half the constraint passes,
+	float	lodFar = 0.0f;			//   updated at most every 32 ms. Beyond lodFar: every 64 ms, a third of the passes; not
+	//   simulated beyond 3 x lodFar (SJE 2026-12-03). 0 = no limit.
+// water and rain (r_meshClothWater, r_meshClothRain); zero = dry, as before
 	int		water = 0;		// 1: the character stands in water up to waterZ (world height)
 	float	waterZ = 0.0f;
 	float	waterDrag = 0.0f;	// 1/s drag on cloth below waterZ; it also floats up gently there
 	float	wet = 0.0f;		// 0..1 how soaked the cloth is: wet cloth weighs up to twice as much
 	int		hipBone = -1;	// SJE: the skeleton's hip bone (pelvis), for cloth lines with 'bell'; -1 = none
 	float	turb = 1.0f;	// SJE r_meshClothTurbulence: the air a character moves through, or that blows past him, is not one even
-						//   stream: its direction wanders, and eddies travel down the cloth with it (random, smooth, each character
-						//   its own), so the same move does not stream the cloth the same way every time. 0 = off (as before)
+	//   stream: its direction wanders, and eddies travel down the cloth with it (random, smooth, each character
+	//   its own), so the same move does not stream the cloth the same way every time. 0 = off (as before)
 	float	bladeAir = 1.0f;	// SJE r_meshClothBladeAir: a lit blade swung near cloth drags the air beside it along (0 = off)
 	int		numBladeAir = 0;	// ... the blades near this character: their ends now and how fast those move (world, units/s)
-	float	bladeA[MC_MAX_BLADE_AIR][3], bladeB[MC_MAX_BLADE_AIR][3], bladeVA[MC_MAX_BLADE_AIR][3], bladeVB[MC_MAX_BLADE_AIR][3];
+	float	bladeA[MC_MAX_BLADE_AIR][3] = {}, bladeB[MC_MAX_BLADE_AIR][3] = {}, bladeVA[MC_MAX_BLADE_AIR][3] = {},
+		bladeVB[MC_MAX_BLADE_AIR][3] = {};
 	float	dampLag = 0.3f;	// SJE r_meshClothDampLag: seconds by which the frame 'damp' works in follows the character's speed (the
-						//   air he drags along): after a stop or a change of direction the cape swings out. 0 = his speed at once
+	//   air he drags along): after a stop or a change of direction the cape swings out. 0 = his speed at once
 	float	springPose = 1.0f;	// SJE r_meshClothSpringPose: 'spring' lets go at once when the pose itself jumps (an attack, a change of
-						//   animation) and takes hold again slowly: the cape swings on from where it is. 0 = it is pulled after the pose
+	//   animation) and takes hold again slowly: the cape swings on from where it is. 0 = it is pulled after the pose
 	float	tailSide = 1.0f;	// SJE r_meshClothTailSide: with the back to a strong wind the cape goes off to one side and streams
-						//   past the body there (it tries the lee side first, then the other). 0 = it lies on the back
+	//   past the body there (it tries the lee side first, then the other). 0 = it lies on the back
 	float	turnCalm = 1.0f;	// SJE r_meshClothTurnCalm: while the attached edge turns faster than a person turns the shoulders, 'spring'
-						//   and 'ring' let go and 'damp' sideways grows: the cape is not whipped round with every flick of the mouse. 0 = off
+	//   and 'ring' let go and 'damp' sideways grows: the cape is not whipped round with every flick of the mouse. 0 = off
 	float	whirl = 1.0f;	// SJE r_meshClothWhirl: in a turn that goes on round and round (circling, a spin on the spot) the cloth is
-						//   carried with its wearer's turning beyond what a body can do: it streams as in a run, it is not flung out level. 0 = off
+	//   carried with its wearer's turning beyond what a body can do: it streams as in a run, it is not flung out level. 0 = off
 	float	airPhys = 0.0f;	// SJE r_meshClothAirPhys: the air acts on each point by its own speed through it and by how the
-						//   cloth lies to it (drag across the cloth by the square of the speed, next to none along it); the travel wind,
-						//   the linear drag, the sink and landing rules, the lift limit and 'damp' fall away. 0 = off (those rules)
+	//   cloth lies to it (drag across the cloth by the square of the speed, next to none along it); the travel wind,
+	//   the linear drag, the sink and landing rules, the lift limit and 'damp' fall away. 0 = off (those rules)
+	float	backstop = 1.0f;	// SJE r_meshClothBackstop: over 0 = a cloth line's 'backstop D' counts (worn cloth stays in front of its animated place)
 	float	freeCape = 0.0f;	// SJE r_meshClothFree: over 0 = a cloth line's 'free F' counts (with r_meshClothAirPhys): that cloth has no
-						//   lift limit, a storm's gusts and eddies reach it, air along it drags it, wind from behind counts in full
+	//   lift limit, a storm's gusts and eddies reach it, air along it drags it, wind from behind counts in full
 	float	airFree = 1.0f;	// SJE r_meshClothAirFree: moving air (travel, a fall, wind) frees the cloth - its bend links and 'damp'
-						//   give, the eddies are sized by the real air speed, a fall's air counts apart from the wind's, the lift
-						//   limit opens from a slower fall, loose cloth sinks no faster than the air lets it. 0 = as before
+	//   give, the eddies are sized by the real air speed, a fall's air counts apart from the wind's, the lift
+	//   limit opens from a slower fall, loose cloth sinks no faster than the air lets it. 0 = as before
 };
 
 // Per character (instanceKey), eased over time, for the glue (main thread):

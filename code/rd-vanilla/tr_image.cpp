@@ -446,7 +446,7 @@ static void R_MipMap2(unsigned* in, const int inWidth, const int inheight) {
 			}
 		});
 
-	memcpy(in, temp, out_width * out_height * 4);
+	memcpy(in, temp, static_cast<size_t>(out_width) * out_height * 4);
 	R_Free(temp);
 }
 

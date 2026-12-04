@@ -1021,7 +1021,7 @@ gitem_t* FindItemForInventory(int inv);
 
 #define	ITEM_INDEX(x) ((x)-bg_itemlist)
 
-qboolean bg_can_item_be_grabbed(const entityState_t* ent, const playerState_t* ps);
+qboolean BG_CanItemBeGrabbed(const entityState_t* ent, const playerState_t* ps);
 
 // g_dmflags->integer flags
 constexpr auto DF_NO_FALLING = 8;

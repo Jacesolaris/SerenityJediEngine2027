@@ -1908,13 +1908,735 @@ extern void G_BounceMissile(gentity_t* ent, trace_t* trace);
 
 extern qboolean G_CorpseSeenByPlayer(const gentity_t* ent);
 
+// (the parts as bodies: g_limbbody.h, included further down)
+static qboolean LimbBody_Think(gentity_t* ent);
+static qboolean LimbBody_Kick(gentity_t* ent, const vec3_t add);
+static qboolean LimbBody_Has(const gentity_t* ent);
+
+// DH 2026-11-30: cut-off body parts move like things, not like shrapnel (g_limbPhysics 1; 0 = as before). With the
+// shrapnel bounce (G_BounceMissile) a part pushed away at 400 units/s lost three quarters of its speed at the first
+// touch of the floor and stopped dead there, every part made the same flat hop, and in the air it only spun about the
+// upright axis like a top. Now: a push throws it up and away, its own impact (a small bounce off the surface, friction
+// along it), a slide on the floor that friction brakes, and a tumble about all three axes that goes with its speed and
+// ends flat on the floor.
+const float LIMB_RESTITUTION = 0.3f;        // part of the speed into a surface that comes back off it
+const float LIMB_FRICTION = 0.55f;          // friction on a surface (x gravity = what brakes a slide)
+const float LIMB_SLIDE_BOUNCE = 60.0f;      // on the floor with less bounce than this left: it slides
+const float LIMB_SLIDE_START = 40.0f;       // ... if it is this fast along the floor; else it stops
+const float LIMB_SLIDE_STOP = 25.0f;        // units/s under which a slide ends
+const float LIMB_SPIN_MAX = 720.0f;         // degrees/s
+const float LIMB_FLOP_RATE = 7.0f;          // 1/s: on the floor its pitch and roll go to flat at this rate
+const float LIMB_WATER_DRAG = 3.0f;         // 1/s: what water takes of its speed
+const float LIMB_WATER_LIFT = 0.8f;         // part of gravity the water carries (it sinks slowly)
+// (whether a part slides is kept in its bounceCount: unused for a "limb" entity, and saved with it)
+
+static cvar_t* G_LimbPhysicsCvar()
+{
+	static cvar_t* cv = nullptr;
+	if (!cv)
+	{
+		cv = gi.cvar("g_limbPhysics", "1", CVAR_ARCHIVE);
+	}
+	return cv;
+}
+
+// the spin from here on: 'keep' of what it has, and a new part that goes with 'speed' (pitch most: end over end)
+static void LimbSpin(gentity_t* ent, const float keep, const float speed)
+{
+	EvaluateTrajectory(&ent->s.apos, level.time, ent->currentAngles);
+	const float part[3] = { 0.9f, 0.35f, 0.6f };
+	for (int i = 0; i < 3; i++)
+	{
+		float rate = (ent->s.apos.trType == TR_LINEAR ? ent->s.apos.trDelta[i] * keep : 0.0f) + Q_flrand(-1.0f, 1.0f) * speed * part[i];
+		if (rate > LIMB_SPIN_MAX)
+		{
+			rate = LIMB_SPIN_MAX;
+		}
+		else if (rate < -LIMB_SPIN_MAX)
+		{
+			rate = -LIMB_SPIN_MAX;
+		}
+		ent->s.apos.trDelta[i] = rate;
+	}
+	VectorCopy(ent->currentAngles, ent->s.apos.trBase);
+	ent->s.apos.trTime = level.time;
+	ent->s.apos.trType = TR_LINEAR;
+}
+
+// A saber slice piece (count -1) is the body's own model with the other side cut away: pitch 0 and roll 0 is UPRIGHT,
+// as he stood - with the rule for limbs (roll to 0 or 180, any pitch) a cut-off upper body stood on the floor like a
+// bust, and slid on upright when it was pushed. It LIES when its pitch or its roll is 90 degrees either way: the
+// one of the two that is nearer goes there, the other stays as it is.
+static void LimbLieAngles(const vec3_t ang, vec3_t lie)
+{
+	const float pitch = AngleNormalize180(ang[0]), roll = AngleNormalize180(ang[2]);
+	VectorCopy(ang, lie);
+	if (fabsf(90.0f - fabsf(pitch)) <= fabsf(90.0f - fabsf(roll)))
+	{
+		lie[0] = pitch < 0.0f ? -90.0f : 90.0f;
+	}
+	else
+	{
+		lie[2] = roll < 0.0f ? -90.0f : 90.0f;
+	}
+}
+
+// on the floor it flops: its pitch and roll go to the pose it will lie in (quickly at first, then slower) - a slice
+// piece to lying, a limb to the flat pose LimbThink turns a stopped limb to; 'yaw_keep' of its turn about the upright
+// axis stays
+static void LimbFlop(gentity_t* ent, const float yaw_keep)
+{
+	EvaluateTrajectory(&ent->s.apos, level.time, ent->currentAngles);
+	const float yaw_rate = ent->s.apos.trType == TR_LINEAR ? ent->s.apos.trDelta[1] * yaw_keep : 0.0f;
+	for (int i = 0; i < 3; i++)
+	{
+		ent->currentAngles[i] = AngleNormalize180(ent->currentAngles[i]);
+	}
+	VectorClear(ent->s.apos.trDelta);
+	ent->s.apos.trDelta[1] = yaw_rate;
+	if (ent->count == -1)
+	{
+		vec3_t lie = {};
+		LimbLieAngles(ent->currentAngles, lie);
+		ent->s.apos.trDelta[0] = AngleNormalize180(lie[0] - ent->currentAngles[0]) * LIMB_FLOP_RATE;
+		ent->s.apos.trDelta[2] = AngleNormalize180(lie[2] - ent->currentAngles[2]) * LIMB_FLOP_RATE;
+		VectorCopy(ent->currentAngles, ent->s.apos.trBase);
+		ent->s.apos.trTime = level.time;
+		ent->s.apos.trType = TR_LINEAR;
+		return;
+	}
+	if (ent->s.angles2[0] != -1
+		&& !(ent->owner && ent->owner->client && ent->owner->client->NPC_class == CLASS_PROTOCOL && ent->count == BOTH_DISMEMBER_TORSO1))
+	{
+		const float flat = ent->currentAngles[0] > 90.0f || ent->currentAngles[0] < -90.0f ? 180.0f : 0.0f;
+		ent->s.apos.trDelta[0] = AngleNormalize180(flat - ent->currentAngles[0]) * LIMB_FLOP_RATE;
+	}
+	if (ent->s.angles2[2] != -1)
+	{
+		const float flat = ent->currentAngles[2] > 90.0f || ent->currentAngles[2] < -90.0f ? 180.0f : 0.0f;
+		ent->s.apos.trDelta[2] = AngleNormalize180(flat - ent->currentAngles[2]) * LIMB_FLOP_RATE;
+	}
+	VectorCopy(ent->currentAngles, ent->s.apos.trBase);
+	ent->s.apos.trTime = level.time;
+	ent->s.apos.trType = TR_LINEAR;
+}
+
+// a part is about to be given a new spin: it starts from the pose it has NOW. (A push sets the start time and the rate
+// of its turn but not the base: a part that had turned flat where it lay jumped back to the pose it had landed in.)
+void G_LimbAngles(gentity_t* limb)
+{
+	if (!limb || !limb->classname || Q_stricmp("limb", limb->classname) != 0 || !G_LimbPhysicsCvar()->integer)
+	{
+		return;
+	}
+	EvaluateTrajectory(&limb->s.apos, level.time, limb->currentAngles);
+	VectorCopy(limb->currentAngles, limb->s.apos.trBase);
+}
+
+// a part has just been given its speed: its tumble, and for a Force push or pull (by 'by') its weight and its arc
+void G_LimbTumble(gentity_t* limb, const gentity_t* by)
+{
+	if (!limb || !G_LimbPhysicsCvar()->integer)
+	{
+		return;
+	}
+	float* v = limb->s.pos.trDelta;
+	if (by)
+	{
+		// a trunk piece is heavy; no two parts fly alike
+		const qboolean heavy = limb->maxs[0] >= 6.0f ? qtrue : qfalse;
+		VectorScale(v, (heavy ? 0.65f : 1.0f) * Q_flrand(0.85f, 1.15f), v);
+		// thrown up and away (it only skimmed the floor: 100 units/s up at 400 along)
+		const float lift = heavy ? Q_flrand(0.2f, 0.35f) : Q_flrand(0.3f, 0.55f);
+		float along = sqrtf(v[0] * v[0] + v[1] * v[1]);
+		const float gravity = g_gravity->value;
+		if (gravity > 0 && along > 1.0f)
+		{
+			const float to[2] = { by->currentOrigin[0] - limb->currentOrigin[0], by->currentOrigin[1] - limb->currentOrigin[1] };
+			const float dist = sqrtf(to[0] * to[0] + to[1] * to[1]);
+			if (dist > 1.0f && v[0] * to[0] + v[1] * to[1] > 0.7f * along * dist)
+			{
+				// a PULL: it comes down at his feet. (A pull is twice as fast as a push - 800 units/s: the part flew
+				// past him, as far again and more.) How far it goes at this lift, for 1 unit/s along under 1 unit/s^2
+				// of gravity: its arc, the hop of its bounce and its slide (LimbImpact, LimbSlideStep).
+				const float hit = LIMB_FRICTION * (1.0f + LIMB_RESTITUTION) * lift;
+				const float left1 = 1.0f - hit > 0.0f ? 1.0f - hit : 0.0f;
+				const float left2 = left1 - hit * LIMB_RESTITUTION > 0.0f ? left1 - hit * LIMB_RESTITUTION : 0.0f;
+				const float reach = 2.0f * lift + left1 * 2.0f * LIMB_RESTITUTION * lift + left2 * left2 / (2.0f * LIMB_FRICTION);
+				const float most = sqrtf((dist > 70.0f ? dist - 40.0f : 30.0f) * gravity / reach);
+				if (along > most)
+				{
+					v[0] *= most / along;
+					v[1] *= most / along;
+					along = most;
+				}
+				v[2] = along * lift;
+			}
+			else if (v[2] < along * lift)
+			{
+				v[2] = along * lift;
+			}
+		}
+	}
+	limb->bounceCount = 0;
+	limb->pushDebounceTime = 0; // (LimbStuck starts over)
+	if (LimbBody_Has(limb))
+	{
+		return; // a body makes its own tumble as it is set going (g_limbbody.h)
+	}
+	const float speed = VectorLength(v);
+	LimbSpin(limb, 0.0f, speed > 120.0f ? speed : 120.0f);
+	if (by && limb->count == -1)
+	{
+		// a slice piece goes over the way it is thrown, its top first (a piece that stands: pitch is its turn about
+		// its own left, roll about its own front) - on top of the chance spin
+		const float along = sqrtf(v[0] * v[0] + v[1] * v[1]);
+		if (along > 1.0f)
+		{
+			const float turn = DEG2RAD(vectoyaw(v) - limb->currentAngles[1]);
+			const float over = along * 0.6f;
+			limb->s.apos.trDelta[0] += over * cosf(turn);
+			limb->s.apos.trDelta[2] -= over * sinf(turn);
+			for (int i = 0; i < 3; i += 2)
+			{
+				if (limb->s.apos.trDelta[i] > LIMB_SPIN_MAX)
+				{
+					limb->s.apos.trDelta[i] = LIMB_SPIN_MAX;
+				}
+				else if (limb->s.apos.trDelta[i] < -LIMB_SPIN_MAX)
+				{
+					limb->s.apos.trDelta[i] = -LIMB_SPIN_MAX;
+				}
+			}
+		}
+	}
+}
+
+// --- DH 2026-11-30, stage A: what an impact sounds and looks like (g_limbEffects 1; 0 = silent, no marks) ---
+static cvar_t* G_LimbEffectsCvar()
+{
+	static cvar_t* cv = nullptr;
+	if (!cv)
+	{
+		cv = gi.cvar("g_limbEffects", "1", CVAR_ARCHIVE);
+	}
+	return cv;
+}
+
+// only the living bleed (the classes CG_Limb gives blood to)
+static qboolean LimbBleeds(const gentity_t* limb)
+{
+	if (!limb->owner || !limb->owner->inuse || !limb->owner->client)
+	{
+		return qfalse;
+	}
+	switch (limb->owner->client->NPC_class)
+	{
+	case CLASS_ATST:
+	case CLASS_GONK:
+	case CLASS_INTERROGATOR:
+	case CLASS_MARK1:
+	case CLASS_MARK2:
+	case CLASS_MOUSE:
+	case CLASS_PROBE:
+	case CLASS_PROTOCOL:
+	case CLASS_R2D2:
+	case CLASS_R5D2:
+	case CLASS_REMOTE:
+	case CLASS_SEEKER:
+	case CLASS_SENTRY:
+	case CLASS_SBD:
+	case CLASS_BATTLEDROID:
+	case CLASS_DROIDEKA:
+	case CLASS_OBJECT:
+	case CLASS_ASSASSIN_DROID:
+	case CLASS_SABER_DROID:
+		return qfalse;
+	default:
+		return qtrue;
+	}
+}
+
+// a part comes down hard ('into' = its speed into the surface): a thud, and a blood mark where it hit.
+// (useDebounceTime = when this part may thud again: unused for a "limb" entity)
+static void LimbThud(gentity_t* ent, const trace_t* trace, const float into)
+{
+	if (into < 150.0f || level.time < ent->useDebounceTime || !G_LimbEffectsCvar()->integer)
+	{
+		return;
+	}
+	ent->useDebounceTime = level.time + 400;
+	static int s_thudTime = 0, s_thudCount = 0; // three at most in 100 ms: a heap of parts is one noise
+	if (level.time - s_thudTime > 100 || level.time < s_thudTime)
+	{
+		s_thudTime = level.time;
+		s_thudCount = 0;
+	}
+	if (s_thudCount++ < 3)
+	{
+		// (a small part: the light thud sound/effects/body_slam, the team's choice. It was
+		// sound/weapons/impacts/flesh_impact - the sound of a shot hitting a body: "why is the cut off bodypart giving off
+		// a blaster impact sound when dropped", 2026-12-02)
+		G_SoundOnEnt(ent, CHAN_BODY, ent->maxs[0] >= 6.0f
+			? va("sound/player/bodyfall_human%d.wav", Q_irand(1, 3))
+			: va("sound/effects/body_slam%d.wav", Q_irand(1, 2)));
+	}
+	if (trace->plane.normal[2] > -0.5f && LimbBleeds(ent))
+	{
+		// (the game's own mark shader gfx/effects/bloodsplat; the effects blood/splat_* name images the game does not have)
+		CG_ImpactMark(cgi_R_RegisterShader("gfx/effects/bloodsplat"), trace->endpos, trace->plane.normal, Q_flrand(0.0f, 360.0f),
+			1.0f, 1.0f, 1.0f, 1.0f, qfalse, ent->maxs[0] >= 6.0f || into > 300.0f ? 9.0f : 5.0f, qfalse);
+	}
+}
+
+static void LimbImpact(gentity_t* ent, const trace_t* trace)
+{
+	if (trace->startsolid || trace->allsolid || DotProduct(trace->plane.normal, trace->plane.normal) < 0.5f)
+	{
+		// stuck in the world: it stays where it is (the caller turns it flat)
+		ent->bounceCount = 0;
+		G_SetOrigin(ent, ent->currentOrigin);
+		gi.linkentity(ent);
+		return;
+	}
+	vec3_t v = {}, vt = {};
+	EvaluateTrajectoryDelta(&ent->s.pos, level.time, v);
+	const float vn = DotProduct(v, trace->plane.normal);
+	VectorMA(v, -vn, trace->plane.normal, vt);
+	const float into = vn < 0.0f ? -vn : 0.0f;
+	const float bounce = into * LIMB_RESTITUTION;
+	LimbThud(ent, trace, into);
+	// friction of the impact: it takes as much of the speed along the surface as the part hits it hard
+	float along = VectorLength(vt);
+	if (along > 0.0f)
+	{
+		const float left = along - LIMB_FRICTION * (1.0f + LIMB_RESTITUTION) * into;
+		VectorScale(vt, left > 0.0f ? left / along : 0.0f, vt);
+		along = left > 0.0f ? left : 0.0f;
+	}
+	VectorAdd(trace->endpos, trace->plane.normal, ent->currentOrigin); // a unit off the surface
+	VectorCopy(ent->currentOrigin, ent->s.pos.trBase);
+	ent->s.pos.trTime = level.time;
+	VectorCopy(trace->plane.normal, ent->pos1);
+	if (trace->plane.normal[2] > 0.7f && bounce < LIMB_SLIDE_BOUNCE)
+	{
+		if (along > LIMB_SLIDE_START)
+		{
+			// it slides on, and flops flat as it goes
+			const qboolean bump = ent->bounceCount && into < 40.0f ? qtrue : qfalse;
+			VectorCopy(vt, ent->s.pos.trDelta);
+			ent->s.pos.trType = TR_LINEAR;
+			ent->bounceCount = 1;
+			if (!bump)
+			{
+				// (a slide that only meets the next face of an uneven floor keeps its turn: a new chance spin at every
+				// seam made it twitch)
+				LimbSpin(ent, 0.5f, along);
+			}
+			LimbFlop(ent, 1.0f);
+		}
+		else
+		{
+			ent->bounceCount = 0;
+			G_SetOrigin(ent, ent->currentOrigin); // it lies (the caller turns it flat)
+		}
+		gi.linkentity(ent);
+		return;
+	}
+	VectorMA(vt, bounce, trace->plane.normal, ent->s.pos.trDelta);
+	ent->s.pos.trType = TR_GRAVITY;
+	ent->bounceCount = 0;
+	LimbSpin(ent, 0.5f, VectorLength(ent->s.pos.trDelta) * 0.6f);
+	gi.linkentity(ent);
+}
+
+// one think of a part that slides on the floor: friction; qtrue when the slide has just ended (it lies now)
+static qboolean LimbSlideStep(gentity_t* ent)
+{
+	if (!ent->bounceCount)
+	{
+		return qfalse;
+	}
+	if (ent->s.pos.trType != TR_LINEAR || !G_LimbPhysicsCvar()->integer)
+	{
+		ent->bounceCount = 0; // pushed, gripped or thrown meanwhile
+		return qfalse;
+	}
+	trace_t down;
+	vec3_t below = {};
+	VectorCopy(ent->currentOrigin, below);
+	below[2] -= 6.0f;
+	gi.trace(&down, ent->currentOrigin, ent->mins, ent->maxs, below, ent->owner ? ent->owner->s.number : ENTITYNUM_NONE,
+		ent->clipmask, static_cast<EG2_Collision>(0), 0);
+	VectorCopy(ent->currentOrigin, ent->s.pos.trBase);
+	const float dt = (level.time - ent->s.pos.trTime) * 0.001f;
+	ent->s.pos.trTime = level.time;
+	if (down.fraction == 1.0f && !down.startsolid)
+	{
+		// the floor has ended under it: it falls on with the speed it has
+		ent->bounceCount = 0;
+		ent->s.pos.trType = TR_GRAVITY;
+		return qfalse;
+	}
+	const float speed = VectorLength(ent->s.pos.trDelta);
+	const float step = dt > 0.0f ? dt : 0.05f;
+	float slower = speed - LIMB_FRICTION * (g_gravity->value > 100.0f ? g_gravity->value : 100.0f) * step;
+	if (ent->waterlevel)
+	{
+		slower -= LIMB_WATER_DRAG * speed * step; // under water
+	}
+	if (slower < LIMB_SLIDE_STOP || speed < 1.0f)
+	{
+		ent->bounceCount = 0;
+		G_SetOrigin(ent, ent->currentOrigin);
+		gi.linkentity(ent);
+		return qtrue;
+	}
+	VectorScale(ent->s.pos.trDelta, slower / speed, ent->s.pos.trDelta);
+	if (!down.startsolid && down.plane.normal[2] > 0.7f)
+	{
+		// along the floor it lies on (a slope)
+		VectorMA(ent->s.pos.trDelta, -DotProduct(ent->s.pos.trDelta, down.plane.normal), down.plane.normal, ent->s.pos.trDelta);
+	}
+	// it flops flat as it goes, its turn about the upright axis dies down with its speed
+	LimbFlop(ent, slower / speed);
+	return qfalse;
+}
+
+// water (lava, slime): it takes the part's speed and carries most of its weight - it sinks slowly; a splash where a
+// fast part goes in. 'was' = where the part was a think ago.
+static void LimbWater(gentity_t* ent, const vec3_t was)
+{
+	const qboolean in_water = gi.pointcontents(ent->currentOrigin, ent->s.number) & MASK_WATER ? qtrue : qfalse;
+	if (in_water && !ent->waterlevel)
+	{
+		vec3_t v = {};
+		EvaluateTrajectoryDelta(&ent->s.pos, level.time, v);
+		if (VectorLength(v) > 100.0f)
+		{
+			trace_t surface;
+			gi.trace(&surface, was, vec3_origin, vec3_origin, ent->currentOrigin, ent->s.number, MASK_WATER,
+				static_cast<EG2_Collision>(0), 0);
+			if (surface.fraction < 1.0f && !surface.startsolid)
+			{
+				vec3_t axis[3] = { { 0.0f, 0.0f, 1.0f }, { 0.0f, 1.0f, 0.0f }, { 1.0f, 0.0f, 0.0f } };
+				G_PlayEffect(surface.contents & CONTENTS_LAVA ? "env/lava_splash" : surface.contents & CONTENTS_SLIME ? "env/acid_splash" : "env/water_impact",
+					surface.endpos, axis);
+			}
+		}
+	}
+	ent->waterlevel = in_water ? 1 : 0;
+	if (!in_water || ent->s.pos.trType != TR_GRAVITY)
+	{
+		return; // (a slide under water is braked in LimbSlideStep)
+	}
+	// the fall starts over from here with what the water has done to its speed since the last think
+	vec3_t v = {};
+	EvaluateTrajectoryDelta(&ent->s.pos, level.time, v);
+	float dt = (level.time - ent->s.pos.trTime) * 0.001f;
+	if (dt > 0.1f || dt <= 0.0f)
+	{
+		dt = 0.05f;
+	}
+	VectorScale(v, 1.0f - LIMB_WATER_DRAG * dt, v);
+	v[2] += LIMB_WATER_LIFT * g_gravity->value * dt;
+	VectorCopy(ent->currentOrigin, ent->s.pos.trBase);
+	VectorCopy(v, ent->s.pos.trDelta);
+	ent->s.pos.trTime = level.time;
+}
+
+// a moving part that gets nowhere: qtrue when it has just been stopped where it is - it has not come 4 units in half a
+// second (wedged between two steep faces, hopping on the spot: it would never lie). And a part that has fallen for
+// ten seconds without touching anything is out of the world: it goes.
+// (pushDebounceTime = when it is looked at next, pos3 = where it was then: unused for a "limb" entity, saved with it)
+static qboolean LimbStuck(gentity_t* ent)
+{
+	if (ent->s.pos.trType == TR_GRAVITY && !ent->waterlevel && level.time - ent->s.pos.trTime > 10000)
+	{
+		ent->e_ThinkFunc = thinkF_G_FreeEntity;
+		return qfalse;
+	}
+	if (level.time < ent->pushDebounceTime)
+	{
+		return qfalse;
+	}
+	const qboolean stuck = ent->pushDebounceTime && DistanceSquared(ent->currentOrigin, ent->pos3) < 16.0f ? qtrue : qfalse;
+	VectorCopy(ent->currentOrigin, ent->pos3);
+	ent->pushDebounceTime = level.time + 500;
+	if (!stuck)
+	{
+		return qfalse;
+	}
+	ent->bounceCount = 0;
+	G_SetOrigin(ent, ent->currentOrigin);
+	gi.linkentity(ent);
+	return qtrue;
+}
+
+// a part that lies: is what it lies on still there? A lift that went down left it hanging in the air, one that came up
+// swallowed it, a floor that broke away likewise. qtrue when it has just begun to fall or rides something that moves -
+// this think is done then.
+static qboolean LimbGround(gentity_t* ent)
+{
+	if (!G_LimbPhysicsCvar()->integer)
+	{
+		return qfalse;
+	}
+	const int pass = ent->owner ? ent->owner->s.number : ENTITYNUM_NONE;
+	trace_t down;
+	vec3_t below = {};
+	VectorCopy(ent->currentOrigin, below);
+	below[2] -= 4.0f;
+	gi.trace(&down, ent->currentOrigin, ent->mins, ent->maxs, below, pass, ent->clipmask, static_cast<EG2_Collision>(0), 0);
+	if (down.startsolid || down.allsolid)
+	{
+		// something has moved into it: onto its top, if that is within 48 units (else it is in the world for good)
+		trace_t top;
+		vec3_t above = {};
+		VectorCopy(ent->currentOrigin, above);
+		above[2] += 48.0f;
+		gi.trace(&top, above, ent->mins, ent->maxs, ent->currentOrigin, pass, ent->clipmask, static_cast<EG2_Collision>(0), 0);
+		if (top.startsolid || top.allsolid || top.fraction == 1.0f)
+		{
+			return qfalse;
+		}
+		top.endpos[2] += 1.0f;
+		G_SetOrigin(ent, top.endpos);
+		gi.linkentity(ent);
+		ent->nextthink = level.time + 50;
+		return qtrue;
+	}
+	if (down.fraction == 1.0f)
+	{
+		// nothing under it any more: it falls
+		VectorCopy(ent->currentOrigin, ent->s.pos.trBase);
+		VectorClear(ent->s.pos.trDelta);
+		ent->s.pos.trTime = level.time;
+		ent->s.pos.trType = TR_GRAVITY;
+		ent->bounceCount = 0;
+		ent->pushDebounceTime = 0;
+		ent->nextthink = level.time + 50;
+		return qtrue;
+	}
+	if (down.entityNum < ENTITYNUM_WORLD && g_entities[down.entityNum].inuse && g_entities[down.entityNum].s.pos.trType != TR_STATIONARY)
+	{
+		// on something that moves (a lift going down): it stays on it
+		down.endpos[2] += 1.0f;
+		G_SetOrigin(ent, down.endpos);
+		gi.linkentity(ent);
+		ent->nextthink = level.time + 50;
+		return qtrue;
+	}
+	return qfalse;
+}
+
+// (for the cgame: is the parts' own physics on?)
+qboolean G_LimbPhysicsOn()
+{
+	return G_LimbPhysicsCvar()->integer ? qtrue : qfalse;
+}
+
+// --- DH 2026-11-30, stage A: what else moves the parts (g_limbPhysics) ---
+// a part gets a speed from outside (a blast, a blade, a foot): 'add' goes on top of the speed it has, it wakes if it
+// lay. From where it is at this moment - its last think is up to 50 ms old - but not past what is in its way.
+void G_LimbKick(gentity_t* limb, const vec3_t add)
+{
+	if (!limb || !limb->inuse || limb->client || limb->e_ThinkFunc != thinkF_LimbThink || !G_LimbPhysicsCvar()->integer)
+	{
+		return;
+	}
+	if (limb->s.pos.trType == TR_LINEAR && !limb->bounceCount)
+	{
+		return; // held in the grip
+	}
+	if (LimbBody_Kick(limb, add))
+	{
+		return; // a body in motion takes it by itself (g_limbBody)
+	}
+	vec3_t v = {}, now = {};
+	VectorCopy(limb->currentOrigin, now);
+	if (limb->s.pos.trType != TR_STATIONARY)
+	{
+		trace_t tr;
+		EvaluateTrajectoryDelta(&limb->s.pos, level.time, v);
+		EvaluateTrajectory(&limb->s.pos, level.time, now);
+		gi.trace(&tr, limb->currentOrigin, limb->mins, limb->maxs, now, limb->owner ? limb->owner->s.number : ENTITYNUM_NONE,
+			limb->clipmask, static_cast<EG2_Collision>(0), 0);
+		VectorCopy(tr.endpos, now);
+	}
+	VectorAdd(v, add, v);
+	VectorCopy(now, limb->currentOrigin);
+	VectorCopy(now, limb->s.pos.trBase);
+	VectorCopy(v, limb->s.pos.trDelta);
+	limb->s.pos.trTime = level.time;
+	limb->s.pos.trType = TR_GRAVITY;
+	limb->nextthink = level.time + 50;
+	gi.linkentity(limb);
+	G_LimbTumble(limb, nullptr);
+}
+
+// an explosion - or a shot that lands next to them - throws the parts within 'radius': away from it and up, less the
+// further they are, not through a wall. 'strength' = units/s right at its centre.
+void G_LimbBlast(const vec3_t origin, const float radius, const float strength)
+{
+	if (radius < 8.0f || strength < 40.0f || !G_LimbPhysicsCvar()->integer)
+	{
+		return;
+	}
+	static gentity_t* blast_list[MAX_GENTITIES]; // (static: too big for the stack; nothing in here comes back in)
+	vec3_t mins = {}, maxs = {};
+	for (int i = 0; i < 3; i++)
+	{
+		mins[i] = origin[i] - radius;
+		maxs[i] = origin[i] + radius;
+	}
+	const int count = gi.EntitiesInBox(mins, maxs, blast_list, MAX_GENTITIES);
+	for (int i = 0; i < count; i++)
+	{
+		gentity_t* limb = blast_list[i];
+		if (!limb || !limb->inuse || limb->client || limb->e_ThinkFunc != thinkF_LimbThink)
+		{
+			continue;
+		}
+		vec3_t dir = {};
+		VectorSubtract(limb->currentOrigin, origin, dir);
+		const float dist = VectorNormalize(dir);
+		if (dist >= radius)
+		{
+			continue;
+		}
+		trace_t tr;
+		gi.trace(&tr, origin, vec3_origin, vec3_origin, limb->currentOrigin, ENTITYNUM_NONE, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
+		if (tr.fraction < 1.0f && !tr.startsolid)
+		{
+			continue; // a wall between
+		}
+		const float push = strength * (1.0f - dist / radius) * (limb->maxs[0] >= 6.0f ? 0.65f : 1.0f) * Q_flrand(0.85f, 1.15f);
+		if (push < 40.0f)
+		{
+			continue;
+		}
+		if (dist < 1.0f)
+		{
+			VectorSet(dir, 0.0f, 0.0f, 1.0f);
+		}
+		dir[2] += 0.5f; // up and away
+		VectorNormalize(dir);
+		vec3_t add = {};
+		VectorScale(dir, push, add);
+		G_LimbKick(limb, add);
+	}
+}
+
+// a SWUNG blade throws the parts that lie or slide where it goes through, the way its tip moves. 'tip_old' = where the
+// tip was 50 ms ago. Not a piece in flight: the one just cut off has its own way.
+// (fly_sound_debounce_time = when a blade or a foot may move this part again: unused for a "limb" entity)
+void G_LimbSaberSweep(const gentity_t* owner, const vec3_t base, const vec3_t tip, const vec3_t tip_old)
+{
+	if (!G_LimbPhysicsCvar()->integer)
+	{
+		return;
+	}
+	vec3_t move = {};
+	VectorSubtract(tip, tip_old, move);
+	if (owner && owner->client)
+	{
+		VectorMA(move, -0.05f, owner->client->ps.velocity, move); // against its owner: carried along is not swung
+	}
+	const float way = VectorLength(move);
+	if (way < 12.0f || way > 400.0f)
+	{
+		return; // slower than 240 units/s; or no old place yet
+	}
+	static gentity_t* sweep_list[MAX_GENTITIES];
+	vec3_t mins = {}, maxs = {}, blade = {};
+	for (int i = 0; i < 3; i++)
+	{
+		mins[i] = (base[i] < tip[i] ? base[i] : tip[i]) - 12.0f;
+		maxs[i] = (base[i] > tip[i] ? base[i] : tip[i]) + 12.0f;
+	}
+	VectorSubtract(tip, base, blade);
+	const float blade_sq = DotProduct(blade, blade);
+	const int count = gi.EntitiesInBox(mins, maxs, sweep_list, MAX_GENTITIES);
+	for (int i = 0; i < count; i++)
+	{
+		gentity_t* limb = sweep_list[i];
+		if (!limb || !limb->inuse || limb->client || limb->e_ThinkFunc != thinkF_LimbThink
+			|| limb->s.pos.trType == TR_GRAVITY || limb->s.pos.trType == TR_LINEAR_STOP || level.time < limb->fly_sound_debounce_time)
+		{
+			continue;
+		}
+		// how near the blade it is
+		vec3_t to = {}, near_pt = {};
+		VectorSubtract(limb->currentOrigin, base, to);
+		float t = blade_sq > 0.0f ? DotProduct(to, blade) / blade_sq : 0.0f;
+		t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+		VectorMA(base, t, blade, near_pt);
+		if (Distance(near_pt, limb->currentOrigin) > 8.0f + limb->maxs[0])
+		{
+			continue;
+		}
+		vec3_t add = {};
+		float speed = way * 20.0f * 0.35f; // a third of the blade's speed there
+		if (speed > 380.0f)
+		{
+			speed = 380.0f;
+		}
+		VectorScale(move, speed / way, add);
+		add[2] += 80.0f;
+		limb->fly_sound_debounce_time = level.time + 300;
+		G_LimbKick(limb, add);
+	}
+}
+
+// someone who runs kicks the parts that lie at his feet along a little (a trunk piece is only nudged)
+void G_LimbFeet(const gentity_t* ent)
+{
+	if (!ent || !ent->client || ent->health <= 0 || ent->client->ps.groundEntityNum == ENTITYNUM_NONE || !G_LimbPhysicsCvar()->integer)
+	{
+		return;
+	}
+	const float* v = ent->client->ps.velocity;
+	if (v[0] * v[0] + v[1] * v[1] < 150.0f * 150.0f)
+	{
+		return;
+	}
+	static int s_feetTime[MAX_GENTITIES];
+	const int n = ent->s.number;
+	if (level.time >= s_feetTime[n] && level.time - s_feetTime[n] < 100)
+	{
+		return;
+	}
+	s_feetTime[n] = level.time;
+	static gentity_t* feet_list[MAX_GENTITIES];
+	vec3_t mins = {}, maxs = {};
+	VectorSet(mins, ent->currentOrigin[0] - 18.0f, ent->currentOrigin[1] - 18.0f, ent->currentOrigin[2] + ent->mins[2] - 2.0f);
+	VectorSet(maxs, ent->currentOrigin[0] + 18.0f, ent->currentOrigin[1] + 18.0f, ent->currentOrigin[2] + ent->mins[2] + 14.0f);
+	const int count = gi.EntitiesInBox(mins, maxs, feet_list, MAX_GENTITIES);
+	for (int i = 0; i < count; i++)
+	{
+		gentity_t* limb = feet_list[i];
+		if (!limb || !limb->inuse || limb->client || limb->e_ThinkFunc != thinkF_LimbThink
+			|| limb->s.pos.trType != TR_STATIONARY || level.time < limb->fly_sound_debounce_time)
+		{
+			continue;
+		}
+		const float part = (limb->maxs[0] >= 6.0f ? 0.3f : 0.65f) * Q_flrand(0.8f, 1.2f);
+		vec3_t add = {};
+		VectorSet(add, v[0] * part + Q_flrand(-40.0f, 40.0f), v[1] * part + Q_flrand(-40.0f, 40.0f), Q_flrand(40.0f, 90.0f));
+		limb->fly_sound_debounce_time = level.time + 500;
+		G_LimbKick(limb, add);
+	}
+}
+
 void LimbThink(gentity_t* ent)
 {
 	//FIXME: just use object thinking?
 	vec3_t origin = {};
 	trace_t tr;
 
-	ent->nextthink = level.time + FRAMETIME;
+	// (a moving part thinks every 50 ms with g_limbPhysics: its slide is braked step by step)
+	ent->nextthink = level.time + (G_LimbPhysicsCvar()->integer && ent->s.pos.trType != TR_STATIONARY ? 50 : FRAMETIME);
 	if (ent->owner
 		&& ent->owner->client
 		&& ent->owner->client->ps.eFlags & EF_HELD_BY_RANCOR)
@@ -1923,15 +2645,25 @@ void LimbThink(gentity_t* ent)
 		return;
 	}
 
-	if (ent->enemy)
+	if (ent->enemy && level.time >= ent->attackDebounceTime)
 	{
 		//alert people that I am a piece of one of their friends
+		// (once per 100 ms: a moving part thinks every 50 ms with g_limbPhysics; attackDebounceTime is unused for a limb)
 		AddSightEvent(ent->enemy, ent->currentOrigin, 384, AEL_DISCOVERED);
+		ent->attackDebounceTime = level.time + FRAMETIME;
 	}
 
+	if (LimbBody_Think(ent))
+	{
+		return; // it is a body in motion (g_limbBody)
+	}
 	if (ent->s.pos.trType == TR_STATIONARY)
 	{
 		//stopped
+		if (!LimbBody_Has(ent) && !ent->splashDamage && LimbGround(ent))
+		{
+			return; // what it lay on has gone or moves (g_limbPhysics)
+		}
 		if (ent->count == -1 && level.time > ent->s.apos.trTime + ent->s.apos.trDuration)
 		{
 			// saber slice piece: stays as long as its body does and goes with it (corpse removal)
@@ -1982,6 +2714,8 @@ void LimbThink(gentity_t* ent)
 	gi.trace(&tr, ent->currentOrigin, ent->mins, ent->maxs, origin,
 		ent->owner ? ent->owner->s.number : ENTITYNUM_NONE, ent->clipmask, static_cast<EG2_Collision>(0), 0);
 
+	vec3_t limb_was = {};
+	VectorCopy(ent->currentOrigin, limb_was);
 	VectorCopy(tr.endpos, ent->currentOrigin);
 	if (tr.startsolid)
 	{
@@ -1990,13 +2724,38 @@ void LimbThink(gentity_t* ent)
 
 	gi.linkentity(ent);
 
-	if (tr.fraction != 1)
+	qboolean limb_stuck = qfalse;
+	if (G_LimbPhysicsCvar()->integer)
 	{
-		G_BounceMissile(ent, &tr);
+		LimbWater(ent, limb_was);
+		limb_stuck = LimbStuck(ent);
+	}
+
+	if (limb_stuck || tr.fraction != 1 || LimbSlideStep(ent))
+	{
+		if (!limb_stuck && tr.fraction != 1)
+		{
+			if (G_LimbPhysicsCvar()->integer)
+			{
+				LimbImpact(ent, &tr); // DH 2026-11-30: like a thing, not like shrapnel
+			}
+			else
+			{
+				G_BounceMissile(ent, &tr);
+			}
+		}
 		if (ent->s.pos.trType == TR_STATIONARY)
 		{
 			//stopped, stop spinning
 			//lay flat
+			if (G_LimbPhysicsCvar()->integer)
+			{
+				// (after a tumble the angles are whole turns on: the flat pose below is chosen from the angle itself)
+				for (float& a : ent->currentAngles)
+				{
+					a = AngleNormalize180(a);
+				}
+			}
 			//pitch
 			VectorCopy(ent->currentAngles, ent->s.apos.trBase);
 			vec3_t flat_angles{};
@@ -2053,6 +2812,11 @@ void LimbThink(gentity_t* ent)
 					flat_angles[2] = 0;
 				}
 			}
+			if (G_LimbPhysicsCvar()->integer && ent->count == -1)
+			{
+				// a saber slice piece comes to LIE (flat as above is upright for it: the body's own model)
+				LimbLieAngles(ent->currentAngles, flat_angles);
+			}
 			VectorSubtract(flat_angles, ent->s.apos.trBase, ent->s.apos.trDelta);
 			for (float& i : ent->s.apos.trDelta)
 			{
@@ -2061,7 +2825,40 @@ void LimbThink(gentity_t* ent)
 			ent->s.apos.trTime = level.time;
 			ent->s.apos.trDuration = 1000;
 			ent->s.apos.trType = TR_LINEAR_STOP;
+			if (G_LimbPhysicsCvar()->integer)
+			{
+				// it falls flat as fast as far it has to turn (a second for any angle before): 90 degrees in half a second
+				const float most = fabsf(ent->s.apos.trDelta[0]) > fabsf(ent->s.apos.trDelta[2]) ? fabsf(ent->s.apos.trDelta[0]) : fabsf(ent->s.apos.trDelta[2]);
+				const int flat_ms = 120 + static_cast<int>(most * 4.0f);
+				if (flat_ms < 1000)
+				{
+					VectorScale(ent->s.apos.trDelta, 1000.0f / flat_ms, ent->s.apos.trDelta);
+					ent->s.apos.trDuration = flat_ms;
+				}
+			}
 			//VectorClear( ent->s.apos.trDelta );
+
+			// SJE 2026-12-02: a saber cut piece ragdolls from here on, as it lies (no turn to lie flat)
+			extern qboolean G_SaberSlicePieceRagStart(gentity_t * piece);
+			if (ent->count == -1)
+			{
+				VectorCopy(ent->currentAngles, ent->s.apos.trBase);
+				VectorClear(ent->s.apos.trDelta);
+				ent->s.apos.trTime = level.time;
+				ent->s.apos.trDuration = 0;
+				ent->s.apos.trType = TR_STATIONARY;
+				if (!G_SaberSlicePieceRagStart(ent))
+				{
+					// no ragdoll (g_broadsword 0, a droid): lie flat as before
+					VectorSubtract(flat_angles, ent->s.apos.trBase, ent->s.apos.trDelta);
+					for (float& i : ent->s.apos.trDelta)
+					{
+						i = AngleNormalize180(i);
+					}
+					ent->s.apos.trDuration = 1000;
+					ent->s.apos.trType = TR_LINEAR_STOP;
+				}
+			}
 		}
 	}
 }
@@ -2303,6 +3100,76 @@ static void G_RemoveWeaponsWithLimbs(gentity_t* ent, gentity_t* limb, const int 
 	}
 }
 
+// DH 2026-12-02: a held body that swings is drawn where its ragdoll was put, not where its entity is (g_main.cpp,
+// G_RagGripSwing) - in a swing up to a trunk's length or two from it -, and the game hits and cuts it where the entity
+// is. What is cut off it begins as far from there as the body is drawn from its entity (it was drawn beside the body
+// it came from).
+static void G_HeldBodyToDrawn(const gentity_t* ent, vec3_t point)
+{
+	extern qboolean G_RagGripSwingPlace(const gentity_t* ent, vec3_t place); // g_main.cpp
+	vec3_t place = {};
+	VectorCopy(ent->currentOrigin, place);
+	if (ent->client && G_RagGripSwingPlace(ent, place))
+	{
+		for (int k = 0; k < 3; k++)
+		{
+			point[k] += place[k] - ent->currentOrigin[k];
+		}
+	}
+}
+
+// DH 2026-12-02 (his word, to "at a cut through the trunk the legs stay in the grip - should the upper half stay
+// instead?": "oben im Griff und unten fallen"): a held body that is cut through the trunk - the one who holds it (Force
+// Grip, Force Grasp) holds the cut-off upper half from then on, and the body - pelvis and legs - is let go and falls.
+// (The pelvis side of a cut is the body's entity and the grip holds the entity: it stayed with the legs.) The part is
+// held as any part in the grip is: at the point of its trunk nearest to his aim, the rest hangs on it and swings
+// (wp_saber.cpp WP_GripHoldLimb). g_gripKeepsTop 1 (0 = the legs stay).
+static void G_HeldBodyGripToPiece(gentity_t* ent, gentity_t* piece)
+{
+	static cvar_t* cv = nullptr;
+	if (!cv)
+	{
+		cv = gi.cvar("g_gripKeepsTop", "1", CVAR_ARCHIVE);
+	}
+	if (!cv->integer || !ent || !ent->client || !piece)
+	{
+		return;
+	}
+	qboolean handed = qfalse;
+	for (int i = 0; i < globals.num_entities; i++)
+	{
+		gentity_t* holder = &g_entities[i];
+		if (!holder->inuse || !holder->client || holder == ent || holder->client->ps.forceGripentity_num != ent->s.number
+			|| !(holder->client->ps.forcePowersActive & (1 << FP_GRIP | 1 << FP_GRASP)))
+		{
+			continue;
+		}
+		holder->client->ps.forceGripentity_num = piece->s.number; // (held from his next frame on, as a part he took up)
+		handed = qtrue;
+	}
+	if (!handed)
+	{
+		return;
+	}
+	// the body is let go, as the grip lets a body go (WP_ForcePowerStop)
+	ent->client->ps.eFlags &= ~(EF_FORCE_GRIPPED | EF_FORCE_GRABBED);
+	ent->s.eFlags &= ~(EF_FORCE_GRIPPED | EF_FORCE_GRABBED);
+	ent->s.loopSound = 0;
+	float vel = VectorNormalize(ent->client->ps.velocity);
+	if (vel > 500.0f)
+	{
+		vel = 500.0f;
+	}
+	VectorScale(ent->client->ps.velocity, vel, ent->client->ps.velocity);
+	// ... and falls limp. One who was alive in the grip until this cut has no ragdoll yet, and one begins only for a body
+	// that is held, thrown or fast (g_main.cpp G_RagDoll): let go like this, the legs fell in the pose of the grip, came
+	// down standing and played the death animation.
+	{
+		extern int g_deathImpulseRagTime[MAX_GENTITIES]; // g_main.cpp
+		g_deathImpulseRagTime[ent->s.number] = level.time + 500;
+	}
+}
+
 static qboolean G_Dismember(gentity_t* ent, vec3_t point,
 	const char* limb_bone, const char* rotate_bone, const char* limb_name,
 	const char* limb_cap_name, const char* stub_cap_name, const char* limb_tag_name,
@@ -2331,6 +3198,7 @@ static qboolean G_Dismember(gentity_t* ent, vec3_t point,
 	//FIXME: when timescale is high, can sometimes cut off a surf that includes a surf that was already cut off
 	VectorCopy(point, new_point);
 	new_point[2] += 6;
+	G_HeldBodyToDrawn(ent, new_point);
 	gentity_t* limb = G_Spawn();
 	G_SetOrigin(limb, new_point);
 	VectorCopy(new_point, limb->s.pos.trBase);
@@ -2443,6 +3311,10 @@ static qboolean G_Dismember(gentity_t* ent, vec3_t point,
 		limb->target3 = G_NewString(stub_cap_name);
 	}
 	limb->count = limb_anim;
+	if (limb_anim == BOTH_DISMEMBER_TORSO1)
+	{
+		G_HeldBodyGripToPiece(ent, limb); // (DH 2026-12-02: the upper half stays in the grip) (MD9 PR #27)
+	}
 	limb->s.radius = 60;
 	limb->classname = "limb";
 	limb->owner = ent;
@@ -2594,6 +3466,17 @@ static cvar_t* G_SaberSliceCvar()
 	return cv;
 }
 
+// DH 2026-12-03: g_saberSliceGone 1 - a part of the body an earlier cut took away is not cut again (0 = as before)
+static cvar_t* G_SaberSliceGoneCvar()
+{
+	static cvar_t* cv = nullptr;
+	if (!cv)
+	{
+		cv = gi.cvar("g_saberSliceGone", "1", CVAR_ARCHIVE);
+	}
+	return cv;
+}
+
 // bone position and matrix the way the game sees the body
 static qboolean G_SaberSliceBoltMatrix(gentity_t* ent, const int bolt, mdxaBone_t* matrix)
 {
@@ -2701,6 +3584,275 @@ static int G_SaberSliceHasBone(void* ghl, const char* name)
 	return gi.G2API_AddBolt(static_cast<CGhoul2Info*>(ghl), name) >= 0;
 }
 
+#include "g_limbbody.h" // the cut-off parts as bodies (g_limbBody)
+
+// g_main.cpp (the body's ragdoll): what cut 'cut' of 'ent' did to each of 'bones', by the cut's owners (g_limbbody.h "a
+// cut's owners"): 0 it stays whole, 1 the plane itself cuts it, 2 it went with the piece, -1 the skeleton has no such
+// bone. qfalse: that cut has no owners.
+qboolean G_SaberSliceBoneModes(gentity_t* ent, const int cut, const char* const* bones, const int count, signed char* modes)
+{
+	unsigned long long bits = 0;
+	if (!ent || cut < 0 || cut >= ent->saberSliceCount || cut >= MAX_SABER_SLICES || !ent->ghoul2.size() || ent->playerModel < 0
+		|| !SaberSlice_OwnedFromFloats(&ent->saberSliceLocal[cut * 6 + 4], &bits))
+	{
+		return qfalse;
+	}
+	const mdxaHeader_t* gla = LimbBody_Gla(ent);
+	static unsigned char mode[SLICE_MAX_BONES];
+	if (!gla || !R_SliceModesOwned(gla, ent->saberSliceBone[cut], bits, SABERSLICE_OWNED_BITS, mode))
+	{
+		return qfalse;
+	}
+	// (the numbers of the bones asked for, kept per skeleton and list of names - this is asked every game frame for every
+	// cut body in ragdoll. LimbBody_Gla's skeletons stay where they are for good.)
+	constexpr int MOST_NAMES = 24;
+	static struct
+	{
+		const mdxaHeader_t* gla;
+		const char* const* bones;
+		int count;
+		short index[MOST_NAMES];
+	} s_sliceBoneIndex[4];
+	static int s_sliceBoneIndexNext = 0;
+	const short* index = nullptr;
+	for (const auto& known : s_sliceBoneIndex)
+	{
+		if (known.gla == gla && known.bones == bones && known.count == count)
+		{
+			index = known.index;
+		}
+	}
+	if (!index)
+	{
+		if (count > MOST_NAMES)
+		{
+			return qfalse;
+		}
+		auto& fresh = s_sliceBoneIndex[s_sliceBoneIndexNext];
+		s_sliceBoneIndexNext = (s_sliceBoneIndexNext + 1) % 4;
+		fresh.gla = gla;
+		fresh.bones = bones;
+		fresh.count = count;
+		for (int k = 0; k < count; k++)
+		{
+			fresh.index[k] = static_cast<short>(R_SliceFindBone(gla, bones[k]));
+		}
+		index = fresh.index;
+	}
+	for (int k = 0; k < count; k++)
+	{
+		modes[k] = index[k] >= 0 ? static_cast<signed char>(mode[index[k]]) : static_cast<signed char>(-1);
+	}
+	return qtrue;
+}
+
+// ---------------------------------------------------------------- what a cut body or piece still has
+// DH 2026-12-03 (his report: "ich kann nicht vorhandene Teile danach ein Lichtschwert schnitt verpassen visuell. Obwohl
+// da nichts mehr ist", and the thin dark strokes round the body he held up): a body and each of its pieces are the
+// WHOLE model, and the renderer leaves out what the cuts took (tr_saberslice.h). What it leaves out is still there,
+// unseen, where the skeleton holds it: the saber's trace hit it (the cut effect in the air, damage to the body), and a
+// cut's glowing face was drawn on every entity that has the cut in its list - also on the body whose stump a later cut
+// gave to a piece, and on a piece for its body's earlier cuts: a dark disc at an unseen bone, beside the body. Here:
+// what an entity really has, by its cuts' owners (what it is drawn with, g_limbbody.h "a cut's owners"). Cuts without
+// owners (an older save, g_saberSliceOwned 0) are not judged: all as before. g_saberSliceGone 0: all as before.
+
+qboolean G_SaberSliceGoneOn()
+{
+	return G_SaberSliceGoneCvar()->integer ? qtrue : qfalse;
+}
+
+// is the flesh of skeleton bone 'bone' at 'p' (the part's own space) the part's - by every cut but 'skip_cut'?
+static qboolean G_SaberSliceHasAt(const limbOwned_t* o, const int bone, const vec3_t p, const int skip_cut, const float tolerance)
+{
+	for (int k = 0; k < o->count; k++)
+	{
+		if (k == skip_cut)
+		{
+			continue;
+		}
+		const int mode = R_SliceFlag(o->mode[k], bone);
+		if (mode == SLICE_PLANE)
+		{
+			// the plane itself cuts this bone's flesh: by the side the point is on
+			if ((DotProduct(o->plane[k], p) - o->plane[k][3]) * o->sign[k] < -tolerance)
+			{
+				return qfalse;
+			}
+		}
+		else if ((mode == SLICE_GONE) != (o->sign[k] > 0.0f))
+		{
+			return qfalse; // the cut-away side has it and the part is the other side - or the other way round
+		}
+	}
+	return qtrue;
+}
+
+// an entity's cuts and the segments of its skeleton as they stand this game frame (the saber traces several times a frame)
+struct sliceHas_t
+{
+	int ent;
+	int time;
+	int count;
+	int newest; // the time of its newest cut (a new piece in the same entity slot is another entity)
+	qboolean known;
+	limbOwned_t owned;
+	int segs;
+	int bone[SABERSLICE_SLOT_COUNT]; // the segment's anchor bone in the skeleton
+	vec3_t joint[SABERSLICE_SLOT_COUNT]; // (the part's own space)
+	vec3_t child[SABERSLICE_SLOT_COUNT];
+	float radius[SABERSLICE_SLOT_COUNT];
+};
+
+static const sliceHas_t* G_SaberSliceHas(gentity_t* ent)
+{
+	static sliceHas_t s_has[4];
+	static int s_hasNext = 0;
+	const int count = ent->saberSliceCount < MAX_SABER_SLICES ? ent->saberSliceCount : MAX_SABER_SLICES;
+	const int newest = ent->saberSliceTime[count - 1];
+	for (const auto& known : s_has)
+	{
+		if (known.ent == ent->s.number && known.time == level.time && known.count == ent->saberSliceCount && known.newest == newest)
+		{
+			return &known;
+		}
+	}
+	sliceHas_t& h = s_has[s_hasNext];
+	s_hasNext = (s_hasNext + 1) % 4;
+	h.ent = ent->s.number;
+	h.time = level.time;
+	h.count = ent->saberSliceCount;
+	h.newest = newest;
+	h.segs = 0;
+	h.known = LimbBody_Owned(ent, &h.owned);
+	if (!h.known)
+	{
+		return &h;
+	}
+	const float scale = ent->s.modelScale[2] > 0.0f ? ent->s.modelScale[2] : 1.0f;
+	for (int b = 0; b < SABERSLICE_SLOT_COUNT; b++)
+	{
+		const saberSliceSeg_t* seg = SaberSlice_FindSeg(b, G_SaberSliceHasBone, &ent->ghoul2[ent->playerModel]);
+		const int bone = seg ? R_SliceFindBone(h.owned.gla, seg->bone) : -1;
+		if (bone < 0 || !LimbBody_BonePos(ent, seg->bone, h.joint[h.segs]) || !LimbBody_BonePos(ent, seg->child, h.child[h.segs]))
+		{
+			continue;
+		}
+		h.bone[h.segs] = bone;
+		h.radius[h.segs] = seg->radius * scale;
+		h.segs++;
+	}
+	return &h;
+}
+
+// wp_saber.cpp: is there flesh of 'ent' where the saber's trace hit its model 'model_index' (a world point)? The bone a
+// point's flesh follows is taken to be the cut table's segment nearest to it (its flesh radius off); the point is refused
+// only when it lies clearly nearer a segment the body (or piece) no longer has than any it has - a hit on drawn flesh is
+// not lost where the two are hard to tell apart.
+qboolean G_SaberSliceFleshAt(gentity_t* ent, const int model_index, const vec3_t point)
+{
+	if (!ent || ent->saberSliceCount <= 0 || !G_SaberSliceGoneCvar()->integer || ent->playerModel < 0
+		|| ent->playerModel >= ent->ghoul2.size() || model_index != ent->playerModel)
+	{
+		return qtrue;
+	}
+	const sliceHas_t* h = G_SaberSliceHas(ent);
+	if (!h->known || h->segs <= 0)
+	{
+		return qtrue;
+	}
+	// into the part's own space, the model placed as the trace placed it (sv_world.cpp: a client by its legs' yaw at its
+	// origin, anything else by its angles at its origin)
+	vec3_t angles = {}, axis[3] = {}, d = {}, p = {};
+	if (ent->client)
+	{
+		angles[YAW] = ent->client->ps.legsYaw;
+		VectorSubtract(point, ent->client->ps.origin, d);
+	}
+	else
+	{
+		VectorCopy(ent->currentAngles, angles);
+		VectorSubtract(point, ent->currentOrigin, d);
+	}
+	AnglesToAxis(angles, axis);
+	for (int k = 0; k < 3; k++)
+	{
+		p[k] = DotProduct(d, axis[k]);
+	}
+	const float scale = ent->s.modelScale[2] > 0.0f ? ent->s.modelScale[2] : 1.0f;
+	float best_has = 99999.0f, best_gone = 99999.0f;
+	for (int i = 0; i < h->segs; i++)
+	{
+		const float score = G_SaberSliceSegmentDist(p, h->joint[i], h->child[i], nullptr) - h->radius[i];
+		float& best = G_SaberSliceHasAt(&h->owned, h->bone[i], p, -1, 1.5f * scale) ? best_has : best_gone;
+		best = score < best ? score : best;
+	}
+	// refused: clearly nearer flesh it no longer has - or near no flesh of it at all (the radius trace's far points: on the
+	// line through a triangle's plane, tens of units beside the body - the effect of such a hit hung in the air)
+	return best_gone + 2.0f * scale < best_has || best_has > 12.0f * scale ? qfalse : qtrue;
+}
+
+// cg_players.cpp: which of the entity's cuts have their face on it (bit s: cut s), asked where the bone line crosses
+// the cut - the middle of the face, where CG_SaberSliceDrawCap lays it. All bits when its cuts cannot be judged.
+int G_SaberSliceFaces(gentity_t* ent)
+{
+	const int count = ent && ent->saberSliceCount > 0 ? (ent->saberSliceCount < MAX_SABER_SLICES ? ent->saberSliceCount : MAX_SABER_SLICES) : 0;
+	const int all = (1 << count) - 1;
+	if (count <= 0 || !G_SaberSliceGoneCvar()->integer || ent->playerModel < 0 || ent->playerModel >= ent->ghoul2.size())
+	{
+		return all;
+	}
+	// asked every frame the entity is drawn: kept a while (a face comes or goes with a new cut, hardly with the pose)
+	static struct
+	{
+		int count;
+		int newest;
+		int time;
+		int faces;
+	} s_faces[MAX_GENTITIES];
+	auto& known = s_faces[ent->s.number];
+	const int newest = ent->saberSliceTime[count - 1];
+	if (known.count == ent->saberSliceCount && known.newest == newest && level.time >= known.time && level.time < known.time + 500)
+	{
+		return known.faces;
+	}
+	known.count = ent->saberSliceCount;
+	known.newest = newest;
+	known.time = level.time;
+	known.faces = all;
+	static limbOwned_t s_owned;
+	if (!LimbBody_Owned(ent, &s_owned) || s_owned.count != count)
+	{
+		return all;
+	}
+	int faces = 0;
+	for (int s = 0; s < count; s++)
+	{
+		const saberSliceSeg_t* seg = SaberSlice_FindSeg(ent->saberSliceBone[s], G_SaberSliceHasBone, &ent->ghoul2[ent->playerModel]);
+		const int bone = seg ? R_SliceFindBone(s_owned.gla, seg->bone) : -1;
+		vec3_t joint = {}, child = {}, u = {}, center = {};
+		if (bone < 0 || !LimbBody_BonePos(ent, seg->bone, joint) || !LimbBody_BonePos(ent, seg->child, child))
+		{
+			faces |= 1 << s;
+			continue;
+		}
+		VectorSubtract(child, joint, u);
+		const float len = VectorNormalize(u);
+		const float* n = s_owned.plane[s];
+		float nu = DotProduct(n, u);
+		if (fabsf(nu) < 0.3f)
+		{
+			nu = nu < 0.0f ? -0.3f : 0.3f;
+		}
+		VectorMA(joint, Com_Clamp(-len, len * 2.0f, (n[3] - DotProduct(n, joint)) / nu), u, center);
+		if (G_SaberSliceHasAt(&s_owned, bone, center, s, 1.0f))
+		{
+			faces |= 1 << s;
+		}
+	}
+	known.faces = faces;
+	return faces;
+}
+
 // a weapon in a hand that goes with the piece is taken off the body
 static void G_SaberSliceDropHandWeapons(gentity_t* ent, const int bone, const vec3_t normal, const float dist)
 {
@@ -2769,6 +3921,10 @@ static qboolean G_SaberSliceNoHitSurfaces(const gentity_t* ent)
 	}
 }
 
+// DH 2026-12-02: when the newest piece of a saber cut was made (cg_ents.cpp draws a new piece by the game's state of it
+// until a snapshot has it: CG_AddNewSlicePieces)
+int g_saberSliceNewTime = 0;
+
 /*
 G_SaberSlice: cut ent at the last saber hit on it. Returns qfalse when it can't
 (then the caller may use the old limb dismemberment).
@@ -2787,6 +3943,15 @@ static qboolean G_SaberSlice(gentity_t* ent, const int hit_loc)
 	{
 		return qfalse;
 	}
+
+	// DH 2026-12-03 (his video 23:16: "ein Bein aufgehoben und ein Stueck vom Koerper ist mit aufgehoben worden"): a
+	// segment an earlier cut took away is not cut again. The saber's trace hits the body's whole model, the cut-away side
+	// too: a thrown saber that went on through where the leg or the upper body had been cut the stump a second time, and
+	// the new piece was the thin slab between the two cuts - a loose dark shard beside the body that the grip could take.
+	// Who has what is the cuts' own decision (their owners - what the body is drawn with).
+	static limbOwned_t s_bodyHas;
+	const qboolean body_has_known = ent->saberSliceCount > 0 && G_SaberSliceGoneCvar()->integer && LimbBody_Owned(ent, &s_bodyHas)
+		? qtrue : qfalse;
 
 	// pick the bone segment nearest the contact point (this skeleton's segments from the cut table)
 	const float scale = ent->s.modelScale[2] > 0.0f ? ent->s.modelScale[2] : 1.0f;
@@ -2813,6 +3978,10 @@ static qboolean G_SaberSlice(gentity_t* ent, const int hit_loc)
 		if (already)
 		{
 			continue;
+		}
+		if (body_has_known && !LimbBody_OwnedJoint(ent, &s_bodyHas, seg->bone))
+		{
+			continue; // (it went with an earlier cut's piece)
 		}
 		const float score = G_SaberSliceSegmentDist(s_saberSliceHit.point, joint, child, nullptr) - seg->radius * scale;
 		if (score < best_score)
@@ -2862,6 +4031,16 @@ static qboolean G_SaberSlice(gentity_t* ent, const int hit_loc)
 		VectorNormalize(normal);
 	}
 
+	// DH 2026-12-02: a droid on legs or wheels keeps the side it STANDS on. The child bone of an astromech's body is its
+	// leg: the legs were cut away and its dome stood in the air where it had been (it has no death animation that
+	// lays it down - nobody saw that while a dead droid exploded and was gone). The upper side is the piece now.
+	if (normal[2] < -0.3f
+		&& (ent->client->NPC_class == CLASS_R2D2 || ent->client->NPC_class == CLASS_R5D2 || ent->client->NPC_class == CLASS_GONK
+			|| ent->client->NPC_class == CLASS_MOUSE))
+	{
+		VectorScale(normal, -1.0f, normal);
+	}
+
 	// through the contact point, but crossing the bone inside its segment
 	float dist = DotProduct(normal, s_saberSliceHit.point);
 	{
@@ -2883,6 +4062,10 @@ static qboolean G_SaberSlice(gentity_t* ent, const int hit_loc)
 	const float world_plane[4] = { normal[0], normal[1], normal[2], dist };
 	float bone_plane[4] = {};
 	SaberSlice_PlaneToBone(bone_matrix.matrix, world_plane, bone_plane);
+	// DH 2026-12-02: who goes with the cut-away side is decided now, once, and kept with the cut (g_limbbody.h "a cut's
+	// owners"): the body, this piece and every later piece of this body are drawn by it, and the pieces' bodies built
+	float cut_owners[2] = {};
+	LimbBody_CutOwners(ent, best_bone, world_plane, cut_owners);
 
 	// the piece: a copy of the body that shows only the cut away side
 	gentity_t* piece = G_Spawn();
@@ -2927,6 +4110,7 @@ static qboolean G_SaberSlice(gentity_t* ent, const int hit_loc)
 		vec3_t pivot = {};
 		G_SaberSliceBoltMatrix(ent, bolt, &m);
 		gi.G2API_GiveMeVectorFromMatrix(m, ORIGIN, pivot);
+		G_HeldBodyToDrawn(ent, pivot);
 		G_SetOrigin(piece, pivot);
 	}
 
@@ -2945,6 +4129,7 @@ static qboolean G_SaberSlice(gentity_t* ent, const int hit_loc)
 		piece->saberSliceBone[n] = best_bone;
 		piece->saberSliceBolt[n] = bolt;
 		memcpy(&piece->saberSliceLocal[n * 6], bone_plane, sizeof(float) * 4);
+		memcpy(&piece->saberSliceLocal[n * 6 + 4], cut_owners, sizeof(cut_owners));
 		piece->saberSliceTime[n] = level.time;
 		piece->saberSliceInvert = 1 << n;
 	}
@@ -2977,6 +4162,25 @@ static qboolean G_SaberSlice(gentity_t* ent, const int hit_loc)
 		VectorSet(piece->mins, -2, -2, -2);
 		VectorSet(piece->maxs, 2, 2, 2);
 	}
+	if (G_LimbPhysicsCvar()->integer)
+	{
+		// DH 2026-11-30: a piece starts on the body's side of a wall. The cut bone of someone who stands at a wall can
+		// lie in it or behind it: the piece hung in the wall or fell down behind it.
+		trace_t from_body;
+		gi.trace(&from_body, ent->currentOrigin, piece->mins, piece->maxs, piece->s.pos.trBase, ent->s.number, piece->clipmask,
+			static_cast<EG2_Collision>(0), 0);
+		if ((from_body.startsolid || from_body.allsolid) && ent->enemy && ent->enemy->inuse)
+		{
+			// the body itself stands in it (hidden run tp_w6: a rebel with his origin on the face of the arena's gate):
+			// from the one who cut him then
+			gi.trace(&from_body, ent->enemy->currentOrigin, piece->mins, piece->maxs, piece->s.pos.trBase, ent->enemy->s.number,
+				piece->clipmask, static_cast<EG2_Collision>(0), 0);
+		}
+		if (!from_body.startsolid && !from_body.allsolid && from_body.fraction < 1.0f)
+		{
+			VectorCopy(from_body.endpos, piece->s.pos.trBase);
+		}
+	}
 	VectorCopy(piece->s.pos.trBase, piece->currentOrigin);
 
 	piece->s.eType = ET_THINKER;
@@ -3005,6 +4209,11 @@ static qboolean G_SaberSlice(gentity_t* ent, const int hit_loc)
 	piece->s.apos.trDelta[1] = Q_flrand(-spin, spin);
 	piece->s.apos.trDelta[2] = Q_flrand(-spin, spin) * 0.5f;
 	gi.linkentity(piece);
+	g_saberSliceNewTime = level.time;
+	if (SaberSlice_IsTorso(best_bone))
+	{
+		G_HeldBodyGripToPiece(ent, piece); // (DH 2026-12-02: the upper half stays in the grip)
+	}
 
 	// the body: hide the cut away side
 	{
@@ -3012,6 +4221,7 @@ static qboolean G_SaberSlice(gentity_t* ent, const int hit_loc)
 		ent->saberSliceBone[n] = best_bone;
 		ent->saberSliceBolt[n] = bolt;
 		memcpy(&ent->saberSliceLocal[n * 6], bone_plane, sizeof(float) * 4);
+		memcpy(&ent->saberSliceLocal[n * 6 + 4], cut_owners, sizeof(cut_owners));
 		ent->saberSliceTime[n] = level.time;
 	}
 	G_SaberSliceDropHandWeapons(ent, best_bone, normal, dist);
@@ -3028,8 +4238,20 @@ static qboolean G_SaberSlice(gentity_t* ent, const int hit_loc)
 		// a droid's cut faces spark (hot metal), everyone else's smoke
 		const bool metal = G_SaberSliceIsMetal(ent) != qfalse;
 		const int cut_fx = G_EffectIndex(metal ? "sparks/spark_nosnd" : "saber/limb_bolton");
-		G_PlayEffect(cut_fx, ent->playerModel, bolt, ent->s.number, cut_center);
-		G_PlayEffect(cut_fx, piece->playerModel, bolt, piece->s.number, cut_center);
+		if (G_SaberSliceGoneCvar()->integer)
+		{
+			// from the faces themselves (DH 2026-12-03): the bolt is the anchor joint, and on the piece that joint is in
+			// its unseen rest - the smoke hung beside the flying piece. Each face looks out of its own side.
+			vec3_t piece_face = {};
+			VectorScale(normal, -1.0f, piece_face);
+			G_PlayEffect(cut_fx, cut_center, normal);
+			G_PlayEffect(cut_fx, cut_center, piece_face);
+		}
+		else
+		{
+			G_PlayEffect(cut_fx, ent->playerModel, bolt, ent->s.number, cut_center);
+			G_PlayEffect(cut_fx, piece->playerModel, bolt, piece->s.number, cut_center);
+		}
 	}
 
 	// only one cut per hit
@@ -4147,6 +5369,10 @@ static int G_CheckSpecialDeathAnim(gentity_t* self)
 		{
 			switch (self->client->ps.legsAnim)
 			{
+			case BOTH_KNOCKDOWN1_MD9:
+			case BOTH_KNOCKDOWN2_MD9:
+			case BOTH_KNOCKDOWN3_MD9:
+			case BOTH_KNOCKDOWN4_MD9:
 			case BOTH_KNOCKDOWN1:
 			case BOTH_KNOCKDOWN2:
 			case BOTH_KNOCKDOWN3:
@@ -4161,6 +5387,7 @@ static int G_CheckSpecialDeathAnim(gentity_t* self)
 		}
 		switch (self->client->ps.legsAnim)
 		{
+		case BOTH_KNOCKDOWN1_MD9:
 		case BOTH_KNOCKDOWN1:
 			if (anim_length - self->client->ps.legsAnimTimer > 100)
 			{
@@ -4177,6 +5404,7 @@ static int G_CheckSpecialDeathAnim(gentity_t* self)
 				}
 			}
 			break;
+		case BOTH_KNOCKDOWN2_MD9:
 		case BOTH_PLAYER_PA_3_FLY:
 		case BOTH_KNOCKDOWN2:
 			if (anim_length - self->client->ps.legsAnimTimer > 700)
@@ -4194,6 +5422,7 @@ static int G_CheckSpecialDeathAnim(gentity_t* self)
 				}
 			}
 			break;
+		case BOTH_KNOCKDOWN3_MD9:
 		case BOTH_KNOCKDOWN3:
 			if (anim_length - self->client->ps.legsAnimTimer > 100)
 			{
@@ -4210,6 +5439,7 @@ static int G_CheckSpecialDeathAnim(gentity_t* self)
 				}
 			}
 			break;
+		case BOTH_KNOCKDOWN4_MD9:
 		case BOTH_KNOCKDOWN4:
 		case BOTH_RELEASED:
 			if (anim_length - self->client->ps.legsAnimTimer > 300)
@@ -4782,6 +6012,7 @@ static int G_PickDeathAnim(gentity_t* self, vec3_t point, const int damage, int 
 		return death_anim;
 	case BOTH_DEADFLOP1:
 		return BOTH_DEADFLOP1;
+	case BOTH_DEATH4_MD9:
 	case BOTH_DEAD3: //# Third Death finished pose
 	case BOTH_DEAD4: //# Fourth Death finished pose
 	case BOTH_DEAD5: //# Fifth Death finished pose
@@ -5902,7 +7133,7 @@ void player_die(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, cons
 					//either slow mo death level 3 (any jedi) or 2 and I was the last jedi in the room
 				{
 					//Matrix!
-					if (attacker->client->ps.torsoAnim == BOTH_A6_SABERPROTECT || attacker->client->ps.torsoAnim ==
+					if ((attacker->client->ps.torsoAnim == BOTH_A6_SABERPROTECT || attacker->client->ps.torsoAnim == BOTH_A6_SABERPROTECT_GRIEV) || attacker->client->ps.torsoAnim ==
 						BOTH_GRIEVOUS_PROTECT || attacker->client->ps.torsoAnim == BOTH_GRIEVOUS_SPIN)
 					{
 						//don't override the range and vertbob
@@ -5927,7 +7158,7 @@ void player_die(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, cons
 					//either slow mo death level 5 (any enemy) or 4 and I was the last in my group or I'm a saber user
 				{
 					//Matrix!
-					if (attacker->client->ps.torsoAnim == BOTH_A6_SABERPROTECT || attacker->client->ps.torsoAnim ==
+					if ((attacker->client->ps.torsoAnim == BOTH_A6_SABERPROTECT || attacker->client->ps.torsoAnim == BOTH_A6_SABERPROTECT_GRIEV) || attacker->client->ps.torsoAnim ==
 						BOTH_GRIEVOUS_PROTECT || attacker->client->ps.torsoAnim == BOTH_GRIEVOUS_SPIN)
 					{
 						//don't override the range and vertbob
@@ -6726,7 +7957,23 @@ void player_die(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, cons
 	}
 
 	// Start any necessary death fx for this entity
-	DeathFX(self);
+	// DH 2026-12-02 (MD9 PR #27): a protocol droid, an astromech, a gonk or a mouse droid that dies by a saber CUT does
+	// not explode on top of it - the explosion went off right on the droid and hid the cut, and the two halves lie
+	// there (the slice has its own sparks and hot cut faces). g_droidCutStays 0 = as before.
+	{
+		static cvar_t* droid_cut_stays = nullptr;
+		if (!droid_cut_stays)
+		{
+			droid_cut_stays = gi.cvar("g_droidCutStays", "1", CVAR_ARCHIVE);
+		}
+		const class_t droid_class = self->client->NPC_class;
+		if (!(droid_cut_stays->integer && self->saberSliceCount > 0
+			&& (droid_class == CLASS_PROTOCOL || droid_class == CLASS_R2D2 || droid_class == CLASS_R5D2 || droid_class == CLASS_GONK
+				|| droid_class == CLASS_MOUSE)))
+		{
+			DeathFX(self);
+		}
+	}
 
 	// SJE probe wreck: the probe's own body goes behind its explosion, its burnt wreck model lies on the floor
 	// (DH 2026-11-16: the intact body stayed floating above its wreck while the player looked at it). Hidden and
@@ -9929,6 +11176,11 @@ G_RadiusDamage
 	else
 	{
 		CG_ClothMapBlast(origin, damage, radius, mod);
+	}
+	// DH 2026-11-30: an explosion throws the cut-off body parts near it (g_limbPhysics) (MD9 PR #27)
+	if (mod != MOD_GAS && mod != MOD_BURNING && mod != MOD_LAVA && mod != MOD_DEMP2 && mod != MOD_DEMP2_ALT && damage >= 5.0f && radius >= 24.0f)
+	{
+		G_LimbBlast(origin, radius, damage * 6.0f > 900.0f ? 900.0f : damage * 6.0f);
 	}
 	// ---------------------------------------------------------
 	// Static array avoids stack overflow (fixes C6262)

@@ -54,6 +54,7 @@ extern void G_SaberSliceSetHit(const gentity_t* victim, const vec3_t point, cons
 #include "bg_saga.h"
 #include "game/surfaceflags.h"
 #include "teams.h"
+#include "game/bg_modelanims.h" // SJE 2026-12-03: Yoda's bolt blocks
 
 extern bot_state_t* botstates[MAX_CLIENTS];
 extern qboolean InFront(vec3_t spot, vec3_t from, vec3_t from_angles, float thresh_hold);
@@ -2264,6 +2265,8 @@ static float calc_trace_fraction(vec3_t start, vec3_t end, vec3_t endpos)
 	return 1;
 }
 
+extern qboolean G_SaberSliceFleshAt(gentity_t* ent, int model_index, const vec3_t point); // g_combat.c
+
 static QINLINE qboolean G_G2TraceCollide(trace_t* tr, vec3_t last_valid_start, vec3_t last_valid_end,
 	vec3_t trace_mins,
 	vec3_t trace_maxs)
@@ -2339,7 +2342,16 @@ static QINLINE qboolean G_G2TraceCollide(trace_t* tr, vec3_t last_valid_start, v
 				f_radius);
 		}
 
-		if (g2_trace[0].mEntityNum != g2_hit->s.number)
+		// DH 2026-12-03 (as SP: "ich kann nicht vorhandene Teile danach ein Lichtschwert schnitt verpassen visuell. Obwohl
+		// da nichts mehr ist"): a hit on flesh the cuts of this body took away is no hit - it is only there unseen
+		// (g_combat.c G_SaberSliceFleshAt; g_saberSliceGone 0 = as before). The nearest record that is flesh counts.
+		int flesh_rec = 0;
+		while (flesh_rec < MAX_G2_COLLISIONS && g2_trace[flesh_rec].mEntityNum == g2_hit->s.number && g2_hit->saberSliceCount > 0
+			&& !G_SaberSliceFleshAt(g2_hit, g2_trace[flesh_rec].mModelindex, g2_trace[flesh_rec].mCollisionPosition))
+		{
+			flesh_rec++;
+		}
+		if (flesh_rec >= MAX_G2_COLLISIONS || g2_trace[flesh_rec].mEntityNum != g2_hit->s.number)
 		{
 			tr->fraction = 1.0f;
 			tr->entityNum = ENTITYNUM_NONE;
@@ -2348,15 +2360,15 @@ static QINLINE qboolean G_G2TraceCollide(trace_t* tr, vec3_t last_valid_start, v
 			return qfalse;
 		}
 		//The ghoul2 trace result matches, so copy the collision position into the trace endpos and send it back.
-		VectorCopy(g2_trace[0].mCollisionPosition, tr->endpos);
-		VectorCopy(g2_trace[0].mCollisionNormal, tr->plane.normal);
+		VectorCopy(g2_trace[flesh_rec].mCollisionPosition, tr->endpos);
+		VectorCopy(g2_trace[flesh_rec].mCollisionNormal, tr->plane.normal);
 		tr->fraction = calc_trace_fraction(last_valid_start, last_valid_end, tr->endpos);
 
 		if (g2_hit->client)
 		{
-			g2_hit->client->g2LastSurfaceHit = g2_trace[0].mSurfaceIndex;
+			g2_hit->client->g2LastSurfaceHit = g2_trace[flesh_rec].mSurfaceIndex;
 			g2_hit->client->g2LastSurfaceTime = level.time;
-			g2_hit->client->g2LastSurfaceModel = g2_trace[0].mModelindex;
+			g2_hit->client->g2LastSurfaceModel = g2_trace[flesh_rec].mModelindex;
 		}
 		return qtrue;
 	}
@@ -3857,8 +3869,19 @@ int WP_SaberMustBoltBlock(gentity_t* self, const gentity_t* atk, const qboolean 
 	{
 		// Jedi cannot block shots from behind (the cone of a bolt that hits the blade, as SP). A bolt hitting the body
 		// was blocked from any direction.
-		vec3_t bolt_org = { 0 };
-		VectorCopy(atk->r.currentOrigin, bolt_org);
+		// (2026-12-04, as SP) where the bolt COMES FROM, not where it is: hitting him it is on his body, and a bolt from
+		// straight ahead that struck his shoulder or side lay off his centre to the side - out of the cone, not blocked.
+		// The point 64 units back along its flight (from his centre)
+		vec3_t bolt_org = { 0 }, bolt_dir = { 0 };
+		VectorCopy(atk->s.pos.trDelta, bolt_dir);
+		if (VectorNormalize(bolt_dir) > 0.0f)
+		{
+			VectorMA(self->r.currentOrigin, -64.0f, bolt_dir, bolt_org);
+		}
+		else
+		{
+			VectorCopy(atk->r.currentOrigin, bolt_org);
+		}
 		if (!InFront(bolt_org, self->r.currentOrigin, self->client->ps.viewangles, SABER_REFLECT_MISSILE_CONE))
 		{
 			return 0;
@@ -6758,7 +6781,7 @@ static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, c
 	int cvarBounce = (g_SaberBounceOnWalls.integer != 0) ? 1 : 0;
 	int inAttackPure = PM_SaberInAttackPure(self->client->ps.saberMove) ? 1 : 0;
 	int isJumpMove = (self->client->ps.saberMove == LS_A_JUMP_T__B_ || self->client->ps.saberMove == LS_A_JUMP_PALP_) ? 1 : 0;
-	int isSmashTorso = (self->client->ps.torsoAnim == BOTH_SMASHDOWN_SINGLE ||
+	int isSmashTorso = (self->client->ps.torsoAnim == BOTH_SMASHDOWN_SINGLE || self->client->ps.torsoAnim == BOTH_SMASHDOWN_SINGLE_MD9 ||
 		self->client->ps.torsoAnim == BOTH_SMASHDOWN_STAFF ||
 		self->client->ps.torsoAnim == BOTH_SMASHDOWN_DUAL) ? 1 : 0;
 	int partialDamage = BG_SaberInPartialDamageMove(&self->client->ps, self->client->ps.torsoAnim) ? 1 : 0;
@@ -11137,6 +11160,8 @@ static void G_KickSomeMofos(gentity_t* ent)
 				}
 			}
 			break;
+		case BOTH_ARIAL_LEFT_MD9:
+		case BOTH_ARIAL_RIGHT_MD9:
 		case BOTH_ARIAL_LEFT:
 		case BOTH_ARIAL_RIGHT:
 			if (elapsed_time >= 200 && elapsed_time <= 600)
@@ -11267,6 +11292,7 @@ static void G_KickSomeMofos(gentity_t* ent)
 				}
 			}
 			break;
+		case BOTH_BUTTERFLY_FL1_MD9:
 		case BOTH_BUTTERFLY_FL1:
 		case BOTH_BUTTERFLY_FR1:
 			if (elapsed_time >= 950 && elapsed_time <= 1300)
@@ -11358,6 +11384,9 @@ static void G_KickSomeMofos(gentity_t* ent)
 				}
 			}
 			break;
+		case BOTH_GETUP_BROLL_B_MD9:
+		case BOTH_GETUP_FROLL_B_MD9:
+		case BOTH_GETUP_FROLL_F_MD9:
 		case BOTH_GETUP_BROLL_B:
 		case BOTH_GETUP_BROLL_F:
 		case BOTH_GETUP_FROLL_B:
@@ -11454,6 +11483,7 @@ static void G_KickSomeMofos(gentity_t* ent)
 				}
 			}
 			break;
+		case BOTH_A7_KICK_B3_MD9:
 		case BOTH_A7_KICK_B:
 		case BOTH_A7_KICK_B3:
 		case BOTH_A7_KICK_B2:
@@ -11526,6 +11556,7 @@ static void G_KickSomeMofos(gentity_t* ent)
 				}
 			}
 			break;
+		case BOTH_A7_SLAP_R_MD9:
 		case BOTH_A7_SLAP_R:
 			if (level.framenum & 1)
 			{
@@ -11576,6 +11607,7 @@ static void G_KickSomeMofos(gentity_t* ent)
 				}
 			}
 			break;
+		case BOTH_MELEEUP_MD9:
 		case BOTH_KYLE_GRAB: //right slap
 		case BOTH_KYLE_MISS: //right slap
 		case BOTH_KYLE_PA_1: //right slap
@@ -11693,6 +11725,7 @@ static void G_KickSomeMofos(gentity_t* ent)
 				}
 			}
 			break;
+		case BOTH_A7_SLAP_L_MD9:
 		case BOTH_A7_SLAP_L:
 			if (level.framenum & 1)
 			{
@@ -11744,6 +11777,8 @@ static void G_KickSomeMofos(gentity_t* ent)
 				}
 			}
 			break;
+		case BOTH_FJSS_TR_BL_MD9:
+		case BOTH_MELEE3_MD9:
 		case MELEE_STANCE_HOLD_LT: //left slap
 		case MELEE_STANCE_HOLD_BL: //left slap
 		case MELEE_STANCE_HOLD_B: //left slap
@@ -13045,6 +13080,20 @@ nextStep:
 					VectorMA(boltOrigin, self->client->saber[rSaberNum].blade[rBladeNum].lengthMax, self->client->saber[rSaberNum].blade[rBladeNum].muzzleDir, end);
 				}
 
+				if (self->client->ps.saberHolstered != 2)
+				{
+					// DH 2026-12-03 (as single player): a swung blade throws the cut-off body parts it goes through (g_limbPhysics)
+					extern void G_LimbSaberSweep(const gentity_t* owner, const vec3_t base, const vec3_t tip, const vec3_t tip_old, float dt);
+					const bladeInfo_t* sweep_blade = &self->client->saber[rSaberNum].blade[rBladeNum];
+					const int sweep_ms = level.time - sweep_blade->storageTime;
+					if (sweep_ms > 0 && sweep_ms <= 100 && sweep_blade->lengthMax > 0.0f)
+					{
+						vec3_t sweep_tip = { 0 }, sweep_tip_old = { 0 };
+						VectorMA(sweep_blade->muzzlePoint, sweep_blade->lengthMax, sweep_blade->muzzleDir, sweep_tip);
+						VectorMA(sweep_blade->muzzlePointOld, sweep_blade->lengthMax, sweep_blade->muzzleDirOld, sweep_tip_old);
+						G_LimbSaberSweep(self, sweep_blade->muzzlePoint, sweep_tip, sweep_tip_old, sweep_ms * 0.001f);
+					}
+				}
 				self->client->saber[rSaberNum].blade[rBladeNum].storageTime = level.time;
 
 				if (self->client->hasCurrentPosition && d_saberInterpolate.integer == 1)
@@ -13540,6 +13589,14 @@ qboolean manual_saberblocking(const gentity_t* defender)
 float manual_running_and_saberblocking(const gentity_t* defender)
 {
 	if (defender->r.svFlags & SVF_BOT && defender->client->ps.weapon != WP_SABER)
+	{
+		return qfalse;
+	}
+
+	// 2026-11-26 (as SP): only while running. Without this, standing still with block held counted as "running and
+	// blocking" too, and that branch (g_active.c) never clears MBF_HOLDINGBLOCKANDATTACK: after block + attack, letting
+	// go of attack left the player in the block + attack (defensive) stance until block was let go as well.
+	if (!PM_RunningAnim(defender->client->ps.legsAnim))
 	{
 		return qfalse;
 	}
@@ -14835,9 +14892,88 @@ static void WP_SaberPoseAnim_NonRandomMissile(gentity_t* self, const float zdiff
 
 // SP WP_SaberBlockBolt (wp_saber.cpp): the pose by where the hit comes from (behind, then top / middle / bottom and right /
 // middle / left), the saber style and the animation style. Generated from SP's code (work\stylemap\posechain.pl).
+// SJE 2026-12-02 (as SP, MD9 WP_SaberBlockBolt_AMD): a saber blocking a blaster bolt in front of him uses the
+// BOTH_BOLT_BLOCK_ anims, by where the bolt comes in (high / middle / low, right / left / middle) and the style: SS_FAST /
+// SS_MEDIUM / SS_STRONG two-handed, SS_DESANN / SS_TAVION / SS_BLASTER one-handed (SS_BLASTER: the pistol in the other
+// hand), SS_DUAL and SS_STAFF their own. The two-handed and one-handed styles keep BOTH_SABER_BLOCKBOLT for a bolt
+// straight at them (SS_BLASTER has its own). -1 = the usual block (from behind, or the model lacks the anim)
+static const int saberBoltBlockAnims[4][7] =
+{ // TOP_RIGHT, TOP_LEFT, TOP_MIDDLE, MIDDLE_RIGHT, MIDDLE_LEFT, BOTTOM_RIGHT, BOTTOM_LEFT
+	{ BOTH_BOLT_BLOCK_TWO_HAND_TOP_RIGHT, BOTH_BOLT_BLOCK_TWO_HAND_TOP_LEFT, BOTH_BOLT_BLOCK_TWO_HAND_TOP_MIDDLE, BOTH_BOLT_BLOCK_TWO_HAND_MIDDLE_RIGHT, BOTH_BOLT_BLOCK_TWO_HAND_MIDDLE_LEFT, BOTH_BOLT_BLOCK_TWO_HAND_BOTTOM_RIGHT, BOTH_BOLT_BLOCK_TWO_HAND_BOTTOM_LEFT }, // TWO_HAND
+	{ BOTH_BOLT_BLOCK_SINGLE_HAND_TOP_RIGHT, BOTH_BOLT_BLOCK_SINGLE_HAND_TOP_LEFT, BOTH_BOLT_BLOCK_SINGLE_HAND_TOP_MIDDLE, BOTH_BOLT_BLOCK_SINGLE_HAND_MIDDLE_RIGHT, BOTH_BOLT_BLOCK_SINGLE_HAND_MIDDLE_LEFT, BOTH_BOLT_BLOCK_SINGLE_HAND_BOTTOM_RIGHT, BOTH_BOLT_BLOCK_SINGLE_HAND_BOTTOM_LEFT }, // SINGLE_HAND
+	{ BOTH_BOLT_BLOCK_DUAL_TOP_RIGHT, BOTH_BOLT_BLOCK_DUAL_TOP_LEFT, BOTH_BOLT_BLOCK_DUAL_TOP_MIDDLE, BOTH_BOLT_BLOCK_DUAL_MIDDLE_RIGHT, BOTH_BOLT_BLOCK_DUAL_MIDDLE_LEFT, BOTH_BOLT_BLOCK_DUAL_BOTTOM_RIGHT, BOTH_BOLT_BLOCK_DUAL_BOTTOM_LEFT }, // DUAL
+	{ BOTH_BOLT_BLOCK_STAFF_TOP_RIGHT, BOTH_BOLT_BLOCK_STAFF_TOP_LEFT, BOTH_BOLT_BLOCK_STAFF_TOP_MIDDLE, BOTH_BOLT_BLOCK_STAFF_MIDDLE_RIGHT, BOTH_BOLT_BLOCK_STAFF_MIDDLE_LEFT, BOTH_BOLT_BLOCK_STAFF_BOTTOM_RIGHT, BOTH_BOLT_BLOCK_STAFF_BOTTOM_LEFT }, // STAFF
+};
+
+static int WP_SaberBoltBlockAnim(const gentity_t* self, const float zdiff, const float rightdot, const qboolean in_front)
+{
+	const int style = self->client->ps.fd.saberAnimLevel;
+	int fam = 1;
+	int slot = 0;
+	int anim = 0;
+	// SJE 2026-12-03: the model (game/bg_modelanims.h). A model group with its own single hand bolt blocks (Yoda)
+	// blocks with them in every one handed style, as SP
+	const char* model = self->client->modelname;
+	const qboolean model_blocks = BG_ModelSaberAnim(model, BOTH_BOLT_BLOCK_SINGLE_HAND_TOP_MIDDLE) >= 0 ? qtrue : qfalse;
+
+	if (!in_front)
+	{
+		return -1;
+	}
+	switch (style)
+	{
+	case SS_FAST:
+	case SS_MEDIUM:
+	case SS_STRONG:
+		fam = model_blocks ? 1 : 0;
+		break;
+	case SS_DUAL:
+		fam = 2;
+		break;
+	case SS_STAFF:
+		fam = 3;
+		break;
+	default: // SS_DESANN, SS_TAVION, SS_BLASTER
+		fam = 1;
+		break;
+	}
+	if (zdiff > -5)
+	{
+		slot = rightdot > 0.3f ? 0 : rightdot < -0.3f ? 1 : 2;
+	}
+	else if (zdiff > -20)
+	{
+		slot = rightdot > 0.1f ? 3 : rightdot < -0.1f ? 4 : 2;
+	}
+	else
+	{
+		slot = rightdot >= 0 ? 5 : 6;
+	}
+	if (slot == 2 && fam <= 1 && style != SS_BLASTER && !model_blocks)
+	{
+		return -1; // straight at him: BOTH_SABER_BLOCKBOLT, as before (Yoda uses his own)
+	}
+	anim = saberBoltBlockAnims[fam][slot];
+	if (model_blocks)
+	{
+		const int model_anim = BG_ModelSaberAnim(model, anim); // SJE 2026-12-03: Yoda's own bolt blocks, as SP
+		if (model_anim >= 0 && BG_HasAnimation(self->localAnimIndex, model_anim))
+		{
+			return model_anim;
+		}
+	}
+	return BG_HasAnimation(self->localAnimIndex, anim) ? anim : -1;
+}
+
 static void WP_SaberPoseAnim_BlockBolt(gentity_t* self, const float zdiff, const float rightdot, const qboolean in_front)
 {
-	if (!in_front && self->client->ps.fd.forcePowerLevel[FP_SABER_DEFENSE] >= FORCE_LEVEL_1)
+	const int bolt_anim = WP_SaberBoltBlockAnim(self, zdiff, rightdot, in_front);
+
+	if (bolt_anim >= 0)
+	{
+		G_SetAnim(self, &self->client->pers.cmd, SETANIM_TORSO, bolt_anim, SETANIM_AFLAG_PACE, 0); // SJE 2026-12-02: the BOTH_BOLT_BLOCK_ anims
+	}
+	else if (!in_front && self->client->ps.fd.forcePowerLevel[FP_SABER_DEFENSE] >= FORCE_LEVEL_1)
 	{
 		switch (self->client->ps.fd.saberAnimLevel)
 		{

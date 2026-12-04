@@ -237,7 +237,7 @@ void MD5Final(MD5Context* ctx, unsigned char* digest)
 	else
 	{
 		/* Pad block to 56 bytes */
-		memset(p, 0, count - 8);
+		memset(p, 0, static_cast<size_t>(count) - 8);
 	}
 	byteReverse(ctx->in, 14);
 

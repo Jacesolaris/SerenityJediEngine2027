@@ -367,10 +367,20 @@ int CM_PointContents(const vec3_t p, const clipHandle_t model)
 		leaf = &local->leafs[leafnum];
 	}
 
-	int contents = 0;
-	for (int k = 0; k < leaf->numLeafBrushes; k++)
+	// cm_accel: a point can only be inside brushes whose bounds contain it; the result is an OR of
+	// contents, so the order the brushes are visited in does not matter
+	static thread_local int candidates[CM_ACCEL_MAX_CANDIDATES]; // 16 KB: not on the stack (C6262); never re-entered
+	int numCandidates = -1;
+	if (leaf->accelRoot && cm_accel && cm_accel->integer)
 	{
-		const int brushnum = local->leafbrushes[leaf->firstLeafBrush + k];
+		numCandidates = CM_AccelCollect(local, leaf, p, p, nullptr, candidates, CM_ACCEL_MAX_CANDIDATES);
+	}
+	const int numBrushes = numCandidates >= 0 ? numCandidates : leaf->numLeafBrushes;
+
+	int contents = 0;
+	for (int k = 0; k < numBrushes; k++)
+	{
+		const int brushnum = local->leafbrushes[leaf->firstLeafBrush + (numCandidates >= 0 ? candidates[k] : k)];
 		const cbrush_t* b = &local->brushes[brushnum];
 
 		// see if the point is in the brush

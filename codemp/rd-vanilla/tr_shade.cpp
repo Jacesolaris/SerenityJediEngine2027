@@ -1208,11 +1208,11 @@ static void ComputeColors(shaderStage_t* pStage, int forceRGBGen)
 	switch (forceRGBGen)
 	{
 	case CGEN_IDENTITY:
-		memset(tess.svars.colors, 0xff, tess.numVertexes * 4);
+		memset(tess.svars.colors, 0xff, static_cast<size_t>(tess.numVertexes) * 4);
 		break;
 	default:
 	case CGEN_IDENTITY_LIGHTING:
-		memset(tess.svars.colors, tr.identityLightByte, tess.numVertexes * 4);
+		memset(tess.svars.colors, tr.identityLightByte, static_cast<size_t>(tess.numVertexes) * 4);
 		break;
 	case CGEN_LIGHTING_DIFFUSE:
 		RB_CalcDiffuseColor((unsigned char*)tess.svars.colors);

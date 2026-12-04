@@ -1872,27 +1872,52 @@ static void CG_SaberBlasterEvent(const int owner_num, const int parm)
 // An explosion (a splash weapon's missile hit something): tell the renderer, whose mesh cloth then blows the
 // capes and robes near it outwards (renderer command meshcloth_blast). Sized roughly like each weapon's blast.
 // cg_clothExplosion scales it, 0 = off.
+// (BG_ClothBlastSize: the game asks it too, so the missile's radius damage is not a map explosion as well)
 static void CG_ClothBlast(const int weapon, const qboolean altFire, const vec3_t origin)
 {
-	float radius = 0.0f, strength = 0.0f;
-	switch (weapon)
-	{
-	case WP_ROCKET_LAUNCHER:	radius = 200.0f; strength = 800.0f; break;
-	case WP_THERMAL:			radius = 280.0f; strength = 1000.0f; break;
-	case WP_TRIP_MINE:
-	case WP_DET_PACK:			radius = 280.0f; strength = 1100.0f; break;
-	case WP_CONCUSSION:			if (!altFire) { radius = 200.0f; strength = 800.0f; } break;
-	case WP_REPEATER:			if (altFire) { radius = 160.0f; strength = 600.0f; } break;
-	case WP_FLECHETTE:			if (altFire) { radius = 160.0f; strength = 600.0f; } break;
-	case WP_DEMP2:				if (altFire) { radius = 200.0f; strength = 500.0f; } break;
-	default: break;
-	}
-	if (radius <= 0.0f || cg_clothExplosion.value <= 0.0f)
+	float radius, strength;
+	if (!BG_ClothBlastSize(weapon, altFire, &radius, &strength) || cg_clothExplosion.value <= 0.0f)
 	{
 		return;
 	}
 	trap->SendConsoleCommand(va("meshcloth_blast %.0f %.0f %.0f %.0f %.0f\n", origin[0], origin[1], origin[2],
 		strength * cg_clothExplosion.value, radius));
+}
+
+// SJE cg_clothMapExplosion (1 = on, other values scale it, 0 = off; cg_clothExplosion scales it too), as SP: an explosion
+// that belongs to the map - an exploding crate or barrel, a breakable model or brush, a map effect that does damage, a
+// turret, a vehicle, a det pack: anything with radius damage (the game's g_radius_damage sends EV_CLOTH_BLAST,
+// G_ClothMapBlast) - blows the capes and robes near it outwards like a splash weapon's blast, sized by the damage's radius
+// and strength. Not a missile's own blast, which CG_ClothBlast sends from its impact event (the game leaves those out),
+// not lasting damage (gas, fire, lava) or tiny pops (the game leaves those out too). One within 48 units and 300 ms of
+// another is the same explosion (a chain of hits, a trail).
+static void CG_ClothMapBlast(const vec3_t origin, const float damage, const float radius)
+{
+	if (cg_clothMapExplosion.value <= 0.0f || cg_clothExplosion.value <= 0.0f)
+	{
+		return;
+	}
+	static vec3_t recentOrg[8];
+	static int recentTime[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+	static int recentNext = 0;
+	for (int i = 0; i < 8; i++)
+	{
+		if (recentTime[i] >= 0 && cg.time >= recentTime[i] && cg.time - recentTime[i] < 300 &&
+			DistanceSquared(recentOrg[i], origin) < 48.0f * 48.0f)
+		{
+			return;
+		}
+	}
+	VectorCopy(origin, recentOrg[recentNext]);
+	recentTime[recentNext] = cg.time;
+	recentNext = (recentNext + 1) % 8;
+	// as the weapons' blasts: a rocket (100 damage, radius 160) blows like CG_ClothBlast's rocket (800, 200)
+	float r = radius * 1.25f;
+	r = r < 64.0f ? 64.0f : (r > 512.0f ? 512.0f : r);
+	float s = 400.0f + 4.0f * damage;
+	s = s > 1200.0f ? 1200.0f : s;
+	trap->SendConsoleCommand(va("meshcloth_blast %.0f %.0f %.0f %.0f %.0f\n", origin[0], origin[1], origin[2],
+		s * cg_clothExplosion.value * cg_clothMapExplosion.value, r));
 }
 
 void CG_GrenadeFlash(int duration); // grenades (2026-10-31, cg_draw.c)
@@ -2226,6 +2251,16 @@ void CG_EntityEvent(centity_t* cent, vec3_t position)
 					trap->FX_PlayEffectID(cgs.effects.mSaberLock, flash_point, fx_dir, -1, -1, qfalse);
 				}
 			}
+		}
+		break;
+	case EV_LIMB_MARK:
+		DEBUGNAME("EV_LIMB_MARK");
+		// DH 2026-12-03 (as single player LimbThud): a cut-off body part landed hard - a blood mark where it hit (the
+		// game's own mark shader gfx/effects/bloodsplat)
+		if (cg_marks.integer)
+		{
+			CG_ImpactMark(trap->R_RegisterShader("gfx/effects/bloodsplat"), position, es->origin2, Q_flrand(0.0f, 360.0f),
+				1.0f, 1.0f, 1.0f, 1.0f, qfalse, (float)es->eventParm, qfalse);
 		}
 		break;
 	case EV_FLASHGRENADE:
@@ -5319,6 +5354,11 @@ void CG_EntityEvent(centity_t* cent, vec3_t position)
 	case EV_SABERBLASTER: // SS_BLASTER (2026-10-14): the left hand bryar pistol of the blaster saber style
 		DEBUGNAME("EV_SABERBLASTER");
 		CG_SaberBlasterEvent(es->number, es->eventParm);
+		break;
+
+	case EV_CLOTH_BLAST:	// SJE cg_clothMapExplosion: a map explosion (G_ClothMapBlast) (MD9 PR #27)
+		DEBUGNAME("EV_CLOTH_BLAST");
+		CG_ClothMapBlast(position, es->origin2[0], es->origin2[1]);
 		break;
 
 	default:

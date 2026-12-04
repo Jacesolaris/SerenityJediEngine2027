@@ -2243,7 +2243,7 @@ static pack_t* FS_LoadZipFile(const char* zipfile, const char* basename)
 		unzGoToNextFile(uf);
 	}
 
-	pack->checksum = Com_BlockChecksum(&fs_headerLongs[1], sizeof * fs_headerLongs * (fs_numHeaderLongs - 1));
+	pack->checksum = Com_BlockChecksum(&fs_headerLongs[1], sizeof * fs_headerLongs * (static_cast<size_t>(fs_numHeaderLongs) - 1));
 	pack->pure_checksum = Com_BlockChecksum(fs_headerLongs, sizeof * fs_headerLongs * fs_numHeaderLongs);
 	pack->checksum = LittleLong pack->checksum;
 	pack->pure_checksum = LittleLong pack->pure_checksum;
@@ -2474,7 +2474,7 @@ char** FS_ListFilteredFiles(const char* path, const char* extension, char* filte
 		return nullptr;
 	}
 
-	char** listCopy = static_cast<char**>(Z_Malloc((nfiles + 1) * sizeof * listCopy, TAG_FILESYS));
+	char** listCopy = static_cast<char**>(Z_Malloc((static_cast<size_t>(nfiles) + 1) * sizeof * listCopy, TAG_FILESYS));
 	for (i = 0; i < nfiles; i++) {
 		listCopy[i] = list[i];
 	}
@@ -2585,7 +2585,7 @@ static char** Sys_ConcatenateFileLists(char** list0, char** list1, char** list2)
 	totalLength += Sys_CountFileList(list2);
 
 	/* Create new list. */
-	char** dst = cat = static_cast<char**>(Z_Malloc((totalLength + 1) * sizeof(char*), TAG_FILESYS, qtrue));
+	char** dst = cat = static_cast<char**>(Z_Malloc((static_cast<size_t>(totalLength) + 1) * sizeof(char*), TAG_FILESYS, qtrue));
 
 	/* Copy over lists. */
 	if (list0) {
@@ -2838,7 +2838,7 @@ FS_SortFileList
 static void FS_SortFileList(char** filelist, int numfiles) {
 	int j = 0;
 
-	char** sortedlist = static_cast<char**>(Z_Malloc((numfiles + 1) * sizeof * sortedlist, TAG_FILESYS, qtrue));
+	char** sortedlist = static_cast<char**>(Z_Malloc((static_cast<size_t>(numfiles) + 1) * sizeof * sortedlist, TAG_FILESYS, qtrue));
 	sortedlist[0] = nullptr;
 	int numsortedfiles = 0;
 	for (int i = 0; i < numfiles; i++) {

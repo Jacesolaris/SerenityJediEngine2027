@@ -838,12 +838,10 @@ qboolean Pilot_AnyVehiclesRegistered(void)
 }
 
 void Vehicle_Register(gentity_t* ent)
-{
-}
+{}
 
 void Vehicle_Remove(gentity_t* ent)
-{
-}
+{}
 
 // the closest free swoop the given entity can get to
 static gentity_t* Vehicle_Find(gentity_t* ent)

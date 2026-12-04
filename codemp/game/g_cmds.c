@@ -3476,8 +3476,8 @@ static void Cmd_AdminNoclip_f(gentity_t* ent)
 static qboolean Admin_FreeSpot(const gentity_t* mover, const gentity_t* near_ent, vec3_t out)
 {
 	static const float offsets[9][3] = {
-		{ 64, 0, 1 }, { -64, 0, 1 }, { 0, 64, 1 }, { 0, -64, 1 },
-		{ 48, 48, 1 }, { -48, 48, 1 }, { 48, -48, 1 }, { -48, -48, 1 }, { 0, 0, 80 }
+		{ 64, 0, 1 },{ -64, 0, 1 },{ 0, 64, 1 },{ 0, -64, 1 },
+		{ 48, 48, 1 },{ -48, 48, 1 },{ 48, -48, 1 },{ -48, -48, 1 },{ 0, 0, 80 }
 	};
 	vec3_t start = { 0 }, end = { 0 };
 	trace_t tr = { 0 };

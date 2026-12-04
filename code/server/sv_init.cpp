@@ -379,7 +379,7 @@ void SV_SpawnServer(const char* server, const ForceReload_e eForceReload, const 
 	Com_Printf("-----------------------------------\n");
 }
 
-constexpr auto G2_VERT_SPACE_SIZE = 256;
+constexpr auto G2_VERT_SPACE_SIZE = 4096; // x4 KB = 16 MB, was 256 (1 MB): saber hit tests transform whole NPC models here (2026-12-01)
 #define G2_MINIHEAP_SIZE	G2_VERT_SPACE_SIZE*4096
 
 /*

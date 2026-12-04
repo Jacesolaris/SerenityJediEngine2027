@@ -238,7 +238,7 @@ void TurretClientRun(centity_t* ent)
 			ent->dustTrailTime = cg.time;
 		}
 
-		float turn_amount = (cg.time - ent->dustTrailTime) * 0.03;
+		float turn_amount = ((double)cg.time - ent->dustTrailTime) * 0.03;
 
 		if (turn_amount > 360)
 		{

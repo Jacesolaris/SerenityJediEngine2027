@@ -96,7 +96,15 @@ constexpr auto BONE_ANIM_OVERRIDE_LOOP = 0x0010; // Causes Last Frame To Lerp to
 #define BONE_ANIM_OVERRIDE_FREEZE	(0x0040 + BONE_ANIM_OVERRIDE)	// Causes Last Frame To Freeze And Not Loop To Beginning
 constexpr auto BONE_ANIM_BLEND = 0x0080; // Blends to and from previously played frame on same bone for given time;
 constexpr auto BONE_ANIM_NO_LERP = 0x1000;
-#define BONE_ANIM_TOTAL				(BONE_ANIM_NO_LERP| BONE_ANIM_OVERRIDE | BONE_ANIM_OVERRIDE_LOOP | BONE_ANIM_OVERRIDE_FREEZE | BONE_ANIM_BLEND )
+// (DH 2026-12-01) foot IK: G2API_SetBoneAnglesMatrix with this flag gives the renderer's CBoneCache a number - on the
+// pelvis a shift along the model's up (matrix[2][3]), on an ankle (ltalus / rtalus) that leg's IK target ([0..2][3];
+// matrix[2][0] = 1: an offset from the animation's ankle, 0: a place in model space). matrix[0][0] weight 0..1,
+// [1][0] the game time it was set (older than 300 ms: not used). Not an angles flag: the bone keeps its animation.
+constexpr auto BONE_FOOT_IK = 0x20000;
+// (MD team) with BONE_ANIM_BLEND: the loop blended from keeps running during the blend instead of standing on the frame it
+// was at (PM_SetAnimFinal between two walk / run cycles; the renderer's running-blend table in tr_ghoul2.cpp)
+constexpr auto BONE_ANIM_BLEND_RUNNING = 0x10000;
+#define BONE_ANIM_TOTAL				(BONE_ANIM_NO_LERP| BONE_ANIM_OVERRIDE | BONE_ANIM_OVERRIDE_LOOP | BONE_ANIM_OVERRIDE_FREEZE | BONE_ANIM_BLEND | BONE_ANIM_BLEND_RUNNING )
 
 constexpr auto BONE_INDEX_INVALID = -1;
 

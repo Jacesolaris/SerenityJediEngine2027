@@ -634,7 +634,7 @@ qboolean RE_ProcessDissolve(void)
 
 			case eDISSOLVE_CIRCULAR_IN:
 			{
-				float f_diag_zoom = static_cast<float>(Dissolve.iWidth) * 0.8 * (100 - i_dissolve_percentage) / 100.0f;
+				float f_diag_zoom = static_cast<float>(Dissolve.iWidth) * 0.8 * (static_cast<double>(100) - i_dissolve_percentage) / 100.0f;
 
 				//
 				// blit circular graphic...

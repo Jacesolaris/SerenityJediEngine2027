@@ -587,6 +587,60 @@ static float CG_AimShoulderOffset(const float normal)
 	return normal - AIM_CAMERA_SHOULDER * cg_aimShoulder.value * scale;
 }
 
+// (SP cg_view.cpp, DH 2026-12-02) Third person: a step up moves the box at once and the camera's target with it. In MP
+// only the first-person view smooths a step (CG_StepOffset); up a flight of 16-unit steps the third-person picture
+// jolted with every step - and since the foot IK holds the figure's pelvis back at a step, the figure bobbed in the
+// picture. The part of a rise that no upward speed explains (on world ground) is taken off the camera's target and
+// given back at 0.55 times his speed over the ground (at least 40 units a second); at most 32 units.
+//   cg_thirdPersonStepSmooth 1 (0 = as before; +2 = a line per frame)
+static float CG_ThirdPersonStepHold(void)
+{
+	static float hold = 0.0f, last_z = 0.0f;
+	static int last_time = 0;
+	if (cg.time == last_time)
+	{
+		return cg_thirdPersonStepSmooth.integer & 1 ? hold : 0.0f; // asked again in the same frame
+	}
+	const playerState_t* ps = &cg.predictedPlayerState;
+	const int dt = cg.time - last_time;
+	float rise = 0.0f;
+	if (!cg_thirdPersonStepSmooth.integer || last_time == 0 || dt <= 0 || dt > 200 || ps->pm_type != PM_NORMAL)
+	{
+		hold = 0.0f;
+	}
+	else
+	{
+		const float seconds = (float)dt * 0.001f;
+		rise = ps->origin[2] - last_z - ps->velocity[2] * seconds;
+		if (ps->groundEntityNum == ENTITYNUM_WORLD && rise > 0.5f && rise < 24.0f)
+		{
+			hold += rise;
+			if (hold > 32.0f)
+			{
+				hold = 32.0f;
+			}
+		}
+		// given back at 0.55 times his speed over the ground, at least 40 units a second
+		float back = sqrtf(ps->velocity[0] * ps->velocity[0] + ps->velocity[1] * ps->velocity[1]) * 0.55f;
+		if (back < 40.0f)
+		{
+			back = 40.0f;
+		}
+		hold -= back * seconds;
+		if (hold < 0.0f)
+		{
+			hold = 0.0f;
+		}
+	}
+	last_z = ps->origin[2];
+	last_time = cg.time;
+	if (cg_thirdPersonStepSmooth.integer & 2)
+	{
+		Com_Printf("KAMSTUFE t %d z %.1f rise %.1f hold %.1f on %d\n", cg.time, ps->origin[2], rise, hold, cg_thirdPersonStepSmooth.integer & 1);
+	}
+	return cg_thirdPersonStepSmooth.integer & 1 ? hold : 0.0f;
+}
+
 /*
 ===============
 CG_CalcTargetThirdPersonViewLocation
@@ -609,6 +663,10 @@ static void CG_CalcIdealThirdPersonViewTarget(void)
 
 	// Add in the new viewheight (eye height)
 	cameraFocusLoc[2] += cg.snap->ps.viewheight;
+	if (gCGHasFallVector == qfalse)
+	{
+		cameraFocusLoc[2] -= CG_ThirdPersonStepHold(); // a step up comes into the picture smoothly (SP)
+	}
 
 	// Base ideal target starts at focus location
 	VectorCopy(cameraFocusLoc, cameraIdealTarget);
@@ -3435,6 +3493,21 @@ void CG_DrawActiveFrame(const int serverTime, const stereoFrame_t stereoView, co
 		{
 			trap->Cvar_Set("cl_fighterPilot", fighterPilot ? "1" : "0");
 			lastFighterPilot = fighterPilot;
+		}
+
+		// (2026-12-03) and a ground vehicle (a swoop, a speeder bike, an animal): there a controller steers it (cl_speederPad)
+		{
+			static int lastSpeederPilot = -1;
+			const int speederPilot = pilotVeh && pilotVeh->m_pVehicle && pilotVeh->m_pVehicle->m_pVehicleInfo
+				&& (pilotVeh->m_pVehicle->m_pVehicleInfo->type == VH_SPEEDER
+					|| pilotVeh->m_pVehicle->m_pVehicleInfo->type == VH_ANIMAL)
+				&& !cg.predictedPlayerState.generic1 ? 1 : 0;
+
+			if (speederPilot != lastSpeederPilot)
+			{
+				trap->Cvar_Set("cl_speederPilot", speederPilot ? "1" : "0");
+				lastSpeederPilot = speederPilot;
+			}
 		}
 	}
 

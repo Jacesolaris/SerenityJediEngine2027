@@ -815,6 +815,8 @@ SV_BotGetSnapshotEntity
 */
 int SV_BotGetSnapshotEntity(const int client, const int sequence)
 {
+	SV_BotSnapshotAsked(); // from now on bots get snapshots again (sv_botSnapshots -1)
+
 	const client_t* cl = &svs.clients[client];
 	const clientSnapshot_t* frame = &cl->frames[cl->netchan.outgoingSequence & PACKET_MASK];
 	if (sequence < 0 || sequence >= frame->num_entities)

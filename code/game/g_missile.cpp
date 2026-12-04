@@ -1402,8 +1402,15 @@ static qboolean G_IsBobaDeflect(const gentity_t* ent, const gentity_t* other)
 // Behaviour preserved except for added NULL-safety and a safe fallback for
 // EV_MISSILE_MISS when 'other' is NULL.
 //------------------------------------------------------------------------------
+extern void G_LimbBlast(const vec3_t origin, float radius, float strength); // g_combat.cpp (g_limbPhysics)
 void G_MissileImpacted(gentity_t* ent, gentity_t* other, vec3_t impact_pos, vec3_t normal, const int hit_loc)
 {
+	// DH 2026-11-30 (MD9 PR #27): a shot that lands next to cut-off body parts makes them jump (an explosive one does it
+	// with its splash, G_RadiusDamage)
+	if (ent->damage > 0 && !ent->splashDamage)
+	{
+		G_LimbBlast(impact_pos, 40.0f, ent->damage * 10.0f > 350.0f ? 350.0f : ent->damage * 10.0f);
+	}
 	const qboolean otherValid = (other != NULL) ? qtrue : qfalse;
 
 	const qboolean beskar = G_IsBeskarDeflect(ent, other);
@@ -2038,6 +2045,25 @@ static void G_MissileImpact(gentity_t* ent, trace_t* trace, const int hit_loc = 
 		return;
 	}
 
+	// (2026-12-04) d_blockinfo 2: every bolt that reaches the player - blocked or not, and the state that decides it (Jace:
+	// the player's bolt blocking holding block nearly gone since the BOTH_BOLT_BLOCK_ anims, SJE SP)
+	if (d_blockinfo->integer >= 2 && other && other->client && other->s.number == 0 && ent->s.eType == ET_MISSILE)
+	{
+		extern int WP_SaberBlockCost(gentity_t* defender, const gentity_t* attacker, vec3_t hit_locs);
+		const playerState_t& bps = other->client->ps;
+		const int would_block = wp_saber_must_block(other, ent, qfalse, trace->endpos, -1, -1);
+		vec3_t bolt_from = {}, bolt_dir = {}; // (as wp_saber_must_block: where the bolt comes from)
+		VectorCopy(ent->s.pos.trDelta, bolt_dir);
+		VectorNormalize(bolt_dir);
+		VectorMA(other->currentOrigin, -64.0f, bolt_dir, bolt_from);
+		gi.Printf("bolt at player: %s | holdblock %d weaponstate %d inflight %d saberMove %d torso %s (%d ms) weaponTime %d | bp %d cost %d | infront %d forced %d\n",
+			would_block ? S_COLOR_GREEN "BLOCK" S_COLOR_WHITE : S_COLOR_RED "NO BLOCK" S_COLOR_WHITE,
+			(bps.ManualBlockingFlags & 1 << MBF_HOLDINGBLOCK) != 0, bps.weaponstate, bps.saberInFlight, bps.saberMove,
+			bps.torsoAnim >= 0 && bps.torsoAnim < MAX_ANIMATIONS ? animTable[bps.torsoAnim].name : "?", bps.torsoAnimTimer,
+			bps.weaponTime, bps.blockPoints, WP_SaberBlockCost(other, ent, trace->endpos),
+			InFront(bolt_from, other->currentOrigin, other->client->ps.viewangles, SABER_REFLECT_MISSILE_CONE),
+			WP_DoingForcedAnimationForForcePowers(other));
+	}
 	// check for hitting a lightsaber
 	if (other->client && wp_saber_must_block(other, ent, qfalse, trace->endpos, -1, -1)
 		&& !WP_DoingForcedAnimationForForcePowers(other))
@@ -2645,7 +2671,7 @@ void g_run_missile(gentity_t* ent)
 	}
 
 	// get current angles
-	VectorMA(ent->s.apos.trBase, (level.time - ent->s.apos.trTime) * 0.001, ent->s.apos.trDelta, ent->s.apos.trBase);
+	VectorMA(ent->s.apos.trBase, (static_cast<double>(level.time) - ent->s.apos.trTime) * 0.001, ent->s.apos.trDelta, ent->s.apos.trBase);
 
 	//FIXME: Rolling things hitting G2 polys is weird
 	///////////////////////////////////////////////////////

@@ -29,7 +29,6 @@ extern void WP_DeactivateSaber(const gentity_t* self, qboolean clear_length);
 extern void WP_ActivateSaber(gentity_t* self);
 #endif
 
-
 static qboolean enemyLOS;
 static qboolean enemyCS;
 static qboolean faceEnemy;
@@ -489,7 +488,7 @@ void NPC_BSSD_Default(void)
 		{
 			NPCS.NPC->client->ps.SaberActivate();
 			if (NPCS.NPC->client->ps.legsAnim == BOTH_TURNOFF
-				|| NPCS.NPC->client->ps.legsAnim == BOTH_STAND1)
+				|| (NPCS.NPC->client->ps.legsAnim == BOTH_STAND1 || NPCS.NPC->client->ps.legsAnim == BOTH_STAND1_BDROID))
 			{
 				NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, BOTH_TURNON, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 			}
@@ -523,7 +522,7 @@ void NPC_BSSD_Default(void)
 			//turn saber on
 			WP_ActivateSaber(NPCS.NPC);
 			if (NPCS.NPC->client->ps.legsAnim == BOTH_TURNOFF
-				|| NPCS.NPC->client->ps.legsAnim == BOTH_STAND1)
+				|| (NPCS.NPC->client->ps.legsAnim == BOTH_STAND1 || NPCS.NPC->client->ps.legsAnim == BOTH_STAND1_BDROID))
 			{
 				NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, BOTH_TURNON, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 			}

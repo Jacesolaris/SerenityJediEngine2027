@@ -81,7 +81,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define DEFAULT_REDTEAM_NAME	"Empire"
 #define DEFAULT_BLUETEAM_NAME	"Rebellion"
 
-#define CURRENT_SJE_CLIENTVERSION		"Day-25,Month-11,Year-26,BuildNum-14" // build date
+#define CURRENT_SJE_CLIENTVERSION		"Day-04,Month-12,Year-26,BuildNum-01" // build date
 
 #define	STEPSIZE		18
 
@@ -211,7 +211,8 @@ Ghoul2 Insert End
 #define CS_BSP_MODELS			(CS_TERRAINS + MAX_TERRAINS)
 
 #define CS_CAMERA				(CS_BSP_MODELS + MAX_SUB_BSP)
-#define CS_MAX					(CS_CAMERA + 1)
+#define CS_CLOTH_ZONES			(CS_CAMERA + 1)	// the map's active pushers as boxes of moving air for mesh cloth (cg_clothFans)
+#define CS_MAX					(CS_CLOTH_ZONES + 1)
 
 #if (CS_MAX) > MAX_CONFIGSTRINGS
 #error overflow: (CS_MAX) > MAX_CONFIGSTRINGS
@@ -386,7 +387,7 @@ movement on the server game.
 
 #pragma pack(push, 1)
 typedef struct animation_s {
-	unsigned short		firstFrame;
+	int					firstFrame;			// SJE 2026-12-02: was unsigned short, the merged _humanoid.gla has over 65535 frames
 	unsigned short		numFrames;
 	short				frameLerp;			// msec between frames
 	//initialLerp is abs(frameLerp)
@@ -469,7 +470,7 @@ typedef enum
 typedef struct animevent_s
 {
 	animEventType_t	eventType;
-	unsigned short	keyFrame;			//Frame to play event on
+	int				keyFrame;			//Frame to play event on (absolute GLA frame; SJE 2026-12-02: int, the merged _humanoid.gla has over 65535 frames, -1 = unused)
 	signed short	eventData[AED_ARRAY_SIZE];	//Unique IDs, can be soundIndex of sound file to play OR effect index or footstep type, etc.
 	char* stringData;		//we allow storage of one string, temporarily (in case we have to look up an index later, then make sure to set stringData to NULL so we only do the look-up once)
 	int				ambtime;
@@ -492,6 +493,13 @@ typedef struct bgLoadedEvents_s {
 } bgLoadedEvents_t;
 
 extern bgLoadedAnim_t bgAllAnims[MAX_ANIM_FILES];
+
+// SJE port of MD9 PR #27 (2026-12-04): MD9 plays an animation style's copy of its Master set; SJE has no animation
+// styles - a figure plays its set's own table. These stand in for MD9's style helpers in the ported code.
+#define BG_UnstyleAnim(anim) (anim)
+#define G_EntAnims(ent) (bgAllAnims[(ent)->localAnimIndex].anims)
+#define CG_EntAnims(cent) (bgAllAnims[(cent)->localAnimIndex].anims)
+qboolean BG_IsHumanoidAnims(const animation_t* animations); // the _humanoid set (bg_panimate.c)
 
 //In SP this is shared in with the anim stuff, and humanoid anim sets can be loaded
 //multiple times just for the sake of sounds being different. We probably wouldn't
@@ -1187,6 +1195,8 @@ typedef enum {
 	EV_STASIS,
 	EV_BLOCKLINE,
 	EV_SABERBLASTER, // SS_BLASTER (2026-10-14): left hand pistol fire / empty / reload / lock shot (parm saberBlasterEvent_t)
+	EV_CLOTH_BLAST,	// a map explosion blows mesh cloth (cg_clothMapExplosion): origin2[0] damage, origin2[1] radius (MD9 PR #27)
+	EV_LIMB_MARK, // a cut-off body part landed hard: a blood mark (origin2 = the surface's normal, parm = its radius)
 } entity_event_t;			// There is a maximum of 256 events (8 bits transmission, 2 high bits for uniqueness)
 
 typedef enum {
@@ -1389,6 +1399,7 @@ gitem_t* BG_FindItemForHoldable(holdable_t pw);
 #define	ITEM_INDEX(x) ((x)-bg_itemlist)
 
 qboolean	BG_CanItemBeGrabbed(int gametype, const entityState_t* ent, const playerState_t* ps);
+qboolean	BG_ItemNeedsUse(int gametype, const entityState_t* ent);
 
 #define SABER_BLOCK_DUR 150		// number of milliseconds a block animation should take.
 
@@ -2095,7 +2106,13 @@ qboolean PM_InKataBotDashDodgeAnim(const int anim);
 qboolean PM_KickingAnim(int anim);
 qboolean PM_PunchAnim(int anim);
 qboolean BG_InRoll(const playerState_t* ps, int anim);
+qboolean BG_GunStanceStanding(const playerState_t* ps, const bgEntity_t* ent, const usercmd_t* cmd, const animation_t* animations, int* gunClass); // stands in a gun stance (bg_pmove.c, bg_gunStance)
 qboolean BG_InDeathAnim(int anim);
+qboolean BG_StrafeAnim(int anim); // a side step (bg_pmove.c PM_SPStrafeLegsAnim) (MD9 PR #27)
+qboolean BG_StrafeLeftAnim(int anim); // ... to the left
+qboolean BG_GunStancePoseAnim(int anim); // a gun stance of the weapon set or its idle (bg_pmove.c, bg_gunStance)
+qboolean BG_GunStanceTimedAnim(int anim); // a shot / reload / fail / recharge clip of the weapon set
+int BG_GunStanceOfClip(int anim); // the stance such a clip belongs to, or -1
 qboolean BG_InSaberLockOld(int anim);
 qboolean PM_InSaberLock(int anim);
 
@@ -2113,6 +2130,7 @@ void	BG_EvaluateTrajectoryDelta(const trajectory_t* tr, int at_time, vec3_t resu
 void	BG_AddPredictableEventToPlayerstate(int new_event, int event_parm, playerState_t* ps);
 
 void	BG_TouchJumpPad(playerState_t* ps, const entityState_t* jumppad);
+qboolean BG_ClothBlastSize(int weapon, qboolean altFire, float* radius, float* strength);	// a missile's blast on mesh cloth
 
 void	BG_PlayerStateToEntityState(playerState_t* ps, entityState_t* s, qboolean snap);
 void	BG_PlayerStateToEntityStateExtraPolate(playerState_t* ps, entityState_t* s, int time, qboolean snap);

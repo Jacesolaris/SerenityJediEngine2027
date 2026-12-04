@@ -81,7 +81,7 @@ void CG_GetColorForHealth(int health, const int armor, vec4_t hcolor)
 	}
 	else
 	{
-		hcolor[2] = (health - 66) / 33.0;
+		hcolor[2] = ((double)health - 66) / 33.0;
 	}
 
 	if (health > 60)
@@ -94,7 +94,7 @@ void CG_GetColorForHealth(int health, const int armor, vec4_t hcolor)
 	}
 	else
 	{
-		hcolor[1] = (health - 30) / 30.0;
+		hcolor[1] = ((double)health - 30) / 30.0;
 	}
 }
 
@@ -372,8 +372,8 @@ static void CG_TileClearBox(const int x, const int y, const int w, const int h, 
 {
 	const float s1 = x / 64.0;
 	const float t1 = y / 64.0;
-	const float s2 = (x + w) / 64.0;
-	const float t2 = (y + h) / 64.0;
+	const float s2 = ((double)x + w) / 64.0;
+	const float t2 = ((double)y + h) / 64.0;
 	trap->R_DrawStretchPic(x, y, w, h, s1, t1, s2, t2, hShader);
 }
 
@@ -443,7 +443,7 @@ float* CG_FadeColor(const int startMsec, const int totalMsec)
 	// fade out
 	if (totalMsec - t < FADE_TIME)
 	{
-		color[3] = (totalMsec - t) * 1.0 / FADE_TIME;
+		color[3] = ((double)totalMsec - t) * 1.0 / FADE_TIME;
 	}
 	else
 	{
@@ -473,7 +473,7 @@ static void CG_ColorForGivenHealth(vec4_t hcolor, const int health)
 	}
 	else
 	{
-		hcolor[2] = (health - 66) / 33.0;
+		hcolor[2] = ((double)health - 66) / 33.0;
 	}
 
 	if (health > 60)
@@ -486,7 +486,7 @@ static void CG_ColorForGivenHealth(vec4_t hcolor, const int health)
 	}
 	else
 	{
-		hcolor[1] = (health - 30) / 30.0;
+		hcolor[1] = ((double)health - 30) / 30.0;
 	}
 }
 

@@ -32,10 +32,10 @@ This file is part of Jedi Academy.
 // Current version of the single player game
 
 #define VERSION_MAJOR_RELEASE		26  // Build year
-#define VERSION_MINOR_RELEASE		11  // Build month
-#define VERSION_INTERNAL_BUILD		14  // Build number
+#define VERSION_MINOR_RELEASE		12  // Build month
+#define VERSION_INTERNAL_BUILD		01  // Build number
 
-#define VERSION_STRING				"Day-25,Month-11,Year-26,BuildNum-14" // build date
-#define VERSION_STRING_DOTTED		"Day-25.Month-11.Year-26.BuildNum-14" // build date
+#define VERSION_STRING				"Day-04,Month-12,Year-26,BuildNum-01" // build date
+#define VERSION_STRING_DOTTED		"Day-04.Month-12.Year-26.BuildNum-01" // build date
 
 #endif // __AUTO_VERSION_HEADER

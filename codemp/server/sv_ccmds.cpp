@@ -767,7 +767,7 @@ static qboolean SV_DelBanEntryFromList(const int index)
 		serverBansCount--;
 	else if (index < static_cast<int>(std::size(serverBans)) - 1)
 	{
-		memmove(serverBans + index, serverBans + index + 1, (serverBansCount - index - 1) * sizeof * serverBans);
+		memmove(serverBans + index, serverBans + index + 1, (static_cast<size_t>(serverBansCount) - index - 1) * sizeof * serverBans);
 		serverBansCount--;
 	}
 	else
@@ -2007,7 +2007,7 @@ void SV_BeginAutoRecordDemos()
 		const int folderSize = MAX_OSPATH;
 
 		char* autorecordDirList =
-			static_cast<char*>(malloc(maxFolders * folderSize));
+			static_cast<char*>(malloc(static_cast<size_t>(maxFolders) * folderSize));
 
 		if (autorecordDirList == nullptr)
 		{
@@ -2055,7 +2055,7 @@ void SV_BeginAutoRecordDemos()
 
 				// Allocate tmp list on heap (avoid C6262)
 				char* tmpFileList =
-					static_cast<char*>(malloc(5 * folderSize));
+					static_cast<char*>(malloc(static_cast<size_t>(5) * folderSize));
 
 				if (tmpFileList == nullptr)
 				{

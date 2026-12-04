@@ -484,4 +484,28 @@ void CG_TransitionPlayerState(const playerState_t* ps, playerState_t* ops)
 		cg.duckChange = ps->viewheight - ops->viewheight;
 		cg.duckTime = cg.time;
 	}
+
+	// SJE 2026-12-02: smooth stepping down stairs (pmove PM_StepDown keeps the player on each step, so the view
+	// drops a whole step at once) the way EV_STEP smooths stepping up: a drop of 4 .. a step while on the ground
+	// both frames, steeper than any walkable slope (more down than along)
+	if (!cg.thisFrameTeleport && ps->clientNum == ops->clientNum
+		&& ps->groundEntityNum != ENTITYNUM_NONE && ops->groundEntityNum != ENTITYNUM_NONE
+		&& !(cg.demoPlayback || cg.snap->ps.pm_flags & PMF_FOLLOW || cg_noPredict.integer
+			|| g_synchronousClients.integer))
+	{
+		const float drop = ops->origin[2] - ps->origin[2];
+		const float dx = ps->origin[0] - ops->origin[0];
+		const float dy = ps->origin[1] - ops->origin[1];
+		if (drop >= 4.0f && drop <= STEPSIZE + 1.0f && drop * drop > dx * dx + dy * dy)
+		{
+			const int delta = cg.time - cg.stepTime;
+			const float old_step = delta < STEP_TIME ? cg.stepChange * (STEP_TIME - delta) / STEP_TIME : 0.0f;
+			cg.stepChange = old_step - drop;
+			if (cg.stepChange < -MAX_STEP_CHANGE)
+			{
+				cg.stepChange = -MAX_STEP_CHANGE;
+			}
+			cg.stepTime = cg.time;
+		}
+	}
 }

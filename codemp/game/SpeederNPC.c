@@ -263,7 +263,7 @@ static void ProcessMoveCommands(Vehicle_t* p_veh)
 #ifdef _GAME
 	// as SP: an AI pilot can set his bike's speed himself, to keep up with whom he chases (AI_Vehicle.c)
 	{
-		extern qboolean Pilot_MatchSpeed(const gentity_t* pilot);
+		extern qboolean Pilot_MatchSpeed(const gentity_t * pilot);
 		if (p_veh->m_pPilot && Pilot_MatchSpeed((gentity_t*)p_veh->m_pPilot))
 		{
 			parent_ps->speed = ((gentity_t*)p_veh->m_pPilot)->client->ps.speed;
@@ -313,7 +313,7 @@ static void ProcessOrientCommands(const Vehicle_t* p_veh)
 #ifdef _GAME
 	// as SP: an AI swoop pilot points his bike where he looks, moving or not (AI_Vehicle.c); players keep MP's handling
 	{
-		extern qboolean Pilot_AISteers(const bgEntity_t* pilot);
+		extern qboolean Pilot_AISteers(const bgEntity_t * pilot);
 		if (p_veh->m_pPilot && Pilot_AISteers(p_veh->m_pPilot) && !(p_veh->m_ulFlags & (VEH_SLIDEBREAKING | VEH_OUTOFCONTROL)))
 		{
 			p_veh->m_vOrientation[YAW] = rider_ps->viewangles[YAW];

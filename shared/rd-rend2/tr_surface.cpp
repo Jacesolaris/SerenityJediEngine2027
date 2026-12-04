@@ -3016,7 +3016,7 @@ static void RB_SurfaceSpritesPass(srfSprites_t * surf, const float cutMode)
 			uniformDataWriter.SetUniformVec4(UNIFORM_GRASSCUTPARAMS, static_cast<float>(backEnd.refdef.time) * 0.001f,
 				R_GrassCutRegrowTime(), R_GrassCutDebrisTime(), grassCutFx > 0.0f ? 1.0f : 0.0f);
 		if (grassNumActiveWaves > 0)
-			uniformDataWriter.SetUniformVec4(UNIFORM_GRASSWAVES, grassWaveUniforms[0], grassNumActiveWaves * 2);
+			uniformDataWriter.SetUniformVec4(UNIFORM_GRASSWAVES, grassWaveUniforms[0], static_cast<size_t>(grassNumActiveWaves) * 2);
 	}
 
 	if (surf->fogIndex != -1)

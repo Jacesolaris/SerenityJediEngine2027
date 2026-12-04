@@ -1202,8 +1202,8 @@ int G_ParseAnimFileSet(const char* skeletonName, const char* modelName = nullptr
 		{
 			torso_anim_events[i].eventType = AEV_NONE; //Type of event
 			legs_anim_events[i].eventType = AEV_NONE;
-			torso_anim_events[i].keyFrame = static_cast<unsigned short>(-1); //65535 should never be a valid frame... :)
-			legs_anim_events[i].keyFrame = static_cast<unsigned short>(-1); //Frame to play event on
+			torso_anim_events[i].keyFrame = -1; // unused slot (SJE 2026-12-02: was 65535, a real frame now the merged _humanoid.gla has over 65535 frames)
+			legs_anim_events[i].keyFrame = -1; //Frame to play event on (-1 = unused slot)
 			torso_anim_events[i].stringData = nullptr;
 			//we allow storage of one string, temporarily (in case we have to look up an index later,
 			legs_anim_events[i].stringData = nullptr;
@@ -2252,6 +2252,8 @@ qboolean NPC_ParseParms(const char* npc_name, gentity_t* npc)
 
 		// SJE: whether this file names a second saber (a new first saber without one drops one left from before)
 		bool parsed_saber2 = false;
+		// SJE 2026-12-03: the force powers this file lists (see after the parse)
+		int fp_listed = 0;
 		// parse the NPC info block
 		while (true)
 		{
@@ -3261,52 +3263,52 @@ qboolean NPC_ParseParms(const char* npc_name, gentity_t* npc)
 				{
 					npc->flags |= FL_GODMODE;
 				}
-				if (Q_stricmp("Jan", npc->NPC_type) == 0)
+				if (com_outcast && com_outcast->integer == 1) //playing outcast, so make sure the elder is elder4
 				{
-					npc->flags |= FL_GODMODE;
-				}
-				if (Q_stricmp("Jan2", npc->NPC_type) == 0)
-				{
-					npc->flags |= FL_GODMODE;
-				}
-				if (Q_stricmp("Lando", npc->NPC_type) == 0)
-				{
-					npc->flags |= FL_GODMODE;
-				}
-				if (Q_stricmp("Prisoner", npc->NPC_type) == 0)
-				{
-					npc->flags |= FL_GODMODE;
-				}
-				if (Q_stricmp("Prisoner2", npc->NPC_type) == 0)
-				{
-					npc->flags |= FL_GODMODE;
-				}
-				if (Q_stricmp("Prisoner3", npc->NPC_type) == 0)
-				{
-					npc->flags |= FL_GODMODE;
-				}
-				if (Q_stricmp("Elder", npc->NPC_type) == 0)
-				{
-					npc->flags |= FL_GODMODE;
-				}
-				if (Q_stricmp("Elder2", npc->NPC_type) == 0)
-				{
-					npc->flags |= FL_GODMODE;
-				}
-				if (npc->NPC)
-				{
+					if (Q_stricmp("Jan", npc->NPC_type) == 0)
+					{
+						npc->flags |= FL_GODMODE;
+					}
+					if (Q_stricmp("Jan2", npc->NPC_type) == 0)
+					{
+						npc->flags |= FL_GODMODE;
+					}
+					if (Q_stricmp("Lando", npc->NPC_type) == 0)
+					{
+						npc->flags |= FL_GODMODE;
+					}
+					if ((Q_stricmp("Prisoner", npc->NPC_type) == 0) ||
+						(Q_stricmp("Prisoner2", npc->NPC_type) == 0) ||
+						(Q_stricmp("Prisoner3", npc->NPC_type) == 0) ||
+						(Q_stricmp("Prisoner4", npc->NPC_type) == 0) ||
+						(Q_stricmp("Prisoner5", npc->NPC_type) == 0) ||
+						(Q_stricmp("Prisoner6", npc->NPC_type) == 0) ||
+						(Q_stricmp("Prisoner7", npc->NPC_type) == 0) ||
+						(Q_stricmp("Prisoner8", npc->NPC_type) == 0) ||
+						(Q_stricmp("Elder", npc->NPC_type) == 0) ||
+						(Q_stricmp("Elder2", npc->NPC_type) == 0) ||
+						(Q_stricmp("Elder3", npc->NPC_type) == 0) ||
+						(Q_stricmp("Elder4", npc->NPC_type) == 0) ||
+						(Q_stricmp("Elder5", npc->NPC_type) == 0) ||
+						(Q_stricmp("Elder6", npc->NPC_type) == 0) ||
+						(Q_stricmp("Elder7", npc->NPC_type) == 0) ||
+						(Q_stricmp("Elder8", npc->NPC_type) == 0))
+					{
+						npc->flags |= FL_GODMODE;
+					}
 					switch (npc->client->NPC_class)
 					{
 					case CLASS_LANDO:
 					case CLASS_JAN:
 					case CLASS_PRISONER:
-						//case CLASS_WOOKIE:
-						// These NPCs are immune to damage
 						npc->flags |= FL_GODMODE;
 						break;
 					default:
 						break;
 					}
+				}
+				if (npc->NPC)
+				{
 					stats->health = n;
 				}
 				else if (parsingPlayer)
@@ -3871,6 +3873,7 @@ qboolean NPC_ParseParms(const char* npc_name, gentity_t* npc)
 					SkipRestOfLine(&p);
 					continue;
 				}
+				fp_listed |= 1 << fp;
 				//FIXME: need to precache the fx, too?  (in above func)
 				//cap
 				if (n > 5)
@@ -4319,6 +4322,20 @@ qboolean NPC_ParseParms(const char* npc_name, gentity_t* npc)
 				gi.Printf("WARNING: unknown keyword '%s' while parsing '%s'\n", token, npc_name);
 			}
 			SkipRestOfLine(&p);
+		}
+		// SJE 2026-12-03: a character file that lists force powers gives only those. The ones it does not list no longer
+		// carry over from the character before (the player changing character kept them: Boba Fett had MD9's FP_DARK_STASIS
+		// and FP_PROJECTION, which no NPC file lists). A new NPC has none before the parse, so nothing changes for NPCs
+		if (fp_listed && npc->client)
+		{
+			for (int fp = FP_FIRST; fp < NUM_FORCE_POWERS; fp++)
+			{
+				if (!(fp_listed & 1 << fp))
+				{
+					npc->client->ps.forcePowersKnown &= ~(1 << fp);
+					npc->client->ps.forcePowerLevel[fp] = 0;
+				}
+			}
 		}
 #ifdef _WIN32
 #pragma endregion

@@ -422,7 +422,7 @@ char* CG_AddSpawnVarToken(const char* string)
 	}
 
 	char* dest = cg.spawnVarChars + cg.numSpawnVarChars;
-	memcpy(dest, string, l + 1);
+	memcpy(dest, string, (size_t)l + 1);
 
 	cg.numSpawnVarChars += l + 1;
 

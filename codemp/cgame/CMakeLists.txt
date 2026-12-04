@@ -69,6 +69,7 @@ set(MPCGameCgameFiles
 	"${MPDir}/cgame/cg_holster.c"
 	"${MPDir}/cgame/cg_info.c"
 	"${MPDir}/cgame/cg_light.c"
+	"${MPDir}/cgame/cg_limbbody.c"
 	"${MPDir}/cgame/cg_localents.c"
 	"${MPDir}/cgame/cg_main.c"
 	"${MPDir}/cgame/cg_marks.c"

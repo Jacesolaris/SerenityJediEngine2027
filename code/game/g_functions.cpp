@@ -157,6 +157,9 @@ void GEntity_ThinkFunc(gentity_t* self)
 
 			THINKCASE(G_VehicleSpawn)
 			THINKCASE(G_GrenadeAreaThink)
+			THINKCASE(G_MPPickupThink)
+			THINKCASE(G_MPHolocronThink)
+			THINKCASE(G_MPShieldThink)
 
 	default:
 		Com_Error(ERR_DROP, "GEntity_ThinkFunc: case %d not handled!\n", self->e_ThinkFunc);
@@ -178,6 +181,7 @@ void CEntity_ThinkFunc(const centity_s* cent)
 			CLTHINKCASE(CG_MatrixEffect)
 			CLTHINKCASE(CG_Limb)
 			CLTHINKCASE(CG_StasisEffect)
+			CLTHINKCASE(CG_MPShieldWallThink)
 
 	default:
 		Com_Error(ERR_DROP, "CEntity_ThinkFunc: case %d not handled!\n", cent->gent->e_clThinkFunc);
@@ -250,6 +254,9 @@ void GEntity_TouchFunc(gentity_t* self, gentity_t* other, trace_t* trace)
 			TOUCHCASE(space_touch)
 			TOUCHCASE(shipboundary_touch)
 			TOUCHCASE(hyperspace_touch)
+			TOUCHCASE(G_MPPickupTouch)
+			TOUCHCASE(G_MPHolocronTouch)
+			TOUCHCASE(G_MPShieldTouch)
 
 	default:
 		Com_Error(ERR_DROP, "GEntity_TouchFunc: case %d not handled!\n", self->e_TouchFunc);
@@ -391,6 +398,7 @@ void GEntity_PainFunc(gentity_t* self, gentity_t* inflictor, gentity_t* attacker
 			PAINCASE(eweb_pain)
 			PAINCASE(NPC_GM_Pain)
 			PAINCASE(npc_droideka_pain)
+			PAINCASE(G_MPShieldPain)
 
 	default:
 		Com_Error(ERR_DROP, "GEntity_PainFunc: case %d not handled!\n", self->e_PainFunc);
@@ -430,6 +438,7 @@ void GEntity_DieFunc(gentity_t* self, gentity_t* inflictor, gentity_t* attacker,
 			DIECASE(misc_panel_turret_die)
 			DIECASE(thermal_die)
 			DIECASE(eweb_die)
+			DIECASE(G_MPShieldDie)
 
 	default:
 		Com_Error(ERR_DROP, "GEntity_DieFunc: case %d not handled!\n", self->e_DieFunc);

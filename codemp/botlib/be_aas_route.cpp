@@ -848,7 +848,7 @@ void AAS_InitRoutingUpdate(void)
 	if (aasworld.portalupdate) FreeMemory(aasworld.portalupdate);
 	//allocate memory for the portal update fields
 	aasworld.portalupdate = static_cast<aas_routingupdate_t*>(GetClearedMemory(
-		(aasworld.numportals + 1) * sizeof(aas_routingupdate_t)));
+		(static_cast<size_t>(aasworld.numportals) + 1) * sizeof(aas_routingupdate_t)));
 } //end of the function AAS_InitRoutingUpdate
 //===========================================================================
 //
@@ -1119,7 +1119,7 @@ void AAS_InitReachabilityAreas(void)
 		FreeMemory(aasworld.reachabilityareaindex);
 
 	aasworld.reachabilityareas = static_cast<aas_reachabilityareas_t*>(GetClearedMemory(aasworld.reachabilitysize * sizeof(aas_reachabilityareas_t)));
-	aasworld.reachabilityareaindex = static_cast<int*>(GetClearedMemory(aasworld.reachabilitysize * MAX_REACHABILITYPASSAREAS * sizeof(int)));
+	aasworld.reachabilityareaindex = static_cast<int*>(GetClearedMemory(static_cast<size_t>(aasworld.reachabilitysize) * MAX_REACHABILITYPASSAREAS * sizeof(int)));
 	int numreachareas = 0;
 	for (int i = 0; i < aasworld.reachabilitysize; i++)
 	{

@@ -1665,6 +1665,7 @@ public:
 
 void R_AddGhoulSurfaces(trRefEntity_t* ent);
 void RB_SurfaceGhoul(CRenderableSurface* surf);
+void RB_SliceMemoClear(); // SJE r_saberSliceFast 16: what cut models kept from earlier frames
 
 // threaded ghoul2 skinning + mesh cloth (tr_ghoul2.cpp), around each draw list
 void RB_G2PrepareDrawSurfs(drawSurf_t* drawSurfs, int numDrawSurfs);

@@ -1466,8 +1466,7 @@ qboolean NPC_MoveToGoal(const qboolean tryStraight)
 	int	startTime = GetTime(0);
 #endif//	AI_TIMERS
 	//If taking full body pain, don't move
-	if (PM_InKnockDown(&NPCS.NPC->client->ps) || NPCS.NPC->s.legsAnim >= BOTH_PAIN1 && NPCS.NPC->s.legsAnim <=
-		BOTH_PAIN18)
+	if (PM_InKnockDown(&NPCS.NPC->client->ps) || BG_InAnimRange(NPCS.NPC->s.legsAnim, BOTH_PAIN1, BOTH_PAIN18))
 	{
 		return qtrue;
 	}
@@ -1652,7 +1651,6 @@ enum
 };
 
 // OC_PROBE_* results: g_local.h
-
 
 typedef struct
 {

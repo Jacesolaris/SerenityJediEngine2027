@@ -576,6 +576,16 @@ typedef struct centity_s {
 	int				saberSliceInvert;					// bit i: this is the cut-off piece of cut i
 	int				saberSliceFxTime;					// next ember puff
 	int				saberSliceSpawnTime;				// piece: cg.time it was first drawn
+	// SJE 2026-12-02: a piece turns around its cut bone (saberSliceAnchorBolt, model space) and ragdolls once it
+	// has come to rest (cg_players.c CG_SaberSlicePiece)
+	int				saberSliceAnchorBolt;				// -1 none
+	int				saberSliceRestTime;					// cg.time the piece last moved
+	vec3_t			saberSliceRestOrg;
+	int				saberSliceRagTime;					// cg.time the ragdoll started, 0 = not yet
+	vec3_t			saberSliceRagOrg;					// where it ragdolls (the model's origin)
+	vec3_t			saberSliceRagAngles;
+	int				saberSliceRagStart;					// the settle anim's frames
+	int				saberSliceRagEnd;
 	void* saberSliceGhoul2;					// the ghoul2 instance the cuts belong to
 } centity_t;
 
@@ -2015,6 +2025,8 @@ void CG_UpdateCvars(void);
 
 void CG_ApplyWeather(void);
 void CG_WeatherCvarChanged(void);
+void CG_ClothWindZones(void);	// cg_players.c: the map's pushers blow mesh cloth (CS_CLOTH_ZONES, cg_clothFans)
+void CG_ClothWindZonesUp(void);	// ... the world is loaded: from now on (CG_Init)
 
 int CG_CrosshairPlayer(void);
 int CG_LastAttacker(void);
@@ -2069,6 +2081,14 @@ Ghoul2 Insert End
 //
 void CG_FillRect(float x, float y, float width, float height, const float* color);
 void CG_DrawPic(float x, float y, float width, float height, qhandle_t hShader);
+
+// HUD scale (cg_hudScale, SJE 2026-12-01): the 2D draw calls of the HUD are scaled on their way to the renderer
+#define HUDX_OFF		0	// drawn as given
+#define HUDX_AUTO		1	// each piece shrinks towards the screen corner / edge it is in (the side HUDs, the radar)
+#define HUDX_CENTER		2	// shrinks towards the bottom centre (the force / item / weapon select icons)
+#define HUDX_STRETCH	3	// every edge follows its own side (the select bar between the two HUD bezels)
+void CG_HudScaleBegin(int mode);
+void CG_HudScaleEnd(void);
 void CG_DrawRotatePic(float x, float y, float width, float height, float angle, qhandle_t hShader);
 void CG_DrawRotatePic2(float x, float y, float width, float height, float angle, qhandle_t hShader);
 void CG_DrawNumField(int x, int y, int width, int value, int charWidth, int charHeight, int style, qboolean zeroFill);
@@ -2129,6 +2149,10 @@ qhandle_t CG_StatusHandle(int task);
 // cg_player.c
 //
 qboolean CG_RagDoll(centity_t* cent, vec3_t forced_angles);
+qboolean CG_RagGripSwingPlace(const centity_t* cent, vec3_t place); // a held body that swings: where it is drawn (DH 2026-12-03)
+// cut-off parts go limp (cg_limbbody.c, DH 2026-12-03)
+void CG_LimbBodyFrame(centity_t* cent);
+void CG_LimbBodyForget(const centity_t* cent);
 qboolean CG_G2TraceCollide(trace_t* tr, const vec3_t mins, const vec3_t maxs, const vec3_t last_valid_start, const vec3_t last_valid_end);
 void CG_AddGhoul2Mark(const int shader, const float size, vec3_t start, vec3_t end, const int entnum,
 	vec3_t entposition, const float entangle, void* ghoul2, vec3_t scale, const int lifeTime);

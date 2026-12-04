@@ -433,7 +433,7 @@ void CG_TestLine(vec3_t start, vec3_t end, const int time, unsigned int color, c
 	le->leType = LE_LINE;
 	le->startTime = cg.time;
 	le->endTime = cg.time + time;
-	le->lifeRate = 1.0 / (le->endTime - le->startTime);
+	le->lifeRate = 1.0 / (static_cast<double>(le->endTime) - le->startTime);
 
 	refEntity_t* re = &le->refEntity;
 	VectorCopy(start, re->origin);
@@ -469,7 +469,7 @@ void CG_BlockLine(vec3_t start, vec3_t end, const int time, unsigned int color, 
 	le->leType = LE_LINE;
 	le->startTime = cg.time;
 	le->endTime = cg.time + time;
-	le->lifeRate = 1.0 / (le->endTime - le->startTime);
+	le->lifeRate = 1.0 / (static_cast<double>(le->endTime) - le->startTime);
 
 	refEntity_t* re = &le->refEntity;
 	VectorCopy(start, re->origin);
@@ -533,7 +533,7 @@ void CG_GrappleLine(vec3_t start, vec3_t end, const int time, unsigned int color
 	le->leType = LE_LINE;
 	le->startTime = cg.time;
 	le->endTime = cg.time + time;
-	le->lifeRate = 1.0 / (le->endTime - le->startTime);
+	le->lifeRate = 1.0 / (static_cast<double>(le->endTime) - le->startTime);
 
 	refEntity_t* re = &le->refEntity;
 	VectorCopy(start, re->origin);

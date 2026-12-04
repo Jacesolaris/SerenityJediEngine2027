@@ -687,7 +687,7 @@ qboolean PC_Script_Parse(const int handle, const char** out)
 			if (Q_stricmp(token.string, "}") == 0)
 			{
 				PC_Script_GluePaths(script);
-			*out = String_Alloc(script);
+				*out = String_Alloc(script);
 				return qtrue;
 			}
 		}
@@ -3796,7 +3796,7 @@ qboolean Item_TextField_HandleKey(itemDef_t* item, int key)
 				// ctrl-h is backspace
 				if (item->cursorPos > 0)
 				{
-					memmove(&buff[item->cursorPos - 1], &buff[item->cursorPos], len + 1 - item->cursorPos);
+					memmove(&buff[item->cursorPos - 1], &buff[item->cursorPos], (size_t)len + 1 - item->cursorPos);
 					item->cursorPos--;
 					if (item->cursorPos < editPtr->paintOffset)
 					{
@@ -3829,7 +3829,7 @@ qboolean Item_TextField_HandleKey(itemDef_t* item, int key)
 				{
 					return qtrue;
 				}
-				memmove(&buff[item->cursorPos + 1], &buff[item->cursorPos], len + 1 - item->cursorPos);
+				memmove(&buff[item->cursorPos + 1], &buff[item->cursorPos], (size_t)len + 1 - item->cursorPos);
 			}
 			else
 			{
@@ -3868,7 +3868,7 @@ qboolean Item_TextField_HandleKey(itemDef_t* item, int key)
 			{
 				if (item->cursorPos < len)
 				{
-					memmove(buff + item->cursorPos, buff + item->cursorPos + 1, len - item->cursorPos);
+					memmove(buff + item->cursorPos, buff + item->cursorPos + 1, (size_t)len - item->cursorPos);
 					DC->setCVar(item->cvar, buff);
 				}
 				return qtrue;

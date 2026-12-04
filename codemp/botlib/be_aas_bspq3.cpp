@@ -286,7 +286,7 @@ int AAS_ValueForBSPEpairKey(const int ent, const char* key, char* value, const i
 	{
 		if (strcmp(epair->key, key) == 0)
 		{
-			strncpy(value, epair->value, size - 1);
+			strncpy(value, epair->value, static_cast<size_t>(size) - 1);
 			value[size - 1] = '\0';
 			return qtrue;
 		} //end if

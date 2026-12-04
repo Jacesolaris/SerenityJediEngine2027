@@ -130,7 +130,7 @@ void Cbuf_InsertText(const char* text)
 	}
 
 	// copy the new text in
-	Com_Memcpy(cmd_text.data, text, len - 1);
+	Com_Memcpy(cmd_text.data, text, static_cast<size_t>(len) - 1);
 
 	// add a \n
 	cmd_text.data[len - 1] = '\n';

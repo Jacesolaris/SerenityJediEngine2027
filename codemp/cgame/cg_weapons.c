@@ -229,6 +229,12 @@ static int CG_MapTorsoToWeaponFrame(const int frame, const int anim_num)
 			return frame - animations[anim_num].firstFrame + 6 + 4;
 		}
 		break;
+	case BOTH_ATTACK2_JANGO:
+	case BOTH_ATTACK2_CLO:
+	case BOTH_ATTACK3_BDROID:
+	case BOTH_ATTACK_DUAL_JANGO:
+	case BOTH_ATTACK_FP_JANGO:
+	case BOTH_ATTACK2_MD9:
 	case BOTH_ATTACK1:
 	case BOTH_ATTACK2:
 	case BOTH_ATTACK3:
@@ -422,7 +428,7 @@ static void CG_CalculateWeaponPosition(vec3_t origin, vec3_t angles)
 		AnglesSubtract(angles, previous_angles, delta_angles);
 		VectorScale(delta_angles, 1.0f, delta_angles);
 
-		const double damp_time = (double)(cg.time - previous_time) * (1.0 / (double)cg_gunMomentumInterval.integer);
+		const double damp_time = (double)((double)cg.time - previous_time) * (1.0 / (double)cg_gunMomentumInterval.integer);
 		const double damp_ratio = ((double)cg_gunMomentumDamp.value, damp_time);
 		VectorMA(previous_angles, damp_ratio, delta_angles, angles);
 		VectorCopy(angles, previous_angles);
@@ -1719,8 +1725,8 @@ void CG_AddViewWeapon(playerState_t* ps)
 
 	if (cg_fovViewmodel.integer)
 	{
-		float frac_dist_fov = tanf(cg.refdef.fov_x * (M_PI / 180) * 0.5f);
-		float frac_weap_fov = 1.0f / frac_dist_fov * tanf(cgFov * (M_PI / 180) * 0.5f);
+		float frac_dist_fov = tanf(cg_fov.value * (M_PI / 180) * 0.5f);
+		float frac_weap_fov = 1.0f / frac_dist_fov * tanf(cg_fovViewmodel.value * (M_PI / 180) * 0.5f);
 		VectorScale(hand.axis[0], frac_weap_fov, hand.axis[0]);
 	}
 
@@ -1810,8 +1816,8 @@ void CG_AddViewWeapon(playerState_t* ps)
 
 		if (cg_fovViewmodel.integer)
 		{
-			float frac_dist_fov = tanf(cg.refdef.fov_x * (M_PI / 180) * 0.5f);
-			float frac_weap_fov = 1.0f / frac_dist_fov * tanf(cgFov * (M_PI / 180) * 0.5f);
+			float frac_dist_fov = tanf(cg_fov.value * (M_PI / 180) * 0.5f);
+			float frac_weap_fov = 1.0f / frac_dist_fov * tanf(cg_fovViewmodel.value * (M_PI / 180) * 0.5f);
 			VectorScale(leftHand.axis[0], frac_weap_fov, leftHand.axis[0]);
 		}
 
@@ -3664,7 +3670,6 @@ static void CG_RegisterWeaponVariant(const int variant)
 		cwv->shotModel[f] = fire->shotModel[0] ? trap->R_RegisterModel(fire->shotModel) : 0;
 		cwv->shotSound[f] = fire->shotSound[0] ? trap->S_RegisterSound(fire->shotSound) : 0;
 	}
-
 }
 
 // First person (2026-11-16, DH: the SJE guns' own first-person models, from Jedi Knight Galaxies): the variant the

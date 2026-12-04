@@ -4161,6 +4161,7 @@ struct RenderState
 
 	bool transformFeedback;
 	bool ssrMaskBlend; // r_ssr (2026-11-17): a blended saber blade draw that still adds its brightness to the SSR mask
+	bool glowStage; // the shader stage is a "glow" stage (writes its colour to the glow attachment, 2026-12-03)
 };
 
 struct DrawItem

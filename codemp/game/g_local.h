@@ -591,6 +591,10 @@ struct gentity_s
 	int saberSliceCount;
 	int saberSliceBones; // bit per SABERSLICE_BONE_* already cut
 	int saberSliceSpawn; // ps.persistant[PERS_SPAWN_COUNT] when the cuts were made
+	// DH 2026-12-03: each cut's slot and plane (in its anchor bone's space), so that a part an earlier cut took away is
+	// not cut again (G_SaberSlice, g_saberSliceGone). 4 = MAX_SABER_SLICES
+	int saberSliceGoneSlot[4];
+	float saberSliceGonePlane[4][4];
 };
 
 #define DAMAGEREDIRECT_HEAD		1
@@ -1695,6 +1699,9 @@ gentity_t* CreateMissile(vec3_t org, vec3_t dir, float vel, int life,
 	gentity_t* owner, qboolean alt_fire);
 void g_bounce_projectile(vec3_t start, vec3_t impact, vec3_t dir, vec3_t endout);
 void g_explode_missile(gentity_t* ent);
+extern qboolean g_clothBlastByCgame;	// cg_clothMapExplosion: the next radius damage is a missile's whose blast the cgame sends
+qboolean G_ClothBlastByCgame(const gentity_t* ent);
+void G_ClothMapBlast(vec3_t origin, float damage, float radius, int mod);
 
 void WP_FireBlasterMissile(gentity_t* ent, vec3_t start, vec3_t dir, qboolean alt_fire);
 
@@ -1716,6 +1723,7 @@ void Touch_DoorTrigger(gentity_t* ent, gentity_t* other, trace_t* trace);
 // g_trigger.c
 //
 void trigger_teleporter_touch(const gentity_t* self, gentity_t* other, trace_t* trace);
+void G_ClothWindZones(void);	// the map's pushers as wind for mesh cloth (CS_CLOTH_ZONES; G_RunFrame)
 
 //
 // g_misc.c

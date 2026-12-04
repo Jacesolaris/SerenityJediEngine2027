@@ -3187,6 +3187,7 @@ void CG_Init(const int serverMessageNum, const int serverCommandSequence, const 
 	// the world is loaded: the weather this client shows (the server's, the player's r_weather choice, or none)
 	cgWeatherReady = qtrue;
 	CG_ApplyWeather();
+	CG_ClothWindZonesUp();	// the map's pushers as wind for mesh cloth (cg_clothFans); a new renderer has none
 
 	CG_RegisterClients(); // if low on memory, some clients will be deferred
 
@@ -3567,12 +3568,131 @@ GetModuleAPI
 
 cgameImport_t* trap = NULL;
 
+// ---------------------------------------------------------------------------------------------------------------
+// HUD scale (cg_hudScale, SJE 2026-12-01): the cgame works with its own copy of the engine's import table, in
+// which the 2D draw calls go through the functions below. While the HUD is drawn (CG_HudScaleBegin .. End) they
+// scale every picture, text and scissor box on its way to the renderer - the HUD menus too, as ui_shared draws
+// through trap - so every HUD part keeps its own layout and only gets smaller. Otherwise they pass it on as given.
+// ---------------------------------------------------------------------------------------------------------------
+static cgameImport_t cg_trapCopy;
+static cgameImport_t cg_trapReal; // the engine's functions
+static int cg_hudXMode = HUDX_OFF;
+static float cg_hudXScale = 1.0f;
+
+void CG_HudScaleBegin(const int mode)
+{
+	float s = cg_hudScale.value;
+	if (s < 0.25f)
+	{
+		s = 0.25f;
+	}
+	if (s > 1.1f)
+	{
+		s = 1.1f; // SJE 2026-12-02: up to 1.1 (the menu slider goes 0.6 .. 1.1)
+	}
+	cg_hudXScale = s;
+	cg_hudXMode = s != 1.0f ? mode : HUDX_OFF;
+}
+
+void CG_HudScaleEnd(void)
+{
+	cg_hudXMode = HUDX_OFF;
+	cg_hudXScale = 1.0f;
+}
+
+static void CG_HudXRect(float* x, float* y, float* w, float* h)
+{
+	if (cg_hudXMode == HUDX_OFF)
+	{
+		return;
+	}
+	const float s = cg_hudXScale;
+	const float x0 = *x, x1 = *x + *w, y0 = *y, y1 = *y + *h;
+	const float lo = x0 < x1 ? x0 : x1, hi = x0 < x1 ? x1 : x0;
+	const float top = y0 < y1 ? y0 : y1, bottom = y0 < y1 ? y1 : y0;
+	float ax = 320.0f, ay = 480.0f; // HUDX_CENTER: towards the bottom centre
+	float nx0 = 0.0f, nx1 = 0.0f;
+	if (cg_hudXMode == HUDX_AUTO)
+	{
+		// towards the corner / edge the piece is in (a piece across the middle shrinks towards the middle)
+		ax = hi <= 320.0f ? 0.0f : lo >= 320.0f ? 640.0f : 320.0f;
+		ay = bottom <= 240.0f ? 0.0f : top >= 240.0f ? 480.0f : 240.0f;
+	}
+	if (cg_hudXMode == HUDX_STRETCH)
+	{
+		// every edge follows its own side, so a bar between the two HUD bezels still reaches both of them
+		nx0 = x0 <= 320.0f ? x0 * s : 640.0f - (640.0f - x0) * s;
+		nx1 = x1 <= 320.0f ? x1 * s : 640.0f - (640.0f - x1) * s;
+	}
+	else
+	{
+		nx0 = ax + (x0 - ax) * s;
+		nx1 = ax + (x1 - ax) * s;
+	}
+	*x = nx0;
+	*w = nx1 - nx0;
+	*y = ay + (y0 - ay) * s;
+	*h = ay + (y1 - ay) * s - *y;
+}
+
+static void CG_HudX_DrawStretchPic(float x, float y, float w, float h, float s1, float t1, float s2, float t2,
+	qhandle_t hShader)
+{
+	CG_HudXRect(&x, &y, &w, &h);
+	cg_trapReal.R_DrawStretchPic(x, y, w, h, s1, t1, s2, t2, hShader);
+}
+
+static void CG_HudX_DrawRotatePic(float x, float y, float w, float h, float s1, float t1, float s2, float t2,
+	float a1, qhandle_t hShader)
+{
+	CG_HudXRect(&x, &y, &w, &h);
+	cg_trapReal.R_DrawRotatePic(x, y, w, h, s1, t1, s2, t2, a1, hShader);
+}
+
+static void CG_HudX_DrawRotatePic2(float x, float y, float w, float h, float s1, float t1, float s2, float t2,
+	float a1, qhandle_t hShader)
+{
+	CG_HudXRect(&x, &y, &w, &h);
+	cg_trapReal.R_DrawRotatePic2(x, y, w, h, s1, t1, s2, t2, a1, hShader);
+}
+
+static void CG_HudX_Scissor(float x, float y, float w, float h)
+{
+	CG_HudXRect(&x, &y, &w, &h);
+	cg_trapReal.R_Scissor(x, y, w, h);
+}
+
+static void CG_HudX_Font_DrawString(int ox, int oy, const char* text, const float* rgba, int setIndex,
+	int iCharLimit, float scale)
+{
+	if (cg_hudXMode != HUDX_OFF && text)
+	{
+		// the text box moves like a picture would, the letters get smaller by the same amount
+		float x = (float)ox, y = (float)oy;
+		float w = (float)cg_trapReal.R_Font_StrLenPixels(text, setIndex, scale);
+		float h = (float)cg_trapReal.R_Font_HeightPixels(setIndex, scale);
+		CG_HudXRect(&x, &y, &w, &h);
+		ox = (int)(x >= 0.0f ? x + 0.5f : x - 0.5f);
+		oy = (int)(y >= 0.0f ? y + 0.5f : y - 0.5f);
+		scale *= cg_hudXScale;
+	}
+	cg_trapReal.R_Font_DrawString(ox, oy, text, rgba, setIndex, iCharLimit, scale);
+}
+
 Q_EXPORT cgameExport_t* QDECL GetModuleAPI(const int apiVersion, cgameImport_t* import)
 {
 	static cgameExport_t cge = { 0 };
 
 	assert(import);
-	trap = import;
+	// HUD scale: our own copy of the import table, with the 2D draw calls going through CG_HudX_* (see above)
+	cg_trapReal = *import;
+	cg_trapCopy = *import;
+	cg_trapCopy.R_DrawStretchPic = CG_HudX_DrawStretchPic;
+	cg_trapCopy.R_DrawRotatePic = CG_HudX_DrawRotatePic;
+	cg_trapCopy.R_DrawRotatePic2 = CG_HudX_DrawRotatePic2;
+	cg_trapCopy.R_Scissor = CG_HudX_Scissor;
+	cg_trapCopy.R_Font_DrawString = CG_HudX_Font_DrawString;
+	trap = &cg_trapCopy;
 	Com_Printf = trap->Print;
 	Com_Error = trap->Error;
 

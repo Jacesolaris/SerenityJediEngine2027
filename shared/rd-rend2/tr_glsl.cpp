@@ -2948,7 +2948,7 @@ void GLSL_LoadGPUShaders()
 
 	ri.Printf(PRINT_ALL, "loaded %i GLSL shaders (%i gen %i light %i etc) in %5.2f seconds\n",
 		numGenShaders + numLightShaders + numEtcShaders, numGenShaders, numLightShaders,
-		numEtcShaders, (ri.Milliseconds() - startTime) / 1000.0);
+		numEtcShaders, (static_cast<double>(ri.Milliseconds()) - startTime) / 1000.0);
 }
 
 void GLSL_ShutdownGPUShaders(void)

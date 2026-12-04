@@ -1134,6 +1134,25 @@ static void ParseSurfaceSpritesOptional(const char* param, const char* _text, sh
 	ri.Printf(PRINT_ALL, S_COLOR_YELLOW  "WARNING: invalid optional surfacesprite param '%s' in shader '%s'\n", param, shader.name);
 }
 
+// (2026-12-03) The "could not find image" warnings were commented out, so a shader that fell back to the default
+// image (a dark box on an effect) never said why. Back on, once per image name per session, so a missing file is named
+// in the console without the same line every time an effect uses it.
+#include <string>
+#include <unordered_set>
+static void R_WarnMissingImage(const char* image, const char* shaderName)
+{
+	static std::unordered_set<std::string> warned;
+	std::string key(image ? image : "");
+	for (char& c : key)
+	{
+		c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+	}
+	if (warned.insert(key).second)
+	{
+		ri.Printf(PRINT_WARNING, "WARNING: R_FindImageFile could not find '%s' in shader '%s' (it draws as the default image)\n", image, shaderName);
+	}
+}
+
 /*
 ===================
 ParseStage
@@ -1195,7 +1214,7 @@ static qboolean ParseStage(shaderStage_t* stage, const char** text)
 			stage->bundle[0].image = R_FindImageFile(token, static_cast<qboolean>(!shader.noMipMaps), static_cast<qboolean>(!shader.noPicMip), static_cast<qboolean>(!shader.noTC), GL_REPEAT);
 			if (!stage->bundle[0].image)
 			{
-				//ri.Printf( PRINT_ALL, S_COLOR_YELLOW  "WARNING: R_FindImageFile could not find '%s' in shader '%s'\n", token, shader.name );
+				R_WarnMissingImage(token, shader.name);
 				return qfalse;
 			}
 		}
@@ -1213,7 +1232,7 @@ static qboolean ParseStage(shaderStage_t* stage, const char** text)
 			stage->bundle[0].image = R_FindImageFile(token, static_cast<qboolean>(!shader.noMipMaps), static_cast<qboolean>(!shader.noPicMip), static_cast<qboolean>(!shader.noTC), GL_CLAMP);
 			if (!stage->bundle[0].image)
 			{
-				//ri.Printf( PRINT_ALL, S_COLOR_YELLOW  "WARNING: R_FindImageFile could not find '%s' in shader '%s'\n", token, shader.name );
+				R_WarnMissingImage(token, shader.name);
 				return qfalse;
 			}
 		}
@@ -1258,7 +1277,7 @@ static qboolean ParseStage(shaderStage_t* stage, const char** text)
 					images[num] = R_FindImageFile(token, static_cast<qboolean>(!shader.noMipMaps), static_cast<qboolean>(!shader.noPicMip), static_cast<qboolean>(!shader.noTC), b_clamp ? GL_CLAMP : GL_REPEAT);
 					if (!images[num])
 					{
-						//ri.Printf( PRINT_ALL, S_COLOR_YELLOW  "WARNING: R_FindImageFile could not find '%s' in shader '%s'\n", token, shader.name );
+						R_WarnMissingImage(token, shader.name);
 						return qfalse;
 					}
 					stage->bundle[0].numImageAnimations++;
@@ -2940,10 +2959,10 @@ static shader_t* FinishShader(void)
 			}
 
 			if (index < MAX_SHADER_STAGES)
-				memmove(pStage, pStage + 1, sizeof * pStage * (index - stage));
+				memmove(pStage, pStage + 1, sizeof * pStage * (static_cast<size_t>(index) - stage));
 			else {
 				if (stage + 1 < MAX_SHADER_STAGES)
-					memmove(pStage, pStage + 1, sizeof * pStage * (index - stage - 1));
+					memmove(pStage, pStage + 1, sizeof * pStage * (static_cast<size_t>(index) - stage - 1));
 
 				Com_Memset(&stages[index - 1], 0, sizeof * stages);
 			}

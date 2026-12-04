@@ -2241,6 +2241,108 @@ static void G_GonkGiveBacta(gentity_t* gonk, const gentity_t* user)
 
 extern qboolean G_Shop_TryTalk(gentity_t* player, const gentity_t* npc);
 
+// Missions (GT_SINGLE_PLAYER, 2026-11-30): as SP, use on a gun within use reach in front of the player takes it
+// (BG_ItemNeedsUse guns; SP's TryUse -> Use_Item -> Touch_Item). MP's items are triggers the use trace doesn't hit,
+// so the use ray is tested against the items' boxes here: the nearest one it passes through, in clear sight.
+static qboolean G_RayHitsBox(const vec3_t start, const vec3_t dir, const float len, const vec3_t mins, const vec3_t maxs,
+	float* hit_frac)
+{
+	float t0 = 0.0f, t1 = len;
+
+	for (int i = 0; i < 3; i++)
+	{
+		if (fabs(dir[i]) < 0.0001f)
+		{
+			if (start[i] < mins[i] || start[i] > maxs[i])
+			{
+				return qfalse;
+			}
+			continue;
+		}
+		float a = (mins[i] - start[i]) / dir[i];
+		float b = (maxs[i] - start[i]) / dir[i];
+		if (a > b)
+		{
+			const float t = a;
+			a = b;
+			b = t;
+		}
+		if (a > t0)
+		{
+			t0 = a;
+		}
+		if (b < t1)
+		{
+			t1 = b;
+		}
+		if (t0 > t1)
+		{
+			return qfalse;
+		}
+	}
+	*hit_frac = t0;
+	return qtrue;
+}
+
+static qboolean G_TryUseWeaponItem(gentity_t* ent, const vec3_t src, const vec3_t vf)
+{
+	static int touch[MAX_GENTITIES];
+	vec3_t dest = { 0 }, mins = { 0 }, maxs = { 0 };
+	gentity_t* best = NULL;
+	float best_frac = USE_DISTANCE + 1.0f;
+
+	if (level.gametype != GT_SINGLE_PLAYER || ent->s.number >= MAX_CLIENTS || ent->r.svFlags & SVF_BOT)
+	{
+		return qfalse;
+	}
+
+	VectorMA(src, USE_DISTANCE, vf, dest);
+	for (int i = 0; i < 3; i++)
+	{
+		mins[i] = (src[i] < dest[i] ? src[i] : dest[i]) - 16.0f;
+		maxs[i] = (src[i] > dest[i] ? src[i] : dest[i]) + 16.0f;
+	}
+	const int num = trap->EntitiesInBox(mins, maxs, touch, MAX_GENTITIES);
+
+	for (int i = 0; i < num; i++)
+	{
+		gentity_t* item = &g_entities[touch[i]];
+		vec3_t bmins = { 0 }, bmaxs = { 0 }, center = { 0 };
+		float frac = 0.0f;
+		trace_t tr = { 0 };
+
+		if (!item->inuse || item->s.eType != ET_ITEM || !item->item || item->s.eFlags & (EF_NODRAW | EF_ITEMPLACEHOLDER)
+			|| !BG_ItemNeedsUse(level.gametype, &item->s)
+			|| !BG_CanItemBeGrabbed(level.gametype, &item->s, &ent->client->ps))
+		{
+			continue;
+		}
+		VectorSet(bmins, item->r.absmin[0] - 4.0f, item->r.absmin[1] - 4.0f, item->r.absmin[2] - 4.0f);
+		VectorSet(bmaxs, item->r.absmax[0] + 4.0f, item->r.absmax[1] + 4.0f, item->r.absmax[2] + 4.0f);
+		if (!G_RayHitsBox(src, vf, USE_DISTANCE, bmins, bmaxs, &frac) || frac >= best_frac)
+		{
+			continue;
+		}
+		// in clear sight (not through a wall or a closed door)
+		VectorAdd(item->r.absmin, item->r.absmax, center);
+		VectorScale(center, 0.5f, center);
+		trap->Trace(&tr, src, NULL, NULL, center, ent->s.number, MASK_SOLID, qfalse, 0, 0);
+		if (tr.fraction < 1.0f && tr.entityNum != item->s.number)
+		{
+			continue;
+		}
+		best = item;
+		best_frac = frac;
+	}
+
+	if (!best)
+	{
+		return qfalse;
+	}
+	Touch_Item(best, ent, NULL); // holding use: takes it (BOTH_BUTTON2), as walking onto it would
+	return qtrue;
+}
+
 void TryUse(gentity_t* ent)
 {
 	trace_t trace = { 0 };
@@ -2320,6 +2422,11 @@ void TryUse(gentity_t* ent)
 	AngleVectors(ent->client->ps.viewangles, vf, NULL, NULL);
 
 	VectorMA(src, USE_DISTANCE, vf, dest);
+
+	if (G_TryUseWeaponItem(ent, src, vf))
+	{
+		return; // Missions: took a gun within reach
+	}
 
 	//Trace ahead to find a valid target
 	trap->Trace(&trace, src, vec3_origin, vec3_origin, dest, ent->s.number,

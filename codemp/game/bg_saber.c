@@ -49,6 +49,7 @@ extern int Bot_ShoveMove(int clientNum);
 #include <qcommon\q_math.h>
 
 extern qboolean BG_SabersOff(const playerState_t* ps);
+extern int PM_ModelSaberAnim(int anim); // SJE 2026-12-03: bg_pmove.c
 saberInfo_t* BG_MySaber(int clientNum, int saberNum);
 extern qboolean PM_SaberInDamageMove(int move);
 void PM_AddFatigue(playerState_t* ps, int fatigue);
@@ -3821,6 +3822,7 @@ static qboolean PM_CheckUpsideDownAttack(void)
 
 	switch (pm->ps->legsAnim)
 	{
+	case BOTH_FLIP_BACK1_MD9:
 	case BOTH_WALL_RUN_RIGHT_FLIP:
 	case BOTH_WALL_RUN_LEFT_FLIP:
 	case BOTH_WALL_FLIP_RIGHT:
@@ -6253,10 +6255,10 @@ void PM_WeaponLightsaber(void)
 			case SS_STRONG:
 			case SS_DESANN:
 			case SS_DUAL:
-				PM_SetAnim(SETANIM_TORSO, BOTH_SABERPULL, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+				PM_SetAnim(SETANIM_TORSO, PM_ModelSaberAnim(BOTH_SABERPULL), SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 				break;
 			case SS_BLASTER: // SS_BLASTER (2026-10-14)
-				PM_SetAnim(SETANIM_TORSO, BOTH_SABERPULL, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+				PM_SetAnim(SETANIM_TORSO, PM_ModelSaberAnim(BOTH_SABERPULL), SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 				break;
 			case SS_STAFF:
 				PM_SetAnim(SETANIM_TORSO, BOTH_SABERPULL_ALT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
@@ -6327,10 +6329,10 @@ void PM_WeaponLightsaber(void)
 				case SS_STRONG:
 				case SS_DESANN:
 				case SS_DUAL:
-					PM_SetAnim(SETANIM_TORSO, BOTH_SABERPULL, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+					PM_SetAnim(SETANIM_TORSO, PM_ModelSaberAnim(BOTH_SABERPULL), SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					break;
 				case SS_BLASTER: // SS_BLASTER (2026-10-14)
-					PM_SetAnim(SETANIM_TORSO, BOTH_SABERPULL, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+					PM_SetAnim(SETANIM_TORSO, PM_ModelSaberAnim(BOTH_SABERPULL), SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					break;
 				case SS_STAFF:
 					PM_SetAnim(SETANIM_TORSO, BOTH_SABERPULL_ALT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
@@ -6451,6 +6453,98 @@ weapChecks:
 			{
 				switch (pm->ps->legsAnim)
 				{
+				case BOTH_WALK1_MDA:
+				case BOTH_WALK1_MDA_PAL:
+				case BOTH_WALK1_MDA_BDROID:
+				case BOTH_WALK2_YODA:
+				case BOTH_WALK2_VADER:
+				case BOTH_WALK2_GALEN:
+				case BOTH_WALK2_OBI3:
+				case BOTH_WALK2_REN:
+				case BOTH_WALK2_BDROID:
+				case BOTH_WALK2_CAL:
+				case BOTH_WALK2_GRIEV:
+				case BOTH_WALK2_DOOKU:
+				case BOTH_WALK1_VADER:
+				case BOTH_WALK1_GALEN:
+				case BOTH_WALK1_CAL:
+				case BOTH_WALK1_GRIEV:
+				case BOTH_WALK1_DOOKU:
+				case BOTH_WALK1_MAUL:
+				case BOTH_WALK_STAFF_MAUL:
+				case BOTH_WALKBACK1_VADER:
+				case BOTH_WALKBACK1_GRIEV:
+				case BOTH_WALKBACK_PISTOL:
+				case BOTH_WALKBACK_BLASTER:
+				case BOTH_WALKBACK_HEAVY:
+				case BOTH_WALKBACK_GRENADE:
+				case BOTH_WALKBACK2_YODA:
+				case BOTH_WALKBACK2_GRIEV:
+				case BOTH_WALKBACK_STAFF_MAUL:
+				case BOTH_WALKBACK_DUAL_GALEN:
+				case BOTH_WALKBACK_DUAL_MAUL:
+				case BOTH_WALKBACK_DUALPISTOL:
+				case BOTH_RUN1_YODA:
+				case BOTH_RUN1_VADER:
+				case BOTH_RUN1_PAL:
+				case BOTH_RUN1_MAUL:
+				case BOTH_RUN1_BDROID:
+				case BOTH_RUN1_GRIEV:
+				case BOTH_SPRINT_VADER:
+				case BOTH_SPRINT_BDROID:
+				case BOTH_SPRINT_GRIEV:
+				case BOTH_SPRINT_PAL:
+				case BOTH_SPRINT_SINGLE_LIGHTSABER:
+				case BOTH_SPRINT_SINGLE_LIGHTSABER_YODA:
+				case BOTH_SPRINT_SINGLE_LIGHTSABER_VADER:
+				case BOTH_SPRINT_SINGLE_LIGHTSABER_GALEN:
+				case BOTH_SPRINT_SINGLE_LIGHTSABER_OBI3:
+				case BOTH_SPRINT_SINGLE_LIGHTSABER_REY:
+				case BOTH_SPRINT_SINGLE_LIGHTSABER_CAL:
+				case BOTH_SPRINT_SINGLE_LIGHTSABER_GRIEV:
+				case BOTH_SPRINT_SINGLE_LIGHTSABER_DOOKU:
+				case BOTH_SPRINT_STAFF_LIGHTSABER:
+				case BOTH_SPRINT_DUAL_LIGHTSABER:
+				case BOTH_SPRINT_DUAL_LIGHTSABER_GALEN:
+				case BOTH_SPRINT_DUAL_LIGHTSABER_PAL:
+				case BOTH_RUN2_YODA:
+				case BOTH_RUN_STAFF_MAUL:
+				case BOTH_RUN_STAFF_BDROID:
+				case BOTH_RUNBACK1_VADER:
+				case BOTH_RUNBACK2_YODA:
+				case BOTH_RUNBACK2_GALEN:
+				case BOTH_RUNBACK2_GRIEV:
+				case BOTH_RUNBACK_DUAL_GALEN:
+				case BOTH_RUNBACK_STAFF_MAUL:
+				case BOTH_WALK1_STICK_YODA:
+				case BOTH_WALK1_LUKE:
+				case BOTH_WALK1_KYLE:
+				case BOTH_WALK_DUAL_ANI:
+				case BOTH_WALK_DUAL_GALEN:
+				case BOTH_WALK_DUAL_MAUL:
+				case BOTH_RUN1_ANI:
+				case BOTH_RUN2_ANI:
+				case BOTH_RUN2_GALEN:
+				case BOTH_RUN2_OBI3:
+				case BOTH_RUN2_REN:
+				case BOTH_RUN2_BDROID:
+				case BOTH_RUN2_CAL:
+				case BOTH_RUN2_GRIEV:
+				case BOTH_RUN2_DOOKU:
+				case BOTH_RUN_DUAL_ANI:
+				case BOTH_RUN_DUAL_GALEN:
+				case BOTH_RUN_DUAL_BDROID:
+				case BOTH_RUN_STAFF_ANI:
+				case BOTH_SPRINT_SINGLE_LIGHTSABER_ANI:
+				case BOTH_SPRINT_STAFF_LIGHTSABER_ANI:
+				case BOTH_SPRINT_STAFF_LIGHTSABER_GALEN:
+				case BOTH_SPRINT_STAFF_LIGHTSABER_MAUL:
+				case BOTH_WALK2_BEN:
+				case BOTH_SPRINT_BLASTER:
+				case BOTH_WALK_DUAL_MD9:
+				case BOTH_WALK10_MD9:
+				case BOTH_WALK9_MD9:
+				case BOTH_WALK8_MD9:
 				case BOTH_WALK1:
 				case BOTH_WALK1TALKCOMM1:
 				case BOTH_WALK2:
@@ -6473,9 +6567,13 @@ weapChecks:
 				case BOTH_VADERWALK2:
 				case BOTH_RUN1:
 				case BOTH_RUN2:
+				case BOTH_JOG_BLASTER: // SJE 2026-12-02: the gun run / sprint (was BOTH_RUN3 / BOTH_RUN3_MP)
 				case BOTH_RUN3:
 				case BOTH_RUN3_MP:
 				case BOTH_RUN4:
+				case BOTH_JOG_PISTOL: // SJE 2026-12-02: the pistol run / sprint (was BOTH_RUN5 / BOTH_SPRINT)
+				case BOTH_SPRINT_PISTOL: // SJE 2026-12-02: the pistol run / sprint (was BOTH_RUN5 / BOTH_SPRINT)
+				case BOTH_SPRINT_PISTOL_BDROID: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 				case BOTH_RUN5:
 				case BOTH_RUN6:
 				case BOTH_RUN7:
@@ -6503,6 +6601,15 @@ weapChecks:
 				case BOTH_PARRY_WALK:
 				case BOTH_PARRY_WALK_DUAL:
 				case BOTH_PARRY_WALK_STAFF:
+					// the side steps follow the legs too (MD9 PR #27, PM_StrafeLegsAnimMP)
+				case BOTH_STRAFE_LEFT1:
+				case BOTH_STRAFE_RIGHT1:
+				case BOTH_STRAFE_LEFT2:
+				case BOTH_STRAFE_RIGHT2:
+				case BOTH_RUNSTRAFE_LEFT1:
+				case BOTH_RUNSTRAFE_RIGHT1:
+				case BOTH_RUNSTRAFE_LEFT2:
+				case BOTH_RUNSTRAFE_RIGHT2:
 					PM_SetAnim(SETANIM_TORSO, pm->ps->legsAnim, SETANIM_FLAG_NORMAL);
 					break;
 				default:;
@@ -7080,11 +7187,13 @@ weapChecks:
 					// If in the middle of a cartwheel, the chain attack is just a normal attack.
 					switch (pm->ps->legsAnim)
 					{
+					case BOTH_ARIAL_LEFT_MD9:
 					case BOTH_ARIAL_LEFT:      // swing from L to R
 					case BOTH_CARTWHEEL_LEFT:
 						newmove = LS_A_L2R;
 						break;
 
+					case BOTH_ARIAL_RIGHT_MD9:
 					case BOTH_ARIAL_RIGHT:     // swing from R to L
 					case BOTH_CARTWHEEL_RIGHT:
 						newmove = LS_A_R2L;
@@ -7138,6 +7247,98 @@ weapChecks:
 				{
 					switch (pm->ps->legsAnim)
 					{
+					case BOTH_WALK1_MDA:
+					case BOTH_WALK1_MDA_PAL:
+					case BOTH_WALK1_MDA_BDROID:
+					case BOTH_WALK2_YODA:
+					case BOTH_WALK2_VADER:
+					case BOTH_WALK2_GALEN:
+					case BOTH_WALK2_OBI3:
+					case BOTH_WALK2_REN:
+					case BOTH_WALK2_BDROID:
+					case BOTH_WALK2_CAL:
+					case BOTH_WALK2_GRIEV:
+					case BOTH_WALK2_DOOKU:
+					case BOTH_WALK1_VADER:
+					case BOTH_WALK1_GALEN:
+					case BOTH_WALK1_CAL:
+					case BOTH_WALK1_GRIEV:
+					case BOTH_WALK1_DOOKU:
+					case BOTH_WALK1_MAUL:
+					case BOTH_WALK_STAFF_MAUL:
+					case BOTH_WALKBACK1_VADER:
+					case BOTH_WALKBACK1_GRIEV:
+					case BOTH_WALKBACK_PISTOL:
+					case BOTH_WALKBACK_BLASTER:
+					case BOTH_WALKBACK_HEAVY:
+					case BOTH_WALKBACK_GRENADE:
+					case BOTH_WALKBACK2_YODA:
+					case BOTH_WALKBACK2_GRIEV:
+					case BOTH_WALKBACK_STAFF_MAUL:
+					case BOTH_WALKBACK_DUAL_GALEN:
+					case BOTH_WALKBACK_DUAL_MAUL:
+					case BOTH_WALKBACK_DUALPISTOL:
+					case BOTH_RUN1_YODA:
+					case BOTH_RUN1_VADER:
+					case BOTH_RUN1_PAL:
+					case BOTH_RUN1_MAUL:
+					case BOTH_RUN1_BDROID:
+					case BOTH_RUN1_GRIEV:
+					case BOTH_SPRINT_VADER:
+					case BOTH_SPRINT_BDROID:
+					case BOTH_SPRINT_GRIEV:
+					case BOTH_SPRINT_PAL:
+					case BOTH_SPRINT_SINGLE_LIGHTSABER:
+					case BOTH_SPRINT_SINGLE_LIGHTSABER_YODA:
+					case BOTH_SPRINT_SINGLE_LIGHTSABER_VADER:
+					case BOTH_SPRINT_SINGLE_LIGHTSABER_GALEN:
+					case BOTH_SPRINT_SINGLE_LIGHTSABER_OBI3:
+					case BOTH_SPRINT_SINGLE_LIGHTSABER_REY:
+					case BOTH_SPRINT_SINGLE_LIGHTSABER_CAL:
+					case BOTH_SPRINT_SINGLE_LIGHTSABER_GRIEV:
+					case BOTH_SPRINT_SINGLE_LIGHTSABER_DOOKU:
+					case BOTH_SPRINT_STAFF_LIGHTSABER:
+					case BOTH_SPRINT_DUAL_LIGHTSABER:
+					case BOTH_SPRINT_DUAL_LIGHTSABER_GALEN:
+					case BOTH_SPRINT_DUAL_LIGHTSABER_PAL:
+					case BOTH_RUN2_YODA:
+					case BOTH_RUN_STAFF_MAUL:
+					case BOTH_RUN_STAFF_BDROID:
+					case BOTH_RUNBACK1_VADER:
+					case BOTH_RUNBACK2_YODA:
+					case BOTH_RUNBACK2_GALEN:
+					case BOTH_RUNBACK2_GRIEV:
+					case BOTH_RUNBACK_DUAL_GALEN:
+					case BOTH_RUNBACK_STAFF_MAUL:
+					case BOTH_WALK1_STICK_YODA:
+					case BOTH_WALK1_LUKE:
+					case BOTH_WALK1_KYLE:
+					case BOTH_WALK_DUAL_ANI:
+					case BOTH_WALK_DUAL_GALEN:
+					case BOTH_WALK_DUAL_MAUL:
+					case BOTH_RUN1_ANI:
+					case BOTH_RUN2_ANI:
+					case BOTH_RUN2_GALEN:
+					case BOTH_RUN2_OBI3:
+					case BOTH_RUN2_REN:
+					case BOTH_RUN2_BDROID:
+					case BOTH_RUN2_CAL:
+					case BOTH_RUN2_GRIEV:
+					case BOTH_RUN2_DOOKU:
+					case BOTH_RUN_DUAL_ANI:
+					case BOTH_RUN_DUAL_GALEN:
+					case BOTH_RUN_DUAL_BDROID:
+					case BOTH_RUN_STAFF_ANI:
+					case BOTH_SPRINT_SINGLE_LIGHTSABER_ANI:
+					case BOTH_SPRINT_STAFF_LIGHTSABER_ANI:
+					case BOTH_SPRINT_STAFF_LIGHTSABER_GALEN:
+					case BOTH_SPRINT_STAFF_LIGHTSABER_MAUL:
+					case BOTH_WALK2_BEN:
+					case BOTH_SPRINT_BLASTER:
+					case BOTH_WALK_DUAL_MD9:
+					case BOTH_WALK10_MD9:
+					case BOTH_WALK9_MD9:
+					case BOTH_WALK8_MD9:
 					case BOTH_WALK1:              // Normal walk
 					case BOTH_WALK1TALKCOMM1:
 					case BOTH_WALK2:              // Normal walk with saber
@@ -7163,9 +7364,13 @@ weapChecks:
 					case BOTH_SPRINT_SABER_MP:
 					case BOTH_RUN1:
 					case BOTH_RUN2:
+					case BOTH_JOG_BLASTER: // SJE 2026-12-02: the gun run / sprint (was BOTH_RUN3 / BOTH_RUN3_MP)
 					case BOTH_RUN3:
 					case BOTH_RUN3_MP:
 					case BOTH_RUN4:
+					case BOTH_JOG_PISTOL: // SJE 2026-12-02: the pistol run / sprint (was BOTH_RUN5 / BOTH_SPRINT)
+					case BOTH_SPRINT_PISTOL: // SJE 2026-12-02: the pistol run / sprint (was BOTH_RUN5 / BOTH_SPRINT)
+					case BOTH_SPRINT_PISTOL_BDROID: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 					case BOTH_RUN5:
 					case BOTH_RUN6:
 					case BOTH_RUN7:
@@ -7515,6 +7720,45 @@ void WP_BlasterFatigueRegenerate(playerState_t* ps, const int override_amt)
 	}
 }
 
+// SJE 2026-12-02: SS_BLASTER's MD9 saber anims, as SP. It uses the SS_DESANN saber anims (and SS_DUAL's parries), but
+// the one-handed BOTH_T1_*_MD9 transitions suit a saber in one hand and the pistol in the other, so SS_DESANN's
+// transitions (BOTH_T4_*) are swapped for them; every other anim it uses that has an MD9 version uses that (only when
+// the model has the anim)
+static const int pmSaberBlasterMD9[][2] =
+{
+	{ BOTH_T4_BL_TR, BOTH_T1_BL_TR_MD9 },
+	{ BOTH_T4_BL__R, BOTH_T1_BL__R_MD9 },
+	{ BOTH_T4_BR_TL, BOTH_T1_BR_TL_MD9 },
+	{ BOTH_T4_TL_BR, BOTH_T1_TL_BR_MD9 },
+	{ BOTH_T4_TR_BL, BOTH_T1_TR_BL_MD9 },
+	{ BOTH_T4__L_BR, BOTH_T1__L_BR_MD9 },
+	{ BOTH_T4__L__R, BOTH_T1__L__R_MD9 },
+	{ BOTH_T4__R_TL, BOTH_T1__R_TL_MD9 },
+	{ BOTH_T4_TL__R, BOTH_T1_TL__R_MD9 },
+	{ BOTH_T4__R__L, BOTH_T1__R__L_MD9 },
+	// the same anim's MD9 version
+	{ BOTH_T4_BR_TR, BOTH_T4_BR_TR_MD9 },
+	{ BOTH_R4_TR_S1, BOTH_R4_TR_S1_MD9 },
+	{ BOTH_K6_S6_T_, BOTH_K6_S6_T__MD9 },
+	{ BOTH_H6_S6_T_, BOTH_H6_S6_T__MD9 },
+	{ BOTH_SMASHDOWN_SINGLE, BOTH_SMASHDOWN_SINGLE_MD9 },
+};
+
+static int PM_SaberBlasterMD9Anim(const int anim)
+{
+	int i = 0;
+	for (i = 0; i < (int)(sizeof pmSaberBlasterMD9 / sizeof pmSaberBlasterMD9[0]); i++)
+	{
+		if (pmSaberBlasterMD9[i][0] == anim)
+		{
+			return pm_entSelf && BG_HasAnimation(pm_entSelf->localAnimIndex, pmSaberBlasterMD9[i][1])
+				? pmSaberBlasterMD9[i][1]
+				: anim;
+		}
+	}
+	return anim;
+}
+
 void PM_SetSaberMove(saberMoveName_t new_move)
 {
 	unsigned int setflags = saberMoveData[new_move].animSetFlags;
@@ -7829,6 +8073,12 @@ void PM_SetSaberMove(saberMoveName_t new_move)
 		ANIM RESTART LOGIC
 	==========================================================*/
 
+	if (pm->ps->fd.saberAnimLevel == SS_BLASTER)
+	{
+		anim = PM_SaberBlasterMD9Anim(anim); // SJE 2026-12-02: SS_BLASTER's MD9 saber anims, as SP
+	}
+	anim = PM_ModelSaberAnim(anim); // SJE 2026-12-03: the model's own saber anims (Yoda), as SP
+
 	if ((pm->ps->torsoAnim == anim || pm->ps->legsAnim == anim) &&
 		new_move > LS_PUTAWAY)
 	{
@@ -7844,12 +8094,12 @@ void PM_SetSaberMove(saberMoveName_t new_move)
 		SABER STAND / IDLE / SLOPE HANDLING
 	==========================================================*/
 
-	if (PM_InSaberStandAnim(anim) || anim == BOTH_STAND1)
+	if (PM_InSaberStandAnim(anim) || (anim == BOTH_STAND1 || anim == BOTH_STAND1_BDROID))
 	{
 		anim = pm->ps->legsAnim;
 
-		if ((anim >= BOTH_STAND1 && anim <= BOTH_STAND4TOATTACK2) ||
-			(anim >= TORSO_DROPWEAP1 && anim <= TORSO_WEAPONIDLE10))
+		if ((BG_InAnimRange(anim, BOTH_STAND1, BOTH_STAND4TOATTACK2)) ||
+			(BG_InAnimRange(anim, TORSO_DROPWEAP1, TORSO_WEAPONIDLE10)))
 		{
 			if (is_walking_and_blocking == qtrue)
 			{
@@ -7896,7 +8146,7 @@ void PM_SetSaberMove(saberMoveName_t new_move)
 		}
 
 		if (anim == BOTH_WALKBACK1 || anim == BOTH_WALKBACK2 ||
-			anim == BOTH_WALK1 || anim == BOTH_MENUIDLE1)
+			anim == BOTH_WALK1 || anim == BOTH_WALK1_KYLE || anim == BOTH_WALK1_LUKE || anim == BOTH_WALK1_CAL || anim == BOTH_MENUIDLE1) // SJE 2026-12-02: + the Kyle / Luke / Cal saber walks
 		{
 			if (is_walking_and_blocking == qtrue)
 			{
@@ -8506,6 +8756,8 @@ qboolean PM_SaberInFullDamageMove(const playerState_t* ps, const int animSetInde
 			if (torso_anim_point >= 0.25f && torso_anim_point <= 0.75f) { return qtrue; }
 			break;
 
+		case BOTH_BUTTERFLY_FL1_MD9:
+		case BOTH_FJSS_TR_BL_MD9:
 		case BOTH_BUTTERFLY_LEFT:
 		case BOTH_BUTTERFLY_RIGHT:
 		case BOTH_BUTTERFLY_FL1:
@@ -8515,6 +8767,7 @@ qboolean PM_SaberInFullDamageMove(const playerState_t* ps, const int animSetInde
 			if (torso_anim_point >= 0.25f && torso_anim_point <= 0.90f) { return qtrue; }
 			break;
 
+		case BOTH_FORCELEAP2_T__B__PAL:
 		case BOTH_FORCELEAP2_T__B_:
 			if (torso_anim_point >= 0.50f && torso_anim_point <= 0.75f) { return qtrue; }
 			break;
@@ -8536,6 +8789,7 @@ qboolean PM_SaberInFullDamageMove(const playerState_t* ps, const int animSetInde
 			if (torso_anim_point >= 0.35f && torso_anim_point <= 0.90f) { return qtrue; }
 			break;
 
+		case BOTH_SPINATTACK6_GRIEV:
 		case BOTH_SPINATTACK6:
 			if (torso_anim_point >= 0.35f && torso_anim_point <= 0.80f) { return qtrue; }
 			break;
@@ -8549,6 +8803,8 @@ qboolean PM_SaberInFullDamageMove(const playerState_t* ps, const int animSetInde
 			if (torso_anim_point >= 0.20f && torso_anim_point <= 0.80f) { return qtrue; }
 			break;
 
+		case BOTH_STABDOWN_STAFF_MD9:
+		case BOTH_STABDOWN_BACKHAND_MD9:
 		case BOTH_STABDOWN:
 		case BOTH_STABDOWN_STAFF:
 		case BOTH_STABDOWN_DUAL:
@@ -8556,6 +8812,7 @@ qboolean PM_SaberInFullDamageMove(const playerState_t* ps, const int animSetInde
 			if (torso_anim_point >= 0.50f && torso_anim_point <= 0.80f) { return qtrue; }
 			break;
 
+		case BOTH_SMASHDOWN_SINGLE_MD9:
 		case BOTH_SMASHDOWN_SINGLE:
 			if (torso_anim_point >= 0.10f && torso_anim_point <= 0.80f) { return qtrue; }
 			break;
@@ -8564,11 +8821,13 @@ qboolean PM_SaberInFullDamageMove(const playerState_t* ps, const int animSetInde
 			if (torso_anim_point >= 0.45f && torso_anim_point <= 0.80f) { return qtrue; }
 			break;
 
+		case BOTH_SMASHDOWN_STAFF_MD9:
 		case BOTH_SMASHDOWN_STAFF:
 			if (torso_anim_point >= 0.20f && torso_anim_point <= 0.80f) { return qtrue; }
 			break;
 
 		case BOTH_A6_SABERPROTECT:
+		case BOTH_A6_SABERPROTECT_GRIEV: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 			if (torso_anim_point >= 0.30f && torso_anim_point <= 0.90f) { return qtrue; }
 			break;
 
@@ -8577,6 +8836,7 @@ qboolean PM_SaberInFullDamageMove(const playerState_t* ps, const int animSetInde
 			break;
 
 		case BOTH_A1_SPECIAL:
+		case BOTH_A1_SPECIAL_YODA: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 		case BOTH_A2_SPECIAL:
 		case BOTH_A3_SPECIAL:
 			if (torso_anim_point >= 0.20f && torso_anim_point <= 0.90f) { return qtrue; }
@@ -8595,6 +8855,8 @@ qboolean PM_SaberInFullDamageMove(const playerState_t* ps, const int animSetInde
 			if (torso_anim_point >= 0.22f && torso_anim_point <= 0.90f) { return qtrue; }
 			break;
 
+		case BOTH_A6_FB_MD9:
+		case BOTH_A6_LR_MD9:
 		case BOTH_A6_FB:
 		case BOTH_A6_LR:
 			if (torso_anim_point >= 0.45f && torso_anim_point <= 0.80f) { return qtrue; }
@@ -8660,7 +8922,7 @@ qboolean BG_SaberInPartialDamageMove(const playerState_t* ps, const int animSetI
 		}
 		else
 		{
-			attack_anim_length = (anim->numFrames - 1) * fabs(anim->frameLerp) * (1.0f / anim_speed_factor);
+			attack_anim_length = ((double)anim->numFrames - 1) * fabs(anim->frameLerp) * (1.0f / anim_speed_factor);
 		}
 
 		if (attack_anim_length > 1.0f)
@@ -8706,6 +8968,7 @@ qboolean BG_SaberInPartialDamageMove(const playerState_t* ps, const int animSetI
 	case BOTH_ROLL_STAB:            return ((torso_anim_point < 0.30f) || (torso_anim_point > 0.75f)) ? qtrue : qfalse;
 	case BOTH_JUMPATTACK6:          return ((torso_anim_point < 0.25f) || (torso_anim_point > 0.90f)) ? qtrue : qfalse;
 	case BOTH_JUMPATTACK7:          return ((torso_anim_point < 0.35f) || (torso_anim_point > 0.90f)) ? qtrue : qfalse;
+	case BOTH_SPINATTACK6_GRIEV: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 	case BOTH_SPINATTACK6:          return ((torso_anim_point < 0.35f) || (torso_anim_point > 0.80f)) ? qtrue : qfalse;
 	case BOTH_SPINATTACK7:          return ((torso_anim_point < 0.45f) || (torso_anim_point > 0.85f)) ? qtrue : qfalse;
 	case BOTH_FORCELONGLEAP_ATTACK:
@@ -8717,8 +8980,10 @@ qboolean BG_SaberInPartialDamageMove(const playerState_t* ps, const int animSetI
 	case BOTH_SMASHDOWN_SINGLE:     return ((torso_anim_point < 0.10f) || (torso_anim_point > 0.80f)) ? qtrue : qfalse;
 	case BOTH_SMASHDOWN_DUAL:       return ((torso_anim_point < 0.45f) || (torso_anim_point > 0.80f)) ? qtrue : qfalse;
 	case BOTH_SMASHDOWN_STAFF:      return ((torso_anim_point < 0.20f) || (torso_anim_point > 0.80f)) ? qtrue : qfalse;
+	case BOTH_A6_SABERPROTECT_GRIEV: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 	case BOTH_A6_SABERPROTECT:      return ((torso_anim_point < 0.30f) || (torso_anim_point > 0.90f)) ? qtrue : qfalse;
 	case BOTH_A7_SOULCAL:           return ((torso_anim_point < 0.25f) || (torso_anim_point > 0.90f)) ? qtrue : qfalse;
+	case BOTH_A1_SPECIAL_YODA: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 	case BOTH_A1_SPECIAL:           return ((torso_anim_point < 0.20f) || (torso_anim_point > 0.90f)) ? qtrue : qfalse;
 	case BOTH_A2_SPECIAL:           return ((torso_anim_point < 0.20f) || (torso_anim_point > 0.90f)) ? qtrue : qfalse;
 	case BOTH_A3_SPECIAL:           return ((torso_anim_point < 0.20f) || (torso_anim_point > 0.90f)) ? qtrue : qfalse;

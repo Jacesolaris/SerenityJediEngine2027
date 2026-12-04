@@ -508,6 +508,7 @@ vmCvar_t cg_SpinningBarrels;
 vmCvar_t cg_Weather;
 
 vmCvar_t cg_hudRatio;
+vmCvar_t cg_hudScale;
 
 vmCvar_t cg_newgameplusJKA;
 
@@ -759,6 +760,7 @@ static cvarTable_t cvarTable[] = {
 
 	{ &r_ratiofix, "r_ratiofix", "0", CVAR_ARCHIVE },
 	{ &cg_hudRatio, "cg_hudRatio", "1", CVAR_ARCHIVE },
+	{ &cg_hudScale, "cg_hudScale", "0.7", CVAR_ARCHIVE }, // HUD size, 0.25 .. 1.1 (1 = the original size; SJE 2026-12-01, menu slider 0.6 .. 1.1)
 
 	{ &cg_SaberInnonblockableAttackWarning, "g_SaberInnonblockableAttackWarning", "0",CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART },
 	{ &cg_IsSaberDoingAttackDamage, "g_IsSaberDoingAttackDamage", "0", CVAR_ARCHIVE },
@@ -2197,6 +2199,9 @@ static void CG_RegisterGraphics()
 			}
 		}
 	}
+
+	// the MP portable shield (item_shield, 2026-12-03) has no items.dat entry
+	inv_icons[INV_SHIELDWALL] = cgi_R_RegisterShaderNoMip("gfx/hud/i_icon_shieldwall");
 
 	cgs.media.rageRecShader = cgi_R_RegisterShaderNoMip("gfx/mp/f_icon_ragerec");
 	//etc.

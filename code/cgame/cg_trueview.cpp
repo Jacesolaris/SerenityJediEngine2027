@@ -355,7 +355,7 @@ void CG_TrueViewSave_f()
 	gi.FS_FCloseFile(f);
 
 	// use the new list straight away
-	memcpy(true_view_info, new_info, n + 1);
+	memcpy(true_view_info, new_info, static_cast<size_t>(n) + 1);
 	true_view_valid = 1;
 	CG_Printf("True View: saved %s %s to trueview.cfg (in your game folder).\n", true_view_model, value);
 }

@@ -2674,11 +2674,43 @@ static qboolean ForceGripCorpse(const gentity_t* self, vec3_t from, vec3_t to)
 	return qtrue;
 }
 
+// DH 2026-12-03 (as single player b811e6f + ff4e2e2): a dead body held by Force Grip or Force Grasp tells the clients
+// so (FLAG_RAGHELD in its userInt3): their ragdoll lets it hang by the head and swing (cg_players.c CG_RagGripSwing).
+// Marked every frame it is held, taken off a little after the last (WP_RagHeldExpire, every server frame).
+static int s_ragHeldUntil[MAX_GENTITIES];
+
+static void WP_RagHeldMark(gentity_t* body)
+{
+	if (g_ragGripHang.integer && body && body->client && body->s.number >= 0 && body->s.number < MAX_GENTITIES)
+	{
+		body->client->ps.userInt3 |= 1 << FLAG_RAGHELD;
+		s_ragHeldUntil[body->s.number] = level.time + 150;
+	}
+}
+
+void WP_RagHeldExpire(void)
+{
+	int i;
+	for (i = 0; i < level.num_entities && i < MAX_GENTITIES; i++)
+	{
+		gentity_t* body = &g_entities[i];
+		if (!body->inuse || !body->client || !(body->client->ps.userInt3 & 1 << FLAG_RAGHELD))
+		{
+			continue;
+		}
+		if (s_ragHeldUntil[i] <= level.time || s_ragHeldUntil[i] > level.time + 1000 || body->health > 0)
+		{
+			body->client->ps.userInt3 &= ~(1 << FLAG_RAGHELD);
+			s_ragHeldUntil[i] = 0;
+		}
+	}
+}
+
 // held: the body goes to a spot in front of the gripper (further with the grip level) and floats there
 static void DoGripCorpse(gentity_t* self, gentity_t* body, const forcePowers_t forcePower)
 {
 	vec3_t eye = { 0 }, fwd = { 0 }, goal = { 0 }, vel = { 0 };
-	const int lvl = self->client->ps.fd.forcePowerLevel[FP_GRIP];
+	const int lvl = self->client->ps.fd.forcePowerLevel[forcePower]; // (Grip or Grasp: DH 2026-12-03)
 	const float reach = lvl >= FORCE_LEVEL_3 ? 160.0f : lvl == FORCE_LEVEL_2 ? 128.0f : 96.0f;
 	float len = 0;
 
@@ -2689,9 +2721,52 @@ static void DoGripCorpse(gentity_t* self, gentity_t* body, const forcePowers_t f
 	}
 	VectorCopy(self->client->ps.origin, eye);
 	eye[2] += self->client->ps.viewheight;
-	AngleVectors(self->client->ps.viewangles, fwd, NULL, NULL);
-	VectorMA(eye, reach, fwd, goal);
-	goal[2] -= 16.0f; // the body's origin is about its middle: it hangs at chest height
+	if (g_ragGripHang.integer)
+	{
+		// DH 2026-12-03 (as single player's grip: the held one's HEAD goes to the hold point, aimed 10 degrees over the
+		// view from the raised hand): a held dead body hangs by its head there (the clients' ragdoll, cg_players.c
+		// CG_RagGripSwing), its origin a little under it. Its origin used to go 16 under the view: it hung low, the
+		// feet in the floor.
+		vec3_t angles = { 0 };
+		VectorCopy(self->client->ps.viewangles, angles);
+		angles[PITCH] -= 10.0f;
+		AngleVectors(angles, fwd, NULL, NULL);
+		VectorCopy(eye, goal);
+		goal[2] -= 12.0f; // (his raised hand)
+		VectorMA(goal, reach, fwd, goal);
+		goal[2] -= 8.0f;
+	}
+	else
+	{
+		AngleVectors(self->client->ps.viewangles, fwd, NULL, NULL);
+		VectorMA(eye, reach, fwd, goal);
+		goal[2] -= 16.0f; // the body's origin is about its middle: it hangs at chest height
+	}
+	if (goal[2] < eye[2] - 40.0f)
+	{
+		goal[2] = eye[2] - 40.0f; // lifted first (DH 2026-12-03): looking at a body on the floor, the spot lay in the floor
+	}
+	{
+		// a dead body can lie a little in the floor (its box is the standing figure's, round where the death pose put its
+		// origin): pmove cannot move it from there, the grip held it and nothing moved - from where it is free (DH 2026-12-03)
+		trace_t tr = { 0 };
+		int lift = 0;
+		trap->Trace(&tr, body->client->ps.origin, body->r.mins, body->r.maxs, body->client->ps.origin, body->s.number,
+			MASK_PLAYERSOLID & ~CONTENTS_BODY, qfalse, 0, 0);
+		for (lift = 4; lift <= 24 && (tr.startsolid || tr.allsolid); lift += 4)
+		{
+			vec3_t up = { 0 };
+			VectorCopy(body->client->ps.origin, up);
+			up[2] += (float)lift;
+			trap->Trace(&tr, up, body->r.mins, body->r.maxs, up, body->s.number, MASK_PLAYERSOLID & ~CONTENTS_BODY, qfalse, 0, 0);
+			if (!tr.startsolid && !tr.allsolid)
+			{
+				VectorCopy(up, body->client->ps.origin);
+				G_SetOrigin(body, up);
+				trap->LinkEntity((sharedEntity_t*)body);
+			}
+		}
+	}
 	VectorSubtract(goal, body->client->ps.origin, vel);
 	len = VectorLength(vel);
 	VectorScale(vel, 8.0f, vel); // reach it in about 1/8 s
@@ -2703,6 +2778,248 @@ static void DoGripCorpse(gentity_t* self, gentity_t* body, const forcePowers_t f
 	VectorCopy(vel, body->client->ps.velocity);
 	body->client->ps.groundEntityNum = ENTITYNUM_NONE;
 	body->client->ps.eFlags |= EF_RAG;
+	if (body->s.eType == ET_NPC)
+	{
+		// a dead NPC's own move does not carry it - its speed is gone by then, the grip held it and nothing moved: it is
+		// moved here, with its own trace, as a held part is (once per server frame; DH 2026-12-03)
+		static int s_corpseGripTime[MAX_GENTITIES];
+		int ms = level.time - s_corpseGripTime[body->s.number];
+		if (ms != 0)
+		{
+			trace_t tr = { 0 };
+			vec3_t next = { 0 };
+			if (ms < 0 || ms > 100)
+			{
+				ms = 50;
+			}
+			s_corpseGripTime[body->s.number] = level.time;
+			VectorMA(body->client->ps.origin, ms * 0.001f, vel, next);
+			trap->Trace(&tr, body->client->ps.origin, body->r.mins, body->r.maxs, next, body->s.number,
+				MASK_PLAYERSOLID & ~CONTENTS_BODY, qfalse, 0, 0);
+			if (!tr.startsolid && !tr.allsolid)
+			{
+				VectorCopy(tr.endpos, body->client->ps.origin);
+				VectorCopy(tr.endpos, body->r.currentOrigin);
+				trap->LinkEntity((sharedEntity_t*)body);
+			}
+		}
+	}
+	WP_RagHeldMark(body);
+}
+
+// DH 2026-12-03 (as single player wp_saber.cpp WP_GripFindLimb / WP_GripHoldLimb / WP_GripDropLimb, 41fed04, 40ed9b2,
+// 81b7b11, fca98d6, 6f2a5ae, 9ef728a): Force Grip and Force Grasp take a cut-off body part, or a dead body, that lies
+// near his aim when no one living is straight ahead - the parts are small and lie on the floor, a body's box is low.
+// A part is lifted first (never under his hand while held), held over where it lay at levels 1 / 2, carried with the
+// view at level 3 at the distance it had when it was taken; let go, it flies on where it was going, tumbling.
+// g_gripParts 0 = as before (parts are not gripped, a body only by the straight trace).
+extern qboolean G_LimbIsPartMP(const gentity_t* ent); // g_combat.c
+extern void G_LimbHoldMP(gentity_t* limb, const vec3_t to);
+extern void G_LimbDropMP(gentity_t* limb);
+
+// is this part or body held by someone else's Grip or Grasp?
+static qboolean WP_GripHeldByOtherMP(const gentity_t* self, const int num)
+{
+	int i;
+	for (i = 0; i < level.num_entities && i < ENTITYNUM_WORLD; i++)
+	{
+		const gentity_t* other = &g_entities[i];
+		if (other == self || !other->inuse || !other->client)
+		{
+			continue;
+		}
+		if ((other->client->ps.fd.forcePowersActive & 1 << FP_GRIP && other->client->ps.fd.forceGripentity_num == num)
+			|| (other->client->ps.fd.forcePowersActive & 1 << FP_GRASP && other->client->graspEntityNum == num + 1))
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+// the part or dead body nearest to his crosshair, within about 20 degrees and the grip's reach, in sight; of two that lie
+// as good as on it together, one well behind the other, the one in front. A part by its origin; a body by its middle and
+// four points round it at the floor (where it lies is the client's ragdoll: the server does not know its limbs).
+static gentity_t* WP_GripFindNearMP(const gentity_t* self, const vec3_t eye, const vec3_t fwd)
+{
+	static int near_list[MAX_GENTITIES];
+	gentity_t* found[48] = { 0 };
+	float found_dot[48] = { 0 }, found_dist[48] = { 0 };
+	int found_count = 0, num = 0, e = 0, f = 0;
+	vec3_t mins = { 0 }, maxs = { 0 };
+	gentity_t* best = NULL;
+	float best_dot = 0.0f, best_dist = 0.0f;
+
+	if (!g_gripParts.integer || self->s.number >= MAX_CLIENTS || self->r.svFlags & SVF_BOT || self->NPC)
+	{
+		return NULL; // players only: bots and NPCs keep their grip for the living (as the body grip)
+	}
+	for (e = 0; e < 3; e++)
+	{
+		mins[e] = eye[e] - MAX_GRIP_DISTANCE;
+		maxs[e] = eye[e] + MAX_GRIP_DISTANCE;
+	}
+	num = trap->EntitiesInBox(mins, maxs, near_list, MAX_GENTITIES);
+	for (e = 0; e < num && found_count < 48; e++)
+	{
+		gentity_t* ent = &g_entities[near_list[e]];
+		vec3_t points[6] = { { 0 } };
+		int count = 0, p = 0;
+		float own_dot = 0.94f, own_dist = 0.0f;
+		qboolean own = qfalse;
+		if (ent == self || !ent->inuse || ent->s.eFlags & EF_NODRAW || WP_GripHeldByOtherMP(self, ent->s.number))
+		{
+			continue;
+		}
+		if (!ent->client)
+		{
+			if (!G_LimbIsPartMP(ent))
+			{
+				continue;
+			}
+			VectorCopy(ent->r.currentOrigin, points[0]);
+			count = 1;
+		}
+		else
+		{
+			const float floor_z = ent->r.currentOrigin[2] + ent->r.mins[2] + 6.0f;
+			if (ent->health > 0 || !G_CorpsePushable(ent) || !G_GripCorpseClassOk(ent) || ent->client->ps.m_iVehicleNum
+				|| (ent->NPC && ent->NPC->scriptFlags & SCF_NO_FORCE))
+			{
+				continue;
+			}
+			VectorCopy(ent->r.currentOrigin, points[0]);
+			for (p = 1; p < 6; p++)
+			{
+				VectorCopy(ent->r.currentOrigin, points[p]);
+				points[p][2] = floor_z;
+			}
+			points[2][0] += 24.0f;
+			points[3][0] -= 24.0f;
+			points[4][1] += 24.0f;
+			points[5][1] -= 24.0f;
+			count = 6;
+		}
+		for (p = 0; p < count; p++)
+		{
+			trace_t tr = { 0 };
+			vec3_t dir = { 0 }, see = { 0 };
+			float dist = 0.0f;
+			VectorSubtract(points[p], eye, dir);
+			dist = VectorNormalize(dir);
+			if (dist > MAX_GRIP_DISTANCE || dist < 1.0f || DotProduct(dir, fwd) <= own_dot)
+			{
+				continue;
+			}
+			// seen? (looked for a little above it; a sight line that ends within a hand's width of it has not ended at a wall)
+			VectorCopy(points[p], see);
+			see[2] += 4.0f;
+			trap->Trace(&tr, eye, NULL, NULL, see, self->s.number, MASK_PLAYERSOLID, qfalse, 0, 0);
+			if (tr.fraction < 1.0f && tr.entityNum != ent->s.number && Distance(tr.endpos, see) > 8.0f)
+			{
+				continue; // behind a wall
+			}
+			own = qtrue;
+			own_dot = DotProduct(dir, fwd);
+			own_dist = dist;
+		}
+		if (own)
+		{
+			found[found_count] = ent;
+			found_dot[found_count] = own_dot;
+			found_dist[found_count] = own_dist;
+			found_count++;
+		}
+	}
+	for (f = 0; f < found_count; f++)
+	{
+		if (!best || found_dot[f] > best_dot)
+		{
+			best = found[f];
+			best_dot = found_dot[f];
+			best_dist = found_dist[f];
+		}
+	}
+	if (best)
+	{
+		const float best_angle = acosf(best_dot > 1.0f ? 1.0f : best_dot);
+		float front_dist = best_dist - 32.0f; // (bodies in a heap are not "behind one another")
+		for (f = 0; f < found_count; f++)
+		{
+			const float angle = acosf(found_dot[f] > 1.0f ? 1.0f : found_dot[f]);
+			if (angle <= best_angle + DEG2RAD(2.5f) && found_dist[f] < front_dist)
+			{
+				best = found[f];
+				front_dist = found_dist[f];
+			}
+		}
+	}
+	return best;
+}
+
+// a part held by Force Grip or Force Grasp, every frame it is held (the level of the power that holds it)
+// (genericValue3 = the last frame it was moved, genericValue4 = its distance from his hand when taken, pos2 = where it lay)
+static void DoGripLimbMP(gentity_t* self, gentity_t* limb, const forcePowers_t forcePower)
+{
+	const int lvl = self->client->ps.fd.forcePowerLevel[forcePower];
+	vec3_t eye = { 0 }, fwd = { 0 }, hand = { 0 }, to = { 0 };
+
+	VectorCopy(self->client->ps.origin, eye);
+	eye[2] += self->client->ps.viewheight;
+	AngleVectors(self->client->ps.viewangles, fwd, NULL, NULL);
+	if (!G_LimbIsPartMP(limb) || Distance(limb->r.currentOrigin, eye) > MAX_GRIP_DISTANCE * 1.5f)
+	{
+		WP_ForcePowerStop(self, forcePower);
+		return;
+	}
+	VectorCopy(eye, hand);
+	hand[2] -= 12.0f; // (his raised hand)
+	if (level.time - limb->genericValue3 > 100 || level.time < limb->genericValue3)
+	{
+		// the first frame of this hold: its distance (level 3 keeps it - the distance of the moment shrinks as it is
+		// lifted and the part crept towards him), and where it lay
+		float dist = Distance(hand, limb->r.currentOrigin);
+		dist = dist > 256.0f ? 256.0f : dist < 128.0f ? 128.0f : dist;
+		limb->genericValue4 = (int)dist;
+		VectorCopy(limb->r.currentOrigin, limb->pos2);
+	}
+	if (lvl > FORCE_LEVEL_2)
+	{
+		VectorMA(hand, (float)limb->genericValue4, fwd, to);
+	}
+	else
+	{
+		VectorCopy(limb->pos2, to);
+	}
+	if (to[2] < hand[2])
+	{
+		to[2] = hand[2]; // lifted first: never under his hand while it is held
+	}
+	G_LimbHoldMP(limb, to);
+	limb->s.heldByClient = self->s.number + 1; // (the clients' limp joints: a held part's swing dies down, cg_limbbody.c)
+}
+
+// Force Grip takes the part or dead body near his aim (WP_GripFindNearMP)
+static qboolean WP_GripTakeNearMP(const gentity_t* self, const vec3_t eye, const vec3_t fwd)
+{
+	gentity_t* near_ent = WP_GripFindNearMP(self, eye, fwd);
+	if (!near_ent)
+	{
+		return qfalse;
+	}
+	self->client->ps.fd.forceGripentity_num = near_ent->s.number;
+	if (near_ent->client)
+	{
+		near_ent->client->ps.fd.forceGripStarted = level.time;
+	}
+	else
+	{
+		near_ent->genericValue3 = 0; // (DoGripLimbMP: the first frame of the hold)
+	}
+	self->client->ps.fd.forceGripDamageDebounceTime = 0;
+	self->client->ps.forceHandExtend = HANDEXTEND_FORCE_HOLD;
+	self->client->ps.forceHandExtendTime = level.time + 5000;
+	return qtrue;
 }
 
 void ForceGrip(const gentity_t* self)
@@ -2795,6 +3112,9 @@ void ForceGrip(const gentity_t* self)
 
 		self->client->ps.forceHandExtend = HANDEXTEND_FORCE_HOLD;
 		self->client->ps.forceHandExtendTime = level.time + 5000;
+	}
+	else if (WP_GripTakeNearMP(self, tfrom, fwd))
+	{// nobody alive straight ahead: a cut-off part or a dead body near his aim (DH 2026-12-03)
 	}
 	else if (ForceGripCorpse(self, tfrom, tto))
 	{// nobody alive in reach: a body (Jace 2026-11-04)
@@ -5818,6 +6138,10 @@ qboolean G_InGetUpAnim(const playerState_t* ps)
 {
 	switch (ps->legsAnim)
 	{
+	case BOTH_GETUP_BROLL_B_MD9:
+	case BOTH_GETUP_FROLL_B_MD9:
+	case BOTH_GETUP_FROLL_F_MD9:
+	case BOTH_GETUP_FROLL_R_MD9:
 	case BOTH_GETUP1:
 	case BOTH_GETUP2:
 	case BOTH_GETUP3:
@@ -5844,6 +6168,10 @@ qboolean G_InGetUpAnim(const playerState_t* ps)
 
 	switch (ps->torsoAnim)
 	{
+	case BOTH_GETUP_BROLL_B_MD9:
+	case BOTH_GETUP_FROLL_B_MD9:
+	case BOTH_GETUP_FROLL_F_MD9:
+	case BOTH_GETUP_FROLL_R_MD9:
 	case BOTH_GETUP1:
 	case BOTH_GETUP2:
 	case BOTH_GETUP3:
@@ -6354,6 +6682,7 @@ static void WP_NPCForceThrowShove(gentity_t* self, gentity_t* target, const qboo
 	target->forcePushTime = level.time + 600; // the push effect lasts 600 ms
 }
 
+extern void G_LimbForceMP(const gentity_t* self, gentity_t* limb, qboolean pull); // g_combat.c (g_limbPhysics)
 void ForceThrow(gentity_t* self, qboolean pull)
 {
 	//shove things in front of you away
@@ -6888,7 +7217,7 @@ void ForceThrow(gentity_t* self, qboolean pull)
 											/*F_PUSH*/) && !(ent->spawnflags & 2))
 										{
 											//not a force-usable func_static
-											if (Q_stricmp("limb", ent->classname))
+											if (Q_stricmp("limb", ent->classname) && (!g_limbPhysics.integer || Q_stricmp("playerlimb", ent->classname)))
 											{
 												//not a limb
 												continue;
@@ -7051,7 +7380,7 @@ void ForceThrow(gentity_t* self, qboolean pull)
 												&& !(ent->spawnflags & 2))
 											{
 												//not a force-usable func_static
-												if (Q_stricmp("limb", ent->classname))
+												if (Q_stricmp("limb", ent->classname) && (!g_limbPhysics.integer || Q_stricmp("playerlimb", ent->classname)))
 												{
 													//not a limb
 													continue;
@@ -7261,7 +7590,7 @@ void ForceThrow(gentity_t* self, qboolean pull)
 										ent->spawnflags & 2))
 									{
 										//not a force-usable func_static
-										if (Q_stricmp("limb", ent->classname))
+										if (Q_stricmp("limb", ent->classname) && (!g_limbPhysics.integer || Q_stricmp("playerlimb", ent->classname)))
 										{
 											//not a limb
 											continue;
@@ -7906,6 +8235,12 @@ void ForceThrow(gentity_t* self, qboolean pull)
 						push_target[x]->client->ps.velocity[2] = push_dir[2] * push_power_mod;
 					}
 				}
+			}
+			else if (push_target[x]->classname && !Q_stricmp("playerlimb", push_target[x]->classname))
+			{
+				// DH 2026-11-30 (g_limbPhysics, MD9 PR #27): a cut-off body part is thrown away or drawn in. (The filter
+				// above let only the classname "limb" through - single player's; a part here is a "playerlimb".)
+				G_LimbForceMP(self, push_target[x], pull);
 			}
 			else if (push_target[x]->s.eType == ET_MISSILE && push_target[x]->s.pos.trType != TR_STATIONARY && (push_target[x]
 				->s.pos.trType != TR_INTERPOLATE || push_target[x]->s.weapon != WP_THERMAL))
@@ -9188,6 +9523,28 @@ static void ForceGrasp(gentity_t* self)
 	const int lvl = SJE_Level(self, FP_GRASP);
 	gentity_t* target = SJE_SightTarget(self, MAX_GRIP_DISTANCE);
 
+	if (!target || !target->client || target->health <= 0)
+	{
+		// no one living in sight: a cut-off body part or a dead body near his aim (DH 2026-12-03, as single player 81b7b11)
+		vec3_t eye = { 0 }, fwd = { 0 };
+		gentity_t* near_ent = NULL;
+		SJE_EyePoint(self, eye, fwd);
+		near_ent = WP_GripFindNearMP(self, eye, fwd);
+		if (near_ent)
+		{
+			WP_ForcePowerStart(self, FP_GRASP, 0);
+			self->client->graspEntityNum = near_ent->s.number + 1;
+			self->client->graspStartTime = level.time;
+			self->client->ps.fd.forcePowerDebounce[FP_GRASP] = level.time + 1000;
+			if (!near_ent->client)
+			{
+				near_ent->genericValue3 = 0; // (DoGripLimbMP: the first frame of the hold)
+			}
+			G_SetAnim(self, NULL, SETANIM_TORSO, BOTH_FORCEGRIP_HOLD, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD, 0);
+			G_EntitySound(self, CHAN_BODY, G_SoundIndex("sound/weapons/force/force_grasp.mp3"));
+			return;
+		}
+	}
 	if (!target || !target->client || SJE_MindImmune(target) || !SJE_ValidEnemy(self, target, FP_GRASP)
 		|| SJE_Absorbed(target, FP_GRASP, lvl))
 	{
@@ -9238,6 +9595,10 @@ static void SJE_GraspRelease(gentity_t* self)
 				VectorScale(target->client->ps.velocity, 500, target->client->ps.velocity);
 			}
 		}
+		else
+		{
+			G_LimbDropMP(target); // a held part flies on (DH 2026-12-03)
+		}
 	}
 	self->client->graspEntityNum = 0;
 	if (self->client->ps.torsoAnim == BOTH_FORCEGRIP_HOLD)
@@ -9252,7 +9613,40 @@ static void SJE_GraspRun(gentity_t* self, const usercmd_t* cmd)
 	gentity_t* target = self->client->graspEntityNum ? &g_entities[self->client->graspEntityNum - 1] : NULL;
 	vec3_t eye = { 0 }, fwd = { 0 }, to = { 0 };
 
-	if (!target || !(cmd->buttons & BUTTON_FORCEPOWER) || self->client->ps.fd.forcePowerSelected != FP_GRASP
+	if (target && (G_LimbIsPartMP(target) || (target->client && target->health <= 0)))
+	{
+		// a cut-off body part or a dead body (DH 2026-12-03): held as Force Grip holds it, while the key is held
+		if (!(cmd->buttons & BUTTON_FORCEPOWER) || self->client->ps.fd.forcePowerSelected != FP_GRASP || self->client->ps.fd.forcePower < 1
+			|| lvl == FORCE_LEVEL_1 && level.time - self->client->graspStartTime > 5000)
+		{
+			WP_ForcePowerStop(self, FP_GRASP);
+			return;
+		}
+		if (self->client->ps.fd.forcePowerDebounce[FP_GRASP] < level.time)
+		{
+			self->client->ps.fd.forcePowerDebounce[FP_GRASP] = level.time + 1000;
+			WP_ForcePowerDrain(&self->client->ps, FP_GRASP, 3);
+		}
+		if (self->client->ps.torsoAnim != BOTH_FORCEGRIP_HOLD || self->client->ps.torsoTimer < 100)
+		{
+			G_SetAnim(self, NULL, SETANIM_TORSO, BOTH_FORCEGRIP_HOLD, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD, 0);
+			self->client->ps.torsoTimer = 300;
+		}
+		if (G_LimbIsPartMP(target))
+		{
+			DoGripLimbMP(self, target, FP_GRASP);
+		}
+		else if (G_CorpsePushable(target))
+		{
+			DoGripCorpse(self, target, FP_GRASP);
+		}
+		else
+		{
+			WP_ForcePowerStop(self, FP_GRASP);
+		}
+		return;
+	}
+	if (!target || !target->client || !(cmd->buttons & BUTTON_FORCEPOWER) || self->client->ps.fd.forcePowerSelected != FP_GRASP
 		|| !SJE_ValidEnemy(self, target, FP_GRASP) || self->client->ps.fd.forcePower < 1
 		|| lvl == FORCE_LEVEL_1 && level.time - self->client->graspStartTime > 5000)
 	{
@@ -9698,6 +10092,10 @@ void WP_ForcePowerStop(gentity_t* self, const forcePowers_t forcePower)
 			self->client->ps.forceHandExtendTime = 0;
 		}
 
+		if (self->client->ps.fd.forceGripentity_num < ENTITYNUM_WORLD)
+		{
+			G_LimbDropMP(&g_entities[self->client->ps.fd.forceGripentity_num]); // a held part flies on (DH 2026-12-03)
+		}
 		self->client->ps.fd.forceGripentity_num = ENTITYNUM_NONE;
 
 		self->client->ps.powerups[PW_DISINT_4] = 0;
@@ -9806,6 +10204,12 @@ static void DoGripAction(gentity_t* self, const forcePowers_t forcePower)
 	self->client->invulnerableTimer = 0;
 
 	gentity_t* gripEnt = &g_entities[self->client->ps.fd.forceGripentity_num];
+
+	if (G_LimbIsPartMP(gripEnt))
+	{// a cut-off body part (DH 2026-12-03)
+		DoGripLimbMP(self, gripEnt, forcePower);
+		return;
+	}
 
 	if (gripEnt && gripEnt->inuse && gripEnt->client && gripEnt->health <= 0 && self->s.number < MAX_CLIENTS
 		&& !(self->r.svFlags & SVF_BOT) && G_CorpsePushable(gripEnt))

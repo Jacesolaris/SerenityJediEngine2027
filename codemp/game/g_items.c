@@ -1831,6 +1831,8 @@ void Jetpack_Off(const gentity_t* ent)
 	}
 
 	ent->client->jetPackOn = qfalse;
+	// SJE 2026-12-03: the jetpack-off sound when it shuts off (landing, out of fuel, toggled off), as SP's Boba_FlyStop
+	G_Sound((gentity_t*)ent, CHAN_ITEM, G_SoundIndex("sound/chars/boba/bf_land.wav"));
 }
 
 #define JETPACK_IGNITE_THRUST 300.0f
@@ -2413,8 +2415,16 @@ void ItemUse_UseDisp(gentity_t* ent, int type)
 //Portable E-Web -rww
 //===============================================
 //put the e-web away/remove it from the owner
+static qboolean EWebIsMapEWeb(const gentity_t* eweb);
+static void MapEWebRelease(gentity_t* eweb);
+
 static void EWebDisattach(const gentity_t* owner, gentity_t* eweb)
 {
+	if (EWebIsMapEWeb(eweb))
+	{
+		MapEWebRelease(eweb); // a map's e-web stays where it is
+		return;
+	}
 	owner->client->ewebIndex = 0;
 	owner->client->ps.emplacedIndex = 0;
 	if (owner->health > 0)
@@ -3038,6 +3048,248 @@ void ItemUse_UseEWeb(gentity_t* ent)
 	}
 
 	ent->client->ewebTime = level.time + EWEB_USE_DEBOUNCE;
+}
+
+//===============================================
+// emplaced_eweb: the SP maps' standing E-Web (2026-11-30, t1_fatal)
+//===============================================
+// It was spawned as an MP emplaced gun with the E-Web model: dropped to the floor with the gun's box, so the model's
+// origin (at the gun, the tripod hangs 24 below) went under the floor and the legs were lost, and it was driven as a
+// chair, which this model's bones (cannon_Yrot / cannon_Xrot) don't have. Now it uses the portable E-Web's aiming,
+// firing and user placement above, but stays where the map put it (SP's box, no physics) and is left standing when
+// the user gets off. Use key on / off, as SP. Spawnflags (SP): 1 INACTIVE, 4 INVULNERABLE.
+#define MAPEWEB_INACTIVE		1
+#define MAPEWEB_INVULNERABLE	4
+
+static qboolean EWebIsMapEWeb(const gentity_t* eweb)
+{
+	return eweb && eweb->classname && !Q_stricmp(eweb->classname, "emplaced_eweb") ? qtrue : qfalse;
+}
+
+// put the user back on his feet with his own weapons; the e-web stays
+static void MapEWebRelease(gentity_t* eweb)
+{
+	if (eweb->r.ownerNum != ENTITYNUM_NONE)
+	{
+		gentity_t* owner = &g_entities[eweb->r.ownerNum];
+
+		if (owner->inuse && owner->client && owner->client->ewebIndex == eweb->s.number)
+		{
+			owner->client->ewebIndex = 0;
+			owner->client->ps.emplacedIndex = 0;
+			owner->client->ps.emplacedTime = level.time + 1000;
+			if (owner->health > 0)
+			{
+				owner->client->ps.stats[STAT_WEAPONS] = eweb->genericValue11;
+				owner->client->ps.stats[STAT_WEAPONS2] = eweb->genericValue12;
+			}
+			else
+			{
+				BG_ClearWeapons(owner->client->ps.stats);
+			}
+			if (eweb->genericValue7 > WP_NONE && eweb->genericValue7 < WP_NUM_WEAPONS && owner->health > 0)
+			{
+				owner->client->ps.weapon = eweb->genericValue7;
+			}
+			G_Sound(eweb, CHAN_AUTO, G_SoundIndex("sound/weapons/eweb/eweb_dismount.mp3"));
+		}
+	}
+	eweb->r.ownerNum = ENTITYNUM_NONE;
+	eweb->s.owner = ENTITYNUM_NONE;
+	eweb->genericValue3 = 0;
+	EWeb_SetBoneAnim(eweb, 0, 1);
+}
+
+static void MapEWebThink(gentity_t* self)
+{
+	self->nextthink = level.time;
+
+	if (self->r.ownerNum == ENTITYNUM_NONE)
+	{
+		return;
+	}
+
+	gentity_t* owner = &g_entities[self->r.ownerNum];
+
+	if (!owner->inuse || !owner->client || owner->health < 1 || self->health < 1
+		|| owner->client->ewebIndex != self->s.number || owner->client->ps.emplacedIndex != self->s.number
+		|| owner->s.number < MAX_CLIENTS && owner->client->pers.connected != CON_CONNECTED)
+	{
+		MapEWebRelease(self);
+		return;
+	}
+
+	// use key again: get off (the press that got him on has to be let go first)
+	if (!(owner->client->pers.cmd.buttons & BUTTON_USE))
+	{
+		self->genericValue1 = 0;
+	}
+	else if (!self->genericValue1)
+	{
+		MapEWebRelease(self);
+		return;
+	}
+
+	float yaw = 0.0f;
+
+	if (BG_EmplacedView(owner->client->ps.viewangles, self->s.angles, &yaw, self->s.origin2[0]))
+	{
+		owner->client->ps.viewangles[YAW] = yaw;
+	}
+	owner->client->ps.weapon = WP_EMPLACED_GUN;
+	BG_SetOnlyWeapon(owner->client->ps.stats, WP_EMPLACED_GUN);
+
+	EWebUpdateBoneAngles(owner, self);
+	if (self->r.ownerNum == ENTITYNUM_NONE)
+	{
+		return; // no room to stand behind it: let go in the position function
+	}
+
+	if (owner->client->pers.cmd.buttons & BUTTON_ATTACK)
+	{
+		if (self->genericValue5 < level.time)
+		{
+			EWebFire(owner, self);
+			EWeb_SetBoneAnim(self, 2, 4);
+			self->genericValue3 = 1;
+			self->genericValue5 = level.time + 100;
+		}
+	}
+	else if (self->genericValue5 < level.time && self->genericValue3)
+	{
+		EWeb_SetBoneAnim(self, 0, 1);
+		self->genericValue3 = 0;
+	}
+}
+
+static void MapEWebUse(gentity_t* self, gentity_t* other, gentity_t* activator)
+{
+	vec3_t v = { 0 };
+
+	if (!activator || !activator->client || activator->health < 1 || self->health < 1
+		|| self->flags & FL_INACTIVE || self->r.ownerNum != ENTITYNUM_NONE
+		|| activator->client->ps.emplacedIndex || activator->client->ewebIndex
+		|| activator->client->ps.emplacedTime > level.time
+		|| activator->client->ps.m_iVehicleNum || activator->client->ps.isJediMaster)
+	{
+		return;
+	}
+
+	VectorSubtract(self->r.currentOrigin, activator->client->ps.origin, v);
+	v[2] = 0.0f;
+	if (VectorLength(v) > 80.0f)
+	{
+		return;
+	}
+
+	G_ActivateBehavior(self, BSET_USE);
+
+	self->genericValue11 = activator->client->ps.stats[STAT_WEAPONS];
+	self->genericValue12 = activator->client->ps.stats[STAT_WEAPONS2];
+	self->genericValue7 = activator->client->ps.weapon;
+	self->genericValue1 = 1; // the use key is still down
+	self->r.ownerNum = activator->s.number;
+	self->s.owner = activator->s.number;
+	activator->client->ewebIndex = self->s.number;
+	activator->client->ps.emplacedIndex = self->s.number;
+	activator->client->ps.weapon = WP_EMPLACED_GUN;
+	activator->client->ps.weaponstate = WEAPON_READY;
+	BG_SetOnlyWeapon(activator->client->ps.stats, WP_EMPLACED_GUN);
+
+	// aim from where the gun points now
+	self->angle = 0.0f;
+	G_Sound(self, CHAN_AUTO, G_SoundIndex("sound/weapons/eweb/eweb_mount.mp3"));
+}
+
+static void MapEWebDie(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, int damage, int mod)
+{
+	vec3_t fx_dir = { 0 };
+
+	MapEWebRelease(self);
+	VectorSet(fx_dir, 0.0f, 0.0f, 1.0f);
+	G_PlayEffect(EFFECT_EXPLOSION_DETPACK, self->r.currentOrigin, fx_dir);
+	if (self->splashDamage > 0 && self->splashRadius > 0)
+	{
+		g_radius_damage(self->r.currentOrigin, self, self->splashDamage, self->splashRadius, self, self, MOD_SUICIDE);
+	}
+	self->takedamage = qfalse;
+	self->s.health = 0;
+	G_ActivateBehavior(self, BSET_DEATH);
+}
+
+static void MapEWebPain(gentity_t* self, gentity_t* attacker, int damage)
+{
+	self->s.health = self->health;
+	G_ActivateBehavior(self, BSET_PAIN);
+}
+
+void G_SpawnMapEWeb(gentity_t* ent)
+{
+	const char* modelName = "models/map_objects/hoth/eweb_model.glm";
+
+	EWebPrecache();
+	G_SoundIndex("sound/weapons/eweb/eweb_mount.mp3");
+	G_SoundIndex("sound/weapons/eweb/eweb_dismount.mp3");
+
+	// SP's box: the origin is at the gun, the tripod hangs below it (not dropped to the floor)
+	VectorSet(ent->r.mins, -12, -12, -24);
+	VectorSet(ent->r.maxs, 12, 12, 24);
+	ent->r.contents = CONTENTS_SOLID;
+	ent->clipmask = MASK_PLAYERSOLID;
+
+	G_SpawnInt("health", "250", &ent->health);
+	if (ent->health <= 0)
+	{
+		ent->health = 250;
+	}
+	ent->maxHealth = ent->health;
+	G_ScaleNetHealth(ent);
+	ent->takedamage = ent->spawnflags & MAPEWEB_INVULNERABLE ? qfalse : qtrue;
+	G_SpawnInt("splashDamage", "40", &ent->splashDamage);
+	G_SpawnInt("splashRadius", "100", &ent->splashRadius);
+	if (ent->spawnflags & MAPEWEB_INACTIVE)
+	{
+		ent->flags |= FL_INACTIVE; // until a target_activate
+	}
+
+	ent->die = MapEWebDie;
+	ent->pain = MapEWebPain;
+	ent->use = MapEWebUse;
+	ent->think = MapEWebThink;
+	ent->nextthink = level.time + FRAMETIME;
+	ent->r.svFlags |= SVF_PLAYER_USABLE;
+	ent->r.ownerNum = ENTITYNUM_NONE;
+	ent->s.owner = ENTITYNUM_NONE;
+
+	// like the portable one: WP_NONE tells the cgame it is an e-web, not an emplaced gun
+	ent->s.weapon = WP_NONE;
+	ent->s.modelGhoul2 = 1;
+	ent->s.g2radius = 128;
+	ent->s.modelIndex = G_model_index((char*)modelName);
+	trap->G2API_InitGhoul2Model(&ent->ghoul2, modelName, 0, 0, 0, 0, 0);
+	if (ent->ghoul2)
+	{
+		EWeb_SetBoneAngles(ent, "cannon_Yrot", vec3_origin);
+		EWeb_SetBoneAngles(ent, "cannon_Xrot", vec3_origin);
+		ent->genericValue10 = trap->G2API_AddBolt(ent->ghoul2, 0, "*cannonflash"); // muzzle
+		ent->genericValue9 = trap->G2API_AddBolt(ent->ghoul2, 0, "cannon_Yrot"); // to place the user
+	}
+	else
+	{
+		Com_Printf(S_COLOR_YELLOW "emplaced_eweb: can't load %s\n", modelName);
+		ent->genericValue10 = -1;
+		ent->genericValue9 = 0;
+		ent->use = NULL;
+	}
+
+	ent->s.origin2[0] = 360.0f; // no turning limit
+	ent->angle = 0.0f;
+
+	G_SetOrigin(ent, ent->s.origin);
+	VectorCopy(ent->s.angles, ent->s.apos.trBase);
+	VectorCopy(ent->s.angles, ent->r.currentAngles);
+
+	trap->LinkEntity((sharedEntity_t*)ent);
 }
 
 //===============================================
@@ -3754,6 +4006,16 @@ void Touch_Item(gentity_t* ent, gentity_t* other, trace_t* trace)
 				return;
 			}
 		}
+	}
+
+	// Missions: a player takes a gun with the use key, as SP (BG_ItemNeedsUse); bots and NPCs as before
+	if (other->s.number < MAX_CLIENTS && !(other->r.svFlags & SVF_BOT) && BG_ItemNeedsUse(level.gametype, &ent->s))
+	{
+		if (!(other->client->pers.cmd.buttons & BUTTON_USE))
+		{
+			return; // not holding use
+		}
+		NPC_SetAnim(other, SETANIM_TORSO, BOTH_BUTTON2, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 	}
 
 	G_LogPrintf("Item: %i %s\n", other->s.number, ent->item->classname);

@@ -2766,11 +2766,11 @@ static shader_t* FinishShader(void)
 			}
 
 			if (index < MAX_SHADER_STAGES)
-				memmove(pStage, pStage + 1, sizeof * pStage * (index - stage));
+				memmove(pStage, pStage + 1, sizeof * pStage * (static_cast<size_t>(index) - stage));
 			else
 			{
 				if (stage + 1 < MAX_SHADER_STAGES)
-					memmove(pStage, pStage + 1, sizeof * pStage * (index - stage - 1));
+					memmove(pStage, pStage + 1, sizeof * pStage * (static_cast<size_t>(index) - stage - 1));
 
 				Com_Memset(&stages[index - 1], 0, sizeof * stages);
 			}

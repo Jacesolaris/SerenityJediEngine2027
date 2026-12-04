@@ -356,9 +356,9 @@ qboolean G2_SetRootSurface(CGhoul2Info_v& ghoul2, const int modelIndex, const ch
 
 		// gimme some space to put this list into
 		activeSurfaces = (int*)Z_Malloc(mdxm->numSurfaces * 4, TAG_GHOUL2, qtrue);
-		memset(activeSurfaces, 0, (mdxm->numSurfaces * 4));
+		memset(activeSurfaces, 0, (static_cast<size_t>(mdxm->numSurfaces) * 4));
 		activeBones = (int*)Z_Malloc(mdxa->numBones * 4, TAG_GHOUL2, qtrue);
-		memset(activeBones, 0, (mdxa->numBones * 4));
+		memset(activeBones, 0, (static_cast<size_t>(mdxa->numBones) * 4));
 
 		G2_FindRecursiveSurface(mod_m, surf, ghoul2[modelIndex].mSlist, activeSurfaces);
 

@@ -1112,16 +1112,21 @@ static void InitMover(gentity_t* ent)
 	vec3_t color = { 0 };
 
 	// ----------------------------------------------------------------------
-	// No locked doors in MP, ever: clear MOVER_LOCKED on self and parent
+	// No locked doors in MP: clear MOVER_LOCKED on self and parent. Not in Missions (GT_SINGLE_PLAYER, 2026-11-30):
+	// SP's maps keep their locks, a script unlocks them (t1_fatal: the lobby doors stay shut until the camera
+	// console has been used, attackFromBehindDoor unlocks them)
 	// ----------------------------------------------------------------------
-	if (ent->spawnflags & MOVER_LOCKED)
+	if (level.gametype != GT_SINGLE_PLAYER)
 	{
-		ent->spawnflags &= ~MOVER_LOCKED;
-	}
+		if (ent->spawnflags & MOVER_LOCKED)
+		{
+			ent->spawnflags &= ~MOVER_LOCKED;
+		}
 
-	if (ent->parent && (ent->parent->spawnflags & MOVER_LOCKED))
-	{
-		ent->parent->spawnflags &= ~MOVER_LOCKED;
+		if (ent->parent && (ent->parent->spawnflags & MOVER_LOCKED))
+		{
+			ent->parent->spawnflags &= ~MOVER_LOCKED;
+		}
 	}
 
 	// ----------------------------------------------------------------------

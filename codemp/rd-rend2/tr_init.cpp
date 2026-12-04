@@ -1519,6 +1519,25 @@ static void R_MeshClothPush_f(void) {
 	MC_Push(c, d, (float)atof(ri.Cmd_Argv(7)), (float)atof(ri.Cmd_Argv(8)), coneDot);
 }
 
+// SJE meshcloth_windzone x0 y0 z0 x1 y1 z1 airx airy airz [push] - sent by the cgame for a map's pushers (fans, jump
+// pads, air streams; cg_clothFans): a box of moving air (units/s) that blows the capes and robes of the characters in it;
+// push = the speed of the push it gives (the air runs ahead of it by the rest, also after a throw).
+// meshcloth_windzones_clear: forget them all (the cgame sends it before each new set; a map change clears them too)
+static void R_MeshClothWindZone_f(void) {
+	if (ri.Cmd_Argc() < 10) return;
+	float mins[3], maxs[3], air[3];
+	for (int k = 0; k < 3; k++) {
+		mins[k] = (float)atof(ri.Cmd_Argv(1 + k));
+		maxs[k] = (float)atof(ri.Cmd_Argv(4 + k));
+		air[k] = (float)atof(ri.Cmd_Argv(7 + k));
+	}
+	MC_WindZoneAdd(mins, maxs, air, ri.Cmd_Argc() > 10 ? (float)atof(ri.Cmd_Argv(10)) : -1.0f);
+}
+
+static void R_MeshClothWindZonesClear_f(void) {
+	MC_WindZonesClear();
+}
+
 // grass_wave time x y z dirx diry type range - sent by the cgame when someone uses force push (type 0), pull (1) or
 // repulse (2): a wave runs out from them through the grass (R_GrassAddWave, surface sprites; r_grassForceWave)
 void R_GrassAddWave(int time, const float* org, const float* dir, int type, float range);
@@ -1531,9 +1550,16 @@ static void R_GrassWave_f(void) {
 	R_GrassAddWave(atoi(ri.Cmd_Argv(1)), org, dir, atoi(ri.Cmd_Argv(7)), (float)atof(ri.Cmd_Argv(8)));
 }
 
+extern cvar_t* g2_fastBones; // tr_ghoul2.cpp
+extern cvar_t* g2_fastBonesVerify;
+void G2_FastBonesReport_f(void);
+
 static consoleCommand_t	commands[] = {
+	{ "g2fastreport",		G2_FastBonesReport_f },
 	{ "meshcloth_blast",	R_MeshClothBlast_f },
 	{ "meshcloth_push",	R_MeshClothPush_f },
+	{ "meshcloth_windzone",	R_MeshClothWindZone_f },
+	{ "meshcloth_windzones_clear",	R_MeshClothWindZonesClear_f },
 	{ "grass_wave",		R_GrassWave_f },
 	{ "imagelist",			R_ImageList_f },
 	{ "shaderlist",			R_ShaderList_f },
@@ -1592,7 +1618,7 @@ static void R_Register(void)
 	r_dynamicGlowSoft = ri.Cvar_Get("r_dynamicGlowSoft", "1", CVAR_ARCHIVE, "");
 	r_dynamicGlowWidth = ri.Cvar_Get("r_dynamicGlowWidth", "320", CVAR_ARCHIVE | CVAR_LATCH, "");
 	r_dynamicGlowHeight = ri.Cvar_Get("r_dynamicGlowHeight", "240", CVAR_ARCHIVE | CVAR_LATCH, "");
-	r_dynamicGlowBloom = ri.Cvar_Get("r_dynamicGlowBloom", "0.0", CVAR_ARCHIVE, "");
+	r_dynamicGlowBloom = ri.Cvar_Get("r_dynamicGlowBloom", "0.2", CVAR_ARCHIVE, "");
 	ri.Cvar_CheckRange(r_dynamicGlowBloom, 0.f, 2.f, qfalse);
 
 	r_debugContext = ri.Cvar_Get("r_debugContext", "0", CVAR_LATCH, "");
@@ -1668,7 +1694,7 @@ static void R_Register(void)
 	r_forceSunAmbientScale = ri.Cvar_Get("r_forceSunAmbientScale", "0.5", CVAR_CHEAT, "");
 	r_drawSunRays = ri.Cvar_Get("r_drawSunRays", "1", CVAR_ARCHIVE | CVAR_LATCH, "");
 	r_sharpen = ri.Cvar_Get("r_sharpen", "0.3", CVAR_ARCHIVE, "Contrast-adaptive sharpening of the 3D view, 0 = off, 0.1 .. 1 = strength (try 0.5)");
-	r_ssr = ri.Cvar_Get("r_ssr", "2", CVAR_ARCHIVE, "Screen space reflections, 0 = off, 1 = floors and other surfaces facing up, 2 = all surfaces");
+	r_ssr = ri.Cvar_Get("r_ssr", "1", CVAR_ARCHIVE, "Screen space reflections, 0 = off, 1 = floors and other surfaces facing up, 2 = all surfaces");
 	r_ssrStrength = ri.Cvar_Get("r_ssrStrength", "0.35", CVAR_ARCHIVE, "Screen space reflection strength, 0 .. 1");
 	r_ssrMaxDistance = ri.Cvar_Get("r_ssrMaxDistance", "1024", CVAR_ARCHIVE, "Screen space reflection max ray length in world units, 64 .. 8192");
 	r_godRays = ri.Cvar_Get("r_godRays", "1", CVAR_ARCHIVE, "Light shafts (god rays) from bright sky towards the sun, 0 = off, 1 = on, 2 = show only the shafts (debug)");
@@ -1820,6 +1846,9 @@ static void R_Register(void)
 	r_meshClothGust = ri.Cvar_Get("r_meshClothGust", "0.5", CVAR_ARCHIVE, "");
 	r_Ghoul2AnimSmooth = ri.Cvar_Get("r_ghoul2animsmooth", "0.3", CVAR_NONE, "");
 	r_Ghoul2UnSqashAfterSmooth = ri.Cvar_Get("r_ghoul2unsqashaftersmooth", "1", CVAR_NONE, "");
+	// g2_fastBones (tr_ghoul2.cpp)
+	g2_fastBones = ri.Cvar_Get("g2_fastBones", "1", CVAR_ARCHIVE_ND, "Ghoul2 skeleton: reuse bone poses and collision transforms whose inputs are bit-identical to the last time (0 = original code)");
+	g2_fastBonesVerify = ri.Cvar_Get("g2_fastBonesVerify", "0", CVAR_NONE, "With g2_fastBones: compute everything that would be reused anyway and compare it bit by bit (g2fastreport prints the counts)");
 	broadsword = ri.Cvar_Get("broadsword", "1", CVAR_ARCHIVE, "");
 	broadsword_kickbones = ri.Cvar_Get("broadsword_kickbones", "1", CVAR_NONE, "");
 	broadsword_kickorigin = ri.Cvar_Get("broadsword_kickorigin", "1", CVAR_NONE, "");

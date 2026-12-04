@@ -213,6 +213,82 @@ void UI_Init(int apiVersion, const uiimport_t* uiimport, qboolean inGameLoad);
 CL_InitUI
 ====================
 */
+// ---------------------------------------------------------------------------------------------------------------
+// HUD scale (cg_hudScale, SJE 2026-12-01): when the cgame paints a HUD menu (lefthud, righthud, ...) through the UI,
+// it passes its HUD scale (CG_SerenityJediEngine2027_MENU_PAINT in cl_cgame.cpp) and the UI's 2D draw calls are
+// scaled like the cgame's own (HUDX_AUTO in cgame/cg_syscalls.cpp: each piece towards the corner it is in).
+// ---------------------------------------------------------------------------------------------------------------
+static int cl_uiHudXMode = 0;
+static float cl_uiHudXScale = 1.0f;
+
+void CL_UI_HudScale(const float scale)
+{
+	cl_uiHudXScale = scale > 0.0f && scale <= 1.1f ? scale : 1.0f; // SJE 2026-12-02: up to 1.1
+	cl_uiHudXMode = cl_uiHudXScale != 1.0f ? 1 : 0;
+}
+
+static void CL_UI_HudXRect(float* x, float* y, float* w, float* h)
+{
+	if (cl_uiHudXMode == 0)
+	{
+		return;
+	}
+	const float s = cl_uiHudXScale;
+	const float x0 = *x, x1 = *x + *w, y0 = *y, y1 = *y + *h;
+	const float lo = x0 < x1 ? x0 : x1, hi = x0 < x1 ? x1 : x0;
+	const float top = y0 < y1 ? y0 : y1, bottom = y0 < y1 ? y1 : y0;
+	float ax = 320.0f, ay = 480.0f;
+	float nx0 = 0.0f, nx1 = 0.0f;
+	if (cl_uiHudXMode == 1)
+	{
+		// towards the corner / edge the piece is in (a piece across the middle shrinks towards the middle)
+		ax = hi <= 320.0f ? 0.0f : lo >= 320.0f ? 640.0f : 320.0f;
+		ay = bottom <= 240.0f ? 0.0f : top >= 240.0f ? 480.0f : 240.0f;
+	}
+	if (cl_uiHudXMode == 3)
+	{
+		// every edge follows its own side, so a bar between the two HUD bezels still reaches both of them
+		nx0 = x0 <= 320.0f ? x0 * s : 640.0f - (640.0f - x0) * s;
+		nx1 = x1 <= 320.0f ? x1 * s : 640.0f - (640.0f - x1) * s;
+	}
+	else
+	{
+		nx0 = ax + (x0 - ax) * s;
+		nx1 = ax + (x1 - ax) * s;
+	}
+	*x = nx0;
+	*w = nx1 - nx0;
+	*y = ay + (y0 - ay) * s;
+	*h = ay + (y1 - ay) * s - *y;
+}
+
+static void CL_UI_DrawStretchPic(float x, float y, float w, float h, const float s1, const float t1, const float s2,
+	const float t2, const qhandle_t hShader)
+{
+	CL_UI_HudXRect(&x, &y, &w, &h);
+	re.DrawStretchPic(x, y, w, h, s1, t1, s2, t2, hShader);
+}
+
+static void CL_UI_Font_DrawString(int ox, int oy, const char* text, const float* rgba, const int setIndex,
+	int iMaxPixelWidth, float scale)
+{
+	if (cl_uiHudXMode && text)
+	{
+		float x = static_cast<float>(ox), y = static_cast<float>(oy);
+		float w = static_cast<float>(re.Font_StrLenPixels(text, setIndex, scale));
+		float h = static_cast<float>(re.Font_HeightPixels(setIndex, scale));
+		CL_UI_HudXRect(&x, &y, &w, &h);
+		ox = static_cast<int>(x >= 0.0f ? x + 0.5f : x - 0.5f);
+		oy = static_cast<int>(y >= 0.0f ? y + 0.5f : y - 0.5f);
+		if (iMaxPixelWidth > 0)
+		{
+			iMaxPixelWidth = static_cast<int>(iMaxPixelWidth * cl_uiHudXScale + 0.5f);
+		}
+		scale *= cl_uiHudXScale;
+	}
+	re.Font_DrawString(ox, oy, text, rgba, setIndex, iMaxPixelWidth, scale);
+}
+
 void CL_InitUI()
 {
 #ifdef JK2_MODE
@@ -255,7 +331,7 @@ void CL_InitUI()
 	uii.R_RegisterFont = re.RegisterFont;
 	uii.R_Font_StrLenPixels = re.Font_StrLenPixels;
 	uii.R_Font_HeightPixels = re.Font_HeightPixels;
-	uii.R_Font_DrawString = re.Font_DrawString;
+	uii.R_Font_DrawString = CL_UI_Font_DrawString; // HUD scale (see above), else re.Font_DrawString
 	uii.R_Font_StrLenChars = re.Font_StrLenChars;
 	uii.Language_IsAsian = re.Language_IsAsian;
 	uii.Language_UsesSpaces = re.Language_UsesSpaces;
@@ -282,7 +358,7 @@ void CL_InitUI()
 	uii.R_ModelBounds = re.ModelBounds;
 
 	uii.R_SetColor = re.SetColor;
-	uii.R_DrawStretchPic = re.DrawStretchPic;
+	uii.R_DrawStretchPic = CL_UI_DrawStretchPic; // HUD scale (see above), else re.DrawStretchPic
 	uii.UpdateScreen = SCR_UpdateScreen;
 
 	uii.PrecacheScreenshot = SCR_PrecacheScreenshot; // JKO save game screenshots

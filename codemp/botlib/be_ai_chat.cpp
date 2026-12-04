@@ -1516,7 +1516,7 @@ void BotMatchVariable(bot_match_t* match, const int variable, char* buf, int siz
 		if (match->variables[variable].length < size)
 			size = match->variables[variable].length + 1;
 		assert(match->variables[variable].offset >= 0); // bk001204
-		strncpy(buf, &match->string[static_cast<int>(match->variables[variable].offset)], size - 1);
+		strncpy(buf, &match->string[static_cast<int>(match->variables[variable].offset)], static_cast<size_t>(size) - 1);
 		buf[size - 1] = '\0';
 	} //end if
 	else
@@ -2849,7 +2849,7 @@ void BotGetChatMessage(const int chatstate, char* buf, const int size)
 	if (!cs) return;
 
 	BotRemoveTildes(cs->chatmessage);
-	strncpy(buf, cs->chatmessage, size - 1);
+	strncpy(buf, cs->chatmessage, static_cast<size_t>(size) - 1);
 	buf[size - 1] = '\0';
 	//clear the chat message from the state
 	strcpy(cs->chatmessage, "");

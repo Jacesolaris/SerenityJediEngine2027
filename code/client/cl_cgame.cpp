@@ -833,6 +833,7 @@ The cgame module is making a system call
 */
 void CM_SnapPVS(vec3_t origin, byte* buffer);
 extern void Menu_Paint(menuDef_t* menu, qboolean forcePaint);
+extern void CL_UI_HudScale(float scale); // cl_ui.cpp
 extern menuDef_t* Menus_FindByName(const char* p);
 
 intptr_t CL_CgameSystemCalls(intptr_t* args)
@@ -1261,7 +1262,10 @@ intptr_t CL_CgameSystemCalls(intptr_t* args)
 		return 0;
 
 	case CG_SerenityJediEngine2027_MENU_PAINT:
-		Menu_Paint(static_cast<menuDef_t*>(VMA(1)), static_cast<qboolean>(args[2] != 0));
+		// bit 0: force; bits 8+: the cgame's HUD scale in thousandths for a HUD menu (cg_hudScale, 0 = not scaled)
+		CL_UI_HudScale(static_cast<int>(args[2] >> 8) / 1000.0f);
+		Menu_Paint(static_cast<menuDef_t*>(VMA(1)), static_cast<qboolean>((args[2] & 1) != 0));
+		CL_UI_HudScale(1.0f);
 		return 0;
 
 	case CG_SerenityJediEngine2027_GETMENU_BYNAME:

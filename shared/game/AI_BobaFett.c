@@ -23,7 +23,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "game/g_npcshared.h"
 
 #ifndef SP_GAME // MP-only helpers used by the MP versions below
-qboolean Boba_Class(const gentity_t* self)
+static qboolean Boba_Class(const gentity_t* self)
 {
 	return self && self->client && self->client->NPC_class == CLASS_BOBAFETT ? qtrue : qfalse; // (SJE: Jango has no bounty hunter AI in MP)
 }
@@ -643,7 +643,10 @@ void Boba_Pain(gentity_t* self, const int mod)
 	if (self->NPC->aiFlags & NPCAI_FLAMETHROW)
 	{
 		NPC_SetAnim(self, SETANIM_TORSO, BOTH_FLAMETHROWER, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-		self->client->ps.SHR_torsoAnimTimer = level.time - TIMER_Get(self, "falmeTime");
+		// what is left of the flame (was level.time - TIMER_Get(self, "falmeTime"): a misspelt timer, so a hold of
+		// level.time ms that froze his torso in the flamethrower anim, 2026-12-03)
+		const int flame_left = TIMER_Get(self, "flameTime") - level.time;
+		self->client->ps.SHR_torsoAnimTimer = flame_left > 0 ? flame_left : 0;
 	}
 }
 #else // MP calls this for every NPC that gets hurt (NPC_Pain), outside any NPC think
@@ -675,21 +678,11 @@ void Boba_FlyStart(gentity_t* self)
 		self->client->moveType = MT_FLYSWIM;
 		//start jet effect
 		self->client->jetPackTime = level.time + Q_irand(3000, 10000);
-		if (self->genericBolt1 != -1)
-		{
-			G_PlayEffect(G_EffectIndex("boba/jetSP"), self->playerModel, self->genericBolt1, self->s.number,
-				self->SHR_currentOrigin, qtrue, qtrue);
-		}
-		if (self->genericBolt2 != -1)
-		{
-			G_PlayEffect(G_EffectIndex("boba/jetSP"), self->playerModel, self->genericBolt2, self->s.number,
-				self->SHR_currentOrigin, qtrue, qtrue);
-		}
+		// SJE 2026-12-03: the jet flames and the jet loop are cgame's now (cg_players CG_JetpackFlames, every frame of
+		// the flight, as MP), not a looping bolted effect started here
 
 		//take-off sound
 		SHR_SoundOnEnt(self, CHAN_ITEM, "sound/chars/boba/bf_blast-off.wav");
-		//jet loop sound
-		self->s.loopSound = G_SoundIndex("sound/chars/boba/bf_jetpack_lp.wav");
 		if (self->NPC)
 		{
 			self->count = Q3_INFINITE; // SEEKER shot ammo count
@@ -862,14 +855,14 @@ extern qboolean G_ControlledByPlayer(const gentity_t* self);
 #ifdef SP_GAME // SP only: the MP game has no version of this
 void Boba_DoFlameThrower(gentity_t* self)
 {
-	if (self->client->ps.jetpackFuel < 10)
-	{
-		return;
-	}
 	if (self->s.number < MAX_CLIENTS)
 	{
 		if (self->client)
 		{
+			if (self->client->ps.jetpackFuel < 10)
+			{
+				return; // the player's flamethrower runs on jetpack fuel (NPCs have none: it blocked NPC Boba, DH 2026-12-03)
+			}
 			if (!self->client->ps.forcePowerDuration[FP_LIGHTNING])
 			{
 				NPC_SetAnim(self, SETANIM_TORSO, BOTH_FLAMETHROWER, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
@@ -1387,8 +1380,7 @@ void Boba_TacticsSelect(void)
 	{
 		// If It's Been Long Enough Since Our Last Flame Blast, Try To Torch The Enemy
 		//-----------------------------------------------------------------------------
-		if (TIMER_Done(NPCS.NPC, "nextFlameDelay") && (NPCS.NPC->client->NPC_class == CLASS_BOBAFETT || NPCS.NPC->client->NPC_class ==
-			CLASS_MANDO))
+		if (TIMER_Done(NPCS.NPC, "nextFlameDelay"))
 		{
 			next_state = BTS_FLAMETHROW;
 		}
@@ -1651,13 +1643,23 @@ void Boba_Update(void)
 {
 	// Never Forget The Player... Never.
 	//-----------------------------------
-	if (player && player->inuse && !NPCS.NPC->enemy && NPCS.NPC->client->NPC_class != CLASS_MANDO)
+	// (2026-12-03) The lock used to be set every frame even when no enemy was given: a locked NPC takes no new enemy
+	// (NPC_CheckAttacker, touch, AI_DistributeAttack), so a Boba with another targetname never fought back, even
+	// when hit. Now he locks only on the player he is given: the story Boba ("bobafett" / "bobafett1", or any on
+	// t3_bounty) always, as OpenJK; any other Boba hostile to the player once the player is in his PVS.
+	if (player && player->inuse && player->client && player->health > 0 && !(player->flags & FL_NOTARGET)
+		&& !NPCS.NPC->enemy && NPCS.NPC->client->NPC_class != CLASS_MANDO)
 	{
-		if (!Q_stricmp("bobafett", NPCS.NPC->targetname) || !Q_stricmp("bobafett1", NPCS.NPC->targetname))
+		const qboolean story_boba = !Q_stricmp("bobafett", NPCS.NPC->targetname) || !Q_stricmp("bobafett1", NPCS.NPC->targetname)
+			|| !Q_stricmp("t3_bounty", level.mapname) ? qtrue : qfalse;
+		const qboolean hostile = NPCS.NPC->client->enemyTeam == player->client->playerTeam
+			&& NPCS.NPC->client->playerTeam != player->client->playerTeam ? qtrue : qfalse;
+
+		if (story_boba || hostile && gi.inPVS(NPCS.NPC->SHR_currentOrigin, player->SHR_currentOrigin))
 		{
 			G_SetEnemy(NPCS.NPC, player);
+			NPCS.NPC->SHR_svFlags |= SVF_LOCKEDENEMY; // Don't forget about the enemy once you've found him
 		}
-		NPCS.NPC->SHR_svFlags |= SVF_LOCKEDENEMY; // Don't forget about the enemy once you've found him
 	}
 
 	// Hey, This Is Boba, He Tests The Trace All The Time

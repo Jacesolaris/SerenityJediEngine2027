@@ -298,7 +298,7 @@ static	void R_LoadVisibility(const lump_t* l, world_t& worldData) {
 	}
 	else {
 		byte* dest = static_cast<unsigned char*>(Hunk_Alloc(len - 8, h_low));
-		memcpy(dest, buf + 8, len - 8);
+		memcpy(dest, buf + 8, static_cast<size_t>(len) - 8);
 		worldData.vis = dest;
 	}
 }
@@ -1292,15 +1292,15 @@ static void R_MovePatchSurfacesToHunk(const world_t& worldData) {
 		if (grid->surfaceType != SF_GRID)
 			continue;
 		//
-		const int size = (grid->width * grid->height - 1) * sizeof(drawVert_t) + sizeof * grid;
+		const int size = (static_cast<size_t>(grid->width) * grid->height - 1) * sizeof(drawVert_t) + sizeof * grid;
 		srfGridMesh_t* hunkgrid = static_cast<srfGridMesh_s*>(Hunk_Alloc(size, h_low));
 		memcpy(hunkgrid, grid, size);
 
 		hunkgrid->widthLodError = static_cast<float*>(Hunk_Alloc(grid->width * 4, h_low));
-		memcpy(hunkgrid->widthLodError, grid->widthLodError, grid->width * 4);
+		memcpy(hunkgrid->widthLodError, grid->widthLodError, static_cast<size_t>(grid->width) * 4);
 
 		hunkgrid->heightLodError = static_cast<float*>(Hunk_Alloc(grid->height * 4, h_low));
-		memcpy(hunkgrid->heightLodError, grid->heightLodError, grid->height * 4);
+		memcpy(hunkgrid->heightLodError, grid->heightLodError, static_cast<size_t>(grid->height) * 4);
 
 		R_FreeSurfaceGridMesh(grid);
 
@@ -1461,7 +1461,7 @@ static void R_LoadNodesAndLeafs(const lump_t* nodeLump, const lump_t* leafLump, 
 	const int num_nodes = nodeLump->filelen / sizeof(dnode_t);
 	const int num_leafs = leafLump->filelen / sizeof(dleaf_t);
 
-	mnode_t* out = static_cast<mnode_s*>(Hunk_Alloc((num_nodes + num_leafs) * sizeof * out, h_low));
+	mnode_t* out = static_cast<mnode_s*>(Hunk_Alloc((static_cast<size_t>(num_nodes) + num_leafs) * sizeof * out, h_low));
 
 	worldData.nodes = out;
 	worldData.numnodes = num_nodes + num_leafs;
@@ -1578,7 +1578,7 @@ static void R_LoadPlanes(const lump_t* l, world_t& worldData)
 	if (l->filelen % sizeof * in)
 		Com_Error(ERR_DROP, "LoadMap: funny lump size in %s", worldData.name);
 	const int count = l->filelen / sizeof * in;
-	cplane_t* out = static_cast<cplane_s*>(Hunk_Alloc(count * 2 * sizeof * out, h_low));
+	cplane_t* out = static_cast<cplane_s*>(Hunk_Alloc(static_cast<size_t>(count) * 2 * sizeof * out, h_low));
 
 	worldData.planes = out;
 	worldData.numplanes = count;

@@ -678,7 +678,7 @@ void QDECL NET_OutOfBandData(const netsrc_t sock,
 		return;
 	}
 
-	if (len < 0 || static_cast<size_t>(len + 4) > bufferSize)
+	if (len < 0 || static_cast<size_t>(static_cast<size_t>(len) + 4) > bufferSize)
 	{
 		Com_Printf("^1NET_OutOfBandData: invalid length %d\n", len);
 		return;

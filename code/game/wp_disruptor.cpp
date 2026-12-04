@@ -163,6 +163,7 @@ static void WP_DisruptorMainFire(gentity_t* ent)
 	AddSightEvent(ent, spot, 256, AEL_DISCOVERED, 50);
 }
 
+extern qboolean WP_PlayerAimRay(const gentity_t* ent, vec3_t start, vec3_t dir); // g_weapon.cpp
 //---------------------------------------------------------
 void WP_DisruptorAltFire(gentity_t* ent)
 //---------------------------------------------------------
@@ -199,8 +200,13 @@ void WP_DisruptorAltFire(gentity_t* ent)
 	}
 	else
 	{
-		VectorCopy(ent->client->renderInfo.eyePoint, start);
-		AngleVectors(ent->client->renderInfo.eyeAngles, forward_vec, nullptr, nullptr);
+		// g_aimConverge: the sniper shot follows the middle of the screen like every other gun. (eyeAngles is the head
+		// bolt's facing in third person / with true guns - a head turned in a clip sent the shot elsewhere; DH 2026-12-01)
+		if (!WP_PlayerAimRay(ent, start, forward_vec))
+		{
+			VectorCopy(ent->client->renderInfo.eyePoint, start);
+			AngleVectors(ent->client->renderInfo.eyeAngles, forward_vec, nullptr, nullptr);
+		}
 
 		// don't let NPC's do charging
 		int count = (level.time - ent->client->ps.weaponChargeTime - 50) / DISRUPTOR_CHARGE_UNIT;

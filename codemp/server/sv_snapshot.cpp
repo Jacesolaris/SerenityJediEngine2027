@@ -394,6 +394,13 @@ static void SV_AddEntToSnapshot(svEntity_t* svEnt, sharedEntity_t* gEnt, snapsho
 	// if we are full, silently discard entities
 	if (eNums->numSnapshotEntities == MAX_SNAPSHOT_ENTITIES)
 	{
+		// (2026-12-01) say so once a map: entities in view were left out of a snapshot (they flicker / vanish)
+		static int warned_server_id = -1;
+		if (warned_server_id != sv.serverId)
+		{
+			warned_server_id = sv.serverId;
+			Com_Printf(S_COLOR_YELLOW "WARNING: snapshot entity limit (%d) reached, entities in view were left out\n", MAX_SNAPSHOT_ENTITIES);
+		}
 		return;
 	}
 
@@ -847,6 +854,33 @@ void SV_SendMessageToClient(msg_t* msg, client_t* client)
 
 /*
 =======================
+SV_BotSnapshotsWanted
+=======================
+*/
+static qboolean sv_botSnapshotsAsked = qfalse;
+
+void SV_BotSnapshotAsked(void)
+{
+	sv_botSnapshotsAsked = qtrue;
+}
+
+qboolean SV_BotSnapshotsWanted(void)
+{
+	static cvar_t* sv_botSnapshots = nullptr;
+	if (!sv_botSnapshots)
+	{
+		sv_botSnapshots = Cvar_Get("sv_botSnapshots", "-1", CVAR_ARCHIVE_ND,
+			"Build snapshots for bots: 1 = always (original), 0 = never, -1 = only once the game module reads one (BotGetSnapshotEntity)");
+	}
+	if (sv_botSnapshots->integer >= 0)
+	{
+		return sv_botSnapshots->integer ? qtrue : qfalse;
+	}
+	return sv_botSnapshotsAsked;
+}
+
+/*
+=======================
 SV_SendClientSnapshot
 
 Also called by SV_FinalMessage
@@ -903,6 +937,15 @@ void SV_SendClientSnapshot(client_t* client)
 		SV_Netchan_Transmit(client, &msg); //msg->cursize, msg->data );
 
 		client->sentGamedir = qtrue;
+	}
+
+	// a bot's snapshot is only read through BotGetSnapshotEntity (and by a demo of it); our bots
+	// never ask for it (BotAI_GetSnapshotEntity is unused), so skip building it. sv_botSnapshots:
+	// -1 (default) = none until the game module reads one, 1 = always (original), 0 = never
+	if (client->netchan.remoteAddress.type == NA_BOT && !SV_BotSnapshotsWanted()
+		&& !client->demo.demorecording && !(sv_autoDemo->integer && sv_autoDemoBots->integer))
+	{
+		return;
 	}
 
 	// build the snapshot

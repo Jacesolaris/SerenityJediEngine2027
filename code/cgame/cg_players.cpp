@@ -115,6 +115,8 @@ extern vmCvar_t cg_com_rend2;
 extern void CheckCameraLocation(vec3_t oldeye_origin);
 extern qboolean PM_RunningAnim(int anim);
 extern qboolean PM_WalkingAnim(int anim);
+extern qboolean PM_StrafeAnim(int anim);
+extern qboolean PM_StrafeLeftAnim(int anim);
 extern qboolean PM_WindAnim(int anim);
 extern qboolean PM_StandingAtReadyAnim(int anim);
 extern qboolean PM_SaberInnonblockableAttack(int anim);
@@ -1979,6 +1981,52 @@ Added 11/06/02 by Aurelio Reis.
 */
 extern vmCvar_t cg_drawBreath;
 
+// SJE 2026-12-03: Boba Fett / Mandalorian jetpack flight (MT_FLYSWIM): the jet flames at the model's *jet1 / *jet2 and
+// the jet hover loop every frame while flying, hovering too, as MP's CG_Player (cg_players.c: mBobaJet + jethover).
+// Boba_FlyStart's one looping bolted effect could be gone while he hovered, and the loop sound was cleared every frame.
+// The flames come out of the nozzles straight down the body (boba/jet blows opposite to the direction it is given) (SP's bolt axes are not MP's: MP's NEGATIVE_X - 13.5 put
+// them out of his side)
+static void CG_JetpackFlames(const centity_t* cent, vec3_t angles, vec3_t origin)
+{
+	static int jet_fx = 0;
+	static sfxHandle_t jet_sound = 0;
+	const gentity_t* gent = cent->gent;
+
+	if (!gent || !gent->client || gent->health <= 0 || gent->client->ps.pm_type == PM_DEAD
+		|| gent->client->NPC_class != CLASS_BOBAFETT && gent->client->NPC_class != CLASS_MANDO
+		|| gent->client->moveType != MT_FLYSWIM
+		|| gent->playerModel < 0 || gent->ghoul2.size() <= gent->playerModel)
+	{
+		return;
+	}
+	if (!jet_fx)
+	{
+		jet_fx = theFxScheduler.RegisterEffect("boba/jet");
+		jet_sound = cgi_S_RegisterSound("sound/chars/boba/jethover.wav");
+	}
+
+	vec3_t body_up = {};
+	AngleVectors(angles, nullptr, nullptr, body_up);
+
+	for (int n = 0; n < 2; n++)
+	{
+		const int bolt = gi.G2API_AddBolt(&cent->gent->ghoul2[gent->playerModel], n ? "*jet2" : "*jet1");
+		if (bolt == -1)
+		{
+			continue;
+		}
+		mdxaBone_t bolt_matrix = {};
+		vec3_t flame_pos = {}, flame_dir = {};
+		gi.G2API_GetBoltMatrix(cent->gent->ghoul2, gent->playerModel, bolt, &bolt_matrix, angles, origin, cg.time,
+			cgs.model_draw, cent->currentState.modelScale);
+		gi.G2API_GiveMeVectorFromMatrix(bolt_matrix, ORIGIN, flame_pos);
+		VectorCopy(body_up, flame_dir); // the effect blows out against its direction: up = flames down out of the nozzle
+		theFxScheduler.PlayEffect(jet_fx, flame_pos, flame_dir);
+	}
+
+	cgi_S_AddLoopingSound(cent->currentState.number, cent->lerpOrigin, vec3_origin, jet_sound);
+}
+
 static void CG_BreathPuffs(const centity_t* cent, vec3_t angles, vec3_t origin)
 {
 	gclient_t* client = cent->gent->client;
@@ -2333,6 +2381,44 @@ static qboolean CG_PlayerLegsYawFromMovement(const centity_t* cent, const vec3_t
 	return qtrue;
 }
 
+// when each entity last played a side step (CG_G2PlayerAngles: stopping out of one keeps the legs to the front)
+static int cg_strafeLegsTime[MAX_GENTITIES];
+
+// A side step (bg_pmove.cpp PM_StrafeLegsAnim): the animation steps to the side, the legs face the front and turn only by
+// how far the move is off his exact side - at most STRAFE_LEGS_TURN degrees, eased in as for a run -, as a run's legs
+// turn by how far the move is off his front. Without it a move between side and front slid the feet sideways.
+static void CG_StrafeLegsYaw(const centity_t* cent, float* yaw)
+{
+	constexpr float STRAFE_LEGS_TURN = 35.0f;
+	const playerState_t& ps = cent->gent->client->ps;
+	float off = 0.0f;
+	// only a real move to that side turns them: slower than 60 units/s, or more than 45 degrees off the side (the last of
+	// the old move after a change of keys), the legs face the front - else they swung 25 - 35 degrees out and back
+	if (ps.velocity[0] * ps.velocity[0] + ps.velocity[1] * ps.velocity[1] >= 60.0f * 60.0f)
+	{
+		const float side_yaw = cent->lerpAngles[YAW] + (PM_StrafeLeftAnim(ps.legsAnim) ? 90.0f : -90.0f);
+		const float delta = AngleDelta(vectoyaw(ps.velocity), side_yaw);
+		if (fabsf(delta) <= 45.0f)
+		{
+			off = delta > STRAFE_LEGS_TURN ? STRAFE_LEGS_TURN : (delta < -STRAFE_LEGS_TURN ? -STRAFE_LEGS_TURN : delta);
+		}
+		// legs still turned the other way (a run's, after a change of keys) come to the front first, not over to this side
+		const float legs_now = AngleDelta(cent->pe.legs.yawAngle, cent->lerpAngles[YAW]);
+		if (legs_now * off < 0.0f && fabsf(legs_now) > 5.0f)
+		{
+			off = 0.0f;
+		}
+		if (ps.pm_flags & PMF_BACKWARDS_RUN)
+		{
+			off = -off; // (CG_PlayerLegsYawFromMovement turns the other way while running backwards)
+		}
+	}
+	const float move_yaw = DEG2RAD(cent->lerpAngles[YAW] + off);
+	const vec3_t move = { cosf(move_yaw), sinf(move_yaw), 0.0f };
+	// (the swing limits stay a run's 60: legs a run had turned further come round at the turning rate, not in one frame)
+	CG_PlayerLegsYawFromMovement(cent, move, yaw, cent->lerpAngles[YAW], -60, 60, qtrue);
+}
+
 static void CG_ATSTLegsYaw(centity_t* cent, vec3_t trailing_legs_angles)
 {
 	float atst_legs_yaw = cent->lerpAngles[YAW];
@@ -2346,7 +2432,7 @@ static void CG_ATSTLegsYaw(centity_t* cent, vec3_t trailing_legs_angles)
 	if (moving || legs_anim == BOTH_TURN_LEFT1 || legs_anim == BOTH_TURN_RIGHT1 || fabs(leg_angle_diff) > 45)
 	{
 		//moving or turning or beyond the turn allowance
-		if (legs_anim == BOTH_STAND1 && !moving)
+		if ((legs_anim == BOTH_STAND1 || legs_anim == BOTH_STAND1_BDROID) && !moving)
 		{
 			//standing
 			if (leg_angle_diff > 0)
@@ -2929,6 +3015,439 @@ Handles seperate torso motion
 extern int PM_TurnAnimForLegsAnim(const gentity_t* gent, int anim);
 extern float PM_GetTimeScaleMod(const gentity_t* gent);
 
+/*
+==============================================================================
+Turn in place (DH 2026-12-02; cg_turnInPlace 1, 0 = as before, 2 = the player only)
+
+Standing still, a figure's whole model turned with the view: its feet slid
+round on the floor. Now the legs stay where they stand while he looks round -
+the spine twists by view against legs, as it does when the legs lag in a run
+(CG_G2ClientSpineAngles) - and when the view is cg_turnInPlaceStart degrees
+(60) off the legs, the legs step round: one of the Master set's 90-degree turn
+clips (game/turn_in_place.h: one per leg placement, found by the stance's
+frames) plays on the hips bone, and the legs' yaw follows the clip's own
+curve, so the foot that stands does not slide. He stops looking round before
+90 degrees: the step ends where he looks (the curve is scaled, 60 .. 90). He
+turns faster than the clips: past cg_turnInPlaceMax degrees (80) the legs are
+dragged along.
+
+Drawing only: ps.legsAnim stays the stance - foot IK, the stance tests and the
+game's rules see no change. Nothing of it is saved. A set that does not have
+the clips (an older Master, a model with a skeleton of its own): as before.
+==============================================================================
+*/
+// SJE: every humanoid plays the one _humanoid set (no MD9 style copies "_humanoid@ANI" here)
+#ifndef MD_MASTER_HUMANOID_DIR
+#define MD_MASTER_HUMANOID_DIR "_humanoid"
+#endif
+
+struct turnStance_t
+{
+	short stance, left, right;
+};
+static const turnStance_t cg_turnStances[] = {
+#define TURN_STANCE(stance, left, right) { stance, left, right },
+#include "game/turn_in_place.h"
+#undef TURN_STANCE
+};
+static const float cg_turnCurveLeft[] = {
+#define TURN_CURVE_LEFT(degrees) degrees,
+#include "game/turn_in_place.h"
+#undef TURN_CURVE_LEFT
+};
+static const float cg_turnCurveRight[] = {
+#define TURN_CURVE_RIGHT(degrees) degrees,
+#include "game/turn_in_place.h"
+#undef TURN_CURVE_RIGHT
+};
+struct turnSteps_t
+{
+	short clip, frameA, footA, frameB, footB;
+};
+static const turnSteps_t cg_turnSteps[] = {
+#define TURN_STEPS(clip, frame_a, foot_a, frame_b, foot_b) { clip, frame_a, foot_a, frame_b, foot_b },
+#include "game/turn_in_place.h"
+#undef TURN_STEPS
+};
+
+struct turnState_t
+{
+	int callTime; // cg.time of the last frame this figure was looked at
+	int lastTime; // cg.time of the last frame the legs were held (0: not in use)
+	float legsYaw; // where the legs stand
+	int dir; // a step is on: 1 to the left, -1 to the right
+	float fromYaw; // the legs' yaw when it began
+	float total; // how far it goes (degrees)
+	int clipFirst, clipFrames;
+	short stepFrame[2], stepFoot[2]; // DH: the clip's two footsteps (frame in the clip, FOOTSTEP_R / _L; -1: none)
+	int stepAt; // ... the last frame of the clip they were looked at for (-1: the step has just begun)
+	qboolean ending; // a step has just reached its clip's last frame: the hips still hold that pose
+	int outUntil; // the hips are blended back into the legs' own animation until then (0: not)
+	int outFirst; // ... which began at this frame
+	// the stance's clips, looked up when the stance or the set changes
+	int forSet, forAnim, forFirstFrame;
+	short left, right;
+};
+static turnState_t cg_turnState[MAX_GENTITIES];
+// DH 2026-12-02 (his video 19:31, "Das popt so am ende"): into a step and out of it the pose is BLENDED. A clip's last
+// pose is not every stance's pose (Kyle with the saber on: the clip ends with the legs apart, he stands with them
+// together), and taking the clip off the hips in one frame made the legs jump.
+constexpr int TURN_BLEND_IN_MS = 150; // the stance into the step's clip
+constexpr int TURN_BLEND_OUT_MS = 220; // the clip's last pose back into the legs' own animation
+static vmCvar_t cg_turnInPlace;
+static vmCvar_t cg_turnInPlaceStart;
+static vmCvar_t cg_turnInPlaceMax;
+static vmCvar_t cg_turnInPlaceDebug;
+static vmCvar_t cg_turnInPlaceBlend; // 1: into and out of a step the pose is blended; 0: switched in one frame (as it first was)
+
+// the turn clips of the stance a figure's legs are in. qfalse: it has none
+static qboolean CG_TurnClips(const gentity_t* gent, turnState_t* st)
+{
+	const int set = gent->client->clientInfo.animFileIndex;
+	const int anim = gent->client->ps.legsAnim;
+	if (set < 0 || set >= level.numKnownAnimFileSets || anim < 0 || anim >= MAX_ANIMATIONS)
+	{
+		return qfalse;
+	}
+	const animation_t* mine = level.knownAnimFileSets[set].animations;
+	if (st->forSet == set && st->forAnim == anim && st->forFirstFrame == mine[anim].firstFrame)
+	{
+		return st->left >= 0 ? qtrue : qfalse;
+	}
+	st->forSet = set;
+	st->forAnim = anim;
+	st->forFirstFrame = mine[anim].firstFrame;
+	st->left = st->right = -1;
+
+	// DH 2026-12-02 (his video 23:18, "beim schiessen im stand bewegen sich die beine nicht mit wenn ich mich drehe"): a
+	// gun stance's shot, reload and recharge clips begin and end in the stance and stand as it stands - they take the
+	// stance's turn clips. (They were no stances here: while he fired, his legs slid round with the view.)
+	extern int PM_GunStanceOfClip(int anim); // bg_pmove.cpp
+	const int gun_stance = PM_GunStanceOfClip(anim);
+	const int stands_as = gun_stance >= 0 && gun_stance < MAX_ANIMATIONS && mine[gun_stance].numFrames > 0 ? gun_stance : anim;
+
+	// The table names the stances of the Master set. A character with a style plays that style's copy of the set
+	// ("_humanoid@ANI"), in which the base stance has the style's frames: the row is found by the frames.
+	const char* name = level.knownAnimFileSets[set].filename;
+	const qboolean on_master = Q_stricmp(name, MD_MASTER_HUMANOID_DIR) ? qfalse : qtrue;
+	if (!on_master && Q_stricmpn(name, "_humanoid@", 10))
+	{
+		return qfalse; // a model with a skeleton of its own
+	}
+	const animation_t* master = on_master ? mine : nullptr;
+	for (int i = 0; !master && i < level.numKnownAnimFileSets; i++)
+	{
+		if (!Q_stricmp(level.knownAnimFileSets[i].filename, MD_MASTER_HUMANOID_DIR))
+		{
+			master = level.knownAnimFileSets[i].animations;
+		}
+	}
+	if (!master || mine[anim].numFrames <= 0)
+	{
+		return qfalse;
+	}
+	const turnStance_t* found = nullptr;
+	for (const turnStance_t& row : cg_turnStances)
+	{
+		if (row.stance == stands_as && on_master)
+		{
+			found = &row;
+			break;
+		}
+		if (!on_master && !found && master[row.stance].numFrames > 0 && master[row.stance].firstFrame == mine[stands_as].firstFrame
+			&& master[row.stance].numFrames == mine[stands_as].numFrames)
+		{
+			found = &row;
+		}
+	}
+	if (!found || mine[found->left].numFrames < 2 || mine[found->right].numFrames < 2)
+	{
+		return qfalse; // not a stance - or a set without the clips (an older Master)
+	}
+	st->left = found->left;
+	st->right = found->right;
+	return qtrue;
+}
+
+// how much of a step is done at 'frame' of its clip (0 .. 1), by the clip's own curve
+static float CG_TurnCurve(const int dir, const float frame)
+{
+	const float* curve = dir > 0 ? cg_turnCurveLeft : cg_turnCurveRight;
+	const int count = static_cast<int>(dir > 0 ? sizeof(cg_turnCurveLeft) / sizeof(cg_turnCurveLeft[0])
+		: sizeof(cg_turnCurveRight) / sizeof(cg_turnCurveRight[0]));
+	if (count < 2 || !curve[count - 1])
+	{
+		return 1.0f;
+	}
+	const float f = frame < 0.0f ? 0.0f : frame > count - 1 ? static_cast<float>(count - 1) : frame;
+	const int i = static_cast<int>(f);
+	const int j = i + 1 < count ? i + 1 : i;
+	return (curve[i] + (curve[j] - curve[i]) * (f - static_cast<float>(i))) / curve[count - 1];
+}
+
+// The hips bone takes the legs' own animation (the root bone's) as it stands right now, frame for frame. 'blend_ms' 0:
+// at once - a blend needs an animation to blend FROM; else blended from what the hips play. qfalse: could not be read
+static qboolean CG_TurnHipsToLegs(const gentity_t* gent, CGhoul2Info* ghl, const int blend_ms, int* first_out)
+{
+	float frame = 0.0f, speed = 0.0f;
+	int first = 0, last = 0, flags = 0;
+	if (gent->rootBone < 0 || !gi.G2API_GetBoneAnimIndex(ghl, gent->rootBone, cg.time, &frame, &first, &last, &flags, &speed, cgs.model_draw)
+		|| last <= first)
+	{
+		return qfalse;
+	}
+	frame = frame < static_cast<float>(first) ? static_cast<float>(first) : frame > static_cast<float>(last - 1) ? static_cast<float>(last - 1) : frame;
+	flags &= ~BONE_ANIM_BLEND;
+	gi.G2API_SetBoneAnimIndex(ghl, gent->hipsBone, first, last, blend_ms > 0 ? flags | BONE_ANIM_BLEND : flags, speed, cg.time, frame, blend_ms);
+	if (first_out)
+	{
+		*first_out = first;
+	}
+	return qtrue;
+}
+
+// qtrue: the figure stands and its legs are held - '*yaw' is where they stand
+static qboolean CG_TurnInPlace(centity_t* cent, float* yaw)
+{
+	static qboolean registered = qfalse;
+	if (!registered)
+	{
+		cgi_Cvar_Register(&cg_turnInPlace, "cg_turnInPlace", "1", CVAR_ARCHIVE);
+		cgi_Cvar_Register(&cg_turnInPlaceStart, "cg_turnInPlaceStart", "60", 0);
+		cgi_Cvar_Register(&cg_turnInPlaceMax, "cg_turnInPlaceMax", "80", 0);
+		cgi_Cvar_Register(&cg_turnInPlaceDebug, "cg_turnInPlaceDebug", "0", 0);
+		cgi_Cvar_Register(&cg_turnInPlaceBlend, "cg_turnInPlaceBlend", "1", 0);
+		registered = qtrue;
+	}
+	gentity_t* gent = cent->gent;
+	const int num = cent->currentState.number;
+	if (!gent || !gent->client || num < 0 || num >= MAX_GENTITIES || gent->playerModel < 0
+		|| gent->playerModel >= static_cast<int>(gent->ghoul2.size()))
+	{
+		return qfalse;
+	}
+	if (num == 0)
+	{
+		cgi_Cvar_Update(&cg_turnInPlace);
+		cgi_Cvar_Update(&cg_turnInPlaceStart);
+		cgi_Cvar_Update(&cg_turnInPlaceMax);
+		cgi_Cvar_Update(&cg_turnInPlaceDebug);
+		cgi_Cvar_Update(&cg_turnInPlaceBlend);
+	}
+	const int blend_in = cg_turnInPlaceBlend.integer ? TURN_BLEND_IN_MS : 0;
+	const int blend_out = cg_turnInPlaceBlend.integer ? TURN_BLEND_OUT_MS : 0;
+	turnState_t& st = cg_turnState[num];
+	CGhoul2Info* ghl = &gent->ghoul2[gent->playerModel];
+	const playerState_t& ps = gent->client->ps;
+	if (!st.callTime || cg.time < st.callTime || cg.time - st.callTime > 250)
+	{
+		// This figure was not looked at a moment ago: a new map, a loaded game (the time goes back), another figure
+		// with this number, or it was out of sight. What is remembered is not its own - and a game saved in the
+		// middle of a step comes back with the step's clip still on its hips bone (bone animations are saved, this
+		// state is not): its legs would stay in the clip's pose for good.
+		int first = 0, last = 0;
+		if (gent->hipsBone >= 0 && !cg_turnAnims.integer && gi.G2API_GetAnimRangeIndex(ghl, gent->hipsBone, &first, &last))
+		{
+			gi.G2API_StopBoneAnimIndex(ghl, gent->hipsBone);
+			if (cg_turnInPlaceDebug.integer)
+			{
+				Com_Printf("turn in place: entity %d came with a clip on its hips bone (frames %d - %d), taken off\n", num, first, last);
+			}
+		}
+		st.dir = 0;
+		st.lastTime = 0;
+		st.forSet = -1;
+		st.ending = qfalse;
+		st.outUntil = 0;
+	}
+	st.callTime = cg.time;
+	if (st.outUntil)
+	{
+		// a blend back into the legs' animation: when it is over the hips play what the legs play, and are given back.
+		// (The legs' animation has changed meanwhile: given back at once.)
+		int first = 0, last = 0;
+		const qboolean same = gent->rootBone >= 0 && gi.G2API_GetAnimRangeIndex(ghl, gent->rootBone, &first, &last) && first == st.outFirst
+			? qtrue : qfalse;
+		if (!same || cg.time >= st.outUntil || cg.time + 2000 < st.outUntil)
+		{
+			gi.G2API_StopBoneAnimIndex(ghl, gent->hipsBone);
+			st.outUntil = 0;
+		}
+	}
+	const qboolean stands = cg_turnInPlace.integer && (cg_turnInPlace.integer != 2 || num == 0) && !in_camera && gent->health > 0
+		&& gent->hipsBone >= 0 && ps.groundEntityNum != ENTITYNUM_NONE && fabsf(ps.velocity[0]) < 1.0f && fabsf(ps.velocity[1]) < 1.0f
+		&& CG_TurnClips(gent, &st) ? qtrue : qfalse;
+	if (!stands)
+	{
+		if (st.dir || st.ending)
+		{
+			// he walks off in the middle of a step: the hips go back to the legs' animation - blended from the step's pose
+			if (blend_out && gent->hipsBone >= 0 && gent->health > 0 && CG_TurnHipsToLegs(gent, ghl, blend_out, &st.outFirst))
+			{
+				st.outUntil = cg.time + blend_out + 30;
+			}
+			else if (gent->hipsBone >= 0)
+			{
+				gi.G2API_StopBoneAnimIndex(ghl, gent->hipsBone);
+			}
+		}
+		st.dir = 0;
+		st.ending = qfalse;
+		st.lastTime = 0;
+		return qfalse;
+	}
+
+	const float view = cent->lerpAngles[YAW];
+	if (!st.lastTime || cg.time < st.lastTime || cg.time - st.lastTime > 250)
+	{
+		// he has just come to stand: the legs stay as they were drawn last
+		if (st.dir || st.ending)
+		{
+			gi.G2API_StopBoneAnimIndex(ghl, gent->hipsBone);
+		}
+		st.legsYaw = cent->pe.legs.yawAngle;
+		st.dir = 0;
+		st.ending = qfalse;
+	}
+
+	if (st.dir)
+	{
+		// where the clip is: its frame, read back from the hips bone
+		float frame = 0.0f, speed = 0.0f;
+		int first = 0, last = 0, flags = 0;
+		if (gi.G2API_GetBoneAnimIndex(ghl, gent->hipsBone, cg.time, &frame, &first, &last, &flags, &speed, cgs.model_draw)
+			&& first == st.clipFirst)
+		{
+			const float at = frame - static_cast<float>(st.clipFirst);
+			// DH 2026-12-03 (Jace: "it's only missing quiet footsteps when the playermodels are turning"): the step's clip
+			// plays on the hips bone only - the legs' animation stays the stance - so a turn had no footsteps. The clip's two
+			// landings (TURN_STEPS, measured in each clip: the first frame a foot stands again after its swing) are played
+			// as its frames pass them, quiet ones (FOOTSTEP_R / _L: the walk sounds). Not through animevents.cfg: single
+			// player keeps 1000 events per block (the size is in the saved games), and the Master's LOWEREVENTS with a
+			// style's own lines are about there already - 476 lines more would have been dropped.
+			const int step_at = static_cast<int>(floorf(at));
+			if (step_at != st.stepAt)
+			{
+				for (int k = 0; k < 2; k++)
+				{
+					if (st.stepFrame[k] > st.stepAt && st.stepFrame[k] <= step_at)
+					{
+						CG_PlayerFootsteps(cent, static_cast<footstepType_t>(st.stepFoot[k]));
+						if (cg_turnInPlaceDebug.integer && num == 0)
+						{
+							Com_Printf("turn in place: footstep %s at frame %d of the clip\n", st.stepFoot[k] == FOOTSTEP_L ? "left" : "right", st.stepFrame[k]);
+						}
+					}
+				}
+				st.stepAt = step_at;
+			}
+			// how far the step goes: as far as he has looked round since it began, at most 90 degrees - never less than
+			// it was going to be
+			const float looked = AngleSubtract(view, st.fromYaw) * static_cast<float>(st.dir);
+			if (looked > st.total)
+			{
+				st.total = looked > 90.0f ? 90.0f : looked;
+			}
+			st.legsYaw = st.fromYaw + static_cast<float>(st.dir) * st.total * CG_TurnCurve(st.dir, at);
+			if (at >= static_cast<float>(st.clipFrames - 1) - 0.01f)
+			{
+				// the clip's last frame: the step is done. The hips still hold its pose - the next step is blended from
+				// it, or (below) it is blended back into the stance
+				st.legsYaw = st.fromYaw + static_cast<float>(st.dir) * st.total;
+				st.dir = 0;
+				st.ending = qtrue;
+				if (cg_turnInPlaceDebug.integer && num == 0)
+				{
+					Com_Printf("turn in place: step done, legs %.0f view %.0f\n", st.legsYaw, view);
+				}
+			}
+		}
+		else
+		{
+			st.dir = 0; // (something else took the hips bone: the legs stay where they have come to)
+		}
+	}
+
+	float start_at = cg_turnInPlaceStart.value;
+	start_at = start_at < 20.0f ? 20.0f : start_at > 90.0f ? 90.0f : start_at;
+	if (!st.dir)
+	{
+		const float off = AngleSubtract(view, st.legsYaw);
+		if (fabsf(off) > start_at)
+		{
+			const int clip = off > 0.0f ? st.left : st.right;
+			const animation_t& anim = level.knownAnimFileSets[gent->client->clientInfo.animFileIndex].animations[clip];
+			if (anim.numFrames >= 2 && anim.frameLerp)
+			{
+				st.dir = off > 0.0f ? 1 : -1;
+				st.fromYaw = st.legsYaw;
+				st.total = fabsf(off) > 90.0f ? 90.0f : fabsf(off);
+				st.clipFirst = anim.firstFrame;
+				st.clipFrames = anim.numFrames;
+				st.stepAt = -1;
+				st.stepFrame[0] = st.stepFrame[1] = -1;
+				for (const turnSteps_t& row : cg_turnSteps)
+				{
+					if (row.clip == clip)
+					{
+						st.stepFrame[0] = row.frameA;
+						st.stepFoot[0] = row.footA;
+						st.stepFrame[1] = row.frameB;
+						st.stepFoot[1] = row.footB;
+						break;
+					}
+				}
+				if (blend_in && !st.ending && !st.outUntil)
+				{
+					// (the hips play nothing of their own yet, and a blend needs an animation to blend FROM: they take the
+					// legs' own animation first, as it stands right now)
+					CG_TurnHipsToLegs(gent, ghl, 0, nullptr);
+				}
+				gi.G2API_SetBoneAnimIndex(ghl, gent->hipsBone, anim.firstFrame, anim.firstFrame + anim.numFrames,
+					blend_in ? BONE_ANIM_OVERRIDE_FREEZE | BONE_ANIM_BLEND : BONE_ANIM_OVERRIDE_FREEZE,
+					50.0f / fabsf(static_cast<float>(anim.frameLerp)) * PM_GetTimeScaleMod(gent), cg.time, -1, blend_in);
+				st.ending = qfalse;
+				st.outUntil = 0;
+				if (cg_turnInPlaceDebug.integer && num == 0)
+				{
+					Com_Printf("turn in place: step %s, legs %.0f view %.0f, clip %d (%d frames)\n", st.dir > 0 ? "left" : "right", st.legsYaw, view,
+						clip, anim.numFrames);
+				}
+			}
+		}
+	}
+
+	if (st.ending)
+	{
+		// the step is done and no other follows it: the hips go back into the legs' own animation, blended
+		if (blend_out && CG_TurnHipsToLegs(gent, ghl, blend_out, &st.outFirst))
+		{
+			st.outUntil = cg.time + blend_out + 30;
+		}
+		else
+		{
+			gi.G2API_StopBoneAnimIndex(ghl, gent->hipsBone);
+		}
+		st.ending = qfalse;
+	}
+
+	// he turns faster than the legs step: they are dragged along
+	float most = cg_turnInPlaceMax.value;
+	most = most < start_at + 5.0f ? start_at + 5.0f : most;
+	const float off = AngleSubtract(view, st.legsYaw);
+	if (fabsf(off) > most)
+	{
+		const float pull = off > 0.0f ? off - most : off + most;
+		st.legsYaw += pull;
+		st.fromYaw += pull;
+	}
+	st.legsYaw = AngleNormalize360(st.legsYaw);
+	st.fromYaw = AngleNormalize360(st.fromYaw);
+	*yaw = st.legsYaw;
+	st.lastTime = cg.time;
+	return qtrue;
+}
+
 static void CG_G2PlayerAngles(centity_t* cent, vec3_t legs[3], vec3_t angles)
 {
 	vec3_t thoracic_angles = { 0, 0, 0 }; //legsAngles, torsoAngles,
@@ -3059,7 +3578,23 @@ static void CG_G2PlayerAngles(centity_t* cent, vec3_t legs[3], vec3_t angles)
 				{
 					//don't turn legs if in a spinning saber transition
 					//FIXME: use actual swing/clamp tolerances?
-					if (cent->gent->client->ps.groundEntityNum != ENTITYNUM_NONE && !PM_InRoll(&cent->gent->client->ps))
+					if (cent->gent->client->ps.groundEntityNum != ENTITYNUM_NONE && !PM_InRoll(&cent->gent->client->ps)
+						&& PM_StrafeAnim(cent->gent->client->ps.legsAnim))
+					{
+						// a side step: the animation steps to the side, the legs turn only by how far the move is off his side
+						CG_StrafeLegsYaw(cent, &angles[YAW]);
+						cg_strafeLegsTime[cent->currentState.number] = cg.time;
+					}
+					else if (cent->gent->client->ps.groundEntityNum != ENTITYNUM_NONE && !PM_InRoll(&cent->gent->client->ps)
+						&& cg_strafeLegsTime[cent->currentState.number] && cg.time >= cg_strafeLegsTime[cent->currentState.number]
+						&& cg.time - cg_strafeLegsTime[cent->currentState.number] < 500
+						&& !PM_WalkingAnim(cent->gent->client->ps.legsAnim) && !PM_RunningAnim(cent->gent->client->ps.legsAnim))
+					{
+						// stopping out of a side step: the legs stay to the front - turned into the slide (as for a stop out of a
+						// run) they swung 60 degrees out and back while he came to a halt
+						CG_PlayerLegsYawFromMovement(cent, vec3_origin, &angles[YAW], cent->lerpAngles[YAW], -60, 60, qtrue);
+					}
+					else if (cent->gent->client->ps.groundEntityNum != ENTITYNUM_NONE && !PM_InRoll(&cent->gent->client->ps))
 					{
 						//on the ground
 						CG_PlayerLegsYawFromMovement(cent, cent->gent->client->ps.velocity, &angles[YAW],
@@ -3074,6 +3609,10 @@ static void CG_G2PlayerAngles(centity_t* cent, vec3_t legs[3], vec3_t angles)
 				}
 			}
 		}
+
+		// DH 2026-12-02 - turn in place: standing still the legs stay where they stand while he looks round, and step
+		// round with a turn clip when the view is far enough off them (CG_TurnInPlace)
+		const qboolean turn_in_place = cent->gent->client->NPC_class != CLASS_ATST ? CG_TurnInPlace(cent, &angles[YAW]) : qfalse;
 
 		VectorCopy(cent->lerpAngles, view_angles);
 		view_angles[YAW] = view_angles[ROLL] = 0;
@@ -3105,7 +3644,7 @@ static void CG_G2PlayerAngles(centity_t* cent, vec3_t legs[3], vec3_t angles)
 					VectorSubtract(cg_entities[cent->gent->enemy->s.number].lerpOrigin, look_from, e_dir);
 					vectoangles(e_dir, e_angles);
 					view_angles[PITCH] = AngleNormalize180(e_angles[0]);
-					if (cent->gent->client->ps.legsAnim == BOTH_ATTACK2)
+					if ((cent->gent->client->ps.legsAnim == BOTH_ATTACK2 || cent->gent->client->ps.legsAnim == BOTH_ATTACK2_CLO || cent->gent->client->ps.legsAnim == BOTH_ATTACK2_JANGO))
 					{
 						//swinging at something on the ground
 						if (view_angles[PITCH] > 0.0f)
@@ -3114,7 +3653,7 @@ static void CG_G2PlayerAngles(centity_t* cent, vec3_t legs[3], vec3_t angles)
 							view_angles[PITCH] = 0.0f;
 						}
 					}
-					else if (cent->gent->client->ps.legsAnim == BOTH_ATTACK4)
+					else if ((cent->gent->client->ps.legsAnim == BOTH_ATTACK4 || cent->gent->client->ps.legsAnim == BOTH_ATTACK3_BDROID))
 					{
 						//in breath attack anim
 						if (view_angles[PITCH] > 0.0f)
@@ -3157,7 +3696,7 @@ static void CG_G2PlayerAngles(centity_t* cent, vec3_t legs[3], vec3_t angles)
 		{
 			vec3_t ll_angles = {};
 			vec3_t ul_angles = {};
-			if (cg_turnAnims.integer && !in_camera && cent->gent->hipsBone >= 0)
+			if (cg_turnAnims.integer && !turn_in_place && !in_camera && cent->gent->hipsBone >= 0)
 			{
 				//override the hips bone with a turn anim when turning
 				//and clear it when we're not... does blend from and to parent actually work?
@@ -4534,14 +5073,27 @@ static void CG_PlayerFootsteps(const centity_t* cent, const footstepType_t foot_
 		{
 			foot_bolt = cent->gent->footRBolt;
 		}
-		//FIXME: get yaw orientation of the foot and use on decal
 		gi.G2API_GetBoltMatrix(cent->gent->ghoul2, cent->gent->playerModel, foot_bolt,
 			&boltMatrix, temp_angles, cent->lerpOrigin,
 			cg.time, cgs.model_draw, cent->currentState.modelScale);
 		gi.G2API_GiveMeVectorFromMatrix(boltMatrix, ORIGIN, sideOrigin);
 		gi.G2API_GiveMeVectorFromMatrix(boltMatrix, NEGATIVE_Y, foot_down_dir);
 		VectorMA(sideOrigin, -8.0f, foot_down_dir, sideOrigin); //was [2] += 15;	//fudge up a bit for coplanar
-		player_foot_step(sideOrigin, foot_down_dir, cent->pe.legs.yawAngle, 6, cent, foot_step_type);
+		// the print points where the foot points: the foot tag's +Z axis runs along the foot (heel -> toes) - in a side
+		// step the feet point to the side while the legs face the front. The legs' yaw if that axis stands up or down,
+		// or lies more than 120 degrees off the legs (a model whose tag lies otherwise). (MD9 PR #27, DH)
+		vec3_t foot_dir = {};
+		gi.G2API_GiveMeVectorFromMatrix(boltMatrix, POSITIVE_Z, foot_dir);
+		float print_yaw = cent->pe.legs.yawAngle;
+		if (foot_dir[0] * foot_dir[0] + foot_dir[1] * foot_dir[1] > 0.04f)
+		{
+			const float foot_yaw = vectoyaw(foot_dir);
+			if (fabsf(AngleDelta(foot_yaw, print_yaw)) <= 120.0f)
+			{
+				print_yaw = foot_yaw;
+			}
+		}
+		player_foot_step(sideOrigin, foot_down_dir, print_yaw, 6, cent, foot_step_type);
 	}
 }
 
@@ -6593,20 +7145,21 @@ static const saberSliceSeg_t* CG_SaberSliceSeg(gentity_t* gent, const int slot)
 		}, &gent->ghoul2[gent->playerModel]);
 }
 
-// the glowing cut face: the bone's cross section (ellipse) laid on the cut plane
-static void CG_SaberSliceDrawCap(gentity_t* gent, const refEntity_t* ent, const int s, const float* world_plane, const float heat, const float side)
+// the middle of cut s's face on the drawn body - where the bone line crosses the cut's plane (world) - with the bone's
+// direction u and how straight the plane stands on it (nu, at least 0.3). qfalse: no such segment on this skeleton.
+static qboolean CG_SaberSliceFaceCenter(gentity_t* gent, const refEntity_t* ent, const int s, const float* world_plane, vec3_t center, vec3_t u,
+	float* nu_out)
 {
-	const int b = gent->saberSliceBone[s];
-	const saberSliceSeg_t* slice_seg = CG_SaberSliceSeg(gent, b);
+	const saberSliceSeg_t* slice_seg = CG_SaberSliceSeg(gent, gent->saberSliceBone[s]);
 	if (!slice_seg)
 	{
-		return;
+		return qfalse;
 	}
 	const int child_bolt = gi.G2API_AddBolt(&gent->ghoul2[gent->playerModel], slice_seg->child);
 	mdxaBone_t m_joint = {}, m_child = {};
 	if (!CG_SaberSliceBoltModel(gent, gent->saberSliceBolt[s], &m_joint) || !CG_SaberSliceBoltModel(gent, child_bolt, &m_child))
 	{
-		return;
+		return qfalse;
 	}
 	vec3_t joint = {}, child = {};
 	{
@@ -6615,26 +7168,39 @@ static void CG_SaberSliceDrawCap(gentity_t* gent, const refEntity_t* ent, const 
 		CG_SaberSliceModelToWorld(ent, j, joint);
 		CG_SaberSliceModelToWorld(ent, c, child);
 	}
-	vec3_t u = {}, n = {};
 	VectorSubtract(child, joint, u);
 	const float seg = VectorNormalize(u);
 	if (seg < 0.5f)
 	{
-		return;
+		return qfalse;
 	}
-	VectorCopy(world_plane, n);
-	float nu = DotProduct(n, u);
+	float nu = DotProduct(world_plane, u);
 	if (fabsf(nu) < 0.3f)
 	{
 		nu = nu < 0.0f ? -0.3f : 0.3f;
 	}
 	// where the bone line crosses the plane
-	vec3_t center = {};
 	{
-		float t = (world_plane[3] - DotProduct(n, joint)) / nu;
+		float t = (world_plane[3] - DotProduct(world_plane, joint)) / nu;
 		t = Com_Clamp(-seg, seg * 2.0f, t);
 		VectorMA(joint, t, u, center);
 	}
+	*nu_out = nu;
+	return qtrue;
+}
+
+// the glowing cut face: the bone's cross section (ellipse) laid on the cut plane
+static void CG_SaberSliceDrawCap(gentity_t* gent, const refEntity_t* ent, const int s, const float* world_plane, const float heat, const float side)
+{
+	const int b = gent->saberSliceBone[s];
+	const saberSliceSeg_t* slice_seg = CG_SaberSliceSeg(gent, b);
+	vec3_t u = {}, n = {}, center = {};
+	float nu = 0.0f;
+	if (!slice_seg || !CG_SaberSliceFaceCenter(gent, ent, s, world_plane, center, u, &nu))
+	{
+		return;
+	}
+	VectorCopy(world_plane, n);
 	// cross section axes, perpendicular to the bone
 	float scale = 1.0f;
 	if (gent->s.modelScale[2] > 0.0f)
@@ -6705,6 +7271,13 @@ qboolean CG_SaberSliceApply(gentity_t* gent, refEntity_t* ent)
 	const qboolean caps = CG_SaberSliceUseCaps();
 	const int cool_time = cg_saberSliceCoolTime.integer > 100 ? cg_saberSliceCoolTime.integer : 100;
 	float hottest = 0.0f;
+	// which cuts have their face on this entity, and where the newest cut's face is for its embers (DH 2026-12-03)
+	extern qboolean G_SaberSliceGoneOn(); // g_combat.cpp
+	extern int G_SaberSliceFaces(gentity_t* ent);
+	const qboolean gone_on = G_SaberSliceGoneOn();
+	const int faces = gone_on ? G_SaberSliceFaces(gent) : -1;
+	qboolean ember_at_face = qfalse;
+	vec3_t ember_at = {}, ember_dir = {};
 	// a droid (or a piece of one) is cut metal: hot metal cut face and sparks, no flesh (DH 2026-10-31)
 	const gentity_t* body = gent->client ? gent : gent->owner;
 	qboolean metal = qfalse;
@@ -6753,15 +7326,29 @@ qboolean CG_SaberSliceApply(gentity_t* gent, refEntity_t* ent)
 		{
 			hottest = heat;
 		}
-		if (caps)
+		// only a face the entity has: a cut whose stump went with another piece has none here (its disc hung at the
+		// unseen bone beside the body, DH 2026-12-03)
+		if (caps && (faces & 1 << s) != 0)
 		{
 			// the body keeps the negative side, the piece the positive side
 			CG_SaberSliceDrawCap(gent, ent, s, ent->slicePlane[n], heat, piece ? 1.0f : -1.0f);
+		}
+		if (gone_on && s == count - 1 && heat > (metal ? 0.6f : 0.25f) && gent->saberSliceFxTime <= cg.time)
+		{
+			// the embers come from the newest cut's face itself, not from its anchor joint: on a piece that joint is in
+			// its unseen rest - they hung beside the piece (DH 2026-12-03). Out of the face, away from the entity.
+			vec3_t u = {};
+			float nu = 0.0f;
+			ember_at_face = CG_SaberSliceFaceCenter(gent, ent, s, ent->slicePlane[n], ember_at, u, &nu);
+			VectorScale(ent->slicePlane[n], piece ? -1.0f : 1.0f, ember_dir);
 		}
 		// the renderer places the cut on the skeleton it draws (smoothed, ragdoll), so it gets the bone space plane;
 		// the world plane above was only for the cap disc. Our bolt matrices are unsmoothed: a falling ragdoll
 		// could show a cut off head on the body again (DH video 2026-10-31)
 		memcpy(ent->slicePlane[n], &gent->saberSliceLocal[s * 6], sizeof(float) * 4);
+		// ... and who goes with the cut-away side, as the game decided when it cut (0 0: not decided; DH 2026-12-02)
+		ent->sliceOwned[n][0] = gent->saberSliceLocal[s * 6 + 4];
+		ent->sliceOwned[n][1] = gent->saberSliceLocal[s * 6 + 5];
 		ent->sliceBone[n] |= SABERSLICE_PLANE_LOCAL | (metal ? SABERSLICE_METAL : 0);
 	}
 	if (ent->sliceCount <= 0)
@@ -6777,7 +7364,11 @@ qboolean CG_SaberSliceApply(gentity_t* gent, refEntity_t* ent)
 	{
 		gent->saberSliceFxTime = cg.time + 700;
 		const int s = count - 1;
-		if (gent->saberSliceBolt[s] >= 0)
+		if (ember_at_face)
+		{
+			CG_PlayEffect(metal ? "sparks/spark_nosnd" : "saber/limb_bolton", ember_at, ember_dir);
+		}
+		else if (gent->saberSliceBolt[s] >= 0)
 		{
 			CG_PlayEffectBolted(metal ? "sparks/spark_nosnd" : "saber/limb_bolton", gent->playerModel, gent->saberSliceBolt[s], gent->s.number,
 				ent->origin);
@@ -6794,6 +7385,86 @@ Adds a piece with modifications or duplications for powerups
 ===============
 */
 extern vmCvar_t cg_thirdPersonAlpha;
+
+/*
+===============
+CG_MPPowerupVisuals
+
+MP map powerups in SP (2026-12-03, g_items.cpp): the MP shells round whoever holds a ysalamiri,
+boon or enlightenment, and the holocrons he carries circling above him (MP cg_players.c)
+===============
+*/
+extern const char* const g_mpHolocronModels[MP_NUM_HOLOCRONS];
+
+static void CG_MPPowerupVisuals(centity_t* cent)
+{
+	const gentity_t* gent = cent->gent;
+
+	if (!gent || !gent->client || gent->health <= 0)
+	{
+		return;
+	}
+	const gclient_t* cl = gent->client;
+
+	if (cl->mpYsalTime > cg.time)
+	{
+		CG_DrawPlayerSphere(cent, cent->lerpOrigin, 1.4f, cgs.media.ysalimariShader);
+	}
+	if (cl->mpBoonTime > cg.time)
+	{
+		CG_DrawPlayerSphere(cent, cent->lerpOrigin, 2.0f, cgs.media.boonShader);
+	}
+	if (cl->mpEnlightenTime > cg.time)
+	{
+		CG_DrawPlayerSphere(cent, cent->lerpOrigin, 2.0f,
+			cl->mpEnlightenSide == FORCE_DARKSIDE ? cgs.media.endarkenmentShader : cgs.media.enlightenmentShader);
+	}
+
+	int carried = 0;
+	for (int i = 0; i < MP_NUM_HOLOCRONS; i++)
+	{
+		if (cl->mpHolocronsCarried[i])
+		{
+			carried++;
+		}
+	}
+	if (!carried)
+	{
+		return;
+	}
+
+	static qhandle_t holocronModels[MP_NUM_HOLOCRONS];
+	int n = 0;
+	for (int i = 0; i < MP_NUM_HOLOCRONS; i++)
+	{
+		if (!cl->mpHolocronsCarried[i])
+		{
+			continue;
+		}
+		if (!holocronModels[i])
+		{
+			holocronModels[i] = cgi_R_RegisterModel(g_mpHolocronModels[i]);
+		}
+
+		refEntity_t re = {};
+		const float ang = DEG2RAD(cg.time * 0.1f + n * (360.0f / carried));
+		VectorCopy(cent->lerpOrigin, re.origin);
+		re.origin[0] += cos(ang) * 20.0f;
+		re.origin[1] += sin(ang) * 20.0f;
+		re.origin[2] += 44.0f + sin(cg.time * 0.004f + n) * 3.0f;
+		vec3_t angles = { 0, cg.time * 0.2f, 0 };
+		AnglesToAxis(angles, re.axis);
+		VectorScale(re.axis[0], 0.5f, re.axis[0]);
+		VectorScale(re.axis[1], 0.5f, re.axis[1]);
+		VectorScale(re.axis[2], 0.5f, re.axis[2]);
+		re.nonNormalizedAxes = qtrue;
+		re.hModel = holocronModels[i];
+		re.renderfx = RF_NOSHADOW;
+		VectorCopy(re.origin, re.lightingOrigin);
+		cgi_R_AddRefEntityToScene(&re);
+		n++;
+	}
+}
 
 void CG_AddRefEntityWithPowerups(refEntity_t* ent, int powerups, centity_t* cent)
 {
@@ -7727,7 +8398,7 @@ static void CG_DrawPlayerShield(const centity_t* cent, vec3_t origin)
 	ent.origin[2] += 10.0;
 	AnglesToAxis(cent->damageAngles, ent.axis);
 
-	int alpha = 255.0f * ((cent->damageTime - cg.time) / MIN_SHIELD_TIME) + Q_flrand(0.1f, 1.0f) * 16;
+	int alpha = 255.0f * ((static_cast<double>(cent->damageTime) - cg.time) / MIN_SHIELD_TIME) + Q_flrand(0.1f, 1.0f) * 16;
 	if (alpha > 255)
 		alpha = 255;
 
@@ -15644,7 +16315,7 @@ static void SmoothTrueView(vec3_t eye_angles)
 	}
 
 	//Prevent camera flicker while landing.
-	if (cg.snap->ps.legsAnim == BOTH_LAND1
+	if ((cg.snap->ps.legsAnim == BOTH_LAND1 || cg.snap->ps.legsAnim == BOTH_LAND1_MAUL || cg.snap->ps.legsAnim == BOTH_LAND1_VADER || cg.snap->ps.legsAnim == BOTH_LAND1_YODA)
 		|| cg.snap->ps.legsAnim == BOTH_LAND2
 		|| cg.snap->ps.legsAnim == BOTH_LAND3
 		|| cg.snap->ps.legsAnim == BOTH_LANDBACK1
@@ -15655,12 +16326,12 @@ static void SmoothTrueView(vec3_t eye_angles)
 	}
 
 	//Prevent the camera flicker while switching to the saber.
-	if (cg.snap->ps.torsoAnim == BOTH_STAND2TO1
-		|| cg.snap->ps.torsoAnim == BOTH_STAND1TO2
-		|| cg.snap->ps.torsoAnim == BOTH_S1_S7
-		|| cg.snap->ps.torsoAnim == BOTH_S7_S1
-		|| cg.snap->ps.torsoAnim == BOTH_S1_S6
-		|| cg.snap->ps.torsoAnim == BOTH_S6_S1
+	if ((cg.snap->ps.torsoAnim == BOTH_STAND2TO1 || cg.snap->ps.torsoAnim == BOTH_STAND2TO1_CAL || cg.snap->ps.torsoAnim == BOTH_STAND2TO1_MAUL || cg.snap->ps.torsoAnim == BOTH_STAND2TO1_VADER || cg.snap->ps.torsoAnim == BOTH_STAND2TO1_YODA)
+		|| (cg.snap->ps.torsoAnim == BOTH_STAND1TO2 || cg.snap->ps.torsoAnim == BOTH_S1_S6_GRIEV || cg.snap->ps.torsoAnim == BOTH_STAND1TO2_CAL || cg.snap->ps.torsoAnim == BOTH_STAND1TO2_MAUL || cg.snap->ps.torsoAnim == BOTH_STAND1TO2_VADER || cg.snap->ps.torsoAnim == BOTH_STAND1TO2_YODA)
+		|| (cg.snap->ps.torsoAnim == BOTH_S1_S7 || cg.snap->ps.torsoAnim == BOTH_S1_S7_CAL || cg.snap->ps.torsoAnim == BOTH_S1_S7_MAUL)
+		|| (cg.snap->ps.torsoAnim == BOTH_S7_S1 || cg.snap->ps.torsoAnim == BOTH_S7_S1_MAUL)
+		|| (cg.snap->ps.torsoAnim == BOTH_S1_S6 || cg.snap->ps.torsoAnim == BOTH_S1_S6_MAUL)
+		|| (cg.snap->ps.torsoAnim == BOTH_S6_S1 || cg.snap->ps.torsoAnim == BOTH_S6_S1_MAUL)
 		|| cg.snap->ps.torsoAnim == BOTH_DOOKU_FULLDRAW
 		|| cg.snap->ps.torsoAnim == BOTH_DOOKU_SMALLDRAW
 		|| cg.snap->ps.torsoAnim == BOTH_SABER_IGNITION
@@ -16036,6 +16707,893 @@ static void CG_DroidWreckFx(const centity_t* cent, const vec3_t origin)
 	}
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// FOOT IK (DH 2026-12-01): a figure's feet sit on the ground under them.
+//   cg_footIK 1 (0 = off: Raven's five slope poses as before), cg_footIKMove 1 (also while he walks / runs),
+//   cg_footIKTilt 1 (the foot lies along a slope), cg_footIKRange, cg_footIKDebug.
+// The animation takes the ground to be flat, at the bottom of the bounding box. On stairs, a slope or a ledge the
+// box rests on its highest point and the feet hang in the air over the lower ground - or stick in the higher.
+// (Raven's answer, bg_pmove.cpp PM_AdjustStandAnimForSlope, picks one of five pre-made leg poses - standing only,
+// for a few stand clips, not for the gun stances.) Here, every frame: the ground under each foot is traced (world
+// and things that stand still, no bodies), and the renderer is given numbers (BONE_FOOT_IK, CBoneCache in
+// tr_ghoul2.cpp): how far the pelvis comes down - to the lower ground; arms, guns, the saber and the cloth's bones
+// hang on it and come along, the figure's origin and box stay - how far each ankle is raised against the
+// animation - by what its own ground is higher - and the ground's normal under each foot. The renderer bends the
+// legs on the animation's own pose (a solver here would only see the bones of the last render, its own correction
+// in them). Eased in and out (160 ms), smoothed; the numbers die 300 ms after they were given, nothing stays on a
+// body, a saved game or a cut-off limb.
+//   STANDING (a stand / stance clip, still): the ground is looked for at spots held while he stands. A foot whose
+//     ground changes by a step (an NPC turning on a step's edge) takes a small step: an arc on top of the change.
+//     The pelvis comes down to the lower ground, but not so far that the foot on the higher ground had to be raised
+//     by more than FOOTIK_STAND_MAX_LIFT (cg_footIKStandLift; a step's height: both feet stand - with less the
+//     lower foot hangs the rest in the air). The pelvis rolls towards the foot that stands higher
+//     (at most FOOTIK_MAX_HIP_ROLL degrees), the spine takes the roll back.
+//   A stand clip while he still slides (he has just stopped) counts as moving - or the IK went out and came in again
+//     within a third of a second: up he came and sank back.
+//   LEAN (walking / running, cg_footIKLean): he leans into the slope under his way, forward up a flight of stairs or
+//     a slope, back down it - running more than walking (cg_footIKLeanScale for trying).
+//   WALKING / RUNNING (cg_footIKMove): every frame. The pelvis goes to the ground under his MIDDLE - the foot that
+//     passes under him carries him; taken as the mean of five places along his way, a flight of steps is the ramp
+//     he climbs then and not a saw - lower when the ground falls away ahead of him (down a flight of stairs), and
+//     never so low that a foot that stands had to be raised by more than FOOTIK_MOVE_MAX_LIFT: no leg folds. The
+//     pelvis' height is kept in the WORLD - a step up of the box does not reach it. An ankle is raised by what its
+//     ground - under it and a little ahead of it - is higher. Up and down only - no foot is held in its place.
+//     cg_footIKRunDrop 0 .. 1: how much of the pelvis' way down he takes while he RUNS; cg_footIKMoveLift: the most
+//     an ankle is raised while he walks / runs.
+// In SP the game shares the model with the drawing: hits on the legs, kicks and the saber's place follow the pose.
+// Off: first-person view of the player, cutscenes, the dead and ragdolls, held / gripped / riding / frozen figures,
+// ducking, standing on something that moves, clips that are neither a stand nor a walk / run, skeletons of their
+// own (rancor, wampa, droids ...).
+// ---------------------------------------------------------------------------------------------------------------
+extern qboolean PM_StandingAnim(int anim);
+extern qboolean PM_StandingidleAnim(int anim);
+extern qboolean PM_StandingAtReadyAnim(int anim);
+extern qboolean PM_GunStancePoseAnim(int anim);
+extern qboolean PM_GunStanceTimedAnim(int anim);
+extern qboolean PM_InSlopeAnim(int anim);
+extern qboolean PM_SaberStanceAnim(int anim);
+extern qboolean PM_WalkingAnim(int anim);
+extern qboolean PM_RunningAnim(int anim);
+extern qboolean g_standard_humanoid(gentity_t* self);
+extern qboolean G_ClassHasBadBones(int npc_class);
+
+static vmCvar_t cg_footIK;
+static vmCvar_t cg_footIKMove;
+static vmCvar_t cg_footIKTilt;
+static vmCvar_t cg_footIKRange;
+static vmCvar_t cg_footIKDebug;
+static vmCvar_t cg_footIKRunDrop;
+static vmCvar_t cg_footIKMoveLift;
+static vmCvar_t cg_footIKStandLift;
+static vmCvar_t cg_footIKLean;
+static vmCvar_t cg_footIKLeanScale;
+
+constexpr float FOOTIK_MAX_DROP = 18.0f;        // the pelvis comes down by at most this (a step is 18)
+constexpr float FOOTIK_MAX_LIFT = 18.0f;        // an ankle is never raised by more than this
+constexpr float FOOTIK_STAND_MAX_LIFT = 18.0f;  // standing: an ankle is raised by at most this. (10 for an hour on 2.12.: the lower leg then
+                                                // hung straight in the air over a step of 16 - DH: "streckt das rechte Bein zu sehr durch".)
+constexpr float FOOTIK_TRACE_UP = 20.0f;        // the ground is looked for from this far above the box's bottom
+constexpr float FOOTIK_RATE = 10.0f;            // standing: how fast drop and lift follow, per second
+constexpr float FOOTIK_SETTLE_RATE = 20.0f;     // ... in the first moment after he has stopped ...
+constexpr int FOOTIK_SETTLE_MS = 300;           // ... this long: he settles while he stops, not after it
+constexpr float FOOTIK_HIP_ROLL = 0.8f;         // standing: degrees the pelvis rolls per unit one ankle is raised more than the other
+constexpr float FOOTIK_MAX_HIP_ROLL = 8.0f;     // ... at most
+constexpr float FOOTIK_LEAN_PER_SLOPE = 28.0f;  // walking / running: degrees he leans into a slope of 1 (45 degrees)
+constexpr float FOOTIK_MAX_LEAN = 15.0f;        // ... forward (up the slope) at most
+constexpr float FOOTIK_MAX_LEAN_BACK = 8.0f;    // ... back (down it) at most
+constexpr float FOOTIK_LEAN_SPEED = 220.0f;     // ... in full from this speed over the ground (running; walking has about 40 %)
+constexpr float FOOTIK_LEAN_RATE = 6.0f;        // how fast roll and lean follow, per second
+constexpr float FOOTIK_MOVE_DROP_RATE = 9.0f;   // walking / running: the pelvis coming up again
+constexpr float FOOTIK_MOVE_DOWN_RATE = 12.0f;  // walking / running: the pelvis going down to lower ground
+constexpr float FOOTIK_DOWN_SPEED = 90.0f;       // ... times his speed over the ground / this (at least 1: walking as it was) ...
+constexpr float FOOTIK_DOWN_SPEED_MOST = 3.0f;   // ... at most this many times as fast (running down a flight of stairs)
+constexpr float FOOTIK_MOVE_UP_RATE = 28.0f;    // walking / running: the pelvis coming up (in world height) ...
+constexpr float FOOTIK_MOVE_UP_FAST = 40.0f;    // ... when it is lower than the feet allow
+constexpr float FOOTIK_MOVE_LIFT_RATE = 45.0f;  // walking / running: an ankle going up
+constexpr float FOOTIK_MOVE_SINK_RATE = 14.0f;  // walking / running: an ankle coming down again
+constexpr float FOOTIK_LEAD_TIME = 0.07f;       // walking / running: a foot's ground is also looked for this far ahead of it (seconds)
+constexpr float FOOTIK_LEAD_MAX = 14.0f;        // ... at most this far
+constexpr float FOOTIK_SWING_SPEED = 30.0f;     // walking / running: a foot this much faster over the ground than the other swings
+constexpr float FOOTIK_MOVE_RISE_RATE = 30.0f;  // walking / running: the pelvis coming up when it is lower than the feet allow
+constexpr float FOOTIK_MOVE_MAX_LIFT = 9.0f;    // walking / running: an ankle is raised by at most this (with 18 the leg folds)
+constexpr float FOOTIK_MOVE_RISE_SPEED = 0.7f;  // walking / running: the pelvis comes up at least this fast, times his speed over the ground ...
+constexpr float FOOTIK_MOVE_RISE_MIN = 40.0f;   // ... and at least this, units per second
+constexpr float FOOTIK_MOVE_SAG = 4.0f;         // walking / running: a step up leaves the pelvis at most this much under what the feet allow
+constexpr float FOOTIK_LINE_STEP = 6.4f;        // walking / running: the ground under his middle is the mean of five places this far apart, along his way
+constexpr float FOOTIK_LINE_AHEAD = 12.0f;      // walking / running: ground that falls away ahead of him counts as from this far ahead
+constexpr float FOOTIK_TILT_RATE = 12.0f;       // how fast a foot's tilt follows
+constexpr float FOOTIK_MAX_TILT = 35.0f;        // degrees
+constexpr float FOOTIK_BLEND_MS = 160.0f;       // easing in / out
+constexpr float FOOTIK_STILL_SPEED = 15.0f;     // "stands": slower than this
+constexpr int FOOTIK_EDGE_MS = 80;              // standing: another ground height counts once it has held this long
+constexpr int FOOTIK_AIR_GRACE_MS = 150;        // walking: this long in the air is still "on the ground"
+constexpr float FOOTIK_STEP_JUMP = 6.0f;        // standing: a change of the ground of this much is a step ...
+constexpr int FOOTIK_STEP_MS = 300;             // ... taken in this time ...
+constexpr float FOOTIK_STEP_ARC = 4.0f;         // ... with the foot this much higher on the way
+
+struct cgFootIK_t
+{
+	const void* info;	// the model instance this state belongs to
+	int wantTime;		// cg.time it last qualified
+	int lastTime;		// cg.time of the last update
+	int debugTime;
+	int groundTime;		// cg.time he last had ground under him
+	float weight;		// 0 .. 1
+	float drop;			// pelvis shift in use (<= 0)
+	float lift[2];		// ankle lift in use (>= 0): left, right
+	vec3_t normal[2];	// each foot's ground normal in use (world)
+	int stepTime[2];	// standing: when this foot's ground last changed by a step
+	float prevFoot[2][2];	// walking: where each foot was a frame ago (its own speed over the ground)
+	int prevFootTime;
+	float lastOriginZ;	// walking: his height a frame ago (a step up moves the box at once)
+	int lastOriginTime;
+	int lastMode;		// what the IK was for him a frame ago
+	int standTime;		// cg.time he came to stand (from walking / running)
+	float hipRoll;		// degrees in use: the pelvis' roll (the left hip up) ...
+	float leanPitch;	// ... his lean forward ...
+	float leanSide;		// ... and to his right
+	float pelvisWorld;	// walking / running: the pelvis' height in the WORLD (the box's bottom + drop)
+	float pelvisAim;	// ... and the first step of its smoothing
+	qboolean worldKnown;
+	qboolean sent;		// the renderer holds numbers of ours
+	// the ground under each foot as accepted
+	qboolean groundKnown;
+	float spot[2][2];	// where each foot's ground is looked for (standing: held - the idle sway carries a foot over a step's edge and back)
+	vec3_t spotOrigin;
+	float spotYaw;
+	int spotAnim;
+	float ground[2];
+	qboolean groundOk[2];
+	vec3_t groundNormal[2];
+	float cand[2];
+	qboolean candOk[2];
+	int candTime[2];
+};
+static cgFootIK_t cg_footIkState[MAX_GENTITIES];
+static const char* const cg_footIkAnkle[2] = { "ltalus", "rtalus" };
+static const char* const cg_footIkPelvis = "pelvis";
+
+// bg_pmove.cpp asks: does the foot IK put this figure's feet on the ground? (then no slope pose)
+qboolean CG_FootIKActive(const int ent_num)
+{
+	if (ent_num < 0 || ent_num >= MAX_GENTITIES || !cg_footIK.integer)
+	{
+		return qfalse;
+	}
+	const cgFootIK_t& st = cg_footIkState[ent_num];
+	return st.wantTime > 0 && cg.time >= st.wantTime && cg.time - st.wantTime < 250 ? qtrue : qfalse;
+}
+
+// the numbers for the renderer (z and the normals in model space; weight 0 = nothing from now on)
+static void CG_FootIKSend(gentity_t* gent, const float weight, const float drop, const float lift_l, const float lift_r,
+	const vec3_t normal_l, const vec3_t normal_r, const float hip_roll = 0.0f, const float lean_forward = 0.0f, const float lean_side = 0.0f,
+	const qboolean debug_knee = qfalse)
+{
+	CGhoul2Info* info = &gent->ghoul2[gent->playerModel];
+	mdxaBone_t m = {};
+	m.matrix[0][0] = weight;
+	m.matrix[1][0] = static_cast<float>(cg.time);
+	m.matrix[2][3] = drop;
+	m.matrix[0][2] = hip_roll; // degrees: the pelvis rolls (the left hip up), the spine takes it back
+	m.matrix[1][2] = lean_forward;
+	m.matrix[2][2] = lean_side; // to his right
+	m.matrix[0][1] = debug_knee ? 1.0f : 0.0f; // the renderer prints a KNIE line per solved leg
+	gi.G2API_SetBoneAnglesMatrix(info, cg_footIkPelvis, m, BONE_FOOT_IK, cgs.model_draw, 0, cg.time);
+	m.matrix[0][2] = m.matrix[1][2] = m.matrix[2][2] = m.matrix[0][1] = 0.0f;
+	m.matrix[2][0] = 1.0f; // an offset from the animation's ankle
+	m.matrix[2][3] = lift_l;
+	m.matrix[0][1] = normal_l[0];
+	m.matrix[1][1] = normal_l[1];
+	m.matrix[2][1] = normal_l[2];
+	gi.G2API_SetBoneAnglesMatrix(info, cg_footIkAnkle[0], m, BONE_FOOT_IK, cgs.model_draw, 0, cg.time);
+	m.matrix[2][3] = lift_r;
+	m.matrix[0][1] = normal_r[0];
+	m.matrix[1][1] = normal_r[1];
+	m.matrix[2][1] = normal_r[2];
+	gi.G2API_SetBoneAnglesMatrix(info, cg_footIkAnkle[1], m, BONE_FOOT_IK, cgs.model_draw, 0, cg.time);
+}
+
+// What is the foot IK for this figure now: 0 nothing, 1 he stands, 2 he walks / runs
+static int CG_FootIKMode(const centity_t* cent, const cgFootIK_t& st)
+{
+	if (!cg_footIK.integer)
+	{
+		return 0;
+	}
+	gentity_t* gent = cent->gent;
+	const gclient_t* client = gent->client;
+	const playerState_t* ps = &client->ps;
+	if (in_camera || gent->health <= 0 || client->isRagging || gent->s.eFlags & EF_NODRAW)
+	{
+		return 0; // cutscenes pose their figures on purpose; the dead lie
+	}
+	if (cent->currentState.number == 0 && !cg.renderingThirdPerson)
+	{
+		return 0; // his own eyes: the body under the camera stays as it is (the slope poses are off there too)
+	}
+	if (gent->flags & FL_NO_ANGLES || ps->stasisTime > cg.time || ps->stasisJediTime > cg.time)
+	{
+		return 0; // frozen
+	}
+	if (ps->pm_type != PM_NORMAL || ps->pm_flags & PMF_DUCKED)
+	{
+		return 0;
+	}
+	// (held, locked to a gun and riding figures are "on the ground" for the move code)
+	if (ps->eFlags & EF_FORCE_GRIPPED || ps->eFlags & EF_FORCE_GRABBED || ps->eFlags & EF_HELD_BY_RANCOR
+		|| ps->eFlags & EF_HELD_BY_WAMPA || ps->eFlags & EF_HELD_BY_SAND_CREATURE || ps->eFlags & EF_LOCKED_TO_WEAPON
+		|| ps->eFlags & EF_IN_ATST || G_IsRidingVehicle(gent))
+	{
+		return 0;
+	}
+	if (gent->NPC && gent->NPC->behaviorState == BS_CINEMATIC)
+	{
+		return 0;
+	}
+	// rancor, wampa, droids, AT-ST ...: their own skeletons (some of them pass as "humanoid" by their file's name)
+	if (!g_standard_humanoid(gent) || G_ClassHasBadBones(client->NPC_class) || client->NPC_class == CLASS_ATST
+		|| client->NPC_class == CLASS_GALAKMECH || client->NPC_class == CLASS_VEHICLE)
+	{
+		return 0;
+	}
+	if (gent->footLBolt == -1 || gent->footRBolt == -1 || gent->ghoul2[gent->playerModel].animModelIndexOffset)
+	{
+		return 0; // no foot tags; a cutscene's own animation file (its root wanders out of the box)
+	}
+	if (cent->currentState.number != 0 && cg_footIKRange.value > 0.0f
+		&& DistanceSquared(cg.refdef.vieworg, cent->lerpOrigin) > cg_footIKRange.value * cg_footIKRange.value)
+	{
+		return 0;
+	}
+	// nothing that moves under him (a lift, a train, another figure): its place and his are a frame apart
+	const int ground = ps->groundEntityNum;
+	if (ground != ENTITYNUM_NONE && ground != ENTITYNUM_WORLD && ground >= 0 && ground < MAX_GENTITIES)
+	{
+		const entityState_t* under = &cg_entities[ground].currentState;
+		if (under->pos.trType != TR_STATIONARY || under->apos.trType != TR_STATIONARY)
+		{
+			return 0;
+		}
+	}
+	const int legs = ps->legsAnim;
+	const float speed_sq = ps->velocity[0] * ps->velocity[0] + ps->velocity[1] * ps->velocity[1];
+	const qboolean stand_clip = PM_StandingAnim(legs) || PM_StandingidleAnim(legs) || PM_StandingAtReadyAnim(legs) || PM_SaberStanceAnim(legs)
+		|| PM_GunStancePoseAnim(legs) || PM_GunStanceTimedAnim(legs) || PM_InSlopeAnim(legs) ? qtrue : qfalse;
+	if (ground != ENTITYNUM_NONE && speed_sq <= FOOTIK_STILL_SPEED * FOOTIK_STILL_SPEED && fabsf(ps->velocity[2]) <= FOOTIK_STILL_SPEED
+		&& stand_clip)
+	{
+		return 1;
+	}
+	// (a stand clip while he still slides: he has just stopped. With nothing for it the IK went out and came in again
+	// within a third of a second - up he came to the box's height and sank back: "Wenn man auf Treppen laeuft und
+	// stehen bleibt, sackt er ab", DH.)
+	if (cg_footIKMove.integer && (PM_WalkingAnim(legs) || PM_RunningAnim(legs) || stand_clip))
+	{
+		// (down a flight of stairs he is in the air for a moment at every step)
+		if (ground != ENTITYNUM_NONE
+			|| st.groundTime > 0 && cg.time >= st.groundTime && cg.time - st.groundTime < FOOTIK_AIR_GRACE_MS && ps->velocity[2] > -300.0f)
+		{
+			return 2;
+		}
+		// DH 2026-12-02 ("Rueckwaerts die Treppe runterrennen: ... beide Fuesse in der Luft" - "mach das alles"): RUNNING
+		// down a flight the box flies from step to step and is in the air longer than that. The IK went out and the
+		// figure hung over the steps in its run clip (forward down the Mustafar stairs: both feet in the air in 40 % of
+		// the frames, up to a quarter of a second at a time). In a walk / run clip, not rising and not falling fast, he
+		// is still led down for as long as there is ground within the pelvis' reach under the box. (Off a real edge
+		// there is none; a jump has its own clip.)
+		if (ground == ENTITYNUM_NONE && ps->velocity[2] > -300.0f && ps->velocity[2] <= 20.0f && (PM_WalkingAnim(legs) || PM_RunningAnim(legs)))
+		{
+			const float bottom = cent->lerpOrigin[2] + gent->mins[2];
+			const vec3_t start = { cent->lerpOrigin[0], cent->lerpOrigin[1], bottom + 2.0f };
+			const vec3_t end = { cent->lerpOrigin[0], cent->lerpOrigin[1], bottom - FOOTIK_MAX_DROP - 6.0f };
+			const vec3_t mins = { -4.0f, -4.0f, 0.0f }, maxs = { 4.0f, 4.0f, 1.0f };
+			trace_t tr;
+			CG_Trace(&tr, start, mins, maxs, end, cent->currentState.number, MASK_SOLID);
+			if (!tr.startsolid && !tr.allsolid && tr.fraction < 1.0f)
+			{
+				return 2;
+			}
+		}
+	}
+	return 0;
+}
+
+static void CG_FootIK(const centity_t* cent, const float legs_yaw)
+{
+	static qboolean registered = qfalse;
+	if (!registered)
+	{
+		cgi_Cvar_Register(&cg_footIK, "cg_footIK", "1", CVAR_ARCHIVE);
+		cgi_Cvar_Register(&cg_footIKMove, "cg_footIKMove", "1", CVAR_ARCHIVE);
+		cgi_Cvar_Register(&cg_footIKTilt, "cg_footIKTilt", "1", CVAR_ARCHIVE);
+		cgi_Cvar_Register(&cg_footIKRange, "cg_footIKRange", "1500", CVAR_ARCHIVE);
+		cgi_Cvar_Register(&cg_footIKDebug, "cg_footIKDebug", "0", 0);
+		cgi_Cvar_Register(&cg_footIKRunDrop, "cg_footIKRunDrop", "1", 0);
+		cgi_Cvar_Register(&cg_footIKMoveLift, "cg_footIKMoveLift", "9", 0);
+		cgi_Cvar_Register(&cg_footIKStandLift, "cg_footIKStandLift", "18", 0);
+		cgi_Cvar_Register(&cg_footIKLean, "cg_footIKLean", "1", CVAR_ARCHIVE);
+		cgi_Cvar_Register(&cg_footIKLeanScale, "cg_footIKLeanScale", "1", 0);
+		registered = qtrue;
+	}
+	if (!cent || !cent->gent || !cent->gent->client || !cent->gent->ghoul2.IsValid())
+	{
+		return;
+	}
+	gentity_t* gent = cent->gent;
+	const int num = cent->currentState.number;
+	if (num < 0 || num >= MAX_GENTITIES || gent->playerModel < 0 || gent->playerModel >= static_cast<int>(gent->ghoul2.size()))
+	{
+		return;
+	}
+	if (num == 0)
+	{
+		cgi_Cvar_Update(&cg_footIK);
+		cgi_Cvar_Update(&cg_footIKMove);
+		cgi_Cvar_Update(&cg_footIKTilt);
+		cgi_Cvar_Update(&cg_footIKRange);
+		cgi_Cvar_Update(&cg_footIKDebug);
+		cgi_Cvar_Update(&cg_footIKRunDrop);
+		cgi_Cvar_Update(&cg_footIKMoveLift);
+		cgi_Cvar_Update(&cg_footIKStandLift);
+		cgi_Cvar_Update(&cg_footIKLean);
+		cgi_Cvar_Update(&cg_footIKLeanScale);
+	}
+	const vec3_t up = { 0.0f, 0.0f, 1.0f };
+	cgFootIK_t& st = cg_footIkState[num];
+	const void* info = &gent->ghoul2[gent->playerModel];
+	if (st.info != info)
+	{
+		memset(&st, 0, sizeof(st)); // another model instance in this slot (new figure, new model, a loaded game)
+		st.info = info;
+	}
+	if (gent->health <= 0 || gent->client->isRagging)
+	{
+		if (st.sent)
+		{
+			CG_FootIKSend(gent, 0.0f, 0.0f, 0.0f, 0.0f, up, up); // dead: at once
+			st.sent = qfalse;
+		}
+		st.weight = st.drop = st.lift[0] = st.lift[1] = st.hipRoll = st.leanPitch = st.leanSide = 0.0f;
+		st.groundKnown = qfalse;
+		st.lastTime = cg.time;
+		return;
+	}
+	int dt = cg.time - st.lastTime;
+	if (st.lastTime == 0 || dt < 0 || dt > 250)
+	{
+		dt = 0;
+		st.weight = st.drop = st.lift[0] = st.lift[1] = st.hipRoll = st.leanPitch = st.leanSide = 0.0f; // not updated for a while: start over
+		st.groundKnown = qfalse;
+		st.stepTime[0] = st.stepTime[1] = 0;
+		st.groundTime = 0;
+	}
+	st.lastTime = cg.time;
+	const playerState_t* ps = &gent->client->ps;
+	if (ps->groundEntityNum != ENTITYNUM_NONE)
+	{
+		st.groundTime = cg.time;
+	}
+	for (int leg = 0; leg < 2; leg++)
+	{
+		if (VectorLengthSquared(st.normal[leg]) < 0.25f)
+		{
+			VectorCopy(up, st.normal[leg]);
+		}
+	}
+
+	const int mode = CG_FootIKMode(cent, st);
+	const qboolean want = mode != 0 ? qtrue : qfalse;
+	if (mode == 1 || mode == 2 && !PM_WalkingAnim(ps->legsAnim) && !PM_RunningAnim(ps->legsAnim))
+	{
+		st.wantTime = cg.time; // (Raven's slope poses are standing poses: they stand back for the IK of a stand clip only)
+	}
+	if (mode == 1 && st.lastMode == 2)
+	{
+		st.standTime = cg.time; // he has just stopped
+	}
+	st.lastMode = mode;
+	const float stand_rate = st.standTime > 0 && cg.time >= st.standTime && cg.time - st.standTime < FOOTIK_SETTLE_MS ? FOOTIK_SETTLE_RATE : FOOTIK_RATE;
+	st.weight += (want ? 1.0f : -1.0f) * static_cast<float>(dt) / FOOTIK_BLEND_MS;
+	if (st.weight > 1.0f)
+	{
+		st.weight = 1.0f;
+	}
+	else if (st.weight < 0.0f)
+	{
+		st.weight = 0.0f;
+	}
+	const qboolean debug = cg_footIKDebug.integer && cg.time - st.debugTime >= (cg_footIKDebug.integer > 1 ? 0 : 200) && g_standard_humanoid(gent)
+		&& !G_ClassHasBadBones(gent->client->NPC_class) && gent->footLBolt != -1 && gent->footRBolt != -1 ? qtrue : qfalse;
+	if (!want && st.weight <= 0.0f && !debug)
+	{
+		if (st.sent)
+		{
+			CG_FootIKSend(gent, 0.0f, 0.0f, 0.0f, 0.0f, up, up);
+			st.sent = qfalse;
+		}
+		st.drop = st.lift[0] = st.lift[1] = st.hipRoll = st.leanPitch = st.leanSide = 0.0f;
+		st.groundKnown = qfalse;
+		return;
+	}
+
+	// where the feet are (as last drawn: the tags' places, taken a little later in CG_Player every frame)
+	vec3_t foot[2] = {};
+	VectorCopy(gent->client->renderInfo.footLPoint, foot[0]);
+	VectorCopy(gent->client->renderInfo.footRPoint, foot[1]);
+	for (int leg = 0; leg < 2; leg++)
+	{
+		for (int i = 0; i < 3; i++)
+		{
+			if (Q_isnan(foot[leg][i]))
+			{
+				// (2026-12-04) the feet cannot be read / are far from the body (a jump, a dash: the feet the IK held on
+				// the ground stay behind): the foot IK goes off. Left on, its last knee / ankle angles froze the lower legs
+				if (st.sent)
+				{
+					CG_FootIKSend(gent, 0.0f, 0.0f, 0.0f, 0.0f, up, up);
+					st.sent = qfalse;
+				}
+				st.weight = 0.0f;
+				return;
+			}
+		}
+		// (before the tags were read the first time they hold the origin: no feet 40 units apart from it then)
+		if (DistanceSquared(foot[leg], cent->lerpOrigin) > 48.0f * 48.0f)
+		{
+			if (st.sent)
+			{
+				CG_FootIKSend(gent, 0.0f, 0.0f, 0.0f, 0.0f, up, up);
+				st.sent = qfalse;
+			}
+			st.weight = 0.0f;
+			return;
+		}
+	}
+
+	// the ground under each foot, as a height over the plane the animation stands on (the box's bottom)
+	const float feet_plane = cent->lerpOrigin[2] + gent->mins[2];
+	const float seconds = static_cast<float>(dt) * 0.001f;
+	const qboolean running = mode == 2 && PM_RunningAnim(ps->legsAnim) ? qtrue : qfalse;
+	float lead[2][2] = { { 0.0f, 0.0f }, { 0.0f, 0.0f } };
+	float foot_speed[2] = { 0.0f, 0.0f };
+	if (mode == 2)
+	{
+		// walking / running: a foot that swings is ahead of itself, one that stands is not - its own speed over the
+		// ground, from its place a frame ago
+		if (st.prevFootTime > 0 && cg.time > st.prevFootTime && cg.time - st.prevFootTime < 100)
+		{
+			const float per_second = 1000.0f / static_cast<float>(cg.time - st.prevFootTime);
+			for (int leg = 0; leg < 2; leg++)
+			{
+				lead[leg][0] = (foot[leg][0] - st.prevFoot[leg][0]) * per_second * FOOTIK_LEAD_TIME;
+				lead[leg][1] = (foot[leg][1] - st.prevFoot[leg][1]) * per_second * FOOTIK_LEAD_TIME;
+				const float far_ahead = sqrtf(lead[leg][0] * lead[leg][0] + lead[leg][1] * lead[leg][1]);
+				foot_speed[leg] = far_ahead / FOOTIK_LEAD_TIME;
+				if (far_ahead > FOOTIK_LEAD_MAX)
+				{
+					lead[leg][0] *= FOOTIK_LEAD_MAX / far_ahead;
+					lead[leg][1] *= FOOTIK_LEAD_MAX / far_ahead;
+				}
+			}
+		}
+		for (int leg = 0; leg < 2; leg++)
+		{
+			st.spot[leg][0] = foot[leg][0];
+			st.spot[leg][1] = foot[leg][1];
+		}
+		st.groundKnown = qfalse; // (standing again takes its spots anew)
+	}
+	else if (!st.groundKnown || DistanceSquared(st.spotOrigin, cent->lerpOrigin) > 4.0f || fabsf(AngleSubtract(st.spotYaw, legs_yaw)) > 8.0f
+		|| st.spotAnim != ps->legsAnim
+		|| (foot[0][0] - st.spot[0][0]) * (foot[0][0] - st.spot[0][0]) + (foot[0][1] - st.spot[0][1]) * (foot[0][1] - st.spot[0][1]) > 36.0f
+		|| (foot[1][0] - st.spot[1][0]) * (foot[1][0] - st.spot[1][0]) + (foot[1][1] - st.spot[1][1]) * (foot[1][1] - st.spot[1][1]) > 36.0f)
+	{
+		// standing: the spots are taken anew when he has moved, turned, changed his clip, or a foot is far from its spot
+		for (int leg = 0; leg < 2; leg++)
+		{
+			st.spot[leg][0] = foot[leg][0];
+			st.spot[leg][1] = foot[leg][1];
+		}
+		VectorCopy(cent->lerpOrigin, st.spotOrigin);
+		st.spotYaw = legs_yaw;
+		st.spotAnim = ps->legsAnim;
+	}
+	for (int leg = 0; leg < 2; leg++)
+	{
+		st.prevFoot[leg][0] = foot[leg][0];
+		st.prevFoot[leg][1] = foot[leg][1];
+	}
+	st.prevFootTime = cg.time;
+	float lift_ground[2] = { 0.0f, 0.0f }; // the ground a foot has to clear: under it and (walking) a little ahead of it
+	for (int leg = 0; leg < 2; leg++)
+	{
+		const vec3_t start = { st.spot[leg][0], st.spot[leg][1], feet_plane + FOOTIK_TRACE_UP };
+		const vec3_t end = { st.spot[leg][0], st.spot[leg][1], feet_plane - FOOTIK_MAX_DROP - 6.0f };
+		const vec3_t mins = { -2.0f, -2.0f, 0.0f }, maxs = { 2.0f, 2.0f, 1.0f };
+		trace_t tr;
+		CG_Trace(&tr, start, mins, maxs, end, num, MASK_SOLID);
+		const qboolean ok = !tr.startsolid && !tr.allsolid && tr.fraction < 1.0f ? qtrue : qfalse;
+		float raw = ok ? tr.endpos[2] - feet_plane : 0.0f;
+		if (raw > FOOTIK_MAX_LIFT)
+		{
+			raw = FOOTIK_MAX_LIFT;
+		}
+		vec3_t nrm = { 0.0f, 0.0f, 1.0f };
+		if (ok && tr.plane.normal[2] > 0.7f && tr.plane.normal[2] <= 1.0f)
+		{
+			VectorCopy(tr.plane.normal, nrm);
+		}
+		if (mode == 2 || !st.groundKnown)
+		{
+			st.ground[leg] = raw;
+			st.groundOk[leg] = ok;
+			VectorCopy(nrm, st.groundNormal[leg]);
+			st.candTime[leg] = 0;
+		}
+		else if (ok == st.groundOk[leg] && fabsf(raw - st.ground[leg]) < 2.0f)
+		{
+			st.ground[leg] = raw; // the same ground, a little higher or lower
+			VectorCopy(nrm, st.groundNormal[leg]);
+			st.candTime[leg] = 0;
+		}
+		else if (st.candTime[leg] == 0 || ok != st.candOk[leg] || fabsf(raw - st.cand[leg]) >= 2.0f)
+		{
+			st.cand[leg] = raw; // another height: it has to hold a moment
+			st.candOk[leg] = ok;
+			st.candTime[leg] = cg.time;
+		}
+		else if (cg.time - st.candTime[leg] >= FOOTIK_EDGE_MS)
+		{
+			if (mode == 1 && ok && st.groundOk[leg] && fabsf(raw - st.ground[leg]) >= FOOTIK_STEP_JUMP)
+			{
+				st.stepTime[leg] = cg.time; // onto another step: the foot takes it as a step
+			}
+			st.ground[leg] = raw;
+			st.groundOk[leg] = ok;
+			VectorCopy(nrm, st.groundNormal[leg]);
+			st.candTime[leg] = 0;
+		}
+		lift_ground[leg] = st.ground[leg];
+		if (mode == 2 && (fabsf(lead[leg][0]) > 0.5f || fabsf(lead[leg][1]) > 0.5f))
+		{
+			// the step a swinging foot is about to reach: it has to be over it before it is there
+			const vec3_t start2 = { foot[leg][0] + lead[leg][0], foot[leg][1] + lead[leg][1], feet_plane + FOOTIK_TRACE_UP };
+			const vec3_t end2 = { start2[0], start2[1], feet_plane - FOOTIK_MAX_DROP - 6.0f };
+			CG_Trace(&tr, start2, mins, maxs, end2, num, MASK_SOLID);
+			if (!tr.startsolid && !tr.allsolid && tr.fraction < 1.0f)
+			{
+				float ahead = tr.endpos[2] - feet_plane;
+				if (ahead > FOOTIK_MAX_LIFT)
+				{
+					ahead = FOOTIK_MAX_LIFT;
+				}
+				if (!st.groundOk[leg] || ahead > lift_ground[leg])
+				{
+					lift_ground[leg] = ahead;
+				}
+			}
+		}
+	}
+	if (mode != 2)
+	{
+		st.groundKnown = qtrue;
+	}
+	// the pelvis comes down to the lower ground; a foot with no ground in reach (over an edge) is left as animated
+	float want_drop = 0.0f;
+	float centre_ground = 0.0f, floor_drop = -FOOTIK_MAX_DROP;
+	float line_slope = 0.0f, move_dir[2] = { 0.0f, 0.0f };
+	qboolean both_folded = qfalse;
+	int swing = -1;
+	const float max_lift = mode == 2
+		? (cg_footIKMoveLift.value >= 1.0f && cg_footIKMoveLift.value <= FOOTIK_MAX_LIFT ? cg_footIKMoveLift.value : FOOTIK_MOVE_MAX_LIFT)
+		: (cg_footIKStandLift.value >= 1.0f && cg_footIKStandLift.value <= FOOTIK_MAX_LIFT ? cg_footIKStandLift.value : FOOTIK_STAND_MAX_LIFT);
+	const float speed = sqrtf(ps->velocity[0] * ps->velocity[0] + ps->velocity[1] * ps->velocity[1]);
+	if (mode == 2)
+	{
+		// walking / running. The box rides on the step ahead of him: up a flight of small steps the foot that pushes off
+		// is two steps down. With the pelvis on the ground of the foot that stands (or the lower of the two) he ran up
+		// such a flight in a squat, one leg folded - "die Knie knicken weg" (DH). So: the pelvis goes to the ground
+		// under his MIDDLE; the foot that passes under him carries him. The mean of five places along his way: a flight
+		// of steps is a saw under him - the pelvis hopped with every step - and its mean is the ramp he climbs ...
+		float dir[2] = { cosf(DEG2RAD(legs_yaw)), sinf(DEG2RAD(legs_yaw)) };
+		if (speed > 20.0f)
+		{
+			dir[0] = ps->velocity[0] / speed;
+			dir[1] = ps->velocity[1] / speed;
+		}
+		float sum = 0.0f, sum_along = 0.0f;
+		int found = 0;
+		for (int i = -2; i <= 2; i++)
+		{
+			const float along = static_cast<float>(i) * FOOTIK_LINE_STEP;
+			const vec3_t start = { cent->lerpOrigin[0] + dir[0] * along, cent->lerpOrigin[1] + dir[1] * along, feet_plane + FOOTIK_TRACE_UP };
+			const vec3_t end = { start[0], start[1], feet_plane - FOOTIK_MAX_DROP - 6.0f };
+			const vec3_t mins = { -2.0f, -2.0f, 0.0f }, maxs = { 2.0f, 2.0f, 1.0f };
+			trace_t tr;
+			CG_Trace(&tr, start, mins, maxs, end, num, MASK_SOLID);
+			if (!tr.startsolid && !tr.allsolid && tr.fraction < 1.0f)
+			{
+				const float height = tr.endpos[2] - feet_plane;
+				sum += height;
+				sum_along += height * along;
+				found++;
+			}
+		}
+		if (found > 0)
+		{
+			centre_ground = sum / static_cast<float>(found);
+			want_drop = centre_ground;
+			if (found == 5)
+			{
+				// ... and lower when the ground falls away ahead of him (down a flight of stairs, down a slope: he lets
+				// himself down onto the foot that leads) ...
+				const float slope = sum_along / (10.0f * FOOTIK_LINE_STEP * FOOTIK_LINE_STEP);
+				if (slope < 0.0f)
+				{
+					want_drop += slope * FOOTIK_LINE_AHEAD;
+				}
+				line_slope = slope;
+				move_dir[0] = dir[0];
+				move_dir[1] = dir[1];
+			}
+			if (want_drop > 0.0f)
+			{
+				want_drop = 0.0f;
+			}
+		}
+		if (want_drop < -FOOTIK_MAX_DROP)
+		{
+			want_drop = -FOOTIK_MAX_DROP;
+		}
+		if (running)
+		{
+			want_drop *= cg_footIKRunDrop.value < 0.0f ? 0.0f : (cg_footIKRunDrop.value > 1.0f ? 1.0f : cg_footIKRunDrop.value);
+		}
+		// ... and never so low that a foot that stands had to be raised by more than max_lift. (The foot that swings -
+		// clearly the faster of the two over the ground - does not count.)
+		if (fabsf(foot_speed[0] - foot_speed[1]) > FOOTIK_SWING_SPEED)
+		{
+			swing = foot_speed[0] > foot_speed[1] ? 0 : 1;
+		}
+		for (int leg = 0; leg < 2; leg++)
+		{
+			if (leg != swing && st.groundOk[leg] && st.ground[leg] - max_lift > floor_drop)
+			{
+				floor_drop = st.ground[leg] - max_lift;
+			}
+		}
+		if (floor_drop > 0.0f)
+		{
+			floor_drop = 0.0f;
+		}
+		if (want_drop < floor_drop)
+		{
+			want_drop = floor_drop;
+		}
+		both_folded = st.drop < floor_drop - 0.5f ? qtrue : qfalse;
+	}
+	else
+	{
+		// standing: down to the lower ground ...
+		qboolean any = qfalse;
+		float highest = 0.0f;
+		for (int leg = 0; leg < 2; leg++)
+		{
+			if (!st.groundOk[leg])
+			{
+				continue;
+			}
+			if (st.ground[leg] < want_drop)
+			{
+				want_drop = st.ground[leg];
+			}
+			if (!any || st.ground[leg] > highest)
+			{
+				highest = st.ground[leg];
+			}
+			any = qtrue;
+		}
+		// ... but not so far that the foot on the higher ground had to be raised by more than max_lift: with one foot a
+		// high step lower he sank a whole step and sat on a folded leg (DH: "sinkt der Character ein"). The lower
+		// foot hangs the rest.
+		if (any && want_drop < highest - max_lift)
+		{
+			want_drop = highest - max_lift;
+		}
+		if (want_drop > 0.0f)
+		{
+			want_drop = 0.0f;
+		}
+		if (want_drop < -FOOTIK_MAX_DROP)
+		{
+			want_drop = -FOOTIK_MAX_DROP;
+		}
+	}
+	if (!want)
+	{
+		want_drop = 0.0f;
+	}
+	// The pelvis follows. Walking / running: in WORLD height - the ground under his way is where it is, whatever the
+	// box does. (Step 4 kept the pelvis' shift against the box, took a step up of the box off it and gave it back at
+	// a speed: up a flight of 16-unit steps the pelvis rose in a stutter, +3 a frame, 0, +3 ... - "das Model laggt so
+	// beim Hochlaufen", DH. Engines keep the drawn figure apart from the collision capsule the same way.)
+	if (mode == 2)
+	{
+		if (!st.worldKnown || dt <= 0)
+		{
+			st.pelvisWorld = st.pelvisAim = feet_plane + st.drop; // from where the pelvis is
+			st.worldKnown = qtrue;
+		}
+		// (two steps of smoothing, each twice as fast: the same delay as one, but the mean of five places moves in
+		// jumps of a fifth of a step and one step of smoothing lets more of them through)
+		const float target = feet_plane + want_drop;
+		// (down: faster the faster he goes - at 12 per second the pelvis is about 80 ms behind, and a flight of stairs he
+		// RUNS down falls away under him at about 100 units a second: it had come down 3 - 5 units with the steps 14
+		// lower. Walking as it was. DH 2026-12-02)
+		const float down_by_speed = speed / FOOTIK_DOWN_SPEED < 1.0f ? 1.0f : (speed / FOOTIK_DOWN_SPEED > FOOTIK_DOWN_SPEED_MOST ? FOOTIK_DOWN_SPEED_MOST : speed / FOOTIK_DOWN_SPEED);
+		const float rate = 2.0f * (target > st.pelvisWorld ? (both_folded ? FOOTIK_MOVE_UP_FAST : FOOTIK_MOVE_UP_RATE) : FOOTIK_MOVE_DOWN_RATE * down_by_speed);
+		const float follow = dt > 0 ? 1.0f - expf(-rate * seconds) : 0.0f;
+		st.pelvisAim += (target - st.pelvisAim) * follow;
+		st.pelvisWorld += (st.pelvisAim - st.pelvisWorld) * follow;
+		st.drop = st.pelvisWorld - feet_plane;
+		if (st.drop > 0.0f)
+		{
+			st.drop = 0.0f;
+		}
+		else if (st.drop < -FOOTIK_MAX_DROP)
+		{
+			st.drop = -FOOTIK_MAX_DROP;
+		}
+		st.pelvisWorld = feet_plane + st.drop;
+		if (st.pelvisAim > feet_plane)
+		{
+			st.pelvisAim = feet_plane;
+		}
+	}
+	else
+	{
+		st.worldKnown = qfalse;
+		if (dt > 0)
+		{
+			st.drop += (want_drop - st.drop) * (1.0f - expf(-stand_rate * seconds));
+		}
+	}
+	st.lastOriginZ = cent->lerpOrigin[2];
+	st.lastOriginTime = cg.time;
+	// each ankle up by what its ground is higher than the pelvis has come down. (Walking: against where the pelvis IS,
+	// not where it is going - or a foot is in the step while the pelvis is still on its way.)
+	for (int leg = 0; leg < 2; leg++)
+	{
+		float want_lift = st.groundOk[leg] || mode == 2 ? lift_ground[leg] - (mode == 2 ? st.drop : want_drop) : 0.0f;
+		if (!want || want_lift < 0.0f)
+		{
+			want_lift = 0.0f;
+		}
+		else if (want_lift > max_lift)
+		{
+			want_lift = max_lift;
+		}
+		const float lift_rate = mode == 2 ? (want_lift > st.lift[leg] ? FOOTIK_MOVE_LIFT_RATE : FOOTIK_MOVE_SINK_RATE) : stand_rate;
+		st.lift[leg] += (want_lift - st.lift[leg]) * (dt > 0 ? 1.0f - expf(-lift_rate * seconds) : 0.0f);
+	}
+	const float follow_tilt = dt > 0 ? 1.0f - expf(-FOOTIK_TILT_RATE * seconds) : 0.0f;
+	const float on = cg_footIK.integer ? st.weight : 0.0f;
+	const float use_drop = st.drop * on;
+	float use_lift[2] = { st.lift[0] * on, st.lift[1] * on };
+	vec3_t fwd = {}, right = {};
+	const vec3_t yaw_angles = { 0.0f, legs_yaw, 0.0f };
+	AngleVectors(yaw_angles, fwd, right, nullptr);
+	vec3_t model_normal[2] = { { 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 1.0f } };
+	qboolean tilted = qfalse;
+	const float min_z = cosf(DEG2RAD(FOOTIK_MAX_TILT));
+	for (int leg = 0; leg < 2; leg++)
+	{
+		// a foot that changes to another step while he stands: a small arc on the way
+		if (st.stepTime[leg] > 0 && cg.time >= st.stepTime[leg] && cg.time - st.stepTime[leg] < FOOTIK_STEP_MS)
+		{
+			use_lift[leg] += FOOTIK_STEP_ARC * sinf(M_PI * static_cast<float>(cg.time - st.stepTime[leg]) / static_cast<float>(FOOTIK_STEP_MS)) * on;
+		}
+		// the foot along its ground
+		const float* target = want && cg_footIKTilt.integer && st.groundOk[leg] ? st.groundNormal[leg] : up;
+		for (int i = 0; i < 3; i++)
+		{
+			st.normal[leg][i] += (target[i] - st.normal[leg][i]) * follow_tilt;
+		}
+		if (VectorNormalize(st.normal[leg]) < 0.01f)
+		{
+			VectorCopy(up, st.normal[leg]);
+		}
+		vec3_t n = { st.normal[leg][0] * on, st.normal[leg][1] * on, 1.0f + (st.normal[leg][2] - 1.0f) * on };
+		if (VectorNormalize(n) < 0.01f)
+		{
+			VectorCopy(up, n);
+		}
+		if (n[2] < min_z)
+		{
+			// not steeper than FOOTIK_MAX_TILT
+			const float flat = sqrtf(n[0] * n[0] + n[1] * n[1]);
+			const float keep = flat > 0.0001f ? sqrtf(1.0f - min_z * min_z) / flat : 0.0f;
+			n[0] *= keep;
+			n[1] *= keep;
+			n[2] = min_z;
+		}
+		// (model space: forward, left, up)
+		model_normal[leg][0] = DotProduct(n, fwd);
+		model_normal[leg][1] = -DotProduct(n, right);
+		model_normal[leg][2] = n[2];
+		if (n[2] < 0.9999f)
+		{
+			tilted = qtrue;
+		}
+	}
+	// the lean. Standing: the pelvis rolls towards the foot that stands higher (the spine takes the roll back - he
+	// stays upright). Walking / running: he leans into the slope under his way - forward up a flight of stairs or a
+	// slope, back down it; along his way, so to the side when he strafes up a slope.
+	float want_roll = 0.0f, want_pitch = 0.0f, want_side = 0.0f;
+	if (want && cg_footIKLean.integer)
+	{
+		if (mode == 1)
+		{
+			want_roll = FOOTIK_HIP_ROLL * (st.lift[0] - st.lift[1]);
+			want_roll = want_roll > FOOTIK_MAX_HIP_ROLL ? FOOTIK_MAX_HIP_ROLL : (want_roll < -FOOTIK_MAX_HIP_ROLL ? -FOOTIK_MAX_HIP_ROLL : want_roll);
+		}
+		else
+		{
+			float lean = line_slope * FOOTIK_LEAN_PER_SLOPE * (speed >= FOOTIK_LEAN_SPEED ? 1.0f : speed / FOOTIK_LEAN_SPEED);
+			lean = lean > FOOTIK_MAX_LEAN ? FOOTIK_MAX_LEAN : (lean < -FOOTIK_MAX_LEAN_BACK ? -FOOTIK_MAX_LEAN_BACK : lean);
+			lean *= cg_footIKLeanScale.value < 0.0f ? 0.0f : (cg_footIKLeanScale.value > 2.0f ? 2.0f : cg_footIKLeanScale.value);
+			want_pitch = lean * (move_dir[0] * fwd[0] + move_dir[1] * fwd[1]);
+			want_side = lean * (move_dir[0] * right[0] + move_dir[1] * right[1]);
+		}
+	}
+	const float follow_lean = dt > 0 ? 1.0f - expf(-FOOTIK_LEAN_RATE * seconds) : 0.0f;
+	st.hipRoll += (want_roll - st.hipRoll) * follow_lean;
+	st.leanPitch += (want_pitch - st.leanPitch) * follow_lean;
+	st.leanSide += (want_side - st.leanSide) * follow_lean;
+	const float use_roll = st.hipRoll * on, use_pitch = st.leanPitch * on, use_side = st.leanSide * on;
+	// given to the renderer
+	const float model_scale = cent->currentState.modelScale[2] > 0.0f ? cent->currentState.modelScale[2] : 1.0f;
+	if (use_drop < -0.02f || use_lift[0] > 0.02f || use_lift[1] > 0.02f || tilted || fabsf(use_roll) > 0.05f || fabsf(use_pitch) > 0.05f
+		|| fabsf(use_side) > 0.05f)
+	{
+		CG_FootIKSend(gent, 1.0f, use_drop / model_scale, use_lift[0] / model_scale, use_lift[1] / model_scale, model_normal[0], model_normal[1],
+			use_roll, use_pitch, use_side, cg_footIKDebug.integer > 1 && num == 0 ? qtrue : qfalse);
+		st.sent = qtrue;
+	}
+	else if (st.sent)
+	{
+		CG_FootIKSend(gent, 0.0f, 0.0f, 0.0f, 0.0f, up, up);
+		st.sent = qfalse;
+	}
+
+	if (debug)
+	{
+		st.debugTime = cg.time;
+		// ("under foot": the ground straight under each foot tag as it was last drawn, traced for this line alone)
+		float under[2] = { 99.0f, 99.0f };
+		for (int leg = 0; leg < 2; leg++)
+		{
+			const vec3_t start = { foot[leg][0], foot[leg][1], feet_plane + FOOTIK_TRACE_UP + 8.0f };
+			const vec3_t end = { foot[leg][0], foot[leg][1], feet_plane - 64.0f };
+			const vec3_t mins = { -2.0f, -2.0f, 0.0f }, maxs = { 2.0f, 2.0f, 1.0f };
+			trace_t tr;
+			CG_Trace(&tr, start, mins, maxs, end, num, MASK_SOLID);
+			if (!tr.startsolid && !tr.allsolid && tr.fraction < 1.0f)
+			{
+				under[leg] = foot[leg][2] - tr.endpos[2];
+			}
+		}
+		// (the feet as they were last drawn: how high each foot tag is over its own ground - on flat ground under 1)
+		Com_Printf("FUSSIK t %d ent %d %s want %d w %.2f legs %s | ground L %.1f%s R %.1f%s | drop %.1f lift %.1f %.1f | drawn foot over its ground L %.1f R %.1f | tilt z %.2f %.2f | under foot L %.1f R %.1f | org %.0f %.0f %.0f yaw %.0f feet %.0f %.0f / %.0f %.0f | mid %.1f floor %.1f swing %d | lean roll %.1f fwd %.1f side %.1f\n",
+			cg.time, num, num == 0 ? "player" : (gent->NPC_type ? gent->NPC_type : "?"), mode, st.weight,
+			animTable[ps->legsAnim].name,
+			st.ground[0], st.groundOk[0] ? "" : "(none)", st.ground[1], st.groundOk[1] ? "" : "(none)", use_drop, use_lift[0], use_lift[1],
+			foot[0][2] - feet_plane - st.ground[0], foot[1][2] - feet_plane - st.ground[1], model_normal[0][2], model_normal[1][2],
+			under[0], under[1], cent->lerpOrigin[0], cent->lerpOrigin[1], cent->lerpOrigin[2], legs_yaw, st.spot[0][0], st.spot[0][1], st.spot[1][0], st.spot[1][1],
+			centre_ground, floor_drop, swing, use_roll, use_pitch, use_side);
+	}
+}
+
 void CG_Player(centity_t* cent)
 {
 	clientInfo_t* ci = nullptr;
@@ -16146,7 +17704,7 @@ void CG_Player(centity_t* cent)
 			float	side = 0.0f;
 
 			// Magic number fun!  Speed is used for banking, so modulate the speed by a sine wave
-			speed *= sin((cg.frametime + 200) * 0.003);
+			speed *= sin((static_cast<double>(cg.frametime) + 200) * 0.003);
 
 			// Clamp to prevent harsh rolling
 			if (speed > 60)
@@ -16268,6 +17826,12 @@ void CG_Player(centity_t* cent)
 		}
 		ent.shadowPlane = shadowPlane;
 		ent.renderfx |= RF_LIGHTING_ORIGIN; // use the same origin for all
+		if (cent->gent->health <= 0)
+		{
+			// DH 2026-12-03 (MD9 PR #27): a dead body lies or falls - no standing column that pushes the cloth of others
+			// (r_meshClothOthers; a body in its ragdoll or cut was left out already, one in its death animation was not)
+			ent.renderfx |= RF_DEADBODY;
+		}
 		if (cent->gent->NPC && cent->gent->NPC->scriptFlags & SCF_MORELIGHT)
 		{
 			ent.renderfx |= RF_MORELIGHT; //bigger than normal min light
@@ -16511,6 +18075,10 @@ void CG_Player(centity_t* cent)
 			//Deal with facial expressions
 			CG_G2PlayerHeadAnims(cent);
 			VectorCopy(cent->lerpOrigin, ent.origin);
+				// DH 2026-12-02: a held body that swings is drawn where its ragdoll was put (g_main.cpp G_RagGripSwing) -
+				// the ragdoll's bones are kept against that place, not against the entity's origin
+				extern qboolean G_RagGripSwingPlace(const gentity_t* ent, vec3_t place);
+				G_RagGripSwingPlace(cent->gent, ent.origin);
 
 			if (ent.modelScale[2] && ent.modelScale[2] != 1.0f)
 			{
@@ -16525,6 +18093,8 @@ void CG_Player(centity_t* cent)
 			cent->gent->client->ps.legsYaw = tempAngles[YAW];
 		}
 		ScaleModelAxis(&ent);
+		// the feet of a standing figure onto the ground under them (cg_footIK)
+		CG_FootIK(cent, tempAngles[YAW]);
 
 		//extern vmCvar_t	cg_thirdPersonAlpha;
 
@@ -16565,6 +18135,7 @@ void CG_Player(centity_t* cent)
 		}
 		CG_SaberSliceApply(cent->gent, &ent); // saber cuts (g_combat.cpp G_SaberSlice)
 		CG_AddRefEntityWithPowerups(&ent, cent->currentState.powerups, cent);
+		CG_MPPowerupVisuals(cent); // MP map powerups in SP (2026-12-03)
 		VectorCopy(tempAngles, cent->renderAngles);
 
 		//Initialize all these to *some* valid data
@@ -17062,6 +18633,7 @@ void CG_Player(centity_t* cent)
 
 				// Play the breath puffs (or not).
 				CG_BreathPuffs(cent, tempAngles, ent.origin);
+				CG_JetpackFlames(cent, tempAngles, ent.origin); // SJE 2026-12-03: jetpack flames / hover loop
 				CG_BreathPuffsSith(cent, tempAngles, ent.origin);
 			}
 			//Get torsoPoint & torsoAngles
@@ -17446,7 +19018,7 @@ void CG_Player(centity_t* cent)
 					}
 				}
 
-				if (effect)
+				if (effect && effect[0]) // "" = an SJE gun whose own flash is missing: no stock flash (2026-11-26)
 				{
 					if (cent->gent && (cent->gent->NPC ||
 						cent->gent->s.weapon == WP_BLASTER_PISTOL && cent->currentState.eFlags &

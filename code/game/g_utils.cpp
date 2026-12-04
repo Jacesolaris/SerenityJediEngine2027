@@ -2091,7 +2091,7 @@ qboolean CanUseInfrontOf(const gentity_t* ent)
 					return qfalse;
 				}
 			}
-			if (!bg_can_item_be_grabbed(&target->s, &ent->client->ps))
+			if (!BG_CanItemBeGrabbed(&target->s, &ent->client->ps))
 			{
 				//nope, so don't indicate that we can use it
 				return qfalse;

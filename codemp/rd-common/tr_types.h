@@ -83,6 +83,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define RF_MORELIGHT		0x1000000	// allways have some light (viewmodel, some items) | SP version which is different from MP
 
 // Saber slice (Jedi Survivor style cuts): see refEntity_t::slice*
+#define RF_DEADBODY		0x4000000	// DH 2026-12-03: the body of a dead character - it lies or falls, no standing column for the cloth of others
 #define RF_SABERSLICE		0x8000000	// ghoul2 model is cut by refEntity_t::slicePlane
 #define MAX_SABER_SLICES	4
 

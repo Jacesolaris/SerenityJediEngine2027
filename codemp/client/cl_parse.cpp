@@ -659,7 +659,7 @@ static void CL_ParseGamestate(msg_t* msg)
 
 			// append it to the gameState string buffer
 			cl.gameState.stringOffsets[i] = cl.gameState.dataCount;
-			Com_Memcpy(cl.gameState.stringData + cl.gameState.dataCount, s, len + 1);
+			Com_Memcpy(cl.gameState.stringData + cl.gameState.dataCount, s, static_cast<size_t>(len) + 1);
 			cl.gameState.dataCount += len + 1;
 		}
 		else if (cmd == svc_baseline)

@@ -1357,7 +1357,7 @@ char G_AdminListRemove(const int id)
 		if (adminList[i].id == id)
 		{
 			const char type = adminList[i].type;
-			memmove(&adminList[i], &adminList[i + 1], (adminListCount - i - 1) * sizeof adminList[0]);
+			memmove(&adminList[i], &adminList[i + 1], ((size_t)adminListCount - i - 1) * sizeof adminList[0]);
 			adminListCount--;
 			AL_Save();
 			return type;

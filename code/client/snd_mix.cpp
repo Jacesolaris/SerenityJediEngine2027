@@ -113,7 +113,7 @@ static void S_TransferPaintBuffer(const int endtime)
 		// write a fixed sine wave
 		const int count = endtime - s_paintedtime;
 		for (int i = 0; i < count; i++)
-			paintbuffer[i].left = paintbuffer[i].right = static_cast<int>(sin((s_paintedtime + i) * 0.1) * 20000 * 256);
+			paintbuffer[i].left = paintbuffer[i].right = static_cast<int>(sin((static_cast<double>(s_paintedtime) + i) * 0.1) * 20000 * 256);
 	}
 
 	if (dma.samplebits == 16 && dma.channels == 2)

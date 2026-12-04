@@ -1412,6 +1412,7 @@ RB_DrawSurfs
 
 =============
 */
+void RB_SliceGlowReset(); // tr_ghoul2.cpp
 static const void* RB_DrawSurfs(const void* data) {
 	// finish any 2D drawing if needed
 	if (tess.numIndexes) {
@@ -1422,6 +1423,9 @@ static const void* RB_DrawSurfs(const void* data) {
 
 	backEnd.refdef = cmd->refdef;
 	backEnd.viewParms = cmd->viewParms;
+
+	// SJE r_saberSliceFast 4: what the main pass keeps for the glow pass is this view's (tr_ghoul2.cpp)
+	RB_SliceGlowReset();
 
 	// skin every ghoul2 model, and simulate its cloth, on the job workers first (r_threads)
 	RB_G2PrepareDrawSurfs(cmd->drawSurfs, cmd->numDrawSurfs);

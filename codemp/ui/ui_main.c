@@ -1601,8 +1601,8 @@ void UI_LoadMenus(const char* menuFile, const qboolean reset)
 	Com_Printf("--------------------- Client Initialization ---------------------\n");
 	Com_Printf("-----------------------------------------------------------------\n");
 	Com_Printf("---------- genuine SerenityJediEngine-(Solaris Edition)MP--------\n");
-	Com_Printf("---------------------Build date 25/11/2026-----------------------\n"); // build date
-	Com_Printf("---------------------------Build 14------------------------------\n");
+	Com_Printf("---------------------Build date 04/12/2026-----------------------\n"); // build date
+	Com_Printf("---------------------------Build 01------------------------------\n");
 	Com_Printf("-----------------------------------------------------------------\n");
 	Com_Printf("------------------------LightSaber-------------------------------\n");
 	Com_Printf("-----------An elegant weapon for a more civilized age------------\n");
@@ -5343,7 +5343,7 @@ static void UI_Update(const char* name)
 		{
 		case 0: // high quality
 
-			trap->Cvar_SetValue("ui_r_fullScreen", 1);
+			trap->Cvar_SetValue("ui_r_fullScreen", 0);
 			trap->Cvar_SetValue("ui_r_subdivisions", 4);
 			trap->Cvar_SetValue("ui_r_lodbias", 0);
 			trap->Cvar_SetValue("ui_r_colorbits", 32);
@@ -5358,7 +5358,7 @@ static void UI_Update(const char* name)
 			break;
 
 		case 1: // normal
-			trap->Cvar_SetValue("ui_r_fullScreen", 1);
+			trap->Cvar_SetValue("ui_r_fullScreen", 0);
 			trap->Cvar_SetValue("ui_r_subdivisions", 4);
 			trap->Cvar_SetValue("ui_r_lodbias", 0);
 			trap->Cvar_SetValue("ui_r_colorbits", 0);
@@ -5374,7 +5374,7 @@ static void UI_Update(const char* name)
 
 		case 2: // fast
 
-			trap->Cvar_SetValue("ui_r_fullScreen", 1);
+			trap->Cvar_SetValue("ui_r_fullScreen", 0);
 			trap->Cvar_SetValue("ui_r_subdivisions", 12);
 			trap->Cvar_SetValue("ui_r_lodbias", 1);
 			trap->Cvar_SetValue("ui_r_colorbits", 0);
@@ -5390,7 +5390,7 @@ static void UI_Update(const char* name)
 
 		case 3: // fastest
 
-			trap->Cvar_SetValue("ui_r_fullScreen", 1);
+			trap->Cvar_SetValue("ui_r_fullScreen", 0);
 			trap->Cvar_SetValue("ui_r_subdivisions", 20);
 			trap->Cvar_SetValue("ui_r_lodbias", 2);
 			trap->Cvar_SetValue("ui_r_colorbits", 16);
@@ -6227,7 +6227,7 @@ static void UI_BuildCustomSaber_List(void)
 
 		if (uiInfo.customSabersCount >= uiInfo.customSabersMax)
 		{
-			void* newPtr = realloc(uiInfo.customSabers, uiInfo.customSabersMax * 2 * sizeof(customSaberInfo_t));
+			void* newPtr = realloc(uiInfo.customSabers, (size_t)uiInfo.customSabersMax * 2 * sizeof(customSaberInfo_t));
 			if (!newPtr)
 			{
 				break;
@@ -6274,7 +6274,7 @@ static void UI_BuildCustomSaber_List(void)
 						break;
 					}
 					skins->skins = (skinName_t*)newPtr;
-					memset(skins->skins + skins->max, 0, (newMax - skins->max) * sizeof(skinName_t)); // the new entries start cleared
+					memset(skins->skins + skins->max, 0, ((size_t)newMax - skins->max) * sizeof(skinName_t)); // the new entries start cleared
 					skins->max = newMax;
 				}
 				if (skins->count >= skins->max)

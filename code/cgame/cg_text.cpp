@@ -639,7 +639,7 @@ void CG_DrawScrollText()
 
 	cgi_R_SetColor(textcolor_scroll);
 
-	int y = cg.printTextY - (cg.time - cg.scrollTextTime) * SCROLL_LPM;
+	int y = cg.printTextY - (static_cast<double>(cg.time) - cg.scrollTextTime) * SCROLL_LPM;
 
 	//	cgi_R_Font_DrawString(320, 200, va("Scrolltext printing @ %d",y), colorTable[CT_LTGOLD1], cgs.media.qhFontMedium, -1, 1.0f);
 

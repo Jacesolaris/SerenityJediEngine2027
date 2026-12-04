@@ -1250,11 +1250,11 @@ static void ComputeColors(shaderStage_t* p_stage, alphaGen_t forceAlphaGen, colo
 	case CGEN_SKIP:
 		break;
 	case CGEN_IDENTITY:
-		memset(tess.svars.colors, 0xff, tess.numVertexes * 4);
+		memset(tess.svars.colors, 0xff, static_cast<size_t>(tess.numVertexes) * 4);
 		break;
 	default:
 	case CGEN_IDENTITY_LIGHTING:
-		memset(tess.svars.colors, tr.identityLightByte, tess.numVertexes * 4);
+		memset(tess.svars.colors, tr.identityLightByte, static_cast<size_t>(tess.numVertexes) * 4);
 		break;
 	case CGEN_LIGHTING_DIFFUSE:
 		RB_CalcDiffuseColor(reinterpret_cast<unsigned char*>(tess.svars.colors));

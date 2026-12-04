@@ -1357,7 +1357,7 @@ void CG_TrueViewSave_f(void)
 	trap->FS_Close(f);
 
 	// use the new list straight away
-	memcpy(true_view_info, new_info, n + 1);
+	memcpy(true_view_info, new_info, (size_t)n + 1);
 	true_view_valid = 1;
 	Com_Printf("True View: saved %s %s to trueview.cfg (in your game folder).\n", true_view_model, value);
 }

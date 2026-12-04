@@ -524,7 +524,6 @@ typedef enum
 	GK_NUM_KINDS
 } grenadeKind_t;
 
-
 // ---------------------------------------------------------------------------------------------------------------
 // Status looks (2026-11-16, DH; the Jedi Knight Galaxies body overlays, gfx/PlayerOverlays/*): what a frozen or
 // stunned character looks like. Ice = the cryoban grenade and its cloud, carbonite = a "hitfreeze" gun (the carbonite

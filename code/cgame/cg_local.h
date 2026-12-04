@@ -777,6 +777,15 @@ extern vmCvar_t cg_rollSounds;
 extern vmCvar_t cg_missionstatusscreen;
 
 extern vmCvar_t cg_hudRatio;
+extern vmCvar_t cg_hudScale;
+
+// HUD scale (cg_hudScale, SJE 2026-12-01): the 2D draw calls of the HUD are scaled on their way to the renderer
+#define HUDX_OFF		0	// drawn as given
+#define HUDX_AUTO		1	// each piece shrinks towards the screen corner / edge it is in (the side HUDs, the radar)
+#define HUDX_CENTER		2	// shrinks towards the bottom centre (the force / item / weapon select icons)
+#define HUDX_STRETCH	3	// every edge follows its own side (the select bar between the two HUD bezels)
+void CG_HudScaleBegin(int mode);
+void CG_HudScaleEnd();
 extern vmCvar_t cg_saberLockCinematicCamera;
 extern vmCvar_t cg_saberLockMeter;
 extern vmCvar_t cg_AimingCinematicCamera;

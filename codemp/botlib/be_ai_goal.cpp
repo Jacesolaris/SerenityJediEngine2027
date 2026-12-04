@@ -669,7 +669,7 @@ void BotGoalName(const int number, char* name, const int size)
 	{
 		if (li->number == number)
 		{
-			strncpy(name, itemconfig->iteminfo[li->iteminfo].name, size - 1);
+			strncpy(name, itemconfig->iteminfo[li->iteminfo].name, static_cast<size_t>(size) - 1);
 			name[size - 1] = '\0';
 			return;
 		} //end for

@@ -6742,7 +6742,9 @@ static void CG_DrawUpperRight(void)
 			trap->R_SetColor(NULL);
 		}
 		//draw Radar
+		CG_HudScaleBegin(HUDX_AUTO); // HUD scale: towards the top right corner
 		y = cg_draw_radar(y);
+		CG_HudScaleEnd();
 		if (radar_alpha < 1.0f)
 		{
 			trap->Cvar_Set("r_hudAlpha", "1");
@@ -8312,7 +8314,6 @@ static void CG_DrawSaberTargetLock(const float cx, const float cy, const float c
 	CG_DrawPic(x + w - 1, y + h - line_length, 1, line_length, cgs.media.whiteShader);
 	trap->R_SetColor(NULL);
 }
-
 
 // SS_BLASTER (Jace 2026-10-31): the adaptive crosshair shows while the left hand pistol is aimed - walk + dash held
 // (a shot about to go, or charging) or a shot's arm still out
@@ -10104,6 +10105,40 @@ static void CG_DrawGonkHint(void)
 	}
 	trap->R_SetColor(NULL);
 	CG_DrawPic(50, 285, 32, 32, cgs.media.useableHint);
+}
+
+// Missions (2026-11-30): the use icon on a gun the player takes with the use key (BG_ItemNeedsUse), as SP's
+// CG_DrawCrosshairItem: under the crosshair within 256 units, or touching it; only one he can take (BG_CanItemBeGrabbed)
+static void CG_DrawWeaponUseHint(void)
+{
+	if (in_camera || !cg.snap || cgs.gametype != GT_SINGLE_PLAYER || cg.snap->ps.stats[STAT_HEALTH] <= 0)
+	{
+		return;
+	}
+	for (int i = 0; i < cg.snap->numEntities; i++)
+	{
+		const centity_t* cent = &cg_entities[cg.snap->entities[i].number];
+		const entityState_t* es = &cent->currentState;
+		vec3_t dir = { 0 };
+
+		if (es->eType != ET_ITEM || es->eFlags & (EF_NODRAW | EF_ITEMPLACEHOLDER)
+			|| !BG_ItemNeedsUse(cgs.gametype, es) || !BG_CanItemBeGrabbed(cgs.gametype, es, &cg.predictedPlayerState))
+		{
+			continue;
+		}
+		VectorSubtract(cent->lerpOrigin, cg.refdef.vieworg, dir);
+		if (VectorNormalize(dir) > 256.0f)
+		{
+			continue;
+		}
+		if (DotProduct(dir, cg.refdef.viewaxis[0]) > 0.97f
+			|| BG_PlayerTouchesItem(&cg.predictedPlayerState, es, cg.time))
+		{
+			trap->R_SetColor(NULL);
+			CG_DrawPic(50, 285, 32, 32, cgs.media.useableHint);
+			return;
+		}
+	}
 }
 
 // The use icon on an NPC / bot the player can talk to now (pazaak / shop): the server decides by the pazaak rules
@@ -12820,10 +12855,11 @@ static void CG_Draw2D(void)
 
 			CG_DrawCrosshairNames();
 
-
 			CG_DrawCrosshairItem();
 
 			CG_DrawGonkHint();
+
+			CG_DrawWeaponUseHint();
 
 			CG_DrawTalkHint();
 
@@ -12831,7 +12867,10 @@ static void CG_Draw2D(void)
 
 			if (cg_drawStatus.integer && hud_alpha > 0.0f)
 			{
+				// HUD scale: the select bar stretches between the two (smaller) HUD bezels
+				CG_HudScaleBegin(HUDX_STRETCH);
 				CG_DrawIconBackground();
+				CG_HudScaleEnd();
 			}
 
 			if (in_time > wp_time)
@@ -12852,6 +12891,7 @@ static void CG_Draw2D(void)
 
 			if (!ps->m_iVehicleNum && hud_alpha > 0.0f)
 			{
+				CG_HudScaleBegin(HUDX_CENTER); // HUD scale: the select icons shrink towards the bottom centre
 				switch (draw_select)
 				{
 				case 1:
@@ -12866,6 +12906,7 @@ static void CG_Draw2D(void)
 				default:
 					break;
 				}
+				CG_HudScaleEnd();
 			}
 
 			CG_DynamicHudEnd(hud_alpha);
@@ -12878,7 +12919,9 @@ static void CG_Draw2D(void)
 			if (cg_drawStatus.integer && hud_alpha > 0.0f)
 			{
 				CG_DynamicHudBegin(hud_alpha);
+				CG_HudScaleBegin(HUDX_AUTO); // HUD scale: the side HUDs, each towards its own corner
 				CG_DrawStats();
+				CG_HudScaleEnd();
 				CG_DynamicHudEnd(hud_alpha);
 			}
 
@@ -12895,13 +12938,17 @@ static void CG_Draw2D(void)
 			if (cg_slamTimerBar > cg.time)
 			{
 				//draw slam timing bar, can be used for Saberslam coldown
+				CG_HudScaleBegin(HUDX_AUTO); // HUD scale: shrinks with the right HUD, beside it
 				CG_DrawSlamTimerBar();
+				CG_HudScaleEnd();
 			}
 
 			if (cg_dashTimerBar > cg.time)
 			{
 				//draw dash timing bar, can be used for Dash cooldown
+				CG_HudScaleBegin(HUDX_AUTO); // HUD scale: shrinks with the right HUD, beside it
 				CG_DrawDashTimerBar();
+				CG_HudScaleEnd();
 			}
 		}
 	}

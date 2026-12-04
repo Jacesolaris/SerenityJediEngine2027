@@ -804,7 +804,7 @@ void SV_BotInitBotLib(void);
 
 #ifdef DEDICATED
 
-#define G2_VERT_SPACE_SERVER_SIZE 2048
+#define G2_VERT_SPACE_SERVER_SIZE 16384 // KB, was 2048: saber hit tests transform whole NPC models here each frame (ERR_DROP "Ran out of transform space"; NicJK, 2026-12-01)
 IHeapAllocator* G2VertSpaceServer = nullptr;
 CMiniHeap IHeapAllocator_singleton(G2_VERT_SPACE_SERVER_SIZE * 1024);
 
@@ -1104,6 +1104,10 @@ Called when each game quits,
 before Sys_Quit or Sys_Error
 ================
 */
+#ifdef DEDICATED
+void G2_FastBonesReport(const char* why); // rd-dedicated/tr_ghoul2.cpp
+#endif
+
 void SV_Shutdown(char* finalmsg)
 {
 	if (!com_sv_running || !com_sv_running->integer)
@@ -1116,6 +1120,10 @@ void SV_Shutdown(char* finalmsg)
 	}
 
 	//	Com_Printf( "----- Server Shutdown -----\n" );
+
+#ifdef DEDICATED
+	G2_FastBonesReport("shutdown");
+#endif
 
 	if (svs.clients && !com_errorEntered)
 	{

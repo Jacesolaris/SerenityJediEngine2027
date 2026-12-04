@@ -240,7 +240,7 @@ void VM_Shifted_Alloc(void** ptr, const int size)
 		return;
 	}
 
-	memset(mem, 0, size + 1);
+	memset(mem, 0, static_cast<size_t>(size) + 1);
 
 	*ptr = mem;
 }

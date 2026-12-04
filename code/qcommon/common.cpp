@@ -522,7 +522,7 @@ void Info_Print(const char* s)
 		const int l = o - key;
 		if (l < 20)
 		{
-			memset(o, ' ', 20 - l);
+			memset(o, ' ', static_cast<size_t>(20) - l);
 			key[20] = 0;
 		}
 		else
@@ -1048,7 +1048,7 @@ static void Com_Freeze_f()
 	while (true)
 	{
 		const int now = Com_Milliseconds();
-		if ((now - start) * 0.001 > s)
+		if ((static_cast<double>(now) - start) * 0.001 > s)
 		{
 			break;
 		}

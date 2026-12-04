@@ -679,7 +679,7 @@ static void AnimateRiders(Vehicle_t* p_veh)
 			return;
 		}
 #else
-		if (pilotPS->torsoAnim >= BOTH_VT_ATL_S && pilotPS->torsoAnim <= BOTH_VT_ATF_G)
+		if (BG_InAnimRange(pilotPS->torsoAnim, BOTH_VT_ATL_S, BOTH_VT_ATF_G))
 		{
 			float bodyCurrent = 0.0f;
 			int bodyEnd = 0;

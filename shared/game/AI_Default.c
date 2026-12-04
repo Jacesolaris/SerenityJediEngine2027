@@ -472,8 +472,8 @@ void NPC_BSHuntAndKill(void)
 		}
 
 		const int cur_anim = NPCS.NPC->client->ps.legsAnim;
-		if (cur_anim != BOTH_ATTACK1 && cur_anim != BOTH_ATTACK2 && cur_anim != BOTH_ATTACK_DUAL && cur_anim !=
-			BOTH_ATTACK_FP && cur_anim != BOTH_ATTACK3 && cur_anim != BOTH_MELEE1 && cur_anim != BOTH_MELEE2
+		if (cur_anim != BOTH_ATTACK1 && (cur_anim != BOTH_ATTACK2 && cur_anim != BOTH_ATTACK2_CLO && cur_anim != BOTH_ATTACK2_JANGO) && (cur_anim != BOTH_ATTACK_DUAL && cur_anim != BOTH_ATTACK_DUAL_JANGO) && cur_anim !=
+			BOTH_ATTACK_FP && (cur_anim != BOTH_ATTACK3 && cur_anim != BOTH_ATTACK3_BDROID) && cur_anim != BOTH_MELEE1 && cur_anim != BOTH_MELEE2
 			&& cur_anim != BOTH_MELEE3 && cur_anim != BOTH_MELEE4 && cur_anim != BOTH_MELEE5 && cur_anim != BOTH_MELEE6
 			&&
 			cur_anim != BOTH_MELEE_L

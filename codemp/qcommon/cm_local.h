@@ -52,7 +52,25 @@ using cLeaf_t = struct cLeaf_s
 
 	ptrdiff_t firstLeafSurface;
 	int numLeafSurfaces;
+
+	int accelRoot; // cm_accel: 1 + index into clipMap_t::accelNodes, 0 = no hierarchy for this leaf
 };
+
+// cm_accel (from NicJK Unlimited): per-leaf bounding volume hierarchy over the leaf's brush list
+// (see CM_BuildLeafAccel). Inner node: count == 0, children are nodes[first] and nodes[first+1].
+// Leaf node: count > 0, items are accelItems[first .. first+count-1]; each item is the position k
+// of a brush inside its BSP leaf's brush list.
+using cmAccelNode_t = struct cmAccelNode_s
+{
+	vec3_t mins;
+	int first;
+	vec3_t maxs;
+	int count;
+};
+
+#define	CM_ACCEL_MIN_LEAF_BRUSHES	24		// leaves with fewer brushes are walked linearly
+#define	CM_ACCEL_NODE_ITEMS			4		// max brushes in a hierarchy leaf node
+#define	CM_ACCEL_MAX_CANDIDATES		4096	// more overlapping brushes than this -> linear walk
 
 using cmodel_t = struct cmodel_s
 {
@@ -74,7 +92,9 @@ using cbrush_t = struct cbrush_s
 	vec3_t bounds[2];
 	cbrushside_t* sides;
 	unsigned short numsides;
-	unsigned short checkcount; // to avoid repeated testings
+	unsigned short boundsUsable; // cm_accel: bounds[] really contain the brush (first six sides are the axial planes)
+	int checkcount; // to avoid repeated testings (int: clipMap_t::checkcount is an int and passes 65535 within
+	// seconds; the 16-bit copy never matched after that, so shared brushes were tested again)
 };
 
 class CCMShader
@@ -155,6 +175,11 @@ using clipMap_t = struct clipMap_s
 
 	int floodvalid;
 	int checkcount; // incremented on each trace
+
+	int numAccelNodes; // cm_accel: per-leaf brush hierarchies, all leaves in one pool
+	cmAccelNode_t* accelNodes;
+	int numAccelItems;
+	int* accelItems;
 };
 
 // keep 1/8 unit away to keep the position valid before network snapping
@@ -168,6 +193,62 @@ extern cvar_t* cm_noAreas;
 extern cvar_t* cm_noCurves;
 extern cvar_t* cm_playerCurveClip;
 extern cvar_t* cm_extraVerbose;
+extern cvar_t* cm_accel;
+extern cvar_t* cm_accelVerify;
+
+// cm_accel: the moving trace volume as a segment plus half-extents, for swept culling against boxes
+using cmSweep_t = struct cmSweep_s
+{
+	int use; // 0 for position tests / when cm_accel is off
+	float start[3];
+	float delta[3]; // end - start
+	float invDelta[3]; // 1/delta, unused where delta is 0
+	float ext[3]; // half-size of the trace volume plus a safety margin
+};
+
+#define	CM_SWEEP_MARGIN		1.0f	// > SURFACE_CLIP_EPSILON; brushes are effectively that much larger
+
+extern thread_local cmSweep_t cm_sweep;
+extern thread_local int cm_accelActive;
+
+// true when the swept volume can touch the box [mins,maxs]
+static inline bool CM_SweepTouchesBox(const cmSweep_t* sw, const float* mins, const float* maxs)
+{
+	float tmin = 0.0f, tmax = 1.0f;
+
+	for (int a = 0; a < 3; a++)
+	{
+		const float lo = mins[a] - sw->ext[a] - sw->start[a];
+		const float hi = maxs[a] + sw->ext[a] - sw->start[a];
+
+		if (sw->delta[a] == 0.0f)
+		{
+			if (lo > 0.0f || hi < 0.0f)
+			{
+				return false;
+			}
+			continue;
+		}
+		float t0 = lo * sw->invDelta[a];
+		float t1 = hi * sw->invDelta[a];
+		if (t0 > t1)
+		{
+			const float t = t0;
+			t0 = t1;
+			t1 = t;
+		}
+		if (t0 > tmin) tmin = t0;
+		if (t1 < tmax) tmax = t1;
+		if (tmin > tmax)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+void CM_BuildLeafAccel(clipMap_t& cm);
+int CM_AccelCollect(const clipMap_t* local, const cLeaf_t* leaf, const vec3_t mins, const vec3_t maxs, const cmSweep_t* sweep, int* out, int maxOut);
 
 // cm_test.c
 

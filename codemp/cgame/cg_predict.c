@@ -702,6 +702,11 @@ static void CG_TouchItem(centity_t* cent)
 		return; // can't hold it
 	}
 
+	if (BG_ItemNeedsUse(cgs.gametype, &cent->currentState))
+	{
+		return; // Missions: a gun taken with the use key, the server decides (Touch_Item)
+	}
+
 	const gitem_t* item = &bg_itemlist[cent->currentState.modelIndex];
 
 	//Currently there is no reliable way of knowing if the client has touched a certain item before another if they are next to each other, or rather

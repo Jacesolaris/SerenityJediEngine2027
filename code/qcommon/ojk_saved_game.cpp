@@ -859,14 +859,14 @@ namespace ojk
 			{
 				while (src_index < src_size &&
 					src_index - src_count < 127 && (
-						src_buffer[src_index] != src_buffer[src_index - 1] || src_index > 1 &&
-						src_buffer[src_index] != src_buffer[src_index - 2]))
+						src_buffer[src_index] != src_buffer[static_cast<size_t>(src_index) - 1] || src_index > 1 &&
+						src_buffer[src_index] != src_buffer[static_cast<size_t>(src_index) - 2]))
 				{
 					src_index += 1;
 				}
 
 				while (src_index < src_size &&
-					src_buffer[src_index] == src_buffer[src_index - 1])
+					src_buffer[src_index] == src_buffer[static_cast<size_t>(src_index) - 1])
 				{
 					src_index -= 1;
 				}

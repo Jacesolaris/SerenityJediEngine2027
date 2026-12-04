@@ -111,7 +111,7 @@ void Q_strncpyz(char* dest, const char* src, const int destsize)
 	assert(dest);
 	assert(destsize);
 
-	strncpy(dest, src, destsize - 1);
+	strncpy(dest, src, (size_t)destsize - 1);
 	dest[destsize - 1] = 0;
 }
 
@@ -217,7 +217,7 @@ void Q_strcat(char* dest, const int size, const char* src)
 		//Com_Error( ERR_FATAL, "Q_strcat: already overflowed" );
 		return;
 	}
-	if (strlen(src) + 1 > (size_t)(size - l1))
+	if (strlen(src) + 1 > (size_t)((size_t)size - l1))
 	{
 		//do the error here instead of in Q_strncpyz to get a meaningful msg
 		//Com_Error(ERR_FATAL,"Q_strcat: cannot append \"%s\" to \"%s\"", src, dest);

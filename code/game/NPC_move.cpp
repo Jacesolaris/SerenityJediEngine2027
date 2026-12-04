@@ -674,8 +674,7 @@ qboolean NPC_MoveToGoal(qboolean tryStraight) //FIXME: tryStraight not even used
 	int	startTime = GetTime(0);
 #endif//	AI_TIMERS
 
-	if (PM_InKnockDown(&NPC->client->ps) || NPC->client->ps.legsAnim >= BOTH_PAIN1 && NPC->client->ps.legsAnim <=
-		BOTH_PAIN18 && NPC->client->ps.legsAnimTimer > 0)
+	if (PM_InKnockDown(&NPC->client->ps) || BG_InAnimRange(NPC->client->ps.legsAnim, BOTH_PAIN1, BOTH_PAIN18) && NPC->client->ps.legsAnimTimer > 0)
 	{
 		//If taking full body pain, don't move
 		return qtrue;

@@ -29,6 +29,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "g_pazaak.h"
 #include "../cgame/cg_local.h"
 #include "b_local.h"
+#include "game/bg_modelanims.h" // SJE 2026-12-03: Vader models' taunt
 
 extern bool in_camera;
 extern stringID_table_t SaberStyleTable[];
@@ -1298,6 +1299,8 @@ static void Cmd_StopBarrier_f(gentity_t* ent)
 Cmd_UseInventory_f
 ================
 */
+extern qboolean G_MPPlaceShieldWall(gentity_t* playerent);
+
 static void Cmd_UseInventory_f(gentity_t* ent)
 {
 	if (G_IsRidingVehicle(ent))
@@ -1327,6 +1330,13 @@ static void Cmd_UseInventory_f(gentity_t* ent)
 		return;
 	case INV_BARRIER:
 		Cmd_UseBarrier_f(ent);
+		return;
+	case INV_SHIELDWALL:
+		// the MP portable shield (2026-12-03, g_items.cpp)
+		if (ent->health > 0 && !in_camera && ent->client->ps.inventory[INV_SHIELDWALL] > 0 && G_MPPlaceShieldWall(ent))
+		{
+			ent->client->ps.inventory[INV_SHIELDWALL]--;
+		}
 		return;
 	default:
 		return;
@@ -1512,6 +1522,14 @@ extern qboolean Block_Button_Held(const gentity_t* defender);
 extern qboolean NPC_IsMando(const gentity_t* self);
 extern qboolean PM_RestAnim(int anim);
 
+// SJE 2026-12-03: Vader models (game/bg_modelanims.h) taunt with BOTH_VADERTAUNT, as CLASS_VADER does
+static qboolean G_ModelVaderTaunt(const gentity_t* ent)
+{
+	return ent->playerModel >= 0 && ent->ghoul2.size() > ent->playerModel
+		? BG_ModelVaderTaunt(ent->ghoul2[ent->playerModel].mFileName)
+		: qfalse;
+}
+
 void G_SetTauntAnim(gentity_t* ent, const int taunt)
 {
 	const qboolean is_holding_block_button = ((ent->client->ps.ManualBlockingFlags & 1 << MBF_HOLDINGBLOCK) != 0) ? qtrue : qfalse;
@@ -1581,7 +1599,7 @@ void G_SetTauntAnim(gentity_t* ent, const int taunt)
 				if (PM_WalkingAnim(ent->client->ps.legsAnim) || PM_RunningAnim(ent->client->ps.legsAnim))
 				{
 					//TORSO ONLY
-					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN)
+					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN || G_ModelVaderTaunt(ent))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -1601,7 +1619,7 @@ void G_SetTauntAnim(gentity_t* ent, const int taunt)
 				}
 				else
 				{
-					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN)
+					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN || G_ModelVaderTaunt(ent))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -1666,7 +1684,7 @@ void G_SetTauntAnim(gentity_t* ent, const int taunt)
 					case SS_STRONG:
 					case SS_DESANN:
 					case SS_BLASTER: // SS_BLASTER (2026-10-14)
-						if (ent->client->ps.saber[0].type == SABER_SINGLE_VADER) //saber kylo
+						if (ent->client->ps.saber[0].type == SABER_SINGLE_VADER || G_ModelVaderTaunt(ent)) //saber kylo
 						{
 							NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 						}
@@ -1739,7 +1757,7 @@ void G_SetTauntAnim(gentity_t* ent, const int taunt)
 					case SS_STRONG:
 					case SS_DESANN:
 					case SS_BLASTER: // SS_BLASTER (2026-10-14)
-						if (ent->client->ps.saber[0].type == SABER_SINGLE_VADER) //saber kylo
+						if (ent->client->ps.saber[0].type == SABER_SINGLE_VADER || G_ModelVaderTaunt(ent)) //saber kylo
 						{
 							NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 						}
@@ -1786,7 +1804,7 @@ void G_SetTauntAnim(gentity_t* ent, const int taunt)
 				if (PM_WalkingAnim(ent->client->ps.legsAnim) || PM_RunningAnim(ent->client->ps.legsAnim))
 				{
 					//TORSO ONLY
-					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN)
+					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN || G_ModelVaderTaunt(ent))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -1851,7 +1869,7 @@ void G_SetTauntAnim(gentity_t* ent, const int taunt)
 				if (PM_WalkingAnim(ent->client->ps.legsAnim) || PM_RunningAnim(ent->client->ps.legsAnim))
 				{
 					//TORSO ONLY
-					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN)
+					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN || G_ModelVaderTaunt(ent))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -1871,7 +1889,7 @@ void G_SetTauntAnim(gentity_t* ent, const int taunt)
 				}
 				else
 				{
-					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN)
+					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN || G_ModelVaderTaunt(ent))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -1921,7 +1939,7 @@ void G_SetTauntAnim(gentity_t* ent, const int taunt)
 				if (PM_WalkingAnim(ent->client->ps.legsAnim) || PM_RunningAnim(ent->client->ps.legsAnim))
 				{
 					//TORSO ONLY
-					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN)
+					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN || G_ModelVaderTaunt(ent))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -1941,7 +1959,7 @@ void G_SetTauntAnim(gentity_t* ent, const int taunt)
 				}
 				else
 				{
-					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN)
+					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN || G_ModelVaderTaunt(ent))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -2079,7 +2097,7 @@ void G_SetTauntAnim(gentity_t* ent, const int taunt)
 				if (PM_WalkingAnim(ent->client->ps.legsAnim) || PM_RunningAnim(ent->client->ps.legsAnim))
 				{
 					//TORSO ONLY
-					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN)
+					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN || G_ModelVaderTaunt(ent))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -2099,7 +2117,7 @@ void G_SetTauntAnim(gentity_t* ent, const int taunt)
 				}
 				else
 				{
-					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN)
+					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN || G_ModelVaderTaunt(ent))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -2256,7 +2274,7 @@ void G_SetTauntAnim(gentity_t* ent, const int taunt)
 				if (PM_WalkingAnim(ent->client->ps.legsAnim) || PM_RunningAnim(ent->client->ps.legsAnim))
 				{
 					//TORSO ONLY
-					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN)
+					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN || G_ModelVaderTaunt(ent))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -2276,7 +2294,7 @@ void G_SetTauntAnim(gentity_t* ent, const int taunt)
 				}
 				else
 				{
-					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN)
+					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN || G_ModelVaderTaunt(ent))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -2307,7 +2325,7 @@ void G_SetTauntAnim(gentity_t* ent, const int taunt)
 				if (PM_WalkingAnim(ent->client->ps.legsAnim) || PM_RunningAnim(ent->client->ps.legsAnim))
 				{
 					//TORSO ONLY
-					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN)
+					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN || G_ModelVaderTaunt(ent))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -2318,7 +2336,7 @@ void G_SetTauntAnim(gentity_t* ent, const int taunt)
 				}
 				else
 				{
-					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN)
+					if (ent->client->NPC_class == CLASS_VADER || ent->client->NPC_class == CLASS_DESANN || G_ModelVaderTaunt(ent))
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -2388,7 +2406,7 @@ void G_SetTauntAnim(gentity_t* ent, const int taunt)
 				case SS_STRONG:
 				case SS_DESANN:
 				case SS_BLASTER: // SS_BLASTER (2026-10-14)
-					if (ent->client->ps.saber[0].type == SABER_SINGLE_VADER) //saber kylo
+					if (ent->client->ps.saber[0].type == SABER_SINGLE_VADER || G_ModelVaderTaunt(ent)) //saber kylo
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}
@@ -2461,7 +2479,7 @@ void G_SetTauntAnim(gentity_t* ent, const int taunt)
 				case SS_STRONG:
 				case SS_DESANN:
 				case SS_BLASTER: // SS_BLASTER (2026-10-14)
-					if (ent->client->ps.saber[0].type == SABER_SINGLE_VADER) //saber kylo
+					if (ent->client->ps.saber[0].type == SABER_SINGLE_VADER || G_ModelVaderTaunt(ent)) //saber kylo
 					{
 						NPC_SetAnim(ent, SETANIM_TORSO, BOTH_VADERTAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 					}

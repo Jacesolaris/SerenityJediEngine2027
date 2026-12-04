@@ -38,6 +38,7 @@ XCVAR_DEF(cg_drawCrosshair, "2", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_drawCrosshairNames, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_DrawCrosshairItem, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_dynamicHud, "1", NULL, CVAR_ARCHIVE) // registered here too so the Game Options menu shows On before cgame has loaded
+XCVAR_DEF(cg_hudScale, "0.7", NULL, CVAR_ARCHIVE) // registered here too so the Setup menu's HUD Scale slider has it (and it is saved) before cgame has loaded
 XCVAR_DEF(cg_marks, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_selectedPlayer, "0", NULL, CVAR_ARCHIVE | CVAR_INTERNAL)
 XCVAR_DEF(cg_selectedPlayerName, "", NULL, CVAR_ARCHIVE | CVAR_INTERNAL)

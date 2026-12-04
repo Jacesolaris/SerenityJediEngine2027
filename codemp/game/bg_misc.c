@@ -2906,6 +2906,19 @@ pmove_t* pm;
 
 bgEntity_t* pm_entBot = NULL;
 
+// Missions (GT_SINGLE_PLAYER, 2026-11-30): as SP, the player takes a gun with the use key (touching it, holding use);
+// the saber and the Bryar pistol are still taken by walking over them (SP's exceptions). Asked by the server's
+// Touch_Item (players, not bots), the cgame's pickup prediction (not predicted) and its use icon.
+qboolean BG_ItemNeedsUse(const int gametype, const entityState_t* ent)
+{
+	if (gametype != GT_SINGLE_PLAYER || !ent || ent->modelIndex < 1 || ent->modelIndex >= bg_numItems)
+	{
+		return qfalse;
+	}
+	const gitem_t* item = &bg_itemlist[ent->modelIndex];
+	return item->giType == IT_WEAPON && item->giTag != WP_SABER && item->giTag != WP_BRYAR_PISTOL ? qtrue : qfalse;
+}
+
 qboolean BG_CanItemBeGrabbed(const int gametype, const entityState_t* ent, const playerState_t* ps)
 {
 	if (ent->modelIndex < 1 || ent->modelIndex >= bg_numItems)
@@ -3216,7 +3229,7 @@ void BG_EvaluateTrajectory(const trajectory_t* tr, int at_time, vec3_t result)
 		VectorCopy(tr->trBase, result);
 		break;
 	case TR_LINEAR:
-		delta_time = (at_time - tr->trTime) * 0.001; // milliseconds to seconds
+		delta_time = ((double)at_time - tr->trTime) * 0.001; // milliseconds to seconds
 		VectorMA(tr->trBase, delta_time, tr->trDelta, result);
 		break;
 	case TR_SINE:
@@ -3229,7 +3242,7 @@ void BG_EvaluateTrajectory(const trajectory_t* tr, int at_time, vec3_t result)
 		{
 			at_time = tr->trTime + tr->trDuration;
 		}
-		delta_time = (at_time - tr->trTime) * 0.001; // milliseconds to seconds
+		delta_time = ((double)at_time - tr->trTime) * 0.001; // milliseconds to seconds
 		if (delta_time < 0)
 		{
 			delta_time = 0;
@@ -3255,7 +3268,7 @@ void BG_EvaluateTrajectory(const trajectory_t* tr, int at_time, vec3_t result)
 		VectorMA(tr->trBase, delta_time, tr->trDelta, result);
 		break;
 	case TR_GRAVITY:
-		delta_time = (at_time - tr->trTime) * 0.001; // milliseconds to seconds
+		delta_time = ((double)at_time - tr->trTime) * 0.001; // milliseconds to seconds
 		VectorMA(tr->trBase, delta_time, tr->trDelta, result);
 		result[2] -= 0.5 * DEFAULT_GRAVITY * delta_time * delta_time; // FIXME: local gravity...
 		break;
@@ -3315,7 +3328,7 @@ void BG_EvaluateTrajectoryDelta(const trajectory_t* tr, const int at_time, vec3_
 		VectorScale(tr->trDelta, delta_time, result);
 		break;
 	case TR_GRAVITY:
-		delta_time = (at_time - tr->trTime) * 0.001; // milliseconds to seconds
+		delta_time = ((double)at_time - tr->trTime) * 0.001; // milliseconds to seconds
 		VectorCopy(tr->trDelta, result);
 		result[2] -= DEFAULT_GRAVITY * delta_time; // FIXME: local gravity...
 		break;
@@ -3584,6 +3597,34 @@ void BG_TouchJumpPad(playerState_t* ps, const entityState_t* jumppad)
 	VectorCopy(jumppad->origin2, ps->velocity);
 	// fix: no more force draining after bouncing the jumppad
 	ps->fd.forcePowersActive &= ~(1 << FP_LEVITATION);
+}
+
+/*
+=================
+BG_ClothBlastSize
+
+The blast of a weapon's missile on mesh cloth (qfalse: it has none): the cgame sends it from the missile's impact event
+(cg_event.c CG_ClothBlast, cg_clothExplosion), and the game asks it too, so that missile's radius damage does not blow
+the cloth a second time as a map explosion (G_ClothMapBlast, cg_clothMapExplosion). As SP's CG_ClothBlastSize.
+=================
+*/
+qboolean BG_ClothBlastSize(const int weapon, const qboolean altFire, float* radius, float* strength)
+{
+	*radius = 0.0f;
+	*strength = 0.0f;
+	switch (weapon)
+	{
+	case WP_ROCKET_LAUNCHER:	*radius = 200.0f; *strength = 800.0f; break;
+	case WP_THERMAL:			*radius = 280.0f; *strength = 1000.0f; break;
+	case WP_TRIP_MINE:
+	case WP_DET_PACK:			*radius = 280.0f; *strength = 1100.0f; break;
+	case WP_CONCUSSION:			if (!altFire) { *radius = 200.0f; *strength = 800.0f; } break;
+	case WP_REPEATER:			if (altFire) { *radius = 160.0f; *strength = 600.0f; } break;
+	case WP_FLECHETTE:			if (altFire) { *radius = 160.0f; *strength = 600.0f; } break;
+	case WP_DEMP2:				if (altFire) { *radius = 200.0f; *strength = 500.0f; } break;
+	default: break;
+	}
+	return *radius > 0.0f ? qtrue : qfalse;
 }
 
 /*
@@ -4277,7 +4318,7 @@ int BG_ModelCache(const char* modelName, const char* skin_name)
 #define MAX_POOL_SIZE   8388608    // 8 MB (SJE: was 2.5 MB; MAX_ANIM_FILES 64 animation sets of about 32 KB each plus their event strings)
 #elif defined(UI_BUILD)
 	// UI: only G2 menu models + small allocations
-#define MAX_POOL_SIZE   1048576    // 1 MB
+#define MAX_POOL_SIZE   4194304    // 4 MB (SJE 2026-12-02: was 1 MB; the merged _humanoid has 3042 animations, each UI animation set is about 27 KB)
 //#define MAX_POOL_SIZE   2097152    // 2 MB Increase for larger menu count
 #endif
 

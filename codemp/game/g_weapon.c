@@ -1836,7 +1836,7 @@ static void StickSwingThink(gentity_t* self)
 	{
 		WP_StickSmack(owner, weapon, qtrue);
 	}
-	else if (anim >= BOTH_TUSKENATTACK1 && anim <= BOTH_TUSKENATTACK3)
+	else if (BG_InAnimRange(anim, BOTH_TUSKENATTACK1, BOTH_TUSKENATTACK3))
 	{
 		WP_StickSmack(owner, weapon, qfalse);
 	}
@@ -3493,10 +3493,16 @@ void thermalDetonatorExplode(gentity_t* ent)
 		{
 			// a grenade type (2026-10-31): its own damage and status effect (the blast effect comes with the event)
 		}
-		else if (g_radius_damage(ent->r.currentOrigin, ent->parent, ent->splashDamage, ent->splashRadius, ent, ent,
-			ent->splashMethodOfDeath))
+		else
 		{
-			g_entities[ent->r.ownerNum].client->accuracy_hits++;
+			g_clothBlastByCgame = G_ClothBlastByCgame(ent);	// not a map explosion: its EV_MISSILE_MISS blows the cloth
+			const qboolean splashHit = g_radius_damage(ent->r.currentOrigin, ent->parent, ent->splashDamage, ent->splashRadius, ent, ent,
+				ent->splashMethodOfDeath);
+			g_clothBlastByCgame = qfalse;
+			if (splashHit)
+			{
+				g_entities[ent->r.ownerNum].client->accuracy_hits++;
+			}
 		}
 
 		trap->LinkEntity((sharedEntity_t*)ent);
@@ -3944,8 +3950,11 @@ void laserTrapExplode(gentity_t* self)
 
 	if (self->activator)
 	{
+		// not a map explosion: its EV_MISSILE_MISS below blows the cloth
+		g_clothBlastByCgame = self->s.weapon != WP_FLECHETTE ? G_ClothBlastByCgame(self) : qfalse;
 		g_radius_damage(self->r.currentOrigin, self->activator, self->splashDamage, self->splashRadius, self, self,
 			MOD_TRIP_MINE_SPLASH/*MOD_LT_SPLASH*/);
+		g_clothBlastByCgame = qfalse;
 	}
 
 	if (self->s.weapon != WP_FLECHETTE)
@@ -5358,7 +5367,7 @@ static void WP_FireMelee(gentity_t* ent, qboolean alt_fire)
 					switch (ent->client->pers.botclass)
 					{
 					case BCLASS_WAMPA:
-						dmg = anim == BOTH_ATTACK3 ? Q_irand(10, 15) : Q_irand(20, 30);
+						dmg = (anim == BOTH_ATTACK3 || anim == BOTH_ATTACK3_BDROID) ? Q_irand(10, 15) : Q_irand(20, 30);
 						break;
 					case BCLASS_RANCOR:
 						dmg = anim == BOTH_MELEE2 ? Q_irand(35, 50) : Q_irand(40, 55);
@@ -5367,7 +5376,7 @@ static void WP_FireMelee(gentity_t* ent, qboolean alt_fire)
 						dmg = 8;
 						break;
 					case BCLASS_MINEMONSTER:
-						dmg = anim == BOTH_ATTACK2 ? 10 : 5;
+						dmg = (anim == BOTH_ATTACK2 || anim == BOTH_ATTACK2_CLO || anim == BOTH_ATTACK2_JANGO) ? 10 : 5;
 						break;
 					default:
 						break;
@@ -6946,7 +6955,6 @@ static int WV_PickVariant(const gentity_t* self, const int weapon)
 	return candidates[(WV_NameHash(name) + (unsigned)self->s.number * (self->s.eType == ET_NPC ? 7u : 0u)) % (unsigned)num_candidates];
 }
 
-
 // ---------------------------------------------------------------------------------------------------------------
 // Personal shields (2026-11-16, DH; from Jedi Knight Galaxies, see weapons.h / ext_data/sje_shields.dat)
 // ---------------------------------------------------------------------------------------------------------------
@@ -7237,9 +7245,9 @@ void G_WeaponVariantThink(gentity_t* ent)
 	const int weapon = cl->ps.weapon;
 
 	if (weapon == WP_SABER || BG_HasWeapon(cl->ps.stats, WP_SABER) || ent->s.NPC_class == CLASS_VEHICLE
-		|| WV_IsStormtrooper(ent))
+		|| WV_IsStormtrooper(ent) || (ent->NPC && (cl->NPC_class == CLASS_BOBAFETT || cl->NPC_class == CLASS_MANDO)))
 	{
-		// saber users never (DH), vehicles neither, nor stormtroopers (stock guns, as SP, DH 2026-11-18)
+		// saber users never (DH), vehicles neither, nor stormtroopers (stock guns, as SP, DH 2026-11-18); nor NPC Boba / Mando (own guns + flamethrower, 2026-12-03)
 		cl->ps.weaponVariant = 0;
 		return;
 	}
@@ -7346,6 +7354,10 @@ static void G_AIStartReload(gentity_t* ent)
 	if (BG_HasAnimation(ent->localAnimIndex, BOTH_RELOAD))
 	{
 		NPC_SetAnim(ent, SETANIM_TORSO, BOTH_RELOAD, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD | SETANIM_FLAG_RESTART);
+	}
+	{
+		extern void G_GunStancePlay(gentity_t* ent, int clip); // bg_pmove.c
+		G_GunStancePlay(ent, 4); // GUNCLIP_RELOAD: standing in a gun stance, the weapon set's whole-body reload (bg_gunStance)
 	}
 	G_SoundOnEnt(ent, CHAN_WEAPON, "sound/weapons/reload.mp3");
 
@@ -7875,7 +7887,7 @@ static void G_EmplacedChairDetach(gentity_t* gun)
 	if (user->inuse)
 	{
 		static const float around[8][2] = {
-			{ -56, 0 }, { 56, 0 }, { 0, 56 }, { 0, -56 }, { -48, 48 }, { -48, -48 }, { 48, 48 }, { 48, -48 }
+			{ -56, 0 },{ 56, 0 },{ 0, 56 },{ 0, -56 },{ -48, 48 },{ -48, -48 },{ 48, 48 },{ 48, -48 }
 		};
 		vec3_t spot = { 0 }, fwd = { 0 }, right = { 0 };
 		trace_t tr = { 0 };
@@ -8546,89 +8558,11 @@ void SP_emplaced_gun(gentity_t* ent)
 	trap->LinkEntity((sharedEntity_t*)ent);
 }
 
+extern void G_SpawnMapEWeb(gentity_t* ent); // g_items.c: a standing E-Web on the portable one's code (2026-11-30)
+
 void SP_emplaced_eweb(gentity_t* ent)
 {
-	const char* name = "models/map_objects/hoth/eweb_model.glm";
-	vec3_t down = { 0 };
-	trace_t tr = { 0 };
-
-	//make sure our assets are precached
-	RegisterItem(BG_FindItemForWeapon(WP_EMPLACED_GUN));
-
-	ent->r.contents = CONTENTS_SOLID;
-	ent->s.solid = SOLID_BBOX;
-
-	ent->genericValue5 = 0;
-
-	VectorSet(ent->r.mins, -30, -20, 8);
-	VectorSet(ent->r.maxs, 30, 20, 60);
-
-	VectorCopy(ent->s.origin, down);
-
-	down[2] -= 1024;
-
-	trap->Trace(&tr, ent->s.origin, ent->r.mins, ent->r.maxs, down, ent->s.number, MASK_SOLID, qfalse, 0, 0);
-
-	if (tr.fraction != 1 && !tr.allsolid && !tr.startsolid)
-	{
-		VectorCopy(tr.endpos, ent->s.origin);
-	}
-
-	ent->spawnflags |= 4; // deadsolid
-
-	ent->health = EMPLACED_GUN_HEALTH;
-
-	if (ent->spawnflags & EMPLACED_CANRESPAWN)
-	{
-		//make it somewhat easier to kill if it can respawn
-		ent->health *= 0.4;
-	}
-
-	ent->maxHealth = ent->health;
-	G_ScaleNetHealth(ent);
-
-	ent->genericValue4 = 0;
-
-	ent->takedamage = qtrue;
-	ent->pain = emplaced_gun_pain;
-	ent->die = emplaced_gun_die;
-
-	// being caught in this thing when it blows would be really bad.
-	ent->splashDamage = 80;
-	ent->splashRadius = 128;
-
-	// amount of ammo that this little poochie has
-	G_SpawnInt("count", "600", &ent->count);
-
-	G_SpawnFloat("constraint", "60", &ent->s.origin2[0]);
-
-	ent->s.modelIndex = G_model_index((char*)name);
-	ent->s.modelGhoul2 = 1;
-	ent->s.g2radius = 110;
-
-	//so the cgame knows for sure that we're an emplaced weapon
-	ent->s.weapon = WP_EMPLACED_GUN;
-
-	G_SetOrigin(ent, ent->s.origin);
-
-	// store base angles for later
-	VectorCopy(ent->s.angles, ent->pos1);
-	VectorCopy(ent->s.angles, ent->r.currentAngles);
-	VectorCopy(ent->s.angles, ent->s.apos.trBase);
-
-	ent->think = emplaced_gun_update;
-	ent->nextthink = level.time + 50;
-
-	ent->use = emplaced_gun_realuse;
-
-	ent->r.svFlags |= SVF_PLAYER_USABLE;
-
-	ent->s.pos.trType = TR_STATIONARY;
-
-	ent->s.owner = MAX_CLIENTS + 1;
-	ent->s.shouldtarget = qtrue;
-
-	trap->LinkEntity((sharedEntity_t*)ent);
+	G_SpawnMapEWeb(ent);
 }
 
 //SS_BLASTER (2026-10-14)===================================================================
