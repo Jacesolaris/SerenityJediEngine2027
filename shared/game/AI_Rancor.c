@@ -1991,6 +1991,11 @@ void Rancor_Attack(const float distance, const qboolean do_charge, const qboolea
 
 	// Need to do delayed damage since the attack animations encapsulate multiple mini-attacks
 
+	// (2026-12-04) the victim he holds, kept for the whole damage step: killing him (G_Damage) lets go of him and
+	// clears NPC->activator - the chomp sound after it then read a NULL entity and the MP server crashed (a rancor
+	// map, players joining / a bot kicked). The kill uses the victim's own health (NPC->enemy may be someone else or NULL).
+	gentity_t* const victim = NPCS.NPC->activator;
+
 	if (TIMER_Done2(NPCS.NPC, "attack_dmg", qtrue))
 	{
 		vec3_t shake_pos = { 0 };
@@ -2009,20 +2014,20 @@ void Rancor_Attack(const float distance, const qboolean do_charge, const qboolea
 			CGCam_BlockShakeMP(shake_pos, NULL, 0.25f, 100);
 			break;
 		case BOTH_ATTACK1:
-			if (NPCS.NPC->count == 1 && NPCS.NPC->activator)
+			if (NPCS.NPC->count == 1 && victim)
 			{
-				G_Damage(NPCS.NPC->activator, NPCS.NPC, NPCS.NPC, vec3_origin, NPCS.NPC->activator->r.currentOrigin, Q_irand(50, 80), DAMAGE_NO_ARMOR | DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+				G_Damage(victim, NPCS.NPC, NPCS.NPC, vec3_origin, victim->r.currentOrigin, Q_irand(50, 80), DAMAGE_NO_ARMOR | DAMAGE_NO_KNOCKBACK, MOD_MELEE);
 
-				if (NPCS.NPC->activator->health <= 0)
+				if (victim->health <= 0)
 				{
 					//killed him
 					//make it look like we bit his head off
-					G_Dismember(NPCS.NPC->activator, NPCS.NPC, NPCS.NPC->activator->r.currentOrigin, G2_MODELPART_HEAD);
-					NPCS.NPC->activator->client->ps.forceHandExtend = HANDEXTEND_NONE;
-					NPCS.NPC->activator->client->ps.forceHandExtendTime = 0;
-					NPC_SetAnim(NPCS.NPC->activator, SETANIM_BOTH, BOTH_SWIM_IDLE1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+					G_Dismember(victim, NPCS.NPC, victim->r.currentOrigin, G2_MODELPART_HEAD);
+					if (victim->client) victim->client->ps.forceHandExtend = HANDEXTEND_NONE;
+					if (victim->client) victim->client->ps.forceHandExtendTime = 0;
+					NPC_SetAnim(victim, SETANIM_BOTH, BOTH_SWIM_IDLE1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 				}
-				G_Sound(NPCS.NPC->activator, CHAN_AUTO, G_SoundIndex("sound/chars/rancor/chomp.wav"));
+				G_Sound(victim, CHAN_AUTO, G_SoundIndex("sound/chars/rancor/chomp.wav"));
 			}
 			break;
 		case BOTH_ATTACK2:
@@ -2030,28 +2035,28 @@ void Rancor_Attack(const float distance, const qboolean do_charge, const qboolea
 		case BOTH_ATTACK11:
 			//try to grab
 			Rancor_Swing(NPCS.NPC->client->renderInfo.handRBolt, qtrue);
-			G_Sound(NPCS.NPC->activator, CHAN_AUTO, G_SoundIndex(va("sound/chars/rancor/swipe%d.wav", Q_irand(1, 3))));
+			G_Sound(NPCS.NPC->activator ? NPCS.NPC->activator : NPCS.NPC, CHAN_AUTO, G_SoundIndex(va("sound/chars/rancor/swipe%d.wav", Q_irand(1, 3)))); // (2026-12-04) no one grabbed: activator is NULL
 			break;
 		case BOTH_ATTACK3:
-			if (NPCS.NPC->count == 1 && NPCS.NPC->activator)
+			if (NPCS.NPC->count == 1 && victim)
 			{
 				//cut in half
-				if (NPCS.NPC->activator->client)
+				if (victim->client)
 				{
-					G_Dismember(NPCS.NPC->activator, NPCS.NPC, NPCS.NPC->activator->r.currentOrigin, G2_MODELPART_WAIST);
+					G_Dismember(victim, NPCS.NPC, victim->r.currentOrigin, G2_MODELPART_WAIST);
 				}
 				//KILL
-				G_Damage(NPCS.NPC->activator, NPCS.NPC, NPCS.NPC, vec3_origin, NPCS.NPC->activator->r.currentOrigin, NPCS.NPC->enemy->health + 9999, DAMAGE_NO_PROTECTION | DAMAGE_NO_ARMOR | DAMAGE_NO_KNOCKBACK | DAMAGE_NO_HIT_LOC, MOD_MELEE);
+				G_Damage(victim, NPCS.NPC, NPCS.NPC, vec3_origin, victim->r.currentOrigin, victim->health + 9999, DAMAGE_NO_PROTECTION | DAMAGE_NO_ARMOR | DAMAGE_NO_KNOCKBACK | DAMAGE_NO_HIT_LOC, MOD_MELEE);
 
-				if (NPCS.NPC->activator->client)
+				if (victim->client)
 				{
-					NPCS.NPC->activator->client->ps.forceHandExtend = HANDEXTEND_NONE;
-					NPCS.NPC->activator->client->ps.forceHandExtendTime = 0;
-					NPC_SetAnim(NPCS.NPC->activator, SETANIM_BOTH, BOTH_SWIM_IDLE1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+					if (victim->client) victim->client->ps.forceHandExtend = HANDEXTEND_NONE;
+					if (victim->client) victim->client->ps.forceHandExtendTime = 0;
+					NPC_SetAnim(victim, SETANIM_BOTH, BOTH_SWIM_IDLE1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 				}
 				TIMER_Set(NPCS.NPC, "attack_dmg2", 1350);
-				G_Sound(NPCS.NPC->activator, CHAN_AUTO, G_SoundIndex("sound/chars/rancor/swipehit.wav"));
-				G_AddEvent(NPCS.NPC->activator, EV_JUMP, NPCS.NPC->activator->health);
+				G_Sound(victim, CHAN_AUTO, G_SoundIndex("sound/chars/rancor/swipehit.wav"));
+				G_AddEvent(victim, EV_JUMP, victim->health);
 			}
 			break;
 		default:;
@@ -2071,26 +2076,26 @@ void Rancor_Attack(const float distance, const qboolean do_charge, const qboolea
 		case BOTH_ATTACK2:
 			break;
 		case BOTH_ATTACK3:
-			if (NPCS.NPC->count == 1 && NPCS.NPC->activator)
+			if (NPCS.NPC->count == 1 && victim)
 			{
 				//swallow victim
-				G_Sound(NPCS.NPC->activator, CHAN_AUTO, G_SoundIndex("sound/chars/rancor/chomp.wav"));
+				G_Sound(victim, CHAN_AUTO, G_SoundIndex("sound/chars/rancor/chomp.wav"));
 				//FIXME: sometimes end up with a live one in our mouths?
 				//just make sure they're dead
-				if (NPCS.NPC->activator->health > 0)
+				if (victim->health > 0)
 				{
 					//cut in half
-					G_Dismember(NPCS.NPC->activator, NPCS.NPC, NPCS.NPC->activator->r.currentOrigin, G2_MODELPART_WAIST);
+					G_Dismember(victim, NPCS.NPC, victim->r.currentOrigin, G2_MODELPART_WAIST);
 					//KILL
-					G_Damage(NPCS.NPC->activator, NPCS.NPC, NPCS.NPC, vec3_origin, NPCS.NPC->activator->r.currentOrigin, NPCS.NPC->enemy->health + 9999, DAMAGE_NO_PROTECTION | DAMAGE_NO_ARMOR | DAMAGE_NO_KNOCKBACK | DAMAGE_NO_HIT_LOC, MOD_MELEE);
-					NPCS.NPC->activator->client->ps.forceHandExtend = HANDEXTEND_NONE;
-					NPCS.NPC->activator->client->ps.forceHandExtendTime = 0;
-					NPC_SetAnim(NPCS.NPC->activator, SETANIM_BOTH, BOTH_SWIM_IDLE1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-					G_AddEvent(NPCS.NPC->activator, EV_JUMP, NPCS.NPC->activator->health);
+					G_Damage(victim, NPCS.NPC, NPCS.NPC, vec3_origin, victim->r.currentOrigin, victim->health + 9999, DAMAGE_NO_PROTECTION | DAMAGE_NO_ARMOR | DAMAGE_NO_KNOCKBACK | DAMAGE_NO_HIT_LOC, MOD_MELEE);
+					if (victim->client) victim->client->ps.forceHandExtend = HANDEXTEND_NONE;
+					if (victim->client) victim->client->ps.forceHandExtendTime = 0;
+					NPC_SetAnim(victim, SETANIM_BOTH, BOTH_SWIM_IDLE1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+					G_AddEvent(victim, EV_JUMP, victim->health);
 				}
-				if (NPCS.NPC->activator->client)
+				if (victim->client)
 				{
-					NPCS.NPC->activator->client->ps.eFlags |= EF_NODRAW;
+					victim->client->ps.eFlags |= EF_NODRAW;
 				}
 				NPCS.NPC->count = 2;
 				TIMER_Set(NPCS.NPC, "clearGrabbed", 2600);

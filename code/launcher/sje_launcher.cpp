@@ -5,10 +5,13 @@ SerenityJediEngine2027 launcher
 
 A window like the Jedi Academy launcher, in the SerenityJediEngine blue: SINGLEPLAYER, MULTIPLAYER, SETTINGS and EXIT,
 with UPDATES / MODDB / YOUTUBE below the version at the bottom left.
-- MULTIPLAYER opens its own list: START MULTIPLAYER, START SERVER and BACK. START SERVER runs
+- MULTIPLAYER opens its own list: START MULTIPLAYER, SET UP A SERVER and BACK. SET UP A SERVER (2026-12-05) is a
+  panel like SETTINGS: the game type (a preset per game type, Launcher-<type>-Server.cfg in the mod's pk3s), the
+  server's name, message, passwords, LAN / internet, players, bots and limits. Its START SERVER writes
+  Launcher-Host.cfg (the preset, then the host's choices, then the first map) into the Documents mod folder and runs
   "Launcher-Server.bat" in its own console window. The bat is built into the launcher (texts/Launcher-Server.bat,
-  written to %TEMP% and run from the game folder) and execs Launcher-Server.cfg from SerenityJediEngine2027-Assets-1.pk3,
-  so players do not see either file. The launcher stays open (so the game can be started next, to join the server).
+  written to %TEMP% and run from the game folder), so players do not see it. The launcher stays open (so the game can
+  be started next, to join the server).
 - SETTINGS: graphic mode, display, resolution and controller (written into the game's configs and passed as "+set"
   values on the command line), the launcher's music and its update check, and the installation check.
 - UPDATES: this build's date against the newest download on the SerenityJediEngine ModDB page (read in the background
@@ -89,6 +92,19 @@ namespace
 	constexpr int kHitOpenFolder = 161;
 	constexpr int kHitStartPending = 162;
 	constexpr int kHitList = 163;        // the list (wheel)
+	constexpr int kHitSrvField = 170;    // SET UP A SERVER: the text fields are 170..174 (ServerField)
+	constexpr int kHitSrvLan = 180;
+	constexpr int kHitSrvNet = 181;
+	constexpr int kHitSrvMaxPrev = 182;  // the < of an arrow pair; its > is the next number
+	constexpr int kHitSrvTypePrev = 184;
+	constexpr int kHitSrvBotsPrev = 186;
+	constexpr int kHitSrvTimePrev = 188;
+	constexpr int kHitSrvScorePrev = 190;
+	constexpr int kHitSrvFfPrev = 192;
+	constexpr int kHitSrvDefaults = 194;
+	constexpr int kHitSrvStart = 195;
+	constexpr int kHitSrvNpcOff = 196;   // MISSIONS: ALLOW NPCS
+	constexpr int kHitSrvNpcOn = 197;
 
 	// background music: MCI plays the MP3 (from a temp file), PlaySound the menu sound alongside
 	const wchar_t* const kMusicAlias = L"sje_launcher_music";
@@ -141,7 +157,7 @@ namespace
 	const Gdiplus::Color kAmber(255, 235, 170, 70);       // missing, a newer update
 	const Gdiplus::Color kRed(255, 235, 85, 75);          // extra, can't start
 
-	enum class Page { Main, Settings, Multiplayer, Updates, Install };
+	enum class Page { Main, Settings, Multiplayer, Updates, Install, Server };
 
 	// the game's config files (in the mod folder of the Documents home, else of the install folder)
 	const wchar_t* const kSPConfig = L"SerenityJediEngine2027-SP.cfg";
@@ -169,6 +185,24 @@ namespace
 		bool music = true;          // launcher background music (speaker button)
 		bool check_updates = true;  // read the ModDB downloads page when the launcher starts
 		Resolution resolution = { 0, 0 }; // { 0, 0 } = desktop
+	};
+
+	// SET UP A SERVER's choices (the ini's [Server]); -1: what the game type's preset says
+	struct ServerOptions
+	{
+		std::wstring hostname = L"SerenityJediEngine2027";
+		std::wstring motd;           // empty = the preset's
+		std::wstring password;       // g_password: empty = anyone can join
+		std::wstring admin_password; // g_adminpassword: empty = no admin login
+		std::wstring map;            // empty = the preset's map cycle
+		int gametype = 0;            // which of kServerGametypes (its preset sets g_gametype)
+		bool internet = true;        // dedicated 2 (listed on the master servers), else 1 (LAN)
+		int max_players = 16;
+		int bots = -1;
+		int time_limit = -1;
+		int score_limit = -1;
+		int friendly_fire = -1;      // -1 preset, 0 off, 1 on
+		bool allow_npc = true;       // Missions: g_allowNPC 1 every NPC of the level, 0 only the NPCs the mission needs
 	};
 
 	// the installation check
@@ -209,6 +243,8 @@ namespace
 		HWND hwnd = nullptr;
 		std::wstring folder; // where the launcher (and the game exes) are
 		Settings settings;
+		ServerOptions server;  // SET UP A SERVER
+		int server_focus = -1; // its text field being typed in (ServerField), -1 none
 		Page page = Page::Main;
 		int hover = kHitNone;
 		int pressed = kHitNone;
@@ -421,6 +457,8 @@ namespace
 
 	void LoadGameConfig(); // below, with the other game config code
 
+	void LoadServerOptions(); // with SET UP A SERVER
+
 	void LoadSettings()
 	{
 		const std::wstring ini = IniPath();
@@ -433,6 +471,7 @@ namespace
 		GetPrivateProfileStringW(L"Updates", L"Seen", L"", seen, 64, ini.c_str());
 		g_launcher.seen_update = seen;
 		LoadGameConfig(); // renderer, display, resolution: what the game's config says
+		LoadServerOptions();
 	}
 
 	void SaveSettings()
@@ -1241,7 +1280,7 @@ namespace
 	{
 		if (g_launcher.page == Page::Multiplayer)
 		{
-			static const wchar_t* const mp_labels[3] = { L"START MULTIPLAYER", L"START SERVER", L"BACK" };
+			static const wchar_t* const mp_labels[3] = { L"START MULTIPLAYER", L"SET UP A SERVER", L"BACK" };
 			return mp_labels[index];
 		}
 		static const wchar_t* const labels[kButtonCount] = { L"SINGLEPLAYER", L"MULTIPLAYER", L"SETTINGS", L"EXIT" };
@@ -1624,6 +1663,424 @@ namespace
 		DrawBack(g);
 	}
 
+	// ------------------------------------------------------------------------------------------
+	// SET UP A SERVER (2026-12-05): MULTIPLAYER > SET UP A SERVER. The host picks a game type (a preset: one server
+	// config per game type, Launcher-<type>-Server.cfg in the mod folder's pk3s, each with its game type, limits, bots
+	// and map cycle, each a whole server config) and the server's own settings. START SERVER writes
+	// Launcher-Host.cfg (into the Documents mod folder, where the server reads configs too): it execs the preset, sets
+	// what the host chose, then starts the first map (the preset's cycle, or the map the host typed). The preset only
+	// defines its cycle (d1, d2, ...) and does not start it, so nothing it sets comes after the host's choices. The
+	// choices are kept in the ini's [Server].
+	// ------------------------------------------------------------------------------------------
+
+	const wchar_t* const kHostConfig = L"Launcher-Host.cfg";
+
+	struct ServerGametype
+	{
+		const wchar_t* name;
+		const wchar_t* config; // the preset
+		const wchar_t* about;
+		const wchar_t* score;  // the cvar of its score limit ("" none)
+	};
+
+	// the game types SerenityJediEngine2027 plays in MP (ui/SJE_MP/gameinfo.txt), in the menu's order
+	const ServerGametype kServerGametypes[] = {
+		{ L"FREE FOR ALL", L"Launcher-FFA-Server.cfg", L"Everyone against everyone.", L"fraglimit" },
+		{ L"TEAM FFA", L"Launcher-TFFA-Server.cfg", L"Two teams, the most kills wins.", L"fraglimit" },
+		{ L"CAPTURE THE FLAG", L"Launcher-CTF-Server.cfg", L"Take the other team's flag to your base.", L"capturelimit" },
+		{ L"MISSIONS", L"Launcher-SP-Server.cfg", L"The single player missions, together against the NPCs.", L"" },
+	};
+	constexpr int kServerGametypeCount = static_cast<int>(sizeof(kServerGametypes) / sizeof(kServerGametypes[0]));
+
+	// the most players the chosen game type allows: MISSIONS (GT_SINGLE_PLAYER, Launcher-SP-Server.cfg) is for up to
+	// 4 players together
+	int ServerMaxPlayersLimit()
+	{
+		return std::wstring(kServerGametypes[g_launcher.server.gametype].config) == L"Launcher-SP-Server.cfg" ? 4 : 32;
+	}
+
+	// Missions (GT_SINGLE_PLAYER): no bots, the level's NPCs instead (Allow NPCs)
+	bool ServerIsMissions()
+	{
+		return ServerMaxPlayersLimit() == 4;
+	}
+
+	int ServerMaxPlayers()
+	{
+		return (std::min)(g_launcher.server.max_players, ServerMaxPlayersLimit());
+	}
+
+	// the choices of the arrows; -1 = what the preset says
+	const int kServerBots[] = { -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14 };
+	const int kServerTimes[] = { -1, 0, 5, 10, 15, 20, 25, 30, 40, 45, 60, 90, 120 };
+	const int kServerScores[] = { -1, 0, 1, 2, 3, 5, 8, 10, 15, 20, 25, 30, 40, 50, 75, 100 };
+
+	enum ServerField { kFieldName, kFieldMotd, kFieldPassword, kFieldAdmin, kFieldMap, kFieldCount };
+
+	std::wstring& ServerText(const int field)
+	{
+		ServerOptions& o = g_launcher.server;
+		switch (field)
+		{
+		case kFieldName: return o.hostname;
+		case kFieldMotd: return o.motd;
+		case kFieldPassword: return o.password;
+		case kFieldAdmin: return o.admin_password;
+		default: return o.map;
+		}
+	}
+
+	size_t ServerTextMax(const int field)
+	{
+		return field == kFieldMotd ? 100 : field == kFieldMap ? 63 : 48;
+	}
+
+	// what may go into a field: the config writes it between quotes, so no quotes or ; (a new command), no control
+	// characters
+	bool ServerTextChar(const wchar_t c)
+	{
+		return c >= 32 && c != L'"' && c != L';' && c != 127;
+	}
+
+	void LoadServerOptions()
+	{
+		const std::wstring ini = IniPath();
+		ServerOptions& o = g_launcher.server;
+		wchar_t buf[256] = {};
+		GetPrivateProfileStringW(L"Server", L"Name", L"SerenityJediEngine2027", buf, 256, ini.c_str());
+		o.hostname = buf;
+		GetPrivateProfileStringW(L"Server", L"Motd", L"", buf, 256, ini.c_str());
+		o.motd = buf;
+		GetPrivateProfileStringW(L"Server", L"Password", L"", buf, 256, ini.c_str());
+		o.password = buf;
+		GetPrivateProfileStringW(L"Server", L"AdminPassword", L"", buf, 256, ini.c_str());
+		o.admin_password = buf;
+		GetPrivateProfileStringW(L"Server", L"Map", L"", buf, 256, ini.c_str());
+		o.map = buf;
+		o.gametype = (std::max)(0, (std::min)(kServerGametypeCount - 1, static_cast<int>(GetPrivateProfileIntW(L"Server", L"GameType", 0, ini.c_str()))));
+		o.internet = GetPrivateProfileIntW(L"Server", L"Internet", 1, ini.c_str()) != 0;
+		o.max_players = (std::max)(2, (std::min)(32, static_cast<int>(GetPrivateProfileIntW(L"Server", L"MaxPlayers", 16, ini.c_str()))));
+		o.bots = static_cast<int>(GetPrivateProfileIntW(L"Server", L"Bots", -1, ini.c_str()));
+		o.time_limit = static_cast<int>(GetPrivateProfileIntW(L"Server", L"TimeLimit", -1, ini.c_str()));
+		o.score_limit = static_cast<int>(GetPrivateProfileIntW(L"Server", L"ScoreLimit", -1, ini.c_str()));
+		o.friendly_fire = (std::max)(-1, (std::min)(1, static_cast<int>(GetPrivateProfileIntW(L"Server", L"FriendlyFire", -1, ini.c_str()))));
+		o.allow_npc = GetPrivateProfileIntW(L"Server", L"AllowNPC", 1, ini.c_str()) != 0;
+		for (int field = 0; field < kFieldCount; field++)
+		{
+			std::wstring& s = ServerText(field);
+			s.erase(std::remove_if(s.begin(), s.end(), [](const wchar_t c) { return !ServerTextChar(c); }), s.end());
+			if (s.size() > ServerTextMax(field))
+			{
+				s.resize(ServerTextMax(field));
+			}
+		}
+	}
+
+	void SaveServerOptions()
+	{
+		const std::wstring ini = IniPath();
+		const ServerOptions& o = g_launcher.server;
+		WritePrivateProfileStringW(L"Server", L"Name", o.hostname.c_str(), ini.c_str());
+		WritePrivateProfileStringW(L"Server", L"Motd", o.motd.c_str(), ini.c_str());
+		WritePrivateProfileStringW(L"Server", L"Password", o.password.c_str(), ini.c_str());
+		WritePrivateProfileStringW(L"Server", L"AdminPassword", o.admin_password.c_str(), ini.c_str());
+		WritePrivateProfileStringW(L"Server", L"Map", o.map.c_str(), ini.c_str());
+		WritePrivateProfileStringW(L"Server", L"GameType", std::to_wstring(o.gametype).c_str(), ini.c_str());
+		WritePrivateProfileStringW(L"Server", L"Internet", o.internet ? L"1" : L"0", ini.c_str());
+		WritePrivateProfileStringW(L"Server", L"MaxPlayers", std::to_wstring(o.max_players).c_str(), ini.c_str());
+		WritePrivateProfileStringW(L"Server", L"Bots", std::to_wstring(o.bots).c_str(), ini.c_str());
+		WritePrivateProfileStringW(L"Server", L"TimeLimit", std::to_wstring(o.time_limit).c_str(), ini.c_str());
+		WritePrivateProfileStringW(L"Server", L"ScoreLimit", std::to_wstring(o.score_limit).c_str(), ini.c_str());
+		WritePrivateProfileStringW(L"Server", L"FriendlyFire", std::to_wstring(o.friendly_fire).c_str(), ini.c_str());
+		WritePrivateProfileStringW(L"Server", L"AllowNPC", o.allow_npc ? L"1" : L"0", ini.c_str());
+	}
+
+	// a cfg value: UTF-8, between quotes (the characters that would break it never get in: ServerTextChar)
+	std::string CfgValue(const std::wstring& s)
+	{
+		std::wstring clean;
+		for (const wchar_t c : s)
+		{
+			if (ServerTextChar(c))
+			{
+				clean += c;
+			}
+		}
+		if (clean.empty())
+		{
+			return "\"\"";
+		}
+		const int n = WideCharToMultiByte(CP_UTF8, 0, clean.c_str(), -1, nullptr, 0, nullptr, nullptr);
+		std::string out(n > 0 ? n - 1 : 0, '\0');
+		if (n > 1)
+		{
+			WideCharToMultiByte(CP_UTF8, 0, clean.c_str(), -1, &out[0], n, nullptr, nullptr);
+		}
+		return "\"" + out + "\"";
+	}
+
+	std::string NarrowAscii(const wchar_t* s)
+	{
+		std::string out;
+		for (; *s; s++)
+		{
+			out += static_cast<char>(*s < 128 ? *s : '?');
+		}
+		return out;
+	}
+
+	// Writes Launcher-Host.cfg where the server reads configs (the Documents mod folder; the install's mod folder
+	// when there is no Documents folder). Empty string on failure, else the file.
+	std::wstring WriteHostConfig()
+	{
+		const ServerOptions& o = g_launcher.server;
+		const ServerGametype& type = kServerGametypes[o.gametype];
+		std::string cfg;
+		cfg += "// Launcher-Host.cfg: written by the launcher (MULTIPLAYER > SET UP A SERVER) every time it starts a server.\n";
+		cfg += "// Edits here are lost: the launcher writes it again. The server's settings are in the preset it execs\n";
+		cfg += "// (Launcher-" "<type>-Server.cfg in the mod folder's pk3s).\n\n";
+		cfg += "exec " + NarrowAscii(type.config) + "\n\n";
+		cfg += "// the host's choices\n";
+		cfg += "seta sv_hostname " + CfgValue(o.hostname.empty() ? L"SerenityJediEngine2027" : o.hostname) + "\n";
+		if (!o.motd.empty())
+		{
+			cfg += "seta g_motd " + CfgValue(o.motd) + "\n"; // empty: the preset's
+		}
+		cfg += "seta g_password " + CfgValue(o.password) + "\n";
+		cfg += "seta g_needpass " + std::string(o.password.empty() ? "0" : "1") + "\n";
+		cfg += "seta g_adminpassword " + CfgValue(o.admin_password) + "\n";
+		cfg += "seta sv_maxclients " + std::to_string(ServerMaxPlayers()) + "\n"; // MISSIONS: no more than 4
+		if (o.friendly_fire >= 0)
+		{
+			cfg += "seta g_friendlyfire " + std::to_string(o.friendly_fire) + "\n";
+		}
+		if (ServerIsMissions())
+		{
+			cfg += "seta bot_minplayers 0\n"; // no bots on the missions
+			cfg += "seta g_allowNPC " + std::string(o.allow_npc ? "1" : "0") + "\n";
+		}
+		else if (o.bots >= 0)
+		{
+			cfg += "seta bot_minplayers " + std::to_string(o.bots) + "\n";
+		}
+		if (o.time_limit >= 0)
+		{
+			cfg += "seta timelimit " + std::to_string(o.time_limit) + "\n";
+		}
+		if (o.score_limit >= 0 && type.score[0])
+		{
+			cfg += "seta " + NarrowAscii(type.score) + " " + std::to_string(o.score_limit) + "\n";
+		}
+		cfg += "\n// start: the map the host chose, else the preset's map cycle\n";
+		if (!o.map.empty())
+		{
+			std::string map = CfgValue(o.map);
+			map = map.substr(1, map.size() - 2); // map takes the name without quotes
+			cfg += "map " + map + "\n";
+		}
+		else
+		{
+			cfg += "vstr d1\n";
+		}
+
+		std::wstring dir = HomeModFolder();
+		if (!dir.empty())
+		{
+			SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr); // the game makes it the first time it runs
+		}
+		if (dir.empty() || !PathIsDirectoryW(dir.c_str()))
+		{
+			dir = ModFolderPath();
+		}
+		const std::wstring file = dir + L"\\" + kHostConfig;
+		const HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+		if (h == INVALID_HANDLE_VALUE)
+		{
+			return {};
+		}
+		DWORD written = 0;
+		const bool ok = WriteFile(h, cfg.data(), static_cast<DWORD>(cfg.size()), &written, nullptr) && written == cfg.size();
+		CloseHandle(h);
+		return ok ? file : std::wstring();
+	}
+
+	// steps through a list of values (wraps around)
+	int StepIn(const int* list, const int count, const int value, const int dir)
+	{
+		int at = 0;
+		for (int i = 0; i < count; i++)
+		{
+			if (list[i] == value)
+			{
+				at = i;
+				break;
+			}
+		}
+		return list[(at + dir + count) % count];
+	}
+
+	std::wstring PresetOr(const int value, const wchar_t* none, const wchar_t* unit = L"")
+	{
+		return value < 0 ? L"PRESET" : value == 0 ? std::wstring(none) : std::to_wstring(value) + unit;
+	}
+
+	// a text field: click to type; Tab goes to the next one, Enter, Esc or a click elsewhere ends
+	void DrawTextField(Gdiplus::Graphics& g, const RECT& r, const int field, const wchar_t* placeholder, const bool secret)
+	{
+		const int id = kHitSrvField + field;
+		AddHot(r, id);
+		const bool focus = g_launcher.server_focus == field;
+		const bool lit = g_launcher.hover == id;
+		const Gdiplus::RectF box = ToRectF(r);
+		const Gdiplus::SolidBrush fill(focus ? Gdiplus::Color(225, 10, 26, 52) : Gdiplus::Color(170, 4, 10, 22));
+		g.FillRectangle(&fill, box);
+		Gdiplus::Pen edge(focus || lit ? kEdgeLit : kEdgeColor, focus ? 1.5f : 1.0f);
+		g.DrawRectangle(&edge, Gdiplus::RectF(box.X, box.Y, box.Width - 1.0f, box.Height - 1.0f));
+		const std::wstring& value = ServerText(field);
+		std::wstring shown = secret ? std::wstring(value.size(), L'\x2022') : value;
+		const Gdiplus::Font font(GetFonts().Ui(), 10.0f, Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
+		const Gdiplus::RectF text_box(box.X + 8.0f, box.Y, box.Width - 16.0f, box.Height);
+		Gdiplus::RectF bounds;
+		auto width = [&](const std::wstring& s)
+			{
+				if (s.empty())
+				{
+					return 0.0f;
+				}
+				Gdiplus::StringFormat fmt(Gdiplus::StringFormat::GenericTypographic());
+				fmt.SetFormatFlags(fmt.GetFormatFlags() | Gdiplus::StringFormatFlagsMeasureTrailingSpaces);
+				g.MeasureString(s.c_str(), -1, &font, Gdiplus::PointF(0, 0), &fmt, &bounds);
+				return bounds.Width;
+			};
+		while (shown.size() > 1 && width(shown) > text_box.Width - 4.0f)
+		{
+			shown.erase(0, 1); // the end stays in view while typing
+		}
+		if (value.empty() && !focus)
+		{
+			Text(g, placeholder, font, kDimText, text_box, Gdiplus::StringAlignmentNear, Gdiplus::StringAlignmentCenter, true);
+		}
+		else
+		{
+			Gdiplus::StringFormat fmt(Gdiplus::StringFormat::GenericTypographic());
+			fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+			fmt.SetFormatFlags(fmt.GetFormatFlags() | Gdiplus::StringFormatFlagsNoWrap);
+			const Gdiplus::SolidBrush brush(kTextLit);
+			g.DrawString(shown.c_str(), -1, &font, text_box, &fmt, &brush);
+		}
+		if (focus)
+		{
+			const Gdiplus::SolidBrush caret(kTextLit);
+			const Gdiplus::REAL cx = text_box.X + (std::min)(text_box.Width, width(shown)) + 1.0f;
+			g.FillRectangle(&caret, cx, box.Y + (box.Height - 16.0f) / 2.0f, 1.3f, 16.0f);
+		}
+	}
+
+	// < value > (as Resolution in SETTINGS)
+	void DrawStepper(Gdiplus::Graphics& g, const int x, const int y, const int w, const std::wstring& text, const int prev_id)
+	{
+		DrawArrow(g, MakeRect(x, y, 32, 30), false, prev_id);
+		DrawArrow(g, MakeRect(x + w - 32, y, 32, 30), true, prev_id + 1);
+		const RECT mid = MakeRect(x + 32, y, w - 64, 30);
+		const Gdiplus::SolidBrush fill(Gdiplus::Color(170, 4, 10, 22));
+		g.FillRectangle(&fill, ToRectF(mid));
+		Gdiplus::Pen edge(kEdgeColor, 1.0f);
+		g.DrawRectangle(&edge, ToRectF(MakeRect(x, y, w - 1, 29)));
+		const Gdiplus::Font font(GetFonts().Serif(), 10.0f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
+		Text(g, text, font, kTextLit, ToRectF(mid), Gdiplus::StringAlignmentCenter, Gdiplus::StringAlignmentCenter, true);
+	}
+
+	void DrawServer(Gdiplus::Graphics& g)
+	{
+		const ServerOptions& o = g_launcher.server;
+		const ServerGametype& type = kServerGametypes[o.gametype];
+		DrawPanel(g, L"SET UP A SERVER");
+		const int y0 = kPanel.top + 82;
+		constexpr int label_w = 150;
+		constexpr int control_w = kColumnWidth - label_w;
+		const int lc = kColumnLeft + label_w, rc = kColumnRight + label_w;
+		const int step = 46;
+
+		// the server
+		Heading(g, L"SERVER", kColumnLeft, y0, kColumnWidth);
+		int y = y0 + 44;
+		RowLabel(g, L"Server name", kColumnLeft, y, label_w);
+		DrawTextField(g, MakeRect(lc, y, control_w, 30), kFieldName, L"SerenityJediEngine2027", false);
+		y += step;
+		RowLabel(g, L"Message of the day", kColumnLeft, y, label_w);
+		DrawTextField(g, MakeRect(lc, y, control_w, 30), kFieldMotd, L"The preset's", false);
+		y += step;
+		RowLabel(g, L"Server password", kColumnLeft, y, label_w);
+		DrawTextField(g, MakeRect(lc, y, control_w, 30), kFieldPassword, L"None: anyone can join", true);
+		y += step;
+		RowLabel(g, L"Admin password", kColumnLeft, y, label_w);
+		DrawTextField(g, MakeRect(lc, y, control_w, 30), kFieldAdmin, L"None: no admin login", true);
+		y += step;
+		RowLabel(g, L"Visibility", kColumnLeft, y, label_w);
+		DrawChoice(g, MakeRect(lc, y, control_w, 30), L"LAN", L"INTERNET", o.internet, kHitSrvLan, kHitSrvNet);
+		y += step;
+		RowLabel(g, ServerMaxPlayersLimit() < 32 ? L"Max players (4 max)" : L"Max players", kColumnLeft, y, label_w);
+		DrawStepper(g, lc, y, control_w, std::to_wstring(ServerMaxPlayers()), kHitSrvMaxPrev);
+
+		// the game
+		Heading(g, L"GAME", kColumnRight, y0, kColumnWidth);
+		y = y0 + 44;
+		RowLabel(g, L"Game type", kColumnRight, y, label_w);
+		DrawStepper(g, rc, y, control_w, type.name, kHitSrvTypePrev);
+		y += step;
+		RowLabel(g, L"First map", kColumnRight, y, label_w);
+		DrawTextField(g, MakeRect(rc, y, control_w, 30), kFieldMap, L"The preset's map cycle", false);
+		y += step;
+		if (ServerIsMissions())
+		{
+			// no bots on the missions: the level's own NPCs (g_allowNPC; OFF: only the NPCs the mission needs)
+			RowLabel(g, L"Allow NPCs", kColumnRight, y, label_w);
+			DrawChoice(g, MakeRect(rc, y, control_w, 30), L"OFF", L"ON", o.allow_npc, kHitSrvNpcOff, kHitSrvNpcOn);
+		}
+		else
+		{
+			RowLabel(g, L"Bots", kColumnRight, y, label_w);
+			DrawStepper(g, rc, y, control_w, PresetOr(o.bots, L"NONE"), kHitSrvBotsPrev);
+		}
+		y += step;
+		RowLabel(g, L"Time limit", kColumnRight, y, label_w);
+		DrawStepper(g, rc, y, control_w, PresetOr(o.time_limit, L"NONE", L" MIN"), kHitSrvTimePrev);
+		y += step;
+		{
+			const std::wstring score = type.score;
+			RowLabel(g, score == L"capturelimit" ? L"Capture limit" : score == L"duel_fraglimit" ? L"Duel rounds" : L"Score limit",
+				kColumnRight, y, label_w);
+			if (score.empty())
+			{
+				const Gdiplus::Font note(GetFonts().Ui(), 9.5f, Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
+				Text(g, L"None for this game type", note, kDimText, ToRectF(MakeRect(rc, y, control_w, 30)),
+					Gdiplus::StringAlignmentCenter, Gdiplus::StringAlignmentCenter, true);
+			}
+			else
+			{
+				DrawStepper(g, rc, y, control_w, PresetOr(o.score_limit, L"NONE"), kHitSrvScorePrev);
+			}
+		}
+		y += step;
+		RowLabel(g, L"Friendly fire", kColumnRight, y, label_w);
+		DrawStepper(g, rc, y, control_w, o.friendly_fire < 0 ? L"PRESET" : o.friendly_fire ? L"ON" : L"OFF", kHitSrvFfPrev);
+
+		// what the game type is, and its preset
+		{
+			const Gdiplus::Font note(GetFonts().Ui(), 9.0f, Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
+			Text(g, std::wstring(type.about) + L"  Preset: " + type.config + L".  PRESET: what the preset sets.", note, kDimText,
+				Gdiplus::RectF(static_cast<Gdiplus::REAL>(kColumnLeft), static_cast<Gdiplus::REAL>(y + 40),
+					static_cast<Gdiplus::REAL>(kColumnRight + kColumnWidth - kColumnLeft), 20.0f),
+				Gdiplus::StringAlignmentCenter, Gdiplus::StringAlignmentNear, true);
+		}
+
+		// DEFAULTS, BACK and START SERVER
+		const int by = kPanel.bottom - 54;
+		DrawBarButton(g, MakeRect(kColumnLeft, by, 200, 34), L"DEFAULTS", kHitSrvDefaults, 12.0f);
+		DrawBack(g);
+		DrawBarButton(g, MakeRect(kColumnRight + kColumnWidth - 220, by, 220, 34), L"START SERVER", kHitSrvStart, 13.0f, true);
+	}
+
 	void DrawUpdates(Gdiplus::Graphics& g)
 	{
 		DrawPanel(g, L"UPDATES");
@@ -1896,6 +2353,10 @@ namespace
 			{
 				DrawUpdates(g);
 			}
+			else if (page == Page::Server)
+			{
+				DrawServer(g);
+			}
 			else
 			{
 				DrawInstall(g);
@@ -1959,7 +2420,9 @@ namespace
 	// Runs the dedicated server batch file in a console window of its own. The batch file is built into the launcher
 	// (IDR_SERVER_BAT, texts/Launcher-Server.bat) so players do not see or edit it: it is written to %TEMP% and run with
 	// the game folder as the current folder. It restarts the server when it crashes; closing its window stops it.
-	bool StartServer(const HWND hwnd)
+	// config: the cfg the server execs (SET UP A SERVER: Launcher-Host.cfg); internet: dedicated 2, else 1 (LAN). The
+	// bat reads both from SJE_SERVER_CFG / SJE_SERVER_DED, which the server's cmd inherits.
+	bool StartServer(const HWND hwnd, const std::wstring& config, const bool internet)
 	{
 		const std::wstring dedExe = g_launcher.folder + L"\\" + kDedExe;
 		if (!PathFileExistsW(dedExe.c_str()))
@@ -1985,6 +2448,8 @@ namespace
 		std::wstring cmd = L"\"" + std::wstring(comspec) + L"\" /c \"\"" + bat + L"\"\"";
 
 		SetEnvironmentVariableW(kLauncherEnv, kLauncherToken); // the server inherits it, as the game does
+		SetEnvironmentVariableW(L"SJE_SERVER_CFG", config.c_str());
+		SetEnvironmentVariableW(L"SJE_SERVER_DED", internet ? L"2" : L"1");
 
 		STARTUPINFOW si = { sizeof(si) };
 		PROCESS_INFORMATION pi = {};
@@ -2023,7 +2488,15 @@ namespace
 		if (what == 3)
 		{
 			PlaySfx();
-			if (StartServer(hwnd)) // the launcher stays open, to start the game and join
+			g_launcher.server_focus = -1;
+			SaveServerOptions();
+			if (WriteHostConfig().empty())
+			{
+				MessageBoxW(hwnd, L"Could not write the server's config (Launcher-Host.cfg) to the Documents mod folder.",
+					L"SerenityJediEngine2027", MB_OK | MB_ICONERROR);
+				return;
+			}
+			if (StartServer(hwnd, kHostConfig, g_launcher.server.internet)) // the launcher stays open, to start the game and join
 			{
 				g_launcher.pending_start = 0;
 				g_launcher.page = Page::Multiplayer;
@@ -2042,9 +2515,19 @@ namespace
 		const Page page = g_launcher.page;
 		const int pending = g_launcher.pending_start;
 		g_launcher.pending_start = 0;
+		g_launcher.server_focus = -1;
 		if (page == Page::Multiplayer)
 		{
 			g_launcher.page = Page::Main;
+		}
+		else if (page == Page::Server)
+		{
+			SaveServerOptions();
+			g_launcher.page = Page::Multiplayer;
+		}
+		else if (page == Page::Install && pending == 3)
+		{
+			g_launcher.page = Page::Server; // START SERVER of SET UP A SERVER
 		}
 		else if (page == Page::Install && !pending)
 		{
@@ -2109,7 +2592,7 @@ namespace
 				switch (hit)
 				{
 				case 0: TryStart(hwnd, 2); return;
-				case 1: TryStart(hwnd, 3); break;
+				case 1: PlaySfx(); g_launcher.page = Page::Server; break;
 				default: PlaySfx(); g_launcher.page = Page::Main; break;
 				}
 			}
@@ -2155,7 +2638,46 @@ namespace
 		case kHitStartPending:
 			TryStart(hwnd, g_launcher.pending_start);
 			return;
+		// SET UP A SERVER
+		case kHitSrvLan: g_launcher.server.internet = false; break;
+		case kHitSrvNpcOff: g_launcher.server.allow_npc = false; break;
+		case kHitSrvNpcOn: g_launcher.server.allow_npc = true; break;
+		case kHitSrvNet: g_launcher.server.internet = true; break;
+		case kHitSrvMaxPrev: { int& m = g_launcher.server.max_players; m = ServerMaxPlayers(); m = m <= 2 ? ServerMaxPlayersLimit() : m - 1; break; }
+		case kHitSrvMaxPrev + 1: { int& m = g_launcher.server.max_players; m = ServerMaxPlayers(); m = m >= ServerMaxPlayersLimit() ? 2 : m + 1; break; }
+		case kHitSrvTypePrev: { int& t = g_launcher.server.gametype; t = (t + kServerGametypeCount - 1) % kServerGametypeCount; break; }
+		case kHitSrvTypePrev + 1: { int& t = g_launcher.server.gametype; t = (t + 1) % kServerGametypeCount; break; }
+		case kHitSrvBotsPrev:
+		case kHitSrvBotsPrev + 1:
+			g_launcher.server.bots = StepIn(kServerBots, sizeof(kServerBots) / sizeof(int), g_launcher.server.bots, hit == kHitSrvBotsPrev ? -1 : 1);
+			break;
+		case kHitSrvTimePrev:
+		case kHitSrvTimePrev + 1:
+			g_launcher.server.time_limit = StepIn(kServerTimes, sizeof(kServerTimes) / sizeof(int), g_launcher.server.time_limit, hit == kHitSrvTimePrev ? -1 : 1);
+			break;
+		case kHitSrvScorePrev:
+		case kHitSrvScorePrev + 1:
+			g_launcher.server.score_limit = StepIn(kServerScores, sizeof(kServerScores) / sizeof(int), g_launcher.server.score_limit, hit == kHitSrvScorePrev ? -1 : 1);
+			break;
+		case kHitSrvFfPrev: { int& v = g_launcher.server.friendly_fire; v = v <= -1 ? 1 : v - 1; break; }
+		case kHitSrvFfPrev + 1: { int& v = g_launcher.server.friendly_fire; v = v >= 1 ? -1 : v + 1; break; }
+		case kHitSrvDefaults:
+		{
+			const int gametype = g_launcher.server.gametype;
+			g_launcher.server = ServerOptions();
+			g_launcher.server.gametype = gametype; // the game type stays
+			g_launcher.server_focus = -1;
+			break;
+		}
+		case kHitSrvStart:
+			TryStart(hwnd, 3);
+			InvalidateRect(hwnd, nullptr, FALSE);
+			return;
 		default:
+			if (hit >= kHitSrvField && hit < kHitSrvField + kFieldCount)
+			{
+				g_launcher.server_focus = hit - kHitSrvField;
+			}
 			break;
 		}
 		if (game_config)
@@ -2174,7 +2696,8 @@ namespace
 	bool SoundsOnHover(const int hit)
 	{
 		return (hit >= 0 && hit < 10) || hit == kHitBack || hit == kHitDownloads || hit == kHitCheckModdb ||
-			hit == kHitOpenCheck || hit == kHitCheckAgain || hit == kHitOpenFolder || hit == kHitStartPending;
+			hit == kHitOpenCheck || hit == kHitCheckAgain || hit == kHitOpenFolder || hit == kHitStartPending ||
+			hit == kHitSrvDefaults || hit == kHitSrvStart;
 	}
 
 	bool Clickable(const int hit)
@@ -2244,6 +2767,10 @@ namespace
 		}
 		case WM_LBUTTONDOWN:
 			g_launcher.pressed = HitTest(POINT{ GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) });
+			if (g_launcher.pressed < kHitSrvField || g_launcher.pressed >= kHitSrvField + kFieldCount)
+			{
+				g_launcher.server_focus = -1; // a click anywhere but a text field of SET UP A SERVER ends the typing
+			}
 			SetCapture(hwnd);
 			InvalidateRect(hwnd, nullptr, FALSE);
 			return 0;
@@ -2274,8 +2801,58 @@ namespace
 			}
 			return 0;
 		}
+		case WM_CHAR:
+			if (g_launcher.page == Page::Server && g_launcher.server_focus >= 0)
+			{
+				const wchar_t c = static_cast<wchar_t>(wparam);
+				std::wstring& text = ServerText(g_launcher.server_focus);
+				const size_t max = ServerTextMax(g_launcher.server_focus);
+				if (c == 8)
+				{
+					if (!text.empty())
+					{
+						text.pop_back();
+					}
+				}
+				else if (c == 9) // Tab, Shift+Tab: the next / previous field
+				{
+					g_launcher.server_focus = (g_launcher.server_focus + ((GetKeyState(VK_SHIFT) & 0x8000) ? kFieldCount - 1 : 1)) % kFieldCount;
+				}
+				else if (c == 13)
+				{
+					g_launcher.server_focus = -1;
+				}
+				else if (c == 22 && OpenClipboard(hwnd)) // Ctrl+V
+				{
+					const HANDLE data = GetClipboardData(CF_UNICODETEXT);
+					const wchar_t* pasted = data ? static_cast<const wchar_t*>(GlobalLock(data)) : nullptr;
+					if (pasted)
+					{
+						for (const wchar_t* t = pasted; *t && text.size() < max; t++)
+						{
+							if (ServerTextChar(*t))
+							{
+								text += *t;
+							}
+						}
+						GlobalUnlock(data);
+					}
+					CloseClipboard();
+				}
+				else if (ServerTextChar(c) && text.size() < max)
+				{
+					text += c;
+				}
+				InvalidateRect(hwnd, nullptr, FALSE);
+			}
+			return 0;
 		case WM_KEYDOWN:
-			if (wparam == VK_ESCAPE)
+			if (wparam == VK_ESCAPE && g_launcher.server_focus >= 0)
+			{
+				g_launcher.server_focus = -1; // Esc ends the typing first
+				InvalidateRect(hwnd, nullptr, FALSE);
+			}
+			else if (wparam == VK_ESCAPE)
 			{
 				if (g_launcher.page != Page::Main)
 				{
