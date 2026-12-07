@@ -6685,7 +6685,6 @@ static qboolean GunisBomb(const gentity_t* ent)
 	return qfalse;
 }
 
-extern qboolean PM_GunStanceStanding(const gentity_t* ent, const usercmd_t* cmd, int* gun_class); // bg_pmove.cpp
 extern void G_GunStanceReloadClip(gentity_t* ent); // bg_pmove.cpp
 static void G_CheckClientIdleGuns(gentity_t* ent, const usercmd_t* ucmd)
 {

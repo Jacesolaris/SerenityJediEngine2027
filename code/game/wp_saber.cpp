@@ -9098,7 +9098,7 @@ static qboolean WP_SaberBodyBoneFrame(gentity_t* victim, vec3_t org_out, vec3_t 
 		VectorCopy(victim->client->ps.origin, model_org);
 		// DH 2026-12-02: a held body that swings - its ragdoll is put where the swing has it (g_main.cpp G_RagGripSwing),
 		// not at the entity's origin
-		extern qboolean G_RagGripSwingPlace(const gentity_t* ent, vec3_t place);
+		extern qboolean G_RagGripSwingPlace(const gentity_t * ent, vec3_t place);
 		G_RagGripSwingPlace(victim, model_org);
 	}
 	else
@@ -15681,7 +15681,7 @@ void wp_saber_start_missile_block_check(gentity_t* self, const usercmd_t* ucmd)
 			continue;
 		}
 
-		//handle detpacks, proximity mines and trip mines
+		//handle detpacks, proximity mines and tripmines
 		if (ent->s.weapon == WP_THERMAL)
 		{
 			//thermal detonator!
@@ -15778,7 +15778,7 @@ void wp_saber_start_missile_block_check(gentity_t* self, const usercmd_t* ucmd)
 					PM_AddFatigue(&self->client->ps, FORCE_LONGJUMP_POWER);
 				}
 			}
-			else if ((self->client->ps.ManualBlockingFlags & 1 << MBF_HOLDINGBLOCK) != 0
+			else if (((self->client->ps.ManualBlockingFlags & 1 << MBF_HOLDINGBLOCK) != 0)
 				&& self->client->NPC_class != CLASS_BOBAFETT
 				&& self->client->NPC_class != CLASS_MANDO
 				&& self->client->NPC_class != CLASS_ROCKETTROOPER)
@@ -30435,11 +30435,11 @@ void ForceGrasp(gentity_t* self)
 		//if ( Q_stricmp( "misc_model_breakable", traceEnt->classname ) || !(traceEnt->s.eFlags&EF_BOUNCE_HALF) || !traceEnt->physicsBounce )
 		// ... but a cut-off body part (a limb, a saber slice piece) can be lifted and thrown (DH 2026-11-30)
 		if (!traceEnt->classname || Q_stricmp("limb", traceEnt->classname) != 0)
-		// ... but a cut-off body part (a limb, a saber slice piece) can be lifted and thrown (DH 2026-11-30)
-		if (!traceEnt->classname || Q_stricmp("limb", traceEnt->classname) != 0)
-		{
-			return;
-		}
+			// ... but a cut-off body part (a limb, a saber slice piece) can be lifted and thrown (DH 2026-11-30)
+			if (!traceEnt->classname || Q_stricmp("limb", traceEnt->classname) != 0)
+			{
+				return;
+			}
 	}
 
 	WP_ForcePowerStart(self, FP_GRASP, 1);
@@ -32668,10 +32668,10 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
 
 					grip_ent->s.eFlags |= EF_FORCE_GRIPPED;
 				}
-			if (!grip_ent->client && grip_ent->classname && Q_stricmp("limb", grip_ent->classname) == 0)
-			{
-				WP_GripHoldLimb(self, grip_ent, dir, self->client->ps.forcePowerLevel[FP_GRIP]); // lifted, carried (DH 2026-11-30)
-			}
+				if (!grip_ent->client && grip_ent->classname && Q_stricmp("limb", grip_ent->classname) == 0)
+				{
+					WP_GripHoldLimb(self, grip_ent, dir, self->client->ps.forcePowerLevel[FP_GRIP]); // lifted, carried (DH 2026-11-30)
+				}
 				AddSightEvent(self, grip_org, 128, AEL_DISCOVERED, 20);
 				WP_ForceArcHold(self, FP_GRIP); // the level 3 arc's others
 

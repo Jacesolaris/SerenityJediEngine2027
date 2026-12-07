@@ -3099,7 +3099,7 @@ static vmCvar_t cg_turnInPlaceStart;
 static vmCvar_t cg_turnInPlaceMax;
 static vmCvar_t cg_turnInPlaceDebug;
 static vmCvar_t cg_turnInPlaceBlend; // 1: into and out of a step the pose is blended; 0: switched in one frame (as it first was)
-
+extern int PM_GunStanceOfClip(int anim); // bg_pmove.cpp
 // the turn clips of the stance a figure's legs are in. qfalse: it has none
 static qboolean CG_TurnClips(const gentity_t* gent, turnState_t* st)
 {
@@ -3122,7 +3122,6 @@ static qboolean CG_TurnClips(const gentity_t* gent, turnState_t* st)
 	// DH 2026-12-02 (his video 23:18, "beim schiessen im stand bewegen sich die beine nicht mit wenn ich mich drehe"): a
 	// gun stance's shot, reload and recharge clips begin and end in the stance and stand as it stands - they take the
 	// stance's turn clips. (They were no stances here: while he fired, his legs slid round with the view.)
-	extern int PM_GunStanceOfClip(int anim); // bg_pmove.cpp
 	const int gun_stance = PM_GunStanceOfClip(anim);
 	const int stands_as = gun_stance >= 0 && gun_stance < MAX_ANIMATIONS && mine[gun_stance].numFrames > 0 ? gun_stance : anim;
 

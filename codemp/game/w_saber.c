@@ -8024,8 +8024,7 @@ void wp_saber_start_missile_block_check(gentity_t* self, usercmd_t* ucmd)
 			if (ent->s.pos.trType == TR_STATIONARY && ent->s.eFlags & EF_MISSILE_STICK)
 			{
 				//a placed explosive like a tripmine or detpack
-				if (InFOV3(ent->r.currentOrigin, self->client->renderInfo.eyePoint, self->client->ps.viewangles, 90,
-					90))
+				if (InFOV3(ent->r.currentOrigin, self->client->renderInfo.eyePoint, self->client->ps.viewangles, 90, 90))
 				{
 					//in front of me
 					if (G_ClearLOS4(self, ent))
@@ -13083,7 +13082,7 @@ nextStep:
 				if (self->client->ps.saberHolstered != 2)
 				{
 					// DH 2026-12-03 (as single player): a swung blade throws the cut-off body parts it goes through (g_limbPhysics)
-					extern void G_LimbSaberSweep(const gentity_t* owner, const vec3_t base, const vec3_t tip, const vec3_t tip_old, float dt);
+					extern void G_LimbSaberSweep(const gentity_t * owner, const vec3_t base, const vec3_t tip, const vec3_t tip_old, float dt);
 					const bladeInfo_t* sweep_blade = &self->client->saber[rSaberNum].blade[rBladeNum];
 					const int sweep_ms = level.time - sweep_blade->storageTime;
 					if (sweep_ms > 0 && sweep_ms <= 100 && sweep_blade->lengthMax > 0.0f)

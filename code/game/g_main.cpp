@@ -2040,11 +2040,11 @@ struct ragSwingGoal_t
 	int from, to, mid;
 };
 static const ragSwingGoal_t s_ragSwingGoal[] = {
-	{ "ceyebrow", 10, 10, -1 }, { "thoracic", 9, 9, -1 },
-	{ "rfemurX", 0, 1, 0 }, { "rtibia", 1, 1, -1 }, { "rtalus", 3, 3, -1 },
-	{ "lfemurX", 0, 2, 1 }, { "ltibia", 2, 2, -1 }, { "ltalus", 4, 4, -1 },
-	{ "rradiusX", 5, 7, 2 }, { "rhand", 7, 7, -1 },
-	{ "lradiusX", 6, 8, 3 }, { "lhand", 8, 8, -1 } };
+	{ "ceyebrow", 10, 10, -1 },{ "thoracic", 9, 9, -1 },
+	{ "rfemurX", 0, 1, 0 },{ "rtibia", 1, 1, -1 },{ "rtalus", 3, 3, -1 },
+	{ "lfemurX", 0, 2, 1 },{ "ltibia", 2, 2, -1 },{ "ltalus", 4, 4, -1 },
+	{ "rradiusX", 5, 7, 2 },{ "rhand", 7, 7, -1 },
+	{ "lradiusX", 6, 8, 3 },{ "lhand", 8, 8, -1 } };
 static void G_RagGripSwingGoals(gentity_t* ent, const ragSwing_t* sw, const qboolean on)
 {
 	vec3_t at[RAGSWING_POINTS + 2] = {};

@@ -11840,7 +11840,7 @@ int PM_GunStanceOfClip(const int anim)
 }
 
 // Which class of the set this figure's gun is; GUNSTANCE_NONE: the stances are not for him / it.
-int PM_GunStanceClass(const gentity_t* ent)
+static int PM_GunStanceClass(const gentity_t* ent)
 {
 	if (!g_gunStance || !g_gunStance->integer || !ent || !ent->client)
 	{
