@@ -230,8 +230,10 @@ static void Mark2_AttackDecision(void)
 	{
 		NPCS.NPC->flags &= ~FL_SHIELDED;
 		NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, BOTH_RUN1START, SETANIM_FLAG_HOLD | SETANIM_FLAG_OVERRIDE);
+		// (the legs anim is asked: this model has no torso bone, so SP never sets a torso anim for it and the droid
+		// never got out of this state - it stood there for the rest of its life)
 		if (NPCS.NPC->client->ps.SHR_legsAnimTimer == 0 &&
-			NPCS.NPC->client->ps.torsoAnim == BOTH_RUN1START)
+			NPCS.NPC->client->ps.legsAnim == BOTH_RUN1START)
 		{
 			NPCS.NPCInfo->localState = LSTATE_NONE; // He's up again.
 		}
@@ -277,7 +279,8 @@ static void Mark2_AttackDecision(void)
 		NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, BOTH_RUN1STOP, SETANIM_FLAG_HOLD | SETANIM_FLAG_OVERRIDE);
 		TIMER_Set(NPCS.NPC, "downTime", Q_irand(3000, 9000));
 
-		if (NPCS.NPC->client->ps.SHR_legsAnimTimer == 0 && NPCS.NPC->client->ps.torsoAnim == BOTH_RUN1STOP)
+		// (the legs anim, see above: with the torso anim the droid never arrived down and never shot from there)
+		if (NPCS.NPC->client->ps.SHR_legsAnimTimer == 0 && NPCS.NPC->client->ps.legsAnim == BOTH_RUN1STOP)
 		{
 			NPCS.NPC->flags |= FL_SHIELDED;
 			NPCS.NPCInfo->localState = LSTATE_DOWN;

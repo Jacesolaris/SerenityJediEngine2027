@@ -2127,18 +2127,25 @@ static void ClientTimerActions(gentity_t* ent, const int msec)
 			!G_ControlledByPlayer(ent) &&
 			client->ps.blockPoints < BLOCK_POINTS_MAX)
 		{
-			if (!PM_SaberInMassiveBounce(client->ps.torsoAnim) &&
-				!BG_InSlowBounce(&client->ps) &&
-				!PM_InKnockDown(&client->ps) &&
-				!PM_SaberInBrokenParry(client->ps.saberMove) &&
-				client->ps.saberBlockingTime < level.time)
+			if (ent->flags & FL_BLOCKPOINTMODE)
 			{
-				// Half-speed regeneration: this runs once a second (ClientTimerActions), so regenerate every 2nd second.
-				// 2026-11-10 (audit): was (level.time & 1), but level.time moves in whole frames (50 ms), so it was always
-				// even (full speed) or, on an MP server with odd frame times, never regenerated at all.
-				if (((level.time / 1000) & 1) == 0)
+				client->ps.blockPoints = BLOCK_POINTS_MAX;
+			}
+			else
+			{
+				if (!PM_SaberInMassiveBounce(client->ps.torsoAnim) &&
+					!BG_InSlowBounce(&client->ps) &&
+					!PM_InKnockDown(&client->ps) &&
+					!PM_SaberInBrokenParry(client->ps.saberMove) &&
+					client->ps.saberBlockingTime < level.time)
 				{
-					client->ps.blockPoints++;
+					// Half-speed regeneration: this runs once a second (ClientTimerActions), so regenerate every 2nd second.
+					// 2026-11-10 (audit): was (level.time & 1), but level.time moves in whole frames (50 ms), so it was always
+					// even (full speed) or, on an MP server with odd frame times, never regenerated at all.
+					if (((level.time / 1000) & 1) == 0)
+					{
+						client->ps.blockPoints++;
+					}
 				}
 			}
 		}
@@ -2268,7 +2275,7 @@ static void ClientEvents(gentity_t* ent, const int old_event_sequence)
 	}
 	{
 		// DH 2026-11-30: someone who runs kicks the cut-off body parts at his feet along (g_limbPhysics)
-		extern void G_LimbFeet(const gentity_t* ent); // g_combat.cpp
+		extern void G_LimbFeet(const gentity_t * ent); // g_combat.cpp
 		G_LimbFeet(ent);
 	}
 	//by the way, if you have your saber in hand and it's on, do the damage trace

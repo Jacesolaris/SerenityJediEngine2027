@@ -1450,7 +1450,11 @@ void WP_BlockPointsRegenerate(const gentity_t* self, const int override_amt)
 	const qboolean is_holding_block_button = ((self->client->ps.ManualBlockingFlags & 1 << MBF_HOLDINGBLOCK) != 0) ? qtrue : qfalse;
 	//Normal Blocking
 
-	if (!is_holding_block_button)
+	if (self->flags & FL_BLOCKPOINTMODE)
+	{// script SET_ENDLESS_BP (SP): whenever points would come back, all of them do
+		self->client->ps.fd.blockPoints = BLOCK_POINTS_MAX;
+	}
+	else if (!is_holding_block_button)
 	{
 		if (self->client->ps.fd.blockPoints < BLOCK_POINTS_MAX)
 		{
@@ -1472,7 +1476,11 @@ void WP_BlockPointsRegenerate(const gentity_t* self, const int override_amt)
 
 void WP_BlockPointsRegenerate_over_ride(const gentity_t* self, const int override_amt)
 {
-	if (self->client->ps.fd.blockPoints < BLOCK_POINTS_MAX)
+	if (self->flags & FL_BLOCKPOINTMODE)
+	{// script SET_ENDLESS_BP (SP)
+		self->client->ps.fd.blockPoints = BLOCK_POINTS_MAX;
+	}
+	else if (self->client->ps.fd.blockPoints < BLOCK_POINTS_MAX)
 	{
 		if (override_amt)
 		{

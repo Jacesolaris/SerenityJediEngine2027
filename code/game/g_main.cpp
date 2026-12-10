@@ -164,6 +164,10 @@ cvar_t* g_Bloodmist; // 1: blood effects on wampa claw hits (2026-11-11, as in M
 cvar_t* g_corpseRemovalTime;
 
 cvar_t* g_synchSplitAnims;
+#ifdef _DEBUG
+cvar_t* d_animLog;	// Debug builds: print anim changes (bg_panimate.cpp PM_SetAnimFinal, 2026-11-03)
+cvar_t* d_animLogEnt;
+#endif
 #ifndef FINAL_BUILD
 cvar_t* g_AnimWarning;
 #endif
@@ -735,6 +739,10 @@ static void G_InitCvars()
 	g_corpseRemovalTime = gi.cvar("g_corpseRemovalTime", "10", CVAR_ARCHIVE);
 	//number of seconds bodies stick around for, at least... 0 = never go away
 	g_synchSplitAnims = gi.cvar("g_synchSplitAnims", "1", 0);
+#ifdef _DEBUG
+	d_animLog = gi.cvar("d_animLog", "0", CVAR_CHEAT);
+	d_animLogEnt = gi.cvar("d_animLogEnt", "-1", CVAR_CHEAT);
+#endif
 #ifndef FINAL_BUILD
 	g_AnimWarning = gi.cvar("g_AnimWarning", "1", 0);
 #endif
@@ -1024,6 +1032,7 @@ SavedGameJustLoaded_e g_eSavedGameJustLoaded;
 qboolean g_qbLoadTransition = qfalse;
 void G_LoadExtraEntitiesFile();
 extern void WP_RepulseClearPending();
+extern void G_FighterRoute_Load();
 
 static void init_game(const char* mapname, const char* spawntarget, const int check_sum, const char* entities,
 	const int level_time, const int random_seed, const int global_time,
@@ -1163,7 +1172,6 @@ static void init_game(const char* mapname, const char* spawntarget, const int ch
 
 	Rail_Initialize();
 	Troop_Initialize();
-	extern void G_FighterRoute_Load();
 	G_FighterRoute_Load(); // the ships' route on an MP space map (AI_Fighter.cpp)
 
 	player = &g_entities[0];

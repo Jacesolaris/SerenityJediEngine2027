@@ -1360,6 +1360,14 @@ void CG_PredictPlayerState(void)
 			}
 		}
 
+		// fd.forcePowerMax is not networked either: a player's is always FORCE_POWER_MAX (100, w_force.c
+		// WP_SpawnInitForcePowers). The prediction's fatigue flag and saber smash read it; with 0 the client
+		// predicted a smash the server refused and the fatigue flag late
+		if (cg_pmove.ps->fd.forcePowerMax <= 0)
+		{
+			cg_pmove.ps->fd.forcePowerMax = 100;
+		}
+
 		Pmove(&cg_pmove);
 
 		if (CG_Piloting(cg.predictedPlayerState.m_iVehicleNum) &&

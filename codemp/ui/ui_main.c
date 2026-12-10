@@ -1601,16 +1601,14 @@ void UI_LoadMenus(const char* menuFile, const qboolean reset)
 	Com_Printf("--------------------- Client Initialization ---------------------\n");
 	Com_Printf("-----------------------------------------------------------------\n");
 	Com_Printf("---------- genuine SerenityJediEngine-(Solaris Edition)MP--------\n");
-	Com_Printf("---------------------Build date 07/12/2026-----------------------\n"); // build date
+	Com_Printf("---------------------Build date 09/12/2026-----------------------\n"); // build date
 	Com_Printf("---------------------------Build 02------------------------------\n");
 	Com_Printf("-----------------------------------------------------------------\n");
 	Com_Printf("------------------------LightSaber-------------------------------\n");
 	Com_Printf("-----------An elegant weapon for a more civilized age------------\n");
 	Com_Printf("-----------------------------------------------------------------\n");
 
-	Com_Printf("------Type (seta cl_noprint 0) to see text------\n");
-	Com_Printf("------Type (helpdebug) to open debug command list------\n");
-	Com_Printf("------Type (Adminlogin <password>) to log in as admin------\n");
+	Com_Printf("---------Type (Adminlogin <password>) to log in as admin---------\n");
 
 	trap->PC_FreeSource(handle);
 

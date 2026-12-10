@@ -2032,9 +2032,25 @@ static int CGCam_LoadRoff(const char* roffName)
 		}
 	}
 
-	const int len = trap->FS_Open(file, &f, FS_READ);
+	int len = trap->FS_Open(file, &f, FS_READ);
 	if (len <= 0 || !f)
 	{
+		// no MP version: the SP one (scripts/), as the scripts themselves (ICARUS_RegisterScript, 2026-12-07)
+		char spFile[MAX_QPATH];
+		if (f)
+		{
+			trap->FS_Close(f);
+			f = 0;
+		}
+		Com_sprintf(spFile, sizeof spFile, "scripts/%s.rof", roffName);
+		len = trap->FS_Open(spFile, &f, FS_READ);
+	}
+	if (len <= 0 || !f)
+	{
+		if (f)
+		{
+			trap->FS_Close(f);
+		}
 		Com_Printf(S_COLOR_RED "Could not open camera .ROF file '%s'\n", file);
 		return -1;
 	}

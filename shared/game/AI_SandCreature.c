@@ -57,7 +57,7 @@ void SandCreature_Precache(void)
 	G_SoundIndex("sound/chars/sand_creature/slither.wav");
 }
 
-void SandCreature_ClearTimers(gentity_t* ent)
+void SandCreature_ClearTimers(void)
 {
 	TIMER_Set(NPCS.NPC, "speaking", -level.time);
 	TIMER_Set(NPCS.NPC, "breaching", -level.time);
@@ -67,8 +67,7 @@ void SandCreature_ClearTimers(gentity_t* ent)
 	TIMER_Set(NPCS.NPC, "missDebounce", -level.time);
 }
 
-static void NPC_SandCreature_Die(gentity_t* self, gentity_t* inflictor, gentity_t* other, const vec3_t point, int damage,
-	int mod, int hit_loc)
+static void NPC_SandCreature_Die(gentity_t* self, gentity_t* inflictor, gentity_t* other, const vec3_t point, int damage, int mod, int hit_loc)
 {
 	//FIXME: somehow make him solid when he dies?
 }
@@ -79,14 +78,16 @@ void NPC_SandCreature_Pain(gentity_t* self, gentity_t* inflictor, gentity_t* oth
 {
 	if (TIMER_Done(self, "pain"))
 	{
+		//FIXME: effect and sound
+		//FIXME: shootable during this anim?
 		NPC_SetAnim(self, SETANIM_LEGS, Q_irand(BOTH_ATTACK1, BOTH_ATTACK2),
 			SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD | SETANIM_FLAG_RESTART);
 		G_AddEvent(self, EV_PAIN, Q_irand(0, 100));
 		TIMER_Set(self, "pain", self->client->ps.SHR_legsAnimTimer + Q_irand(500, 2000));
-		const float playerDist = Distance(player->SHR_currentOrigin, self->SHR_currentOrigin);
-		if (playerDist < 256)
+		const float player_dist = Distance(player->SHR_currentOrigin, self->SHR_currentOrigin);
+		if (player_dist < 256)
 		{
-			CGCam_Shake(1.0f * playerDist / 128.0f, self->client->ps.SHR_legsAnimTimer);
+			CGCam_Shake(1.0f * player_dist / 128.0f, self->client->ps.SHR_legsAnimTimer);
 		}
 	}
 	self->enemy = self->NPC->goalEntity = NULL;
@@ -124,10 +125,10 @@ static void SandCreature_MoveEffect(void)
 	const vec3_t up = { 0, 0, 1 };
 	const vec3_t org = { NPCS.NPC->SHR_currentOrigin[0], NPCS.NPC->SHR_currentOrigin[1], NPCS.NPC->SHR_absmin[2] + 2 };
 
-	const float playerDist = Distance(player->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin);
-	if (playerDist < 256)
+	const float player_dist = Distance(player->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin);
+	if (player_dist < 256)
 	{
-		CGCam_Shake(0.75f * playerDist / 256.0f, 250);
+		CGCam_Shake(0.75f * player_dist / 256.0f, 250);
 	}
 
 	if (level.time - NPCS.NPC->client->ps.lastStationary > 2000)
@@ -273,9 +274,9 @@ static qboolean SandCreature_CheckAhead(vec3_t end)
 	//This is a work around
 	const float radius = NPCS.NPC->SHR_maxs[0] > NPCS.NPC->SHR_maxs[1] ? NPCS.NPC->SHR_maxs[0] : NPCS.NPC->SHR_maxs[1];
 	const float dist = Distance(NPCS.NPC->SHR_currentOrigin, end);
-	const float tFrac = 1.0f - radius / dist;
+	const float t_frac = 1.0f - radius / dist;
 
-	if (trace.fraction >= tFrac)
+	if (trace.fraction >= t_frac)
 		return qtrue;
 
 	return qfalse;
@@ -334,6 +335,9 @@ static qboolean SandCreature_Move(void)
 	qboolean moved = qfalse;
 	//FIXME should ignore doors..?
 	vec3_t dest = { 0 };
+#ifndef SP_GAME
+	const int aiButtons = NPCS.ucmd.buttons;
+#endif
 	VectorCopy(NPCS.NPCInfo->goalEntity->SHR_currentOrigin, dest);
 	//Sand Creatures look silly using waypoints when they can go straight to the goal
 	if (SandCreature_CheckAhead(dest))
@@ -365,14 +369,38 @@ static qboolean SandCreature_Move(void)
 	else
 	{
 		moved = NPC_MoveToGoal(qtrue);
+#ifndef SP_GAME
+		if (moved)
+		{
+			// the direction of the route, as SP's route code leaves it (the turf check below reads it)
+			AngleVectors(NPCS.NPCInfo->lastPathAngles, NPCS.NPC->client->ps.moveDir, NULL, NULL);
+		}
+#endif
 	}
+#ifndef SP_GAME
+	if (moved && !VectorCompare(NPCS.NPC->client->ps.moveDir, vec3_origin))
+	{
+		// SP moves every NPC along its move direction at the speed its AI set (PM_WalkMove). MP moves an NPC by its move
+		// keys - the direction alone counted for vehicles only - and ClientThink sets the speed: a run-up, a stop while
+		// the figure is turned more than 45 degrees away from where it wants to look, a slow-down near the goal of the
+		// last route, less when the keys point backwards. The straight way above sets the direction only, so the
+		// creature stood still under the sand and travelled only while breaching, when the straight check fails on the
+		// victim's body and the route code sets the keys; and then by fits and starts (the team, 2026-12-08). Now as
+		// SP: PM_WalkMove moves it along the direction (bg_pmove.c), the forward key and a combat move give it its
+		// walk or run speed at once, whichever way it faces.
+		NPCS.ucmd.forwardmove = 127;
+		NPCS.ucmd.rightmove = 0;
+		NPCS.ucmd.buttons = aiButtons; // (the route code's key helper makes an NPC walk next to an enemy with a saber)
+		NPCS.NPCInfo->combatMove = qtrue;
+	}
+#endif
 	if (moved && NPCS.NPC->radius)
 	{
-		vec3_t newPos = { 0 };
-		const float curTurfRange = DistanceHorizontal(NPCS.NPC->SHR_currentOrigin, NPCS.NPC->s.origin);
-		VectorMA(NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.speed / 100.0f, NPCS.NPC->client->ps.moveDir, newPos);
-		const float newTurfRange = DistanceHorizontal(newPos, NPCS.NPC->s.origin);
-		if (newTurfRange > NPCS.NPC->radius && newTurfRange > curTurfRange)
+		vec3_t new_pos = { 0 };
+		const float cur_turf_range = DistanceHorizontal(NPCS.NPC->SHR_currentOrigin, NPCS.NPC->s.origin);
+		VectorMA(NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.speed / 100.0f, NPCS.NPC->client->ps.moveDir, new_pos);
+		const float new_turf_range = DistanceHorizontal(new_pos, NPCS.NPC->s.origin);
+		if (new_turf_range > NPCS.NPC->radius && new_turf_range > cur_turf_range)
 		{
 			//would leave our range
 			//stop
@@ -389,13 +417,6 @@ static qboolean SandCreature_Move(void)
 #ifdef SP_GAME
 static void SandCreature_Attack(const qboolean miss)
 {
-	//FIXME: make it able to grab a thermal detonator, take it down,
-	//		then have it explode inside them, killing them
-	//		(or, do damage, making them stick half out of the ground and
-	//		screech for a bit, giving you a chance to run for it!)
-
-	//FIXME: effect and sound
-	//FIXME: shootable during this anim?
 	if (!NPCS.NPC->enemy->client)
 	{
 		NPC_SetAnim(NPCS.NPC, SETANIM_LEGS, BOTH_ATTACK1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD | SETANIM_FLAG_RESTART);
@@ -407,11 +428,11 @@ static void SandCreature_Attack(const qboolean miss)
 	}
 	//don't do anything else while in this anim
 	TIMER_Set(NPCS.NPC, "attacking", NPCS.NPC->client->ps.SHR_legsAnimTimer);
-	const float playerDist = Distance(player->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin);
-	if (playerDist < 256)
+	const float player_dist = Distance(player->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin);
+	if (player_dist < 256)
 	{
 		//FIXME: tone this down
-		CGCam_Shake(0.75f * playerDist / 128.0f, NPCS.NPC->client->ps.SHR_legsAnimTimer);
+		CGCam_Shake(0.75f * player_dist / 128.0f, NPCS.NPC->client->ps.SHR_legsAnimTimer);
 	}
 
 	if (miss)
@@ -420,37 +441,37 @@ static void SandCreature_Attack(const qboolean miss)
 		//FIXME: if, during the attack anim, I do end up catching him close to my mouth, then snatch him anyway...
 		if (NPCS.NPC->enemy && NPCS.NPC->enemy->client)
 		{
-			vec3_t dir2Enemy = { 0 };
-			VectorSubtract(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, dir2Enemy);
-			if (dir2Enemy[2] < 30)
+			vec3_t dir2_enemy = { 0 };
+			VectorSubtract(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, dir2_enemy);
+			if (dir2_enemy[2] < 30)
 			{
-				dir2Enemy[2] = 30;
+				dir2_enemy[2] = 30;
 			}
 			if (SHR_SPSKILL > 0)
 			{
-				const float enemyDist = VectorNormalize(dir2Enemy);
+				const float enemy_dist = VectorNormalize(dir2_enemy);
 				//FIXME: tone this down, smaller radius
-				if (enemyDist < 200 && NPCS.NPC->enemy->client->ps.groundEntityNum != ENTITYNUM_NONE)
+				if (enemy_dist < 200 && NPCS.NPC->enemy->client->ps.groundEntityNum != ENTITYNUM_NONE)
 				{
-					float throwStr = (200 - enemyDist) * 0.4f + 20;
-					if (throwStr > 45)
+					float throw_str = (200 - enemy_dist) * 0.4f + 20;
+					if (throw_str > 45)
 					{
-						throwStr = 45;
+						throw_str = 45;
 					}
-					G_Throw(NPCS.NPC->enemy, dir2Enemy, throwStr);
+					G_Throw(NPCS.NPC->enemy, dir2_enemy, throw_str);
 					if (SHR_SPSKILL > 1)
 					{
 						//knock them down, too
 						if (NPCS.NPC->enemy->health > 0
-							&& Q_flrand(50, 150) > enemyDist)
+							&& Q_flrand(50, 150) > enemy_dist)
 						{
 							//knock them down
-							G_Knockdown(NPCS.NPC->enemy, NPCS.NPC, dir2Enemy, 300, qtrue);
+							G_Knockdown(NPCS.NPC->enemy, NPCS.NPC, dir2_enemy, 300, qtrue);
 							if (NPCS.NPC->enemy->s.number < MAX_CLIENTS)
 							{
 								//make the player look up at me
 								vec3_t vAng = { 0 };
-								vectoangles(dir2Enemy, vAng);
+								vectoangles(dir2_enemy, vAng);
 								VectorSet(vAng, AngleNormalize180(vAng[PITCH]) * -1,
 									NPCS.NPC->enemy->client->ps.viewangles[YAW], 0);
 								SetClientViewAngle(NPCS.NPC->enemy, vAng);
@@ -485,14 +506,6 @@ static void SandCreature_Attack(const qboolean miss)
 					NPCS.NPC->activator->NPC->nextBStateThink = Q3_INFINITE;
 				}
 			}
-			/*
-			if ( !NPC->activator->s.number )
-			{
-				cg.overrides.active |= (CG_OVERRIDE_3RD_PERSON_CDP|CG_OVERRIDE_3RD_PERSON_RNG);
-				cg.overrides.thirdPersonCameraDamp = 0;
-				cg.overrides.thirdPersonRange = 120;
-			}
-			*/
 		}
 		else
 		{
@@ -590,6 +603,15 @@ static void SandCreature_Attack(const qboolean miss)
 		{
 			NPCS.NPC->client->ps.eFlags2 |= EF2_GENERIC_NPC_FLAG; //wahoo fix - to get it to stick in the mouth
 			NPCS.NPC->activator->client->ps.eFlags2 |= EF2_HELD_BY_MONSTER; //EF_HELD_BY_SAND_CREATURE;//wahoo fix
+			// whom the victim hangs on, as a rancor's or wampa's victim: without it nobody put him into the mouth
+			// (G_HeldByMonster, CG_Player) - he stayed on the sand while the creature rose (the team, 2026-12-08)
+			NPCS.NPC->activator->client->ps.hasLookTarget = qtrue;
+			NPCS.NPC->activator->client->ps.lookTarget = NPCS.NPC->s.number;
+			// as SP: his saber goes off (also while he holds block) and his zoom ends (SP's camera does that; here the
+			// server owns the zoom)
+			SHR_DeactivateSaber(NPCS.NPC->activator);
+			NPCS.NPC->activator->client->ps.saberHolstered = 2;
+			NPCS.NPC->activator->client->ps.zoomMode = 0;
 			if (NPCS.NPC->activator->health > 0 && NPCS.NPC->activator->client)
 			{
 				G_AddEvent(NPCS.NPC->activator, Q_irand(EV_DEATH1, EV_DEATH3), 0);
@@ -617,36 +639,28 @@ static void SandCreature_Attack(const qboolean miss)
 
 static float SandCreature_EntScore(const gentity_t* ent)
 {
-	if (ent->s.weapon == WP_THERMAL && SHR_SPSKILL > 1)
-	{
-		return 0;
-	}
-	float moveSpeed = 0.0f;
+	float move_speed = 0.0f;
 
 	if (ent->client)
 	{
-		moveSpeed = VectorLengthSquared(ent->client->ps.velocity);
+		move_speed = VectorLengthSquared(ent->client->ps.velocity);
 	}
 	else
 	{
-		moveSpeed = VectorLengthSquared(ent->s.pos.trDelta);
+		move_speed = VectorLengthSquared(ent->s.pos.trDelta);
 	}
 	const float dist = DistanceSquared(NPCS.NPC->SHR_currentOrigin, ent->SHR_currentOrigin);
-	return moveSpeed - dist;
+	return move_speed - dist;
 }
 
-static void SandCreature_SeekEnt(gentity_t* bestEnt, const float score)
+static void SandCreature_SeekEnt(gentity_t* best_ent, const float score)
 {
-	if (bestEnt->s.weapon == WP_THERMAL && SHR_SPSKILL > 1)
-	{
-		return;
-	}
 	NPCS.NPCInfo->enemyLastSeenTime = level.time;
-	VectorCopy(bestEnt->SHR_currentOrigin, NPCS.NPCInfo->enemyLastSeenLocation);
+	VectorCopy(best_ent->SHR_currentOrigin, NPCS.NPCInfo->enemyLastSeenLocation);
 	NPC_SetMoveGoal(NPCS.NPC, NPCS.NPCInfo->enemyLastSeenLocation, 0, qfalse, -1, NULL);
 	if (score > MIN_SCORE)
 	{
-		NPCS.NPC->enemy = bestEnt;
+		NPCS.NPC->enemy = best_ent;
 	}
 }
 
@@ -665,8 +679,8 @@ static void SandCreature_CheckMovingEnts(void)
 	}
 
 	const int num_ents = gi.EntitiesInBox(mins, maxs, radius_ents, 128);
-	int bestEnt = -1;
-	float bestScore = 0;
+	int best_ent = -1;
+	float best_score = 0;
 
 	for (i = 0; i < num_ents; i++)
 	{
@@ -690,10 +704,6 @@ static void SandCreature_CheckMovingEnts(void)
 				|| radius_ents[i]->s.weapon != WP_THERMAL)
 			{
 				//not a thermal detonator
-				continue;
-			}
-			if (radius_ents[i]->s.weapon == WP_THERMAL && SHR_SPSKILL > 1)
-			{
 				continue;
 			}
 		}
@@ -739,23 +749,17 @@ static void SandCreature_CheckMovingEnts(void)
 		{
 			continue;
 		}
-		/*
-		if ( radius_ents[i]->client && (radius_ents[i]->client->NPC_class == CLASS_RANCOR || radius_ents[i]->client->NPC_class == CLASS_ATST ) )
-		{//can't grab rancors or atst's
-			continue;
-		}
-		*/
-		const float checkScore = SandCreature_EntScore(radius_ents[i]);
+		const float check_score = SandCreature_EntScore(radius_ents[i]);
 		//FIXME: take mass into account too?  What else?
-		if (checkScore > bestScore)
+		if (check_score > best_score)
 		{
-			bestScore = checkScore;
-			bestEnt = i;
+			best_score = check_score;
+			best_ent = i;
 		}
 	}
-	if (bestEnt != -1)
+	if (best_ent != -1)
 	{
-		SandCreature_SeekEnt(radius_ents[bestEnt], bestScore);
+		SandCreature_SeekEnt(radius_ents[best_ent], best_score);
 	}
 }
 #else // MP keeps its own version of this function
@@ -876,7 +880,7 @@ static void SandCreature_CheckAlerts(void)
 	}
 }
 #else // MP keeps its own version of this function
-void SandCreature_CheckAlerts(void)
+static void SandCreature_CheckAlerts(void)
 {
 	if (!(NPCS.NPCInfo->scriptFlags & SCF_IGNORE_ALERTS))
 	{
@@ -891,10 +895,10 @@ void SandCreature_CheckAlerts(void)
 }
 #endif
 
-static float SandCreature_DistSqToGoal(const qboolean goalIsEnemy)
+static float SandCreature_DistSqToGoal(const qboolean goal_is_enemy)
 {
 	float goalDistSq = 0.0f;
-	if (!NPCS.NPCInfo->goalEntity || goalIsEnemy)
+	if (!NPCS.NPCInfo->goalEntity || goal_is_enemy)
 	{
 		if (!NPCS.NPC->enemy)
 		{
@@ -909,11 +913,11 @@ static float SandCreature_DistSqToGoal(const qboolean goalIsEnemy)
 	}
 	else
 	{
-		vec3_t gOrg = { 0 };
-		VectorCopy(NPCS.NPCInfo->goalEntity->SHR_currentOrigin, gOrg);
-		gOrg[2] -= NPCS.NPC->SHR_mins[2] - NPCS.NPCInfo->goalEntity->SHR_mins[2];
+		vec3_t g_org = { 0 };
+		VectorCopy(NPCS.NPCInfo->goalEntity->SHR_currentOrigin, g_org);
+		g_org[2] -= NPCS.NPC->SHR_mins[2] - NPCS.NPCInfo->goalEntity->SHR_mins[2];
 		//moves the gOrg up/down to make it's origin seem at the proper height as if it had my mins
-		goalDistSq = DistanceSquared(NPCS.NPC->SHR_currentOrigin, gOrg);
+		goalDistSq = DistanceSquared(NPCS.NPC->SHR_currentOrigin, g_org);
 	}
 	return goalDistSq;
 }
@@ -965,24 +969,24 @@ static void SandCreature_Chase(void)
 	}
 	else
 	{
-		const float enemyScore = SandCreature_EntScore(NPCS.NPC->enemy);
-		if (enemyScore < MIN_SCORE
+		const float enemy_score = SandCreature_EntScore(NPCS.NPC->enemy);
+		if (enemy_score < MIN_SCORE
 			&& !(NPCS.NPC->SHR_svFlags & SVF_LOCKEDENEMY))
 		{
 			//too slow or too far away
 		}
 		else
 		{
-			float moveSpeed = 0.0f;
+			float move_speed = 0.0f;
 			if (NPCS.NPC->enemy->client)
 			{
-				moveSpeed = VectorLengthSquared(NPCS.NPC->enemy->client->ps.velocity);
+				move_speed = VectorLengthSquared(NPCS.NPC->enemy->client->ps.velocity);
 			}
 			else
 			{
-				moveSpeed = VectorLengthSquared(NPCS.NPC->enemy->s.pos.trDelta);
+				move_speed = VectorLengthSquared(NPCS.NPC->enemy->s.pos.trDelta);
 			}
-			if (moveSpeed)
+			if (move_speed)
 			{
 				//he's still moving, update my goalEntity's origin
 				SandCreature_SeekEnt(NPCS.NPC->enemy, 0);
@@ -999,10 +1003,10 @@ static void SandCreature_Chase(void)
 		SandCreature_CheckMovingEnts();
 	}
 
-	const float enemyDistSq = SandCreature_DistSqToGoal(qtrue);
+	const float enemy_dist_sq = SandCreature_DistSqToGoal(qtrue);
 
 	//FIXME: keeps chasing goalEntity even when it's already reached it...?
-	if (enemyDistSq >= MIN_ATTACK_DIST_SQ //NPCInfo->goalEntity &&
+	if (enemy_dist_sq >= MIN_ATTACK_DIST_SQ //NPCInfo->goalEntity &&
 		&& level.time - NPCS.NPCInfo->enemyLastSeenTime <= 3000)
 	{
 		//sensed enemy (or something) less than 3 seconds ago
@@ -1024,7 +1028,7 @@ static void SandCreature_Chase(void)
 		}
 	}
 
-	if (enemyDistSq < MIN_ATTACK_DIST_SQ)
+	if (enemy_dist_sq < MIN_ATTACK_DIST_SQ)
 	{
 		if (NPCS.NPC->enemy->client)
 		{
@@ -1036,8 +1040,8 @@ static void SandCreature_Chase(void)
 			SandCreature_Attack(qfalse);
 		}
 	}
-	else if (enemyDistSq < MAX_MISS_DIST_SQ
-		&& enemyDistSq > MIN_MISS_DIST_SQ
+	else if (enemy_dist_sq < MAX_MISS_DIST_SQ
+		&& enemy_dist_sq > MIN_MISS_DIST_SQ
 		&& NPCS.NPC->enemy->client
 		&& TIMER_Done(NPCS.NPC, "breaching")
 		&& TIMER_Done(NPCS.NPC, "missDebounce")
@@ -1224,17 +1228,6 @@ static void SandCreature_Sleep(void)
 	{
 		NPC_ReachedGoal();
 	}
-	/*
-	if ( UpdateGoal() )
-	{
-		ucmd.buttons |= BUTTON_WALKING;
-		//FIXME: Sand Creatures look silly using waypoints when they can go straight to the goal
-		if ( SandCreature_Move() )
-		{
-			SandCreature_MoveEffect();
-		}
-	}
-	*/
 }
 
 #ifdef SP_GAME
@@ -1266,8 +1259,8 @@ static void SandCreature_PushEnts(void)
 		// Do The Vector Distance Test
 		//-----------------------------
 		VectorSubtract(radius_ents[ent_index]->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, smack_dir);
-		const float smackDist = VectorNormalize(smack_dir);
-		if (smackDist < radius)
+		const float smack_dist = VectorNormalize(smack_dir);
+		if (smack_dist < radius)
 		{
 			G_Throw(radius_ents[ent_index], smack_dir, 90);
 		}
@@ -1385,6 +1378,7 @@ void NPC_BSSandCreature_Default(void)
 			//FIXME: want to play ...?  What was I going to say?
 			NPCS.NPC->activator->health = 0;
 			SHR_DieEx(NPCS.NPC->activator, NPCS.NPC, NPCS.NPC, 1000, MOD_MELEE, 0, HL_NONE);
+#ifdef SP_GAME
 			if (NPCS.NPC->activator->s.number)
 			{
 				G_FreeEntity(NPCS.NPC->activator);
@@ -1394,6 +1388,42 @@ void NPC_BSSandCreature_Default(void)
 				//can't remove the player, just make him invisible
 				NPCS.NPC->client->ps.eFlags |= EF_NODRAW;
 			}
+#else
+			{
+				// MP: every number below MAX_CLIENTS is a player. "Not entity 0" freed the entity of players 1 and up, and
+				// player 0 kept the held flag for good: no respawn while being eaten - he never came back (the team,
+				// 2026-12-08). Now: the victim is let go as a rancor's (Rancor_DropVictim), an NPC is removed as in SP, a
+				// player is gone from sight until he respawns.
+				gentity_t* eaten = NPCS.NPC->activator;
+				eaten->activator = NULL;
+				if (eaten->client)
+				{
+					eaten->client->ps.eFlags2 &= ~EF2_HELD_BY_MONSTER;
+					eaten->client->ps.hasLookTarget = qfalse;
+					eaten->client->ps.lookTarget = ENTITYNUM_NONE;
+					// his view had turned with the mouth: upright again (it stayed tilted in the wait for the respawn)
+					eaten->client->ps.viewangles[PITCH] = eaten->client->ps.viewangles[ROLL] = 0;
+					SetClientViewAngle(eaten, eaten->client->ps.viewangles);
+					eaten->r.currentAngles[PITCH] = eaten->r.currentAngles[ROLL] = 0;
+					G_SetAngles(eaten, eaten->r.currentAngles);
+				}
+				if (!eaten->client || eaten->s.eType == ET_NPC)
+				{
+					G_FreeEntity(eaten); // an NPC, a thermal detonator
+				}
+				else
+				{
+					eaten->client->ps.eFlags |= EF_NODRAW;
+					// The mouth had pulled him under the ground: from there his body fell out of the world, and the view
+					// of the dead player went with it into the black. Back onto the sand, where the creature is.
+					VectorCopy(NPCS.NPC->r.currentOrigin, eaten->client->ps.origin);
+					VectorClear(eaten->client->ps.velocity);
+					G_SetOrigin(eaten, eaten->client->ps.origin);
+					trap->LinkEntity((sharedEntity_t*)eaten);
+				}
+				NPCS.NPC->client->ps.eFlags2 &= ~EF2_GENERIC_NPC_FLAG;
+			}
+#endif
 			NPCS.NPC->activator = NPCS.NPC->enemy = NPCS.NPCInfo->goalEntity = NULL;
 		}
 

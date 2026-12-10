@@ -773,6 +773,116 @@ void TieFighterThink(gentity_t* self)
 	}
 }
 
+// TIE bomber bombs, as SP's TieBomberThink / TouchTieBomb (vjun1). SP drops them on the one player; here on the
+// nearest living player. SP bolts the looping falling effect to an invisible ghoul2 bomb; MP plays it at the bomb
+// every frame instead (no model on the bomb).
+#define TIE_BOMB_PLAYER_DIST	1600
+#define TIE_BOMB_LIFE			10000
+
+static void TouchTieBomb(gentity_t* self, gentity_t* other, trace_t* trace)
+{
+	vec3_t up = { 0, 0, 1 };
+
+	(void)other;
+	(void)trace;
+	self->think = G_FreeEntity;
+	self->nextthink = level.time + FRAMETIME;
+	self->touch = NULL;
+	G_PlayEffectID(G_EffectIndex("ships/tiebomber_explosion2"), self->r.currentOrigin, up);
+	g_radius_damage(self->r.currentOrigin, self, 900, 500, self, NULL, MOD_UNKNOWN);
+}
+
+static void TieBomb_Think(gentity_t* self)
+{
+	vec3_t up = { 0, 0, 1 };
+
+	if (self->genericValue5 < level.time)
+	{
+		//fell out of the world
+		G_FreeEntity(self);
+		return;
+	}
+	G_PlayEffectID(G_EffectIndex("ships/tiebomber_bomb_falling"), self->r.currentOrigin, up);
+	G_RunObject(self); //sets nextthink; TouchTieBomb on impact
+}
+
+static gentity_t* TieBomber_NearestPlayer(const gentity_t* self, float* dist)
+{
+	gentity_t* best = NULL;
+	float bestDist = 0;
+
+	for (int i = 0; i < level.maxclients; i++)
+	{
+		gentity_t* pl = &g_entities[i];
+		vec3_t dir;
+
+		if (!pl->inuse || !pl->client || pl->client->pers.connected != CON_CONNECTED
+			|| pl->client->sess.sessionTeam == TEAM_SPECTATOR || pl->health <= 0)
+		{
+			continue;
+		}
+		VectorSubtract(pl->r.currentOrigin, self->r.currentOrigin, dir);
+		const float d = VectorLength(dir);
+		if (!best || d < bestDist)
+		{
+			best = pl;
+			bestDist = d;
+		}
+	}
+	*dist = bestDist;
+	return best;
+}
+
+void TieBomberThink(gentity_t* self)
+{
+	float playerDist = 0;
+
+	// Stop thinking, you're dead.
+	if (self->health <= 0)
+	{
+		return;
+	}
+
+	// Needed every think...
+	self->nextthink = level.time + FRAMETIME;
+
+	// Time to attack?
+	if (TieBomber_NearestPlayer(self, &playerDist) && playerDist < TIE_BOMB_PLAYER_DIST
+		&& self->attackDebounceTime < level.time)
+	{
+		vec3_t fwd, rt;
+		gentity_t* bomb = G_Spawn();
+
+		bomb->classname = "tie_bomb";
+		bomb->s.eType = ET_GENERAL;
+		bomb->r.svFlags |= SVF_NOCLIENT; //nothing to draw, the effect is the bomb
+		bomb->parent = self; //the fall does not hit the bomber
+		bomb->clipmask = MASK_SOLID;
+		VectorSet(bomb->r.mins, -4, -4, -4);
+		VectorSet(bomb->r.maxs, 4, 4, 4);
+		G_SetOrigin(bomb, self->s.pos.trBase);
+		G_SetAngles(bomb, self->s.apos.trBase);
+
+		// Make the bombs go forward in the bombers direction a little.
+		AngleVectors(self->r.currentAngles, fwd, rt, NULL);
+		rt[2] -= 0.5f;
+		VectorMA(bomb->s.pos.trBase, -30.0f, rt, bomb->s.pos.trBase);
+		VectorCopy(bomb->s.pos.trBase, bomb->r.currentOrigin);
+		bomb->s.pos.trType = TR_GRAVITY;
+		bomb->s.pos.trTime = level.time;
+		VectorScale(fwd, 300, bomb->s.pos.trDelta);
+		SnapVector(bomb->s.pos.trDelta);
+
+		bomb->think = TieBomb_Think;
+		bomb->nextthink = level.time + FRAMETIME;
+		bomb->genericValue5 = level.time + TIE_BOMB_LIFE;
+		bomb->touch = TouchTieBomb;
+		trap->LinkEntity((sharedEntity_t*)bomb);
+
+		self->attackDebounceTime = level.time + 1000;
+	}
+}
+
 void misc_model_breakable_gravity_init(gentity_t* ent, const qboolean dropToFloor)
 {
 	trace_t tr = { 0 };
@@ -1032,6 +1142,7 @@ void SP_misc_model_breakable(gentity_t* ent)
 		G_EffectIndex("ships/tiebomber_explosion2");
 		G_EffectIndex("explosions/fighter_explosion2");
 		G_SoundIndex("sound/weapons/tie_fighter/TIEexplode.wav");
+		ent->think = TieBomberThink;
 		ent->nextthink = level.time + FRAMETIME;
 		ent->attackDebounceTime = level.time + 1000;
 		// We only take damage from a heavy weapon class missiles.

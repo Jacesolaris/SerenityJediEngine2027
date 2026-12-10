@@ -106,6 +106,8 @@ extern qboolean PM_SaberInMassiveBounce(const int anim);
 extern qboolean PM_InRollIgnoreTimer(const playerState_t* ps);
 extern qboolean PM_SaberInBashedAnim(const int anim);
 extern qboolean BG_SaberSprintAnim(int anim);
+//perform player anim overrides while on vehicle.
+extern int PM_irand_timesync(int val1, int val2);
 
 pmove_t* pm;
 pml_t pml;
@@ -708,6 +710,52 @@ static qboolean PM_BattleDroidHipGun(const int weapon)
 	return pm_entSelf && pm_entSelf->s.NPC_class == CLASS_BATTLEDROID ? qtrue : qfalse;
 }
 
+extern int PM_irand_timesync(int val1, int val2);
+
+// The back flip of a jump backwards: SP picks one of the three by chance (PM_PickAnim), of those the set has. MP
+// always took the first. (The same draw in the client's prediction as on the server.)
+static int PM_BackFlipAnim(void)
+{
+	const int anim = BOTH_FLIP_BACK1 + PM_irand_timesync(0, 2);
+
+	return pm->animations && pm->animations[anim].numFrames > 0 ? anim : BOTH_FLIP_BACK1;
+}
+
+// How long the legs stay in what they play at a landing. SP holds a landing for the length of its clip (BOTH_LAND1:
+// 0.36 s, the side landings 0.15 s) unless a step ends it earlier (PM_Footsteps); Raven's MP cut every landing to
+// TIMER_LAND, 130 ms, so the figure was upright again before it had bent its knees. Other anims keep TIMER_LAND.
+static int PM_LandingHoldTime(void)
+{
+	const int anim = pm->ps->legsAnim;
+
+	if (PM_LandingAnim(anim) && pm->animations && anim >= 0 && anim < MAX_ANIMATIONS && pm->animations[anim].numFrames > 1)
+	{
+		const int clipTime = (int)((pm->animations[anim].numFrames - 1) * fabs((float)pm->animations[anim].frameLerp));
+
+		return clipTime > TIMER_LAND ? clipTime : TIMER_LAND;
+	}
+	return TIMER_LAND;
+}
+
+// A weapon pose on the torso, the character's own version of it. Already in that one: nothing - the callers compare
+// the torso anim with the plain pose, and setting it again would start it again every frame. (An anim the torso or
+// the legs play already is passed on as it is: PM_GetWeaponReadyAnim gives the torso's own anim back while aiming.)
+static void PM_StartGunTorsoPose(const int anim)
+{
+	if (anim == pm->ps->torsoAnim || anim == pm->ps->legsAnim)
+	{
+		PM_StartTorsoAnim(anim);
+		return;
+	}
+	const int own = PM_OwnGunAnim(anim);
+
+	if (own != anim && pm->ps->torsoAnim == own)
+	{
+		return;
+	}
+	PM_StartTorsoAnim(own);
+}
+
 static animNumber_t QINLINE PM_GetWeaponAimAnim(void)
 {
 	if (PM_BattleDroidHipGun(pm->ps->weapon))
@@ -776,6 +824,7 @@ static qboolean PM_CanAimGun(void)
 	case WP_BLASTER:
 	case WP_DISRUPTOR:
 	case WP_BOWCASTER:
+	case WP_STUN_BATON: // (DH 2026-12-10) aimed like the bowcaster, as MD9 SP
 	case WP_REPEATER:
 	case WP_Z6_ROTARY_CANNON:
 	case WP_DEMP2:
@@ -5886,13 +5935,13 @@ static qboolean PM_CheckJump(void)
 					&& saber1 && !saber2 && pm->ps->fd.saberAnimLevel == SS_DUAL)
 				{
 					vertPush = JUMP_VELOCITY;
-					anim = BOTH_FLIP_BACK1;
+					anim = PM_BackFlipAnim();
 					PM_AddFatigue(pm->ps, FATIGUE_BACKFLIP_ATARU);
 				}
 				else if (allowFlips && BG_EnoughForcePowerForMove(FATIGUE_BACKFLIP, isPlayer))
 				{
 					vertPush = JUMP_VELOCITY;
-					anim = BOTH_FLIP_BACK1;
+					anim = PM_BackFlipAnim();
 					PM_AddFatigue(pm->ps, FATIGUE_BACKFLIP);
 				}
 			}
@@ -8447,7 +8496,9 @@ static void PM_WalkMove(void)
 		//NPC
 		const bgEntity_t* pEnt = pm_entSelf;
 
-		if (pEnt && pEnt->s.NPC_class == CLASS_VEHICLE)
+		// (the sand creature as in SP, where every NPC moves along its move direction: on its straight way under the
+		// sand its AI sets the direction, not keys - AI_SandCreature.c)
+		if (pEnt && (pEnt->s.NPC_class == CLASS_VEHICLE || pEnt->s.NPC_class == CLASS_SAND_CREATURE))
 		{
 			// If The UCmds Were Set, But Never Converted Into A MoveDir, Then Make The WishDir From UCmds
 			//--------------------------------------------------------------------------------------------
@@ -9084,6 +9135,27 @@ PM_CrashLand
 Check for hard landings that generate sound events
 =================
 */
+
+// The legs play a plain jump clip: the take-off or the in-air loop of a jump forwards, backwards or to a side
+// (PM_PlainLandingAnim has the landing that belongs to each)
+static qboolean PM_LegsInPlainJump(void)
+{
+	switch (BG_UnstyleAnim(pm->ps->legsAnim))
+	{
+	case BOTH_JUMP1:
+	case BOTH_INAIR1:
+	case BOTH_JUMPBACK1:
+	case BOTH_INAIRBACK1:
+	case BOTH_JUMPLEFT1:
+	case BOTH_INAIRLEFT1:
+	case BOTH_JUMPRIGHT1:
+	case BOTH_INAIRRIGHT1:
+		return qtrue;
+	default:
+		return qfalse;
+	}
+}
+
 static void PM_CrashLand(void)
 {
 	float    delta = 0.0f;
@@ -9093,6 +9165,13 @@ static void PM_CrashLand(void)
 	float    a = 0.0f, b = 0.0f, c = 0.0f, den = 0.0f;
 	qboolean didRoll = qfalse;
 	const qboolean wasInAirAnim = pm->ps->inAirAnim; // (he got into an in-air animation: this landing plays a landing animation)
+	// SP PM_CrashLand (force_landing): a player who comes down from a jump at the height it began at, or higher, plays
+	// the landing clip - after the small jump of a figure without force jump too. MP played a landing only after an
+	// in-air animation (the ground more than 64 below him at some point of the flight), so the plain jump of a figure
+	// with a gun ended without one. Only out of a plain jump clip: flips, cartwheels and attacks play out as before.
+	const qboolean landsAfterJump = pm->ps->clientNum < MAX_CLIENTS && pm->ps->fd.forceJumpZStart
+		&& pm->ps->origin[2] >= pm->ps->fd.forceJumpZStart - 1.0f // (SP: MD_JUMP_SAME_HEIGHT)
+		&& pm->cmd.upmove >= 0 && !PM_InKnockDown(pm->ps) && PM_LegsInPlainJump() ? qtrue : qfalse;
 	// The long leap / jump dash pose always lands in its landing anim (BOTH_FORCELONGLEAP_LAND / BOTH_FORCEJUMPDASH_LAND)
 	// and its slide, crouched or not - no roll (as SP)
 	const qboolean isJumpDashLanding = (pm->ps->legsAnim == BOTH_FORCEJUMPDASH_START ||
@@ -9100,8 +9179,11 @@ static void PM_CrashLand(void)
 	const qboolean isLeapLanding = (pm->ps->legsAnim == BOTH_FORCELONGLEAP_START ||
 		pm->ps->legsAnim == BOTH_FORCELONGLEAP_ATTACK ||
 		pm->ps->legsAnim == BOTH_FORCELONGLEAP_ATTACK2 || isJumpDashLanding) ? qtrue : qfalse;
-	const qboolean is_holding_block_button = ((pm->ps->ManualBlockingFlags & (1 << MBF_HOLDINGBLOCK)) != 0) ? qtrue : qfalse;
 	const qboolean is_walking_and_blocking = ((pm->cmd.buttons & BUTTON_WALKING) && (pm->cmd.buttons & BUTTON_BLOCK)) ? qtrue : qfalse;
+	// (DH 2026-12-06, as SP) the end of a jetpack flight (still PM_JETPACK this frame: the ground trace switched it off)
+	// or of its fall: the landing clip in the direction he steers or still glides
+	/*const int jetLand = (pm->ps->pm_type == PM_JETPACK || pm->ps->legsAnim == BOTH_JETPACK_FALL)
+		&& !PM_InKnockDown(pm->ps) && !BG_InRoll(pm->ps, pm->ps->legsAnim) ? PM_JetpackLandAnim() : -1;*/
 
 	const qboolean isBotWithSaber =
 #ifdef _GAME
@@ -9262,7 +9344,7 @@ static void PM_CrashLand(void)
 #endif
 	}
 	else if (!BG_InRoll(pm->ps, pm->ps->legsAnim) &&
-		pm->ps->inAirAnim == qtrue &&
+		(pm->ps->inAirAnim == qtrue || landsAfterJump) &&
 		pm->ps->m_iVehicleNum == 0)
 	{
 		// Only play a land anim if we transitioned into an in‑air anim
@@ -9331,7 +9413,7 @@ static void PM_CrashLand(void)
 		pm->ps->legsAnim == BOTH_WALL_RUN_RIGHT)
 	{
 		if (!BG_InRoll(pm->ps, pm->ps->legsAnim) &&
-			pm->ps->inAirAnim == qtrue)
+			(pm->ps->inAirAnim == qtrue || landsAfterJump))
 		{
 			if (PM_SaberInSpecial(pm->ps->saberMove) == qfalse ||
 				pm->ps->weapon != WP_SABER)
@@ -9344,7 +9426,7 @@ static void PM_CrashLand(void)
 					pm->ps->legsAnim != BOTH_FORCELONGLEAP_LAND2 && // in full, as SP (TIMER_LAND cut it to 130 ms)
 					pm->ps->legsAnim != BOTH_FORCEJUMPDASH_LAND)
 				{
-					pm->ps->legsTimer = TIMER_LAND;
+					pm->ps->legsTimer = PM_LandingHoldTime();
 				}
 			}
 		}
@@ -12559,7 +12641,7 @@ static int BG_GunStanceClass(const playerState_t* ps, const bgEntity_t* ent)
 	}
 	switch (ps->weapon)
 	{
-	// SJE MP's guns (MD9's extra pistols and rifles are not weapons of their own here)
+		// SJE MP's guns (MD9's extra pistols and rifles are not weapons of their own here)
 	case WP_BRYAR_PISTOL:
 		return ps->eFlags & EF3_DUAL_WEAPONS ? GUNSTANCE_DOUBLE_PISTOL : GUNSTANCE_PISTOL;
 	case WP_DISRUPTOR:
@@ -12836,7 +12918,7 @@ static void PM_HandleSprint(qboolean is_wanting_sprint)
 				g_entities[pm->ps->clientNum].client->IsSprinting = qtrue;
 				if (pm->ps->sprintFuel < 17)
 				{
-					pm->ps->sprintFuel -= 10;
+					pm->ps->sprintFuel = pm->ps->sprintFuel > 10 ? pm->ps->sprintFuel - 10 : 0;
 				}
 #endif
 			}
@@ -12850,7 +12932,7 @@ static void PM_HandleSprint(qboolean is_wanting_sprint)
 				g_entities[pm->ps->clientNum].client->IsSprinting = qtrue;
 				if (pm->ps->sprintFuel < 17)
 				{
-					pm->ps->sprintFuel -= 10;
+					pm->ps->sprintFuel = pm->ps->sprintFuel > 10 ? pm->ps->sprintFuel - 10 : 0;
 				}
 #endif
 			}
@@ -13389,6 +13471,31 @@ static void PM_JumpIntoAirLoop(void)
 	PM_SetAnim(parts, loop_anim, SETANIM_FLAG_OVERRIDE);
 }
 
+static int pm_rollCmdAnim = -1; // the roll clip whose move command PmoveSingle put into pm->cmd in this move, or -1
+
+extern stringID_table_t animTable[MAX_ANIMATIONS + 1];
+
+// (DH 2026-12-10) A sprint clip by its name (BOTH_SPRINT, BOTH_SPRINT_PISTOL, BOTH_SPRINT_BLASTER_BDROID ...)
+static qboolean PM_IsSprintAnim(const int anim)
+{
+	return anim >= 0 && anim < MAX_ANIMATIONS && animTable[anim].name && strstr(animTable[anim].name, "SPRINT") ? qtrue : qfalse;
+}
+
+// (DH 2026-12-10) On the ground the legs have left the sprint, but the upper body still plays it: nothing put a new torso
+// anim over it (the stun baton has no aim / ready pose of its own for the walk), so the torso sprinted on while the legs
+// walked. The torso goes with the legs again; the torso code sets its weapon pose over that as usual.
+static void PM_TorsoLeaveSprint(void)
+{
+	const int torso = pm->ps->torsoAnim;
+	const int legs = pm->ps->legsAnim;
+
+	if (pm->ps->groundEntityNum == ENTITYNUM_NONE || torso == legs || !PM_IsSprintAnim(torso) || PM_IsSprintAnim(legs))
+	{
+		return;
+	}
+	PM_SetAnim(SETANIM_TORSO, legs, SETANIM_FLAG_OVERRIDE);
+}
+
 static void PM_Footsteps(void)
 {
 	float bobmove = 0.0f;
@@ -13422,6 +13529,12 @@ static void PM_Footsteps(void)
 	if (PM_InKnockDown(pm->ps) || BG_InRoll(pm->ps, pm->ps->legsAnim))
 	{
 		//don't interrupt knockdowns with footstep stuff.
+		return;
+	}
+	if (pm_rollCmdAnim != -1 && pm->ps->legsAnim == pm_rollCmdAnim)
+	{// The roll's hold has run out in this move: pm->cmd still holds the roll's own move command (PM_CmdForRoll), not
+		// the player's keys. MP started the run with it for one move, also when he stood after the roll. SP goes from
+		// the roll to the stand, or to the gait of the keys he holds - as the next move does here.
 		return;
 	}
 
@@ -13693,6 +13806,8 @@ static void PM_Footsteps(void)
 #endif
 			}
 		}
+		// ducked characters can't sprint (as SP)
+		PM_RemoveSprintFlag(qtrue);
 	}
 	else if (pm->ps->pm_flags & PMF_ROLLING &&
 		!BG_InRoll(pm->ps, pm->ps->legsAnim) &&
@@ -14209,6 +14324,8 @@ static void PM_Footsteps(void)
 			}
 		}
 	}
+
+	PM_TorsoLeaveSprint(); // (DH 2026-12-10) the torso out of the sprint when the legs are (the stun baton)
 
 	// check for footstep / splash sounds
 	old = pm->ps->bobCycle;
@@ -15355,9 +15472,6 @@ static qboolean PM_CanSetWeaponAnims(void)
 	return qtrue;
 }
 
-//perform player anim overrides while on vehicle.
-extern int PM_irand_timesync(int val1, int val2);
-
 static void PM_VehicleWeaponAnimate(void)
 {
 	const bgEntity_t* veh = pm_entVeh;
@@ -15844,6 +15958,15 @@ static qboolean PM_InWallRunAnim(const int anim)
 		|| anim == BOTH_WALL_RUN_RIGHT_FLIP || anim == BOTH_WALL_RUN_LEFT_FLIP ? qtrue : qfalse;
 }
 
+// SP remembers how a figure shot last (gent->alt_fire: an alt shot sets it, a primary shot clears it) and aims the
+// blaster's group from the hip (BOTH_ATTACK3) after an alt shot - also much later, when he ducks or runs with the gun
+// busy -, from the shoulder (BOTH_ATTACK4) after a primary one. MP always aimed from the shoulder. MP's memory is the
+// lowest bit of the playerstate's lastShotTime (PM_Weapon), so the server and the client's prediction agree on it.
+static qboolean PM_SPGunLastShotAlt(void)
+{
+	return pm->ps->clientNum < MAX_CLIENTS && pm->ps->lastShotTime > 0 && pm->ps->lastShotTime & 1 ? qtrue : qfalse;
+}
+
 static void PM_Weapon(void)
 {
 	int addTime = 0;
@@ -15983,8 +16106,18 @@ static void PM_Weapon(void)
 
 	if (pm->ps->forceHandExtend == HANDEXTEND_WEAPONREADY && PM_CanSetWeaponAnims())
 	{
+		// SP (WP_ForcePowerStop): when the lightning ends, the arm comes back with the release clip - out of the hold
+		// pose the upper body is still in here
+		const int heldAnim = BG_UnstyleAnim(pm->ps->torsoAnim);
+		const int releaseAnim = heldAnim == BOTH_FORCELIGHTNING_HOLD ? BOTH_FORCELIGHTNING_RELEASE
+			: heldAnim == BOTH_FORCE_2HANDEDLIGHTNING_HOLD ? BOTH_FORCE_2HANDEDLIGHTNING_RELEASE : -1;
+
+		if (releaseAnim != -1)
+		{
+			PM_SetAnim(SETANIM_TORSO, releaseAnim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+		}
 		//reset into weapon stance
-		if (pm->ps->weapon != WP_SABER && pm->ps->weapon != WP_MELEE && !PM_IsRocketTrooper())
+		else if (pm->ps->weapon != WP_SABER && pm->ps->weapon != WP_MELEE && !PM_IsRocketTrooper())
 		{
 			//saber handles its own anims
 			if (pm->ps->weapon == WP_DISRUPTOR && pm->ps->zoomMode == 1)
@@ -15993,11 +16126,11 @@ static void PM_Weapon(void)
 			}
 			else if (pm_entSelf && pm_entSelf->s.botclass == BCLASS_SBD)
 			{
-				PM_StartTorsoAnim(SBD_WEAPON_OUT_STANDING);
+				PM_StartTorsoAnim(BOTH_ATTACK2);
 			}
 			else if (pm->ps->weapon == WP_BRYAR_OLD)
 			{
-				PM_StartTorsoAnim(SBD_WEAPON_OUT_STANDING);
+				PM_StartTorsoAnim(BOTH_ATTACK2);
 			}
 			else
 			{
@@ -16297,8 +16430,26 @@ static void PM_Weapon(void)
 		if (!seperateOnTorso)
 		{
 			//of seperateOnTorso, handle it after setting the legs
+			const int torsoAnimBefore = pm->ps->torsoAnim;
+
 			PM_SetAnim(SETANIM_TORSO, desiredAnim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 			pm->ps->torsoTimer = 1;
+
+			// SP (ForceThrow): a figure that stands still, not crouched, pushes / pulls with its whole body - its legs
+			// play the anim too, once; a step cuts it (PM_Footsteps: moving overrides a force anim on the legs). MP
+			// played it on the torso only. Decided in the frame the anim starts on the torso, as SP decides at the throw.
+			// (PW_DISINT_4 is set by the push / pull itself: the mind trick extends the same hand without it.)
+			if (pm->ps->torsoAnim != torsoAnimBefore
+				&& (pm->ps->forceHandExtend == HANDEXTEND_FORCEPUSH || pm->ps->forceHandExtend == HANDEXTEND_FORCEPULL)
+				&& pm->ps->powerups[PW_DISINT_4] > pm->cmd.serverTime
+				&& PM_ForceAnim(pm->ps->torsoAnim)
+				&& pm->ps->groundEntityNum != ENTITYNUM_NONE
+				&& !pm->ps->velocity[0] && !pm->ps->velocity[1] && !pm->ps->velocity[2]
+				&& !(pm->ps->pm_flags & PMF_DUCKED)
+				&& !PM_InKnockDown(pm->ps))
+			{
+				PM_SetAnim(SETANIM_LEGS, desiredAnim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+			}
 		}
 
 		if (playFullBody)
@@ -17899,6 +18050,16 @@ qboolean BG_UnrestrainedPitchRoll(const playerState_t* ps, const Vehicle_t* p_ve
 	return qfalse;
 }
 
+// Which of the two dodge leans straight forward / back (PM_UpdateViewAngles): it was Q_irand, so the server and the
+// client's prediction each drew their own - the dodging player saw one lean and then the server's other one. Now from the
+// command's time and the client, the same on both sides (PM_UpdateViewAngles also runs outside a pmove: not pm).
+static qboolean PM_DodgeLeanFirst(const playerState_t* ps, const usercmd_t* cmd)
+{
+	int seed = cmd->serverTime * 31 + ps->clientNum * 1103;
+	Q_random(&seed); // mix the seed once
+	return Q_random(&seed) >= 0.5f ? qtrue : qfalse;
+}
+
 qboolean G_OkayToLean(const playerState_t* ps, const usercmd_t* uscmd, const qboolean interruptOkay)
 {
 	if (ps->clientNum < MAX_CLIENTS //player
@@ -18208,7 +18369,7 @@ void PM_UpdateViewAngles(int saberAnimLevel, playerState_t* ps, const usercmd_t*
 					{
 						anim = ps->torsoAnim;
 					}
-					else if (Q_irand(0, 1))
+					else if (PM_DodgeLeanFirst(ps, cmd))
 					{
 						anim = BOTH_DODGE_FL;
 					}
@@ -18224,7 +18385,7 @@ void PM_UpdateViewAngles(int saberAnimLevel, playerState_t* ps, const usercmd_t*
 					{
 						anim = ps->torsoAnim;
 					}
-					else if (Q_irand(0, 1))
+					else if (PM_DodgeLeanFirst(ps, cmd))
 					{
 						anim = BOTH_DODGE_B;
 					}
@@ -18849,8 +19010,8 @@ static void PM_CmdForRoll(playerState_t* ps, const int anim, usercmd_t* p_Cmd)
 	{
 		return;
 	}
-
-#ifdef _GAME
+	// (was server only: the client's prediction kept the flag until the next snapshot, and the saber and roll checks
+	// that read it predicted the roll as still running)
 	if (ps->userInt3 & 1 << FLAG_DODGEROLL)
 	{
 		//remove the FLAG_DODGEROLL at the end of the rolls
@@ -18861,7 +19022,6 @@ static void PM_CmdForRoll(playerState_t* ps, const int anim, usercmd_t* p_Cmd)
 			ps->userInt3 &= ~(1 << FLAG_DODGEROLL);
 		}
 	}
-#endif
 	switch (anim)
 	{
 	case BOTH_ROLL_F:
@@ -20184,6 +20344,28 @@ void BG_G2PlayerAngles(void* ghoul2, const int motionBolt, entityState_t* cent, 
 	// SJE: the bone layout comes from the skeleton: NPCs by class as before, a player/bot on the rockettrooper
 	// skeleton gets the rockettrooper bone orientations (the humanoid ones twisted his head and torso)
 	const int skelClass = BG_SkeletonClass(cent->NPC_class, animIndex);
+
+	if (cent->eType == ET_NPC && cent->eFlags2 & EF2_NO_ANGLES && cent->NPC_class != CLASS_RANCOR)
+	{
+		// a script set SET_NO_ANGLES on this NPC (SP's FL_NO_ANGLES, CG_G2PlayerAngles): no pitch, no roll and none of
+		// the head and spine turns - the anim alone poses him
+		VectorSet(legsAngles, 0, cent_lerpAngles[YAW], 0);
+		*lYawAngle = *tYawAngle = legsAngles[YAW];
+		*tPitchAngle = 0;
+		VectorCopy(legsAngles, turAngles);
+		AnglesToAxis(legsAngles, legs);
+		trap->G2API_SetBoneAngles(ghoul2, 0, "lower_lumbar", vec3_origin, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y,
+			NEGATIVE_Z, 0, 0, time);
+		trap->G2API_SetBoneAngles(ghoul2, 0, "upper_lumbar", vec3_origin, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y,
+			NEGATIVE_Z, 0, 0, time);
+		trap->G2API_SetBoneAngles(ghoul2, 0, "thoracic", vec3_origin, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y,
+			NEGATIVE_Z, 0, 0, time);
+		trap->G2API_SetBoneAngles(ghoul2, 0, "cervical", vec3_origin, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y,
+			NEGATIVE_Z, 0, 0, time);
+		trap->G2API_SetBoneAngles(ghoul2, 0, "cranium", vec3_origin, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y,
+			NEGATIVE_Z, 0, 0, time);
+		return;
+	}
 
 	if (cent->m_iVehicleNum || cent->forceFrame || PM_SaberLockBreakAnim(cent->legsAnim) || PM_SaberLockBreakAnim(
 		cent->torsoAnim))
@@ -21849,6 +22031,7 @@ static void PM_TorsoAgainstWind(void)
 	}
 }
 
+extern void PM_DekaSyncTorso(void); //bg_panimate.c
 static void PmoveSingle(pmove_t* pmove)
 {
 	qboolean stiffenedUp = qfalse;
@@ -21954,13 +22137,18 @@ static void PmoveSingle(pmove_t* pmove)
 		// SS_BLASTER (2026-10-31): its jump attack is the flip-over stab: the same turn in the air
 		|| pm->ps->saberMove == LS_A_JUMP_T__B_ && pm->ps->legsAnim == BOTH_JUMPFLIPSTABDOWN)
 	{
+		// this pmove's step: pml.frametime is only set further down, so it still held the previous pmove's - on the
+		// server often a bot's or an NPC's (50 ms). The server turned the flip about three times as fast as the
+		// client's prediction (16 ms steps), and the camera jumped back at every snapshot.
+		const float flipTurnStep = Com_Clampi(1, 200, pm->cmd.serverTime - pm->ps->commandTime) * 0.001f;
+
 		if (pm->ps->fd.saberAnimLevel == SS_FAST || pm->ps->fd.saberAnimLevel == SS_TAVION)
 		{
 			if (pm->ps->legsAnim == BOTH_JUMPFLIPSTABDOWN)
 			{ //flipover fast stance attack
 				if (pm->ps->legsTimer < 1600 && pm->ps->legsTimer > 900)
 				{
-					pm->ps->viewangles[YAW] += pml.frametime * 180.0f;
+					pm->ps->viewangles[YAW] += flipTurnStep * 180.0f;
 					PM_SetPMViewAngle(pm->ps, pm->ps->viewangles, &pm->cmd);
 				}
 			}
@@ -22446,6 +22634,8 @@ static void PmoveSingle(pmove_t* pmove)
 		pm->cmd.buttons &= ~BUTTON_GRAPPLE;
 	}
 
+	pm_rollCmdAnim = -1;
+
 	if (BG_InRoll(pm->ps, pm->ps->legsAnim))
 	{
 		//can't roll unless you're able to move normally
@@ -22455,6 +22645,7 @@ static void PmoveSingle(pmove_t* pmove)
 		if (!(cgs.dmflags & DF_JK2ROLL))
 #endif
 			PM_CmdForRoll(pm->ps, pm->ps->legsAnim, &pm->cmd);
+		pm_rollCmdAnim = pm->ps->legsAnim; // (PM_Footsteps: pm->cmd holds the roll's move command in this move)
 	}
 
 	PM_CmdForSaberMoves(&pm->cmd);
@@ -22739,8 +22930,9 @@ static void PmoveSingle(pmove_t* pmove)
 		if (pm->ps->weapon == WP_SABER && PM_SpinningSaberAnim(pm->ps->legsAnim))
 		{
 			//make him stir around since he shouldn't have any real control when spinning
-			pm->ps->velocity[0] += Q_irand(-100, 100);
-			pm->ps->velocity[1] += Q_irand(-100, 100);
+			// (drawn alike on the server and in the client's prediction: with Q_irand each drew its own push)
+			pm->ps->velocity[0] += PM_irand_timesync(-100, 100);
+			pm->ps->velocity[1] += PM_irand_timesync(-100, 100);
 		}
 
 		// as SP (Boba_FlyStart): the jets stay lit for the whole flight, hovering with no keys held included
@@ -23221,6 +23413,8 @@ static void PmoveSingle(pmove_t* pmove)
 			pm_gunStanceLock = qfalse;
 			PM_GunStance(); // the stance / its idle / the shot of the weapon set, both halves (bg_gunStance)
 		}
+		// a rolling droideka's torso stays on its legs anim (game code may have set another one since the last pmove)
+		PM_DekaSyncTorso();
 	}
 	else
 	{

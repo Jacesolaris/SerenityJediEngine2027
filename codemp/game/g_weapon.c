@@ -7234,6 +7234,10 @@ void G_WeaponVariantThink(gentity_t* ent)
 	if (ent->s.number < MAX_CLIENTS && !(ent->r.svFlags & SVF_BOT))
 	{
 		G_Shop_PlayerThink(ent); // a player: the gun looks he owns (the shop, 2026-10-31, g_pazaak.c)
+		if (cl->ps.botclass == BCLASS_SBD)
+		{
+			cl->ps.weaponVariant = 0; // (DH 2026-12-10) the SBD fires its own arm gun only, never a variant (JKG) gun
+		}
 		return;
 	}
 	if (!g_weaponVariants.integer || bgNumWeaponVariants <= 1)
@@ -7245,9 +7249,12 @@ void G_WeaponVariantThink(gentity_t* ent)
 	const int weapon = cl->ps.weapon;
 
 	if (weapon == WP_SABER || BG_HasWeapon(cl->ps.stats, WP_SABER) || ent->s.NPC_class == CLASS_VEHICLE
-		|| WV_IsStormtrooper(ent) || (ent->NPC && (cl->NPC_class == CLASS_BOBAFETT || cl->NPC_class == CLASS_MANDO)))
+		|| WV_IsStormtrooper(ent) || (ent->NPC && (cl->NPC_class == CLASS_BOBAFETT || cl->NPC_class == CLASS_MANDO))
+		|| ent->s.NPC_class == CLASS_SBD || (ent->NPC && cl->NPC_class == CLASS_SBD)
+		|| (ent->s.number < MAX_CLIENTS && cl->ps.botclass == BCLASS_SBD))
 	{
 		// saber users never (DH), vehicles neither, nor stormtroopers (stock guns, as SP, DH 2026-11-18); nor NPC Boba / Mando (own guns + flamethrower, 2026-12-03)
+		// nor the super battle droid, NPC or bot: its base weapon only, never a variant (JKG) gun (DH 2026-12-10)
 		cl->ps.weaponVariant = 0;
 		return;
 	}
@@ -7356,7 +7363,7 @@ static void G_AIStartReload(gentity_t* ent)
 		NPC_SetAnim(ent, SETANIM_TORSO, BOTH_RELOAD, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD | SETANIM_FLAG_RESTART);
 	}
 	{
-		extern void G_GunStancePlay(gentity_t* ent, int clip); // bg_pmove.c
+		extern void G_GunStancePlay(gentity_t * ent, int clip); // bg_pmove.c
 		G_GunStancePlay(ent, 4); // GUNCLIP_RELOAD: standing in a gun stance, the weapon set's whole-body reload (bg_gunStance)
 	}
 	G_SoundOnEnt(ent, CHAN_WEAPON, "sound/weapons/reload.mp3");

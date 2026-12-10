@@ -7060,6 +7060,11 @@ int bg_parse_animation_file(const char* filename, animation_t* anim_set, const q
 	return used_index;
 }
 
+
+static qboolean BG_AnimHasFrames(const animation_t* animations, const int anim)
+{
+	return anim >= 0 && anim < MAX_ANIMATIONS && animations[anim].numFrames > 0 ? qtrue : qfalse;
+}
 /*
 ======================
 SJE: per-model skeletons (ported from SJE SP's G_LoadAnimFileSet)
@@ -7114,6 +7119,51 @@ int BG_ParseAnimationFileForGLA(const char* glaName)
 #endif
 	}
 	return index;
+}
+
+// the anim set slot these anims belong to (-1 if unknown)
+static int BG_AnimSetIndexFor(const animation_t* animations)
+{
+	if (!animations)
+	{
+		return -1;
+	}
+	if (BG_IsHumanoidAnims(animations))
+	{
+		return 0;
+	}
+	for (int i = 0; i < MAX_ANIM_FILES; i++)
+	{
+		if (bgAllAnims[i].anims == animations)
+		{
+			return i;
+		}
+	}
+	return -1;
+}
+
+int BG_ResolveOwnSkelAnim(const animation_t* animations, const int anim, const qboolean legs)
+{
+	if (!animations || anim < 0 || anim >= MAX_ANIMATIONS || BG_IsHumanoidAnims(animations) ||
+		animations[anim].numFrames > 0)
+	{
+		return anim;
+	}
+
+	const int index = BG_AnimSetIndexFor(animations);
+	if (index <= 0) // the tables exist for own-skeleton and dedicated humanoid sets only
+	{
+		return anim;
+	}
+
+	const short* table = legs ? bgAllAnims[index].resolveLegs : bgAllAnims[index].resolveTorso;
+	return table ? table[anim] : anim;
+}
+
+int BG_AnimSetSkelClass(const animation_t* animations)
+{
+	const int index = BG_AnimSetIndexFor(animations);
+	return index > 0 ? bgAllAnims[index].skelClass : CLASS_NONE;
 }
 
 qboolean BG_AnimSetIsHumanoid(const int animIndex)
@@ -7423,6 +7473,20 @@ LEGS Animations
 Base animation for overall body
 ===================
 */
+#if defined(_GAME) && defined(_DEBUG)
+// d_animLog 1 (Debug builds only, 2026-11-03): the anims the player (client 0) and entity d_animLogEnt start on the
+// legs / torso, server side, in the same lines as SP's d_animLog (bg_panimate.cpp PM_SetAnimFinal), to compare them
+static void BG_AnimLog(const playerState_t* ps, const char* part, const int anim, const qboolean restart)
+{
+	if (d_animLog.integer && (ps->clientNum == 0 || ps->clientNum == d_animLogEnt.integer) && anim >= 0
+		&& anim < MAX_ANIMATIONS)
+	{
+		Com_Printf("ANIMLOG %8d ent %3d %-5s %4d %s%s\n", level.time, ps->clientNum, part, anim, animTable[anim].name,
+			restart ? " (restart)" : "");
+	}
+}
+#endif
+
 static void BG_StartLegsAnim(playerState_t* ps, const int anim)
 {
 	if (ps->pm_type >= PM_DEAD)
@@ -7437,6 +7501,9 @@ static void BG_StartLegsAnim(playerState_t* ps, const int anim)
 	{
 		return; // a high priority animation is running
 	}
+#if defined(_GAME) && defined(_DEBUG)
+	BG_AnimLog(ps, "LEGS", anim, ps->legsAnim == anim ? qtrue : qfalse);
+#endif
 
 	if (ps->legsAnim == anim)
 	{
@@ -7453,13 +7520,61 @@ static void BG_StartLegsAnim(playerState_t* ps, const int anim)
 	ps->legsAnim = anim;
 }
 
+static void BG_StartTorsoAnim(playerState_t* ps, int anim);
+
+// MovieDuels: the droideka's rolled-up / folding legs anims (SP): its torso plays the same anim (the ball has no
+// separate torso pose), so walker-pose torso bones never mix with ball-pose legs
+static qboolean BG_DekaRollAnim(const int anim)
+{
+	return anim == BOTH_RUN1 || anim == BOTH_RUNBACK1 || anim == BOTH_RUN1START || anim == BOTH_RUN1STOP ? qtrue : qfalse;
+}
+
+static qboolean PM_DekaRolling(void)
+{
+	return pm && pm->ps && pm->ps->stats[STAT_HEALTH] > 0 && pm->ps->pm_type < PM_DEAD &&
+		BG_DekaRollAnim(pm->ps->legsAnim) && BG_AnimSetSkelClass(pm->animations) == CLASS_DROIDEKA ? qtrue : qfalse;
+}
+
+// keep the droideka's torso on its legs anim while it rolls (called after every legs change and once per pmove)
+void PM_DekaSyncTorso(void)
+{
+	if (!PM_DekaRolling() || pm->ps->torsoAnim == pm->ps->legsAnim)
+	{
+		return;
+	}
+	BG_StartTorsoAnim(pm->ps, pm->ps->legsAnim);
+	pm->ps->torsoTimer = pm->ps->legsTimer;
+}
+
+// SP (PM_SetAnimFinal, "Make Sure This Character Has Such An Anim"): an anim the model's set has no frames for is not
+// set, the model keeps what it plays. BG_SetAnim does that here as well; the setters below did not. For the sets of
+// other skeletons (droids, creatures): the mark2 droid has no stand, so its kneel stays when its hold time is over -
+// the stand it does not have used to replace it, and its AI started the kneel again every second, for ever.
+static qboolean PM_OtherSkelLacksAnim(const int anim)
+{
+	if (!pm->animations || anim < 0 || anim >= MAX_ANIMATIONS || BG_AnimHasFrames(pm->animations, anim))
+	{
+		return qfalse;
+	}
+	const int index = BG_AnimSetIndexFor(pm->animations);
+	return index > 0 && bgAllAnims[index].skelChecked && !bgAllAnims[index].humanoidSkel ? qtrue : qfalse;
+}
+
 extern qboolean pm_gunStanceLock; // bg_pmove.c: the gun stance holds both halves (bg_gunStance; MD9 PR #27)
-void PM_ContinueLegsAnim(const int anim)
+void PM_ContinueLegsAnim(int anim)
 {
 	if (pm_gunStanceLock)
 	{
 		return;
 	}
+	// own skeleton: the anim it plays for this one, resolved before the early-out (else the BG_FlipPart in
+	// BG_StartLegsAnim would restart a looping anim every frame)
+	anim = BG_ResolveOwnSkelAnim(pm->animations, anim, qtrue);
+	if (PM_OtherSkelLacksAnim(anim))
+	{
+		return;
+	}
+
 	if (pm->ps->legsAnim == anim)
 	{
 		return;
@@ -7470,10 +7585,23 @@ void PM_ContinueLegsAnim(const int anim)
 	}
 
 	BG_StartLegsAnim(pm->ps, anim);
+	PM_DekaSyncTorso();
 }
 
-void PM_ForceLegsAnim(const int anim)
+void PM_ForceLegsAnim(int anim)
 {
+	const int requested = anim;
+	anim = BG_ResolveOwnSkelAnim(pm->animations, anim, qtrue);
+
+	if (anim != requested && pm->ps->legsAnim == anim)
+	{
+		return; // a substituted anim that is already playing: don't restart it every frame (see PM_StartTorsoAnim)
+	}
+	if (PM_OtherSkelLacksAnim(anim))
+	{
+		return;
+	}
+
 	if (PM_InSpecialJump(pm->ps->legsAnim) &&
 		pm->ps->legsTimer > 0 &&
 		!PM_InSpecialJump(anim))
@@ -7490,6 +7618,7 @@ void PM_ForceLegsAnim(const int anim)
 
 	pm->ps->legsTimer = 0;
 	BG_StartLegsAnim(pm->ps, anim);
+	PM_DekaSyncTorso();
 }
 
 /*
@@ -7498,12 +7627,15 @@ TORSO Animations
 Override animations for upper body
 ===================
 */
-static void BG_StartTorsoAnim(playerState_t* ps, const int anim)
+static void BG_StartTorsoAnim(playerState_t* ps, int anim)
 {
 	if (ps->pm_type >= PM_DEAD)
 	{
 		return;
 	}
+#if defined(_GAME) && defined(_DEBUG)
+	BG_AnimLog(ps, "TORSO", anim, ps->torsoAnim == anim ? qtrue : qfalse);
+#endif
 
 	if (ps->torsoAnim == anim)
 	{
@@ -7520,9 +7652,29 @@ static void BG_StartTorsoAnim(playerState_t* ps, const int anim)
 	ps->torsoAnim = anim;
 }
 
-void PM_StartTorsoAnim(const int anim)
+extern qboolean pm_gunStanceLock;
+void PM_StartTorsoAnim(int anim)
 {
 	if (pm_gunStanceLock)
+	{
+		return;
+	}
+	const int requested = anim;
+	anim = BG_ResolveOwnSkelAnim(pm->animations, anim, qfalse); // own skeleton: the anim it plays for this one
+
+	if (anim != requested && pm->ps->torsoAnim == anim)
+	{
+		// a substituted anim that is already playing: code that compares torsoAnim with the anim it asks for
+		// (e.g. "torsoAnim != PM_GetWeaponReadyAnim()") would otherwise restart it (BG_FlipPart) every frame
+		return;
+	}
+
+	if (PM_DekaRolling() && anim != pm->ps->legsAnim)
+	{// rolling droideka: the torso stays on the legs anim
+		PM_DekaSyncTorso();
+		return;
+	}
+	if (PM_OtherSkelLacksAnim(anim))
 	{
 		return;
 	}
@@ -8059,6 +8211,22 @@ void BG_SetAnim(playerState_t* ps, const animation_t* animations, int setAnimPar
 	anim = BG_ModelRemapAnim(ps, animations, anim); // SJE 2026-12-03: the model group's own anims (Yoda, Vader, Cal ...), as SP
 #endif
 
+	// sje: a model on its own skeleton plays what its set has for an anim it lacks (SP's choice for MP's class
+	// anims, the set's own death/knockdown/jump... variants) instead of freezing in its last pose
+	if (!BG_IsHumanoidAnims(animations) && anim >= 0 && anim < MAX_ANIMATIONS && animations[anim].numFrames <= 0)
+	{
+		const int legsAnim = BG_ResolveOwnSkelAnim(animations, anim, qtrue);
+		const int torsoAnim = BG_ResolveOwnSkelAnim(animations, anim, qfalse);
+
+		if ((setAnimParts & SETANIM_BOTH) == SETANIM_BOTH && legsAnim != torsoAnim)
+		{// different anims on the torso and the legs (e.g. SBD_WEAPON_STANDING: weapon ready / stand)
+			BG_SetAnim(ps, animations, SETANIM_TORSO, torsoAnim, setAnimFlags);
+			BG_SetAnim(ps, animations, SETANIM_LEGS, legsAnim, setAnimFlags);
+			return;
+		}
+		anim = setAnimParts & SETANIM_TORSO ? torsoAnim : legsAnim;
+	}
+
 	if (animations[anim].firstFrame == 0 && animations[anim].numFrames == 0)
 	{
 		if (anim == BOTH_RUNBACK1 ||
@@ -8071,8 +8239,40 @@ void BG_SetAnim(playerState_t* ps, const animation_t* animations, int setAnimPar
 
 		if (animations[anim].firstFrame == 0 && animations[anim].numFrames == 0)
 		{
-			//still? Just return then I guess.
-			return;
+			// (DH 2026-12-10) the set has no frames for this anim (a cutscene's BOTH_CIN_* on a model without it): the
+			// current anim goes on. But a figure that has no anim with frames yet (a cutscene actor whose first anim is
+			// this one) stood in its skeleton's frame 0, the T pose: it stands instead
+			const qboolean torsoBare = (setAnimParts & SETANIM_TORSO) && (ps->torsoAnim < 0 || ps->torsoAnim >= MAX_ANIMATIONS
+				|| animations[ps->torsoAnim].numFrames <= 0) ? qtrue : qfalse;
+			const qboolean legsBare = (setAnimParts & SETANIM_LEGS) && (ps->legsAnim < 0 || ps->legsAnim >= MAX_ANIMATIONS
+				|| animations[ps->legsAnim].numFrames <= 0) ? qtrue : qfalse;
+
+			if ((!torsoBare && !legsBare) || animations[BOTH_STAND1].numFrames <= 0)
+			{
+				//still? Just return then I guess.
+				return;
+			}
+			anim = BOTH_STAND1;
+		}
+	}
+
+	if (ps->stats[STAT_HEALTH] > 0)
+	{
+		//don't lock anims if the guy is dead
+		if (ps->torsoTimer
+			&& PM_LockedAnim(ps->torsoAnim)
+			&& !PM_LockedAnim(anim))
+		{
+			//nothing can override these special anims
+			setAnimParts &= ~SETANIM_TORSO;
+		}
+
+		if (ps->legsTimer
+			&& PM_LockedAnim(ps->legsAnim)
+			&& !PM_LockedAnim(anim))
+		{
+			//nothing can override these special anims
+			setAnimParts &= ~SETANIM_LEGS;
 		}
 	}
 
@@ -8103,7 +8303,18 @@ void PM_SetAnim(const int setAnimParts, const int anim, const int setAnimFlags)
 	{
 		return;
 	}
+	if ((setAnimParts & SETANIM_TORSO) && !(setAnimParts & SETANIM_LEGS) && PM_DekaRolling())
+	{// rolling droideka: the torso stays on the legs anim
+		PM_DekaSyncTorso();
+		return;
+	}
+
 	BG_SetAnim(pm->ps, pm->animations, setAnimParts, anim, setAnimFlags);
+
+	if (setAnimParts & SETANIM_LEGS)
+	{
+		PM_DekaSyncTorso();
+	}
 }
 
 float BG_GetSelfTorsoAnimPoint(const playerState_t* ps, const int animSetIndex)

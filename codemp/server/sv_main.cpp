@@ -1435,6 +1435,9 @@ void SV_Frame(const int msec)
 		return;
 	}
 
+	// (DH 2026-12-07) voice chat switched on / off or its rules changed: tell the clients (systeminfo below)
+	SV_VoipFrame();
+
 	// update infostrings if anything has been changed
 	if (cvar_modifiedFlags & CVAR_SERVERINFO)
 	{

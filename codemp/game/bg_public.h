@@ -81,7 +81,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define DEFAULT_REDTEAM_NAME	"Empire"
 #define DEFAULT_BLUETEAM_NAME	"Rebellion"
 
-#define CURRENT_SJE_CLIENTVERSION		"Day-07,Month-12,Year-26,BuildNum-02" // build date
+#define CURRENT_SJE_CLIENTVERSION		"Day-11,Month-12,Year-26,BuildNum-03" // build date
 
 #define	STEPSIZE		18
 
@@ -481,8 +481,13 @@ typedef struct animevent_s
 typedef struct bgLoadedAnim_s {
 	char			filename[MAX_QPATH];
 	animation_t* anims;
-	qboolean		skelChecked;	// SJE: humanoidSkel below has been worked out from the GLA
-	qboolean		humanoidSkel;	// SJE: the set's GLA has the humanoid bones (own humanoid skeleton, e.g. _humanoid_yoda)
+	// MovieDuels: set once when the set is loaded (bg_panimate.c bg_parse_animation_file)
+	qboolean		skelChecked;	// the flags below have been worked out
+	qboolean		ownSkel;		// a humanoid-family model kept on its own skeleton (BG_IsOwnSkeletonPath): MP's class anims are resolved to what it has
+	qboolean		humanoidSkel;	// its GLA has the humanoid key bones: it gets the humanoid-only code like the master set
+	int				skelClass;		// the NPC class whose bone layout the skeleton has (CLASS_NONE if none)
+	short* resolveLegs;			// ownSkel only: anim -> the anim this set plays for it on the legs (BG_ResolveOwnSkelAnim)
+	short* resolveTorso;			// the same for the torso
 } bgLoadedAnim_t;
 
 typedef struct bgLoadedEvents_s {
@@ -780,6 +785,7 @@ typedef enum {
 #define	EF2_HELD_BY_MONSTER		(1<<0)		// Being held by something, like a Rancor or a Wampa
 #define	EF2_USE_ALT_ANIM		(1<<1)		// For certain special runs/stands for creatures like the Rancor and Wampa whose runs/stands are conditional
 #define	EF2_ALERTED				(1<<2)		// For certain special anims, for Rancor: means you've had an enemy, so use the more alert stand
+#define	EF2_NO_ANGLES			EF2_ALERTED	// on any other NPC than the Rancor: script SET_NO_ANGLES, the anim alone poses him (BG_G2PlayerAngles)
 #define	EF2_GENERIC_NPC_FLAG	(1<<3)		// So far, used for Rancor...
 #define	EF2_FLYING				(1<<4)		// Flying FIXME: only used on NPCs doesn't *really* have to be passed over, does it?
 #define	EF2_HYPERSPACE			(1<<5)		// Used to both start the hyperspace effect on the predicted client and to let the vehicle know it can now jump into hyperspace (after turning to face the proper angle)

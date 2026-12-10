@@ -1465,7 +1465,6 @@ void CL_InitInput()
 	Cmd_AddCommand("+force_strike", IN_Button11Down);
 	Cmd_AddCommand("-force_strike", IN_Button11Up);
 
-
 	// (Bug 71, DH 2026-12-01: these four were on buttons 12 - 15 = grapple, kick, block, dash - see IN_ForceOnceDown)
 	Cmd_AddCommand("+force_fear", IN_ForceFearDown);
 	Cmd_AddCommand("-force_fear", IN_ForceFearUp);

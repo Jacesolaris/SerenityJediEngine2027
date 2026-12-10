@@ -77,6 +77,7 @@ set(MPGameGameFiles
 	"${MPDir}/game/g_nav.c"
 	"${MPDir}/game/g_navnew.c"
 	"${MPDir}/game/g_object.c"
+	"${MPDir}/game/g_rail.c"
 	"${MPDir}/game/g_roff.c"
 	"${MPDir}/game/g_saga.c"
 	"${MPDir}/game/g_session.c"

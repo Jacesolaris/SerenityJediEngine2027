@@ -168,6 +168,10 @@ XCVAR_DEF(g_saberBreaking, "2", NULL, CVAR_ARCHIVE, qtrue)
 #ifndef FINAL_BUILD
 XCVAR_DEF(g_saberDebugPrint, "0", NULL, CVAR_CHEAT, qfalse)
 #endif
+#ifdef _DEBUG
+XCVAR_DEF(d_animLog, "0", NULL, CVAR_CHEAT, qfalse) // Debug builds: print the player's (and d_animLogEnt's) anim starts, as SP (bg_panimate.c BG_AnimLog, 2026-11-03)
+XCVAR_DEF(d_animLogEnt, "-1", NULL, CVAR_CHEAT, qfalse)
+#endif
 XCVAR_DEF(g_saberDmgDelay_Idle, "350", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_saberDmgDelay_Wound, "100", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_saberDmgVelocityScale, "0", NULL, CVAR_ARCHIVE, qtrue)
@@ -233,7 +237,7 @@ XCVAR_DEF(tier_storyinfo, "0", NULL, CVAR_ARCHIVE, qfalse)
 XCVAR_DEF(tiers_complete, "", NULL, CVAR_ARCHIVE, qfalse)
 
 XCVAR_DEF(g_skipcutscenes, "1", NULL, CVAR_SERVERINFO | CVAR_ARCHIVE, qtrue)
-XCVAR_DEF(g_spmodel, "jan", NULL, CVAR_ARCHIVE, qtrue)
+XCVAR_DEF(g_spmodel, "jedi_hm", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_spmodelrgb, "255 255 255", NULL, CVAR_ARCHIVE, qtrue)
 
 XCVAR_DEF(g_lms, "0", NULL, CVAR_LATCH, qfalse)
@@ -275,7 +279,7 @@ XCVAR_DEF(d_attackinfo, "0", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_WeaponRemovalTime, "10", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_remove_unused_weapons, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(com_outcast, "0", NULL, CVAR_ARCHIVE, qtrue)
-XCVAR_DEF(g_AllowLedgeGrab, "1", NULL, CVAR_ARCHIVE, qtrue)
+XCVAR_DEF(g_AllowLedgeGrab, "1", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue)
 XCVAR_DEF(g_ledgeGrabMinAir, "16", NULL, CVAR_ARCHIVE, qtrue) // a ledge is grabbed only with the feet this high off the floor (DH 2026-10-26; 0 = old)
 XCVAR_DEF(g_attackskill, "3", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_saberLockCinematicCamera, "1", NULL, CVAR_ARCHIVE, qtrue)
@@ -317,7 +321,7 @@ XCVAR_DEF(g_saberAIDefend, "1", NULL, CVAR_ARCHIVE, qtrue) // saber NPCs defend 
 XCVAR_DEF(g_saberAIStabDown, "1", NULL, CVAR_ARCHIVE, qtrue) // saber NPCs go in for the ground stab on a knocked-down enemy (2026-11-15, item 367)
 XCVAR_DEF(g_saberAIDFA, "1", NULL, CVAR_ARCHIVE, qtrue) // saber NPCs and bots use the DFA jump attacks at good moments, not at random (2026-11-15, item 369)
 XCVAR_DEF(g_saberAIBlaster, "1", NULL, CVAR_ARCHIVE, qtrue) // Kyle bots / NPCs fight in SS_BLASTER: pistol out of saber reach, saber close up (2026-11-15, item 371)
-XCVAR_DEF(g_noIgniteTwirl, "0", NULL, CVAR_ARCHIVE, qtrue)
+XCVAR_DEF(g_noIgniteTwirl, "0", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue)
 XCVAR_DEF(g_HitTracking, "0", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(r_cubeMapping, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(r_cubeMappingBounces, "2", NULL, CVAR_ARCHIVE, qtrue)

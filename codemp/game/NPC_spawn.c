@@ -341,7 +341,7 @@ static void G_ClassSetDontFlee(const gentity_t* self)
 	}
 }
 
-extern void SandCreature_ClearTimers(gentity_t* ent);
+extern void SandCreature_ClearTimers(void);
 extern void Boba_SetBolts(const gentity_t* ent);
 void DetermineDodgeMax(const gentity_t* ent);
 extern void Saboteur_Cloak(gentity_t* self);
@@ -406,8 +406,12 @@ static void NPC_SetMiscDefaultData(gentity_t* ent)
 		ent->r.contents = 0; //can't be hit?
 		ent->takedamage = qfalse; //can't be killed
 		ent->flags |= FL_NO_KNOCKBACK;
-		SandCreature_ClearTimers(ent);
+		SandCreature_ClearTimers();
 		Rancor_SetBolts(ent); //racc - need for the MP system for getting picked up by monsters.
+		// The size its model is drawn with, as SP (256, g_client.cpp; this field holds 255 at most). Without it the
+		// model counted as 64 units around its origin on the ground: whoever looked up at the risen creature without the
+		// ground under it in view saw no creature - its victim hung in the air alone (the team, 2026-12-08).
+		ent->s.g2radius = 255;
 	}
 
 	if (Q_stricmpn(ent->NPC_type, "hazardtrooper", 13) == 0)
@@ -2151,6 +2155,10 @@ gentity_t* NPC_Spawn_Do(gentity_t* ent)
 	newent->target3 = ent->target3; //???
 	newent->target4 = ent->target4; //ffire death
 	newent->wait = ent->wait;
+	// As SP: the mapper's "radius" of the spawner, the turf a sand creature stays in (0 = none). The NPC file's "height"
+	// had been written into this field (NPC_ParseParms; SP keeps it in s.radius), so every sand creature had a turf of
+	// its own height, 24 units around its spawn point, and never reached anyone (the team, 2026-12-08).
+	newent->radius = ent->radius;
 
 	for (int index = BSET_FIRST; index < NUM_BSETS; index++)
 	{

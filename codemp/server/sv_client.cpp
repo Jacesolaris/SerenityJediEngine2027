@@ -409,6 +409,9 @@ void SV_DropClient(client_t* drop, const char* reason)
 	// Kill any download
 	SV_CloseDownload(drop);
 
+	// (DH 2026-12-07) no more voice to or from him
+	SV_VoipClear(drop);
+
 	// tell everyone why they got dropped
 	SV_SendServerCommand(nullptr, "print \"%s" S_COLOR_WHITE " %s\n\"", drop->name, reason);
 
@@ -1253,6 +1256,9 @@ void SV_UserinfoChanged(client_t* cl)
 	// name for C code
 	Q_strncpyz(cl->name, Info_ValueForKey(cl->userinfo, "name"), sizeof cl->name);
 
+	// (DH 2026-12-07) voice chat: does his program speak our voice protocol
+	SV_VoipUserinfoChanged(cl);
+
 	// rate command
 
 	// if the client is on the same subnet as the server and we aren't running an
@@ -1759,6 +1765,16 @@ void SV_ExecuteClientMessage(client_t* cl, msg_t* msg)
 			return; // disconnect command
 		}
 	} while (true);
+
+	// (DH 2026-12-07) voice chat comes between the client commands and the move
+	if (c == clc_voip)
+	{
+		if (!SV_VoipRead(cl, msg))
+		{
+			return; // malformed: the rest of the packet can't be trusted (the next one repeats the moves)
+		}
+		c = MSG_ReadByte(msg);
+	}
 
 	// read the usercmd_t
 	if (c == clc_move)

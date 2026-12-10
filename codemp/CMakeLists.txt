@@ -326,6 +326,7 @@ if(BuildMPEngine OR BuildMPDed)
 		"${MPDir}/server/sv_main.cpp"
 		"${MPDir}/server/sv_net_chan.cpp"
 		"${MPDir}/server/sv_snapshot.cpp"
+		"${MPDir}/server/sv_voip.cpp"
 		"${MPDir}/server/sv_world.cpp"
 		"${MPDir}/server/sv_gameapi.cpp"
 		"${MPDir}/server/sv_gameapi.h"
@@ -462,9 +463,14 @@ if(BuildMPEngine)
 		"${MPDir}/client/snd_mp3.h"
 		"${MPDir}/client/snd_music.cpp"
 		"${SharedDir}/client/snd_music.h"
+		"${MPDir}/client/cl_voip.cpp"
+		"${MPDir}/client/cl_voip.h"
 		)
 	source_group("client" FILES ${MPEngineClientFiles})
 	set(MPEngineFiles ${MPEngineFiles} ${MPEngineClientFiles})
+	# voice chat (cl_voip.cpp): Opus codec + RNNoise noise suppression + SpeexDSP echo cancellation (lib/opus,
+	# lib/rnnoise, lib/speexdsp)
+	set(MPEngineLibraries ${MPEngineLibraries} bundled_opus bundled_rnnoise bundled_speexdsp)
 
 	set(MPEngineRatlFiles
 		"${SharedDir}/Ratl/bits_vs.h"

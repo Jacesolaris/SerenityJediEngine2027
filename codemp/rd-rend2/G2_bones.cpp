@@ -1779,18 +1779,18 @@ void G2_SetRagDoll(CGhoul2Info_v& ghoul2_v, CRagDollParams* parms)
 			int flag;
 			const char* bone;
 		} effector_names[] = {
-			{ CRagDollParams::RE_MODEL_ROOT, "model_root" }, { CRagDollParams::RE_PELVIS, "pelvis" },
-			{ CRagDollParams::RE_LOWER_LUMBAR, "lower_lumbar" }, { CRagDollParams::RE_UPPER_LUMBAR, "upper_lumbar" },
-			{ CRagDollParams::RE_THORACIC, "thoracic" }, { CRagDollParams::RE_CRANIUM, "cranium" },
-			{ CRagDollParams::RE_RHUMEROUS, "rhumerus" }, { CRagDollParams::RE_LHUMEROUS, "lhumerus" },
-			{ CRagDollParams::RE_RRADIUS, "rradius" }, { CRagDollParams::RE_LRADIUS, "lradius" },
-			{ CRagDollParams::RE_RFEMURYZ, "rfemurYZ" }, { CRagDollParams::RE_LFEMURYZ, "lfemurYZ" },
-			{ CRagDollParams::RE_RTIBIA, "rtibia" }, { CRagDollParams::RE_LTIBIA, "ltibia" },
-			{ CRagDollParams::RE_RHAND, "rhand" }, { CRagDollParams::RE_LHAND, "lhand" },
-			{ CRagDollParams::RE_RTARSAL, "rtarsal" }, { CRagDollParams::RE_LTARSAL, "ltarsal" },
-			{ CRagDollParams::RE_RTALUS, "rtalus" }, { CRagDollParams::RE_LTALUS, "ltalus" },
-			{ CRagDollParams::RE_RRADIUSX, "rradiusX" }, { CRagDollParams::RE_LRADIUSX, "lradiusX" },
-			{ CRagDollParams::RE_RFEMURX, "rfemurX" }, { CRagDollParams::RE_LFEMURX, "lfemurX" },
+			{ CRagDollParams::RE_MODEL_ROOT, "model_root" },{ CRagDollParams::RE_PELVIS, "pelvis" },
+			{ CRagDollParams::RE_LOWER_LUMBAR, "lower_lumbar" },{ CRagDollParams::RE_UPPER_LUMBAR, "upper_lumbar" },
+			{ CRagDollParams::RE_THORACIC, "thoracic" },{ CRagDollParams::RE_CRANIUM, "cranium" },
+			{ CRagDollParams::RE_RHUMEROUS, "rhumerus" },{ CRagDollParams::RE_LHUMEROUS, "lhumerus" },
+			{ CRagDollParams::RE_RRADIUS, "rradius" },{ CRagDollParams::RE_LRADIUS, "lradius" },
+			{ CRagDollParams::RE_RFEMURYZ, "rfemurYZ" },{ CRagDollParams::RE_LFEMURYZ, "lfemurYZ" },
+			{ CRagDollParams::RE_RTIBIA, "rtibia" },{ CRagDollParams::RE_LTIBIA, "ltibia" },
+			{ CRagDollParams::RE_RHAND, "rhand" },{ CRagDollParams::RE_LHAND, "lhand" },
+			{ CRagDollParams::RE_RTARSAL, "rtarsal" },{ CRagDollParams::RE_LTARSAL, "ltarsal" },
+			{ CRagDollParams::RE_RTALUS, "rtalus" },{ CRagDollParams::RE_LTALUS, "ltalus" },
+			{ CRagDollParams::RE_RRADIUSX, "rradiusX" },{ CRagDollParams::RE_LRADIUSX, "lradiusX" },
+			{ CRagDollParams::RE_RFEMURX, "rfemurX" },{ CRagDollParams::RE_LFEMURX, "lfemurX" },
 			{ CRagDollParams::RE_CEYEBROW, "ceyebrow" }
 		};
 		const auto skel_offsets = reinterpret_cast<const mdxaSkelOffsets_t*>(reinterpret_cast<const byte*>(mod_a) + sizeof(mdxaHeader_t));

@@ -382,6 +382,16 @@ bool ICARUS_RegisterScript(const char* name, qboolean bCalledDuringInterrogate /
 
 	length = qbIgnoreFileRead ? -1 : FS_ReadFile(newname, reinterpret_cast<void**>(&buffer));
 
+	// A script with no MP version (scriptsmp/) is read from the SP script folder (scripts/), as SP has it: MP's
+	// script folder holds the rewritten JA / JO campaign scripts, the MD missions' scripts are only in scripts/
+	// (2026-12-07). The camera() commands in SP scripts work in Missions (TaskManager Camera).
+	if (length <= 0 && !qbIgnoreFileRead && !Q_stricmpn(newname, "scriptsmp/", 10))
+	{
+		char spname[MAX_FILENAME_LENGTH];
+		Com_sprintf(spname, sizeof spname, "scripts/%s", newname + 10);
+		length = FS_ReadFile(spname, reinterpret_cast<void**>(&buffer));
+	}
+
 	if (length <= 0)
 	{
 		// File not found, but keep quiet during interrogate stage, because of stuff like BS_RUN_AND_SHOOT as scriptname
@@ -406,7 +416,7 @@ bool ICARUS_RegisterScript(const char* name, qboolean bCalledDuringInterrogate /
 	return true;
 }
 
-void ICARUS_SoundPrecache(const char* filename)
+static void ICARUS_SoundPrecache(const char* filename)
 {
 	const auto sharedMem = reinterpret_cast<T_G_ICARUS_SOUNDINDEX*>(sv.mSharedMemory);
 
@@ -415,7 +425,7 @@ void ICARUS_SoundPrecache(const char* filename)
 	GVM_ICARUS_SoundIndex();
 }
 
-int ICARUS_GetIDForString(const char* string)
+static int ICARUS_GetIDForString(const char* string)
 {
 	const auto sharedMem = reinterpret_cast<T_G_ICARUS_GETSETIDFORSTRING*>(sv.mSharedMemory);
 
@@ -432,7 +442,7 @@ ICARUS_InterrogateScript
 
 // at this point the filename should have had the "scriptsmp" (Q3_SCRIPT_DIR) added to it (but not the IBI extension)
 //
-void ICARUS_InterrogateScript(const char* filename)
+static void ICARUS_InterrogateScript(const char* filename)
 {
 	CBlockStream stream;
 	CBlockMember* blockMember = nullptr;
@@ -627,7 +637,7 @@ Precache all scripts being used by the entity
 ==============
 */
 
-void ICARUS_PrecacheEnt(const sharedEntity_t* ent)
+static void ICARUS_PrecacheEnt(const sharedEntity_t* ent)
 {
 	for (int i = 0; i < NUM_BSETS; i++)
 	{

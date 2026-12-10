@@ -324,7 +324,7 @@ int WeaponReadyAnim[WP_NUM_WEAPONS] =
 {
 	TORSO_DROPWEAP1,    //WP_NONE,
 
-	BOTH_STAND1,        //WP_STUN_BATON,
+	TORSO_WEAPONREADY3,        //WP_STUN_BATON, // (DH 2026-12-10) as the bowcaster, MD9 SP
 	BOTH_STAND6,        //WP_MELEE,
 	BOTH_STAND2,        //WP_SABER,
 	TORSO_WEAPONREADY2, //WP_BRYAR_PISTOL,
@@ -355,7 +355,7 @@ int WeaponReadyAnim2[WP_NUM_WEAPONS] =
 {
 	TORSO_DROPWEAP1,     //WP_NONE,
 
-	BOTH_STAND1,         //WP_STUN_BATON,
+	TORSO_WEAPONREADY3,         //WP_STUN_BATON, // (DH 2026-12-10) as the bowcaster, MD9 SP
 	BOTH_STAND6,         //WP_MELEE,
 	BOTH_STAND2,         //WP_SABER,
 	BOTH_DUELPISTOL_STAND,//WP_BRYAR_PISTOL,,
@@ -417,7 +417,7 @@ int WeaponAttackAnim[WP_NUM_WEAPONS] =
 {
 	BOTH_ATTACK1, //WP_NONE, //(shouldn't happen)
 
-	BOTH_ATTACK3, //WP_STUN_BATON,
+	BOTH_ATTACK4, //WP_STUN_BATON, // (DH 2026-12-10) as the bowcaster, MD9 SP
 	BOTH_ATTACK3, //WP_MELEE,
 	BOTH_STAND2,  //WP_SABER, //(has its own handling)
 	BOTH_ATTACK2, //WP_BRYAR_PISTOL,
@@ -448,7 +448,7 @@ int WeaponAttackAnim2[WP_NUM_WEAPONS] =
 {
 	BOTH_ATTACK1, //WP_NONE, //(shouldn't happen)
 
-	BOTH_ATTACK3, //WP_STUN_BATON,
+	BOTH_ATTACK4, //WP_STUN_BATON, // (DH 2026-12-10) as the bowcaster, MD9 SP
 	BOTH_ATTACK3, //WP_MELEE,
 	BOTH_STAND2,  //WP_SABER, //(has its own handling)
 	BOTH_ATTACK_DUAL, //WP_BRYAR_PISTOL,
@@ -541,7 +541,7 @@ int WeaponAimAnim[WP_NUM_WEAPONS] =
 {
 	TORSO_DROPWEAP1, //WP_NONE, //(shouldn't happen)
 
-	TORSO_WEAPONREADY3, //WP_STUN_BATON,
+	TORSO_WEAPONREADY4, //WP_STUN_BATON, // (DH 2026-12-10) as the bowcaster, MD9 SP
 	BOTH_STAND6, //WP_MELEE,
 	BOTH_STAND2,  //WP_SABER, //(has its own handling)
 	TORSO_WEAPONREADY2, //WP_BRYAR_PISTOL,
@@ -572,7 +572,7 @@ int WeaponAimAnim2[WP_NUM_WEAPONS] =
 {
 	TORSO_DROPWEAP1, //WP_NONE, //(shouldn't happen)
 
-	TORSO_WEAPONREADY3, //WP_STUN_BATON,
+	TORSO_WEAPONREADY4, //WP_STUN_BATON, // (DH 2026-12-10) as the bowcaster, MD9 SP
 	BOTH_STAND6, //WP_MELEE,
 	BOTH_STAND2,  //WP_SABER, //(has its own handling)
 	BOTH_DUELPISTOL_FIRE, //WP_BRYAR_PISTOL,
@@ -665,7 +665,7 @@ int WeaponAimingAnim[WP_NUM_WEAPONS] =
 {
 	TORSO_DROPWEAP1, //WP_NONE, //(shouldn't happen)
 
-	TORSO_WEAPONREADY3, //WP_STUN_BATON,
+	TORSO_WEAPONREADY4, //WP_STUN_BATON, // (DH 2026-12-10) as the bowcaster, MD9 SP
 	BOTH_STAND6, //WP_MELEE,
 	BOTH_STAND2,  //WP_SABER, //(has its own handling)
 	TORSO_WEAPONREADY2, //WP_BRYAR_PISTOL,
@@ -696,7 +696,7 @@ int WeaponAimingAnim2[WP_NUM_WEAPONS] =
 {
 	TORSO_DROPWEAP1, //WP_NONE, //(shouldn't happen)
 
-	TORSO_WEAPONREADY3, //WP_STUN_BATON,
+	TORSO_WEAPONREADY4, //WP_STUN_BATON, // (DH 2026-12-10) as the bowcaster, MD9 SP
 	BOTH_STAND6, //WP_MELEE,
 	BOTH_STAND2,  //WP_SABER, //(has its own handling)
 	BOTH_DUELPISTOL_STAND, //WP_BRYAR_PISTOL,
@@ -3968,6 +3968,10 @@ void BG_PlayerStateToEntityState(playerState_t* ps, entityState_t* s, const qboo
 	s->grapplestartTime = ps->grapplestartTime;
 	s->grapplelaststartTime = ps->grapplelaststartTime;
 
+	// as BG_PlayerStateToEntityStateExtraPolate: the cgame's prediction reads the class from its own entity
+	// (pm_entSelf->s.botclass, e.g. Vader's crouch walk), and this copy is its only source of it
+	s->botclass = ps->botclass;
+
 	s->communicatingflags = ps->communicatingflags;
 	s->frozenTime = ps->frozenTime;
 
@@ -4196,6 +4200,8 @@ void BG_PlayerStateToEntityStateExtraPolate(playerState_t* ps, entityState_t* s,
 	s->grappletimeplayer = ps->grappletimeplayer;
 	s->grapplestartTime = ps->grapplestartTime;
 	s->grapplelaststartTime = ps->grapplelaststartTime;
+
+	s->botclass = ps->botclass;
 
 	s->communicatingflags = ps->communicatingflags;
 	s->frozenTime = ps->frozenTime;

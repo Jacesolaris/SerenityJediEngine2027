@@ -67,6 +67,9 @@ typedef enum
 //anything > this will be considered not player useable
 #define LAST_USEABLE_WEAPON			WP_BRYAR_OLD
 
+// weapons below this fit the 32 bit STAT_WEAPONS / g_weaponDisable masks: loops over weapon bits stop here (1 << 32 is undefined)
+#define WP_NUM_OWNABLE_WEAPONS	WP_TURRET
+
 // owned weapons (2026-10-25, widened past 32 weapons): STAT_WEAPONS holds weapons 0-31, STAT_WEAPONS2 weapons 32-63
 // (the engine sends both in 32 bits, msg.cpp). Every owned-weapon bit goes through these: never 1 << weapon on
 // STAT_WEAPONS, that is undefined from weapon 32 on.

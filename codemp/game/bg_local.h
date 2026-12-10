@@ -122,3 +122,6 @@ void BG_CycleInven(playerState_t* ps, int direction);
 qboolean PM_DoKick(void);
 
 qboolean PM_DoSlap(void);
+
+// bg_saber.c: a random number the server and the client's prediction draw alike (in a pmove only: it reads pm)
+int PM_irand_timesync(int val1, int val2);

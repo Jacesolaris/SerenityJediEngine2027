@@ -447,6 +447,7 @@ typedef struct centity_s {
 	//For keeping track of the current surface status in relation to the entitystate surface fields.
 	int				npcLocalSurfOn;
 	int				npcLocalSurfOff;
+	int				npcSkinModelIndex; // the model entry ("model.glm*skin") the NPC's ghoul2 has its skin from (SET_SKIN)
 
 	int				eventAnimIndex;
 
@@ -2040,6 +2041,9 @@ void CG_MDWheel_Cancel(void);
 qboolean CG_MDWheel_KeyEvent(int key, qboolean down);
 qboolean CG_MDWheel_MouseEvent(int x, int y);
 void CG_DrawMDWheel(void);
+qboolean CG_VoipSpeaking(int clientNum); // (DH 2026-12-07) voice chat, cg_draw.c
+qboolean CG_BotVoiceTeammate(int clientNum); // (DH 2026-12-10) a bot teammate talks like a voice chat player, cg_draw.c
+void CG_BotVoiceSpoke(int clientNum);
 void CG_EventHandling(int type);
 void CG_SetScoreSelection(void* p);
 void CG_BuildSpectatorString(void);

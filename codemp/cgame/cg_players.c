@@ -3554,6 +3554,20 @@ static void CG_SetLerpFrameAnimation(centity_t* cent, clientInfo_t* ci, lerpFram
 
 	animation_t* anim = &bgAllAnims[cent->localAnimIndex].anims[new_animation];
 
+	if (anim->numFrames <= 0 && cent->localAnimIndex <= 1)
+	{
+		// (DH 2026-12-10) a humanoid set without frames for this anim (a cutscene's BOTH_CIN_* on a model that lacks it)
+		// played frame 0 of the skeleton, the T pose: the anim it plays goes on, or it stands
+		if (lf->animation && lf->animation->numFrames > 0)
+		{
+			anim = lf->animation;
+		}
+		else if (bgAllAnims[cent->localAnimIndex].anims[BOTH_STAND1].numFrames > 0)
+		{
+			anim = &bgAllAnims[cent->localAnimIndex].anims[BOTH_STAND1];
+		}
+	}
+
 	const animation_t* old_animation = lf->animation; // (the gait change below needs the old cycle's frames)
 	lf->animation = anim;
 	lf->animationTime = lf->frameTime + abs(anim->frameLerp);
@@ -3782,10 +3796,14 @@ static void CG_SetLerpFrameAnimation(centity_t* cent, clientInfo_t* ci, lerpFram
 			return;
 		}
 
-		if (torso_only && cent->noLumbar && cent->currentState.eType != ET_NPC)
+		if (torso_only && cent->noLumbar)
 		{
 			// DH 2026-10-26: a whole-body creature / droid player (wampa, rancor...): only the legs anim moves its bones;
 			// a torso anim on model_root bent the wampa double
+			// 2026-12-08: an NPC of that kind as well, as on the server (G_UpdateClientAnims gives a torso anim to the
+			// lumbar bone only) and in SP. Its torso anim had gone onto model_root over the legs anim: a sand creature
+			// that attacked (legs) showed the surfacing its torso was still in and stayed under the sand, while the
+			// server, with the attack, lifted its victim into the air (the team, 2026-12-08)
 			cent->pe.torso.frame = first_frame;
 			if (ci)
 			{
@@ -3861,12 +3879,14 @@ static void CG_SetLerpFrameAnimation(centity_t* cent, clientInfo_t* ci, lerpFram
 				begin_frame = -1;
 			}
 
-			if (cent->currentState.torsoAnim == cent->currentState.legsAnim &&
+			// (not on a model without that bone, 2026-12-08: the frame read stayed 0, and an anim that starts at frame 0 -
+			// the mark1 droid's walk - began again at every new walk speed: it slid along in its first frame; the team)
+			if (!cent->noLumbar && cent->currentState.torsoAnim == cent->currentState.legsAnim &&
 				(ci->legsAnim != new_animation || old_speed != animSpeed))
 			{
 				//alright, we are starting an anim on the legs, and that same anim is already playing on the toro, so pick up the frame.
 				float gb_ac_frame = 0;
-				const int old_begin_frame = begin_frame;
+				const float old_begin_frame = begin_frame;
 
 				trap->G2API_GetBoneFrame(cent->ghoul2, "lower_lumbar", cg.time, &gb_ac_frame, NULL, 0);
 				begin_frame = gb_ac_frame;
@@ -4187,17 +4207,57 @@ static void CG_ClearLerpFrame(centity_t* cent, clientInfo_t* ci, lerpFrame_t* lf
 	}
 }
 
+// the speed of every other figure in its last two snapshots ([0] the current one, [1] the one before), CG_FootSlideSpeed
+static float cg_snapSpeed[MAX_GENTITIES][2];
+static int cg_snapSpeedTime[MAX_GENTITIES];
+
+// The speed a walk / run animation plays at (CG_NoFootSlideScale): the own predicted move, the snapshot's for the others.
+// A change from one walk / run cycle into another blends with the playback speed it starts with: the speed is not set
+// again while the blend runs (CG_SetLerpFrameAnimation; 400 ms at a side-step reversal). The player's own client starts
+// it at the speed of the move whose keys changed the anim - the speed he had. The snapshot that brings the new anim to the
+// other clients has the speed of the moves after it, up to a snapshot later: at a side-step reversal near 0, and their
+// legs stood still through the whole blend while his own stepped on. So for the others such a change starts at the speed
+// of the snapshot before it (the move the keys changed in came after that one). lf: the legs or torso about to get anim.
+static float CG_FootSlideSpeed(const centity_t* cent, const lerpFrame_t* lf, const int anim)
+{
+	const int n = cent->currentState.number;
+	const float* velocity = cent->currentState.pos.trDelta;
+	float speed;
+
+	if (n == cg.predictedPlayerState.clientNum && !cg.demoPlayback)
+	{
+		velocity = cg.predictedPlayerState.velocity;
+		return sqrtf(velocity[0] * velocity[0] + velocity[1] * velocity[1]);
+	}
+	speed = sqrtf(velocity[0] * velocity[0] + velocity[1] * velocity[1]);
+	if (n < 0 || n >= MAX_GENTITIES || !cg.snap)
+	{
+		return speed;
+	}
+	if (cg_snapSpeedTime[n] != cg.snap->serverTime)
+	{
+		cg_snapSpeed[n][1] = cg_snapSpeedTime[n] ? cg_snapSpeed[n][0] : speed;
+		cg_snapSpeed[n][0] = speed;
+		cg_snapSpeedTime[n] = cg.snap->serverTime;
+	}
+	if (lf && lf->animation && anim != lf->animationNumber && lf->animationNumber >= 0 && lf->animationNumber < MAX_ANIMATIONS
+		&& CG_GaitCycleAnim(anim) && CG_GaitCycleAnim(lf->animationNumber))
+	{
+		return cg_snapSpeed[n][1];
+	}
+	return speed;
+}
+
 // SP g_noFootSlide (code/game/bg_panimate.cpp PM_SetAnimFinal): a walk / run animation plays at the speed the
 // character really moves, so the feet don't slide over the floor (SP: on by default). 1.0 for other anims.
-static float CG_NoFootSlideScale(const centity_t* cent, const int anim)
+static float CG_NoFootSlideScale(const centity_t* cent, const lerpFrame_t* lf, const int anim)
 {
 	const qboolean crouchWalk = anim == BOTH_CROUCH1WALK || anim == BOTH_CROUCH1WALKBACK ? qtrue : qfalse;
 	const int npcClass = cent->currentState.NPC_class;
 	const int saberStyle = cent->currentState.fireflag; // MP keeps the saber style here
-	const float* velocity = cent->currentState.number == cg.predictedPlayerState.clientNum && !cg.demoPlayback
-		? cg.predictedPlayerState.velocity : cent->currentState.pos.trDelta;
-	const float speed = sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1]);
+	const float speed = CG_FootSlideSpeed(cent, lf, anim);
 	float moveSpeedOfAnim = 0.0f;
+	float scale = 0.0f;
 
 	if (!crouchWalk && !PM_WalkingAnim(anim) && !PM_RunningAnim(anim))
 	{
@@ -4207,6 +4267,10 @@ static float CG_NoFootSlideScale(const centity_t* cent, const int anim)
 		npcClass == CLASS_PROBE || npcClass == CLASS_PROTOCOL || npcClass == CLASS_R2D2 || npcClass == CLASS_R5D2 ||
 		npcClass == CLASS_SEEKER)
 	{
+		return 1.0f;
+	}
+	if (npcClass == CLASS_MARK2 && (anim == BOTH_RUN1START || anim == BOTH_RUN1STOP))
+	{// its kneeling down and getting up use the run start / stop slots: no run, it stands while they play (as SP)
 		return 1.0f;
 	}
 
@@ -4232,10 +4296,10 @@ static float CG_NoFootSlideScale(const centity_t* cent, const int anim)
 	}
 
 	// SP: playback = (50 / frameLerp) * speed / moveSpeedOfAnim, and that WHOLE playback speed is kept between
-	// 0.01 and 1.5 (1.5 = 30 frames a second). The anim code here multiplies the anim's own 50 / frameLerp by the
-	// value returned, so return playback / base.
+	// 0.01 and 1.5 (1.5 = 30 frames a second), so a 45 fps sprint anim plays slower than its file rate. The anim
+	// code here multiplies the anim's own 50 / frameLerp by the value returned, so return playback / base.
 	{
-		const animation_t* anims = bgAllAnims[cent->localAnimIndex].anims;
+		const animation_t* anims = CG_EntAnims(cent);
 		const float frameLerp = anims ? fabsf((float)anims[anim].frameLerp) : 50.0f;
 		const float base = 50.0f / (frameLerp > 0.0f ? frameLerp : 50.0f);
 		// force speed: SP runs the world slower (the player's anims faster by 1 / timescale), MP the player 1.7x
@@ -4256,8 +4320,9 @@ static float CG_NoFootSlideScale(const centity_t* cent, const int anim)
 		{
 			playback = 0.01f;
 		}
-		return playback / base;
+		scale = playback / base;
 	}
+	return scale;
 }
 
 /*
@@ -4284,7 +4349,7 @@ static void CG_PlayerAnimation(centity_t* cent, int* legs_old, int* legs, float*
 	}
 
 	// walk / run anims at the speed the character moves (SP g_noFootSlide), everything else at standard speed
-	speed_scale = CG_NoFootSlideScale(cent, cent->currentState.legsAnim);
+	speed_scale = CG_NoFootSlideScale(cent, &cent->pe.legs, cent->currentState.legsAnim);
 
 	if (cent->currentState.eType == ET_NPC)
 	{
@@ -4302,7 +4367,7 @@ static void CG_PlayerAnimation(centity_t* cent, int* legs_old, int* legs, float*
 	// the torso at standard speed, but a torso playing the same walk / run as the legs keeps step with them (SP
 	// scales every walk / run anim it sets, torso included)
 	speed_scale = cent->currentState.torsoAnim == cent->currentState.legsAnim
-		? CG_NoFootSlideScale(cent, cent->currentState.torsoAnim) : 1.0f;
+		? CG_NoFootSlideScale(cent, &cent->pe.torso, cent->currentState.torsoAnim) : 1.0f;
 
 	*legs_old = cent->pe.legs.oldFrame;
 	*legs = cent->pe.legs.frame;
@@ -4674,7 +4739,7 @@ static ragSwing_t* CG_RagSwingOf(const centity_t* cent, const qboolean make)
 			}
 		}
 	}
-	memset(free_one, 0, sizeof *free_one);
+	memset(free_one, 0, sizeof * free_one);
 	free_one->entNum = cent->currentState.number + 1;
 	return free_one;
 }
@@ -4800,11 +4865,11 @@ typedef struct ragSwingGoal_s
 	int from, to, mid;
 } ragSwingGoal_t;
 static const ragSwingGoal_t s_ragSwingGoal[] = {
-	{ "ceyebrow", 10, 10, -1 }, { "thoracic", 9, 9, -1 },
-	{ "rfemurX", 0, 1, 0 }, { "rtibia", 1, 1, -1 }, { "rtalus", 3, 3, -1 },
-	{ "lfemurX", 0, 2, 1 }, { "ltibia", 2, 2, -1 }, { "ltalus", 4, 4, -1 },
-	{ "rradiusX", 5, 7, 2 }, { "rhand", 7, 7, -1 },
-	{ "lradiusX", 6, 8, 3 }, { "lhand", 8, 8, -1 } };
+	{ "ceyebrow", 10, 10, -1 },{ "thoracic", 9, 9, -1 },
+	{ "rfemurX", 0, 1, 0 },{ "rtibia", 1, 1, -1 },{ "rtalus", 3, 3, -1 },
+	{ "lfemurX", 0, 2, 1 },{ "ltibia", 2, 2, -1 },{ "ltalus", 4, 4, -1 },
+	{ "rradiusX", 5, 7, 2 },{ "rhand", 7, 7, -1 },
+	{ "lradiusX", 6, 8, 3 },{ "lhand", 8, 8, -1 } };
 static void CG_RagGripSwingGoals(const centity_t* cent, const ragSwing_t* sw, const qboolean on)
 {
 	vec3_t at[RAGSWING_POINTS + 2] = { { 0 } };
@@ -6021,6 +6086,7 @@ typedef struct turnStance_s
 {
 	short stance, left, right;
 } turnStance_t;
+
 static const turnStance_t cg_turnStances[] = {
 #define TURN_STANCE(stance, left, right) { stance, left, right },
 #include "game/turn_in_place.h"
@@ -6092,8 +6158,13 @@ static qboolean CG_TurnPelvisToLegs(void* ghoul2, const int time, const int blen
 	{
 		return qfalse;
 	}
-	frame = frame < (float)first ? (float)first : frame > (float)(last - 1) ? (float)(last - 1) : frame;
-	flags &= ~BONE_ANIM_BLEND;
+	frame = frame < (float)first ? (float)first : frame >(float)(last - 1) ? (float)(last - 1) : frame;
+	// only the root's animation flags. G2API_GetBoneAnim gives all of the bone's flags, and G2API_SetBoneAnim keeps
+	// whatever it is given: the root's BONE_ANGLES_POSTMULT on the pelvis made the renderer use the pelvis matrix as a
+	// rotation - and that matrix holds the foot IK numbers (BONE_FOOT_IK, CG_FootIK: weight, game time...), not a
+	// rotation. The pelvis then had no size in two directions and the bones below it were thrown far away (10^5 - 10^6
+	// units); the robes and capes on them were drawn as long flat strips, or the figure vanished
+	flags &= BONE_ANIM_TOTAL & ~BONE_ANIM_BLEND;
 	trap->G2API_SetBoneAnim(ghoul2, 0, "pelvis", first, last, blend_ms > 0 ? flags | BONE_ANIM_BLEND : flags, speed, time, frame, blend_ms);
 	if (first_out)
 	{
@@ -6915,7 +6986,12 @@ static void CG_PlayerSprites(const centity_t* cent)
 		return;
 	}
 
-	if (cent->vChatTime > cg.time)
+	// (DH 2026-12-07) voice chat: the icon over everyone who talks, but not over the player our camera follows (the
+	// third person camera sits right behind his head, the icon would fill the middle of the screen; the list on the
+	// left shows him)
+	if (cent->vChatTime > cg.time
+		|| cent->currentState.eType != ET_NPC && cg.snap && cent->currentState.number != cg.snap->ps.clientNum
+		&& CG_VoipSpeaking(cent->currentState.number))
 	{
 		CG_PlayerFloatSprite(cent, cgs.media.vchatShader);
 	}
@@ -16725,12 +16801,12 @@ qboolean CG_ThereIsAMaster(void)
 //Checks to see if the model string has a * appended with a custom skin name after.
 //If so, it terminates the model string correctly, parses the skin name out, and returns
 //the handle of the registered skin.
-int CG_HandleAppendedSkin(const char* modelName)
+int CG_HandleAppendedSkin(const char* model_name)
 {
-	qhandle_t skin_id = 0;
+	qhandle_t skinID = 0;
 
 	//see if it has a skin name
-	char* p = Q_strrchr(modelName, '*');
+	char* p = Q_strrchr(model_name, '*');
 
 	if (p)
 	{
@@ -16740,7 +16816,7 @@ int CG_HandleAppendedSkin(const char* modelName)
 		*p = 0; //terminate the modelName string at this point, then go ahead and parse to the next 0 for the skin.
 		p++;
 
-		while (p && *p)
+		while (p && *p && i < MAX_QPATH - 1)
 		{
 			skin_name[i] = *p;
 			i++;
@@ -16748,12 +16824,18 @@ int CG_HandleAppendedSkin(const char* modelName)
 		}
 		skin_name[i] = 0;
 
+		if (skin_name[0] == '/')
+		{
+			// "*/<folder>/model_<name>": a skin of another model folder (SET_SKIN, 2026-12-07)
+			return trap->R_RegisterSkin(va("models/players%s.skin", skin_name));
+		}
+
 		if (skin_name[0])
 		{
 			//got it, register the skin under the model path.
 			char base_folder[MAX_QPATH] = { 0 };
 
-			strcpy(base_folder, modelName);
+			strcpy(base_folder, model_name);
 			p = Q_strrchr(base_folder, '/'); //go back to the first /, should be the path point
 
 			if (p)
@@ -16773,12 +16855,12 @@ int CG_HandleAppendedSkin(const char* modelName)
 					use_skin_name = va("%s/model_%s.skin", base_folder, skin_name);
 				}
 
-				skin_id = trap->R_RegisterSkin(use_skin_name);
+				skinID = trap->R_RegisterSkin(use_skin_name);
 			}
 		}
 	}
 
-	return skin_id;
+	return skinID;
 }
 
 //Create a temporary ghoul2 instance and get the gla name so we can try loading animation data and sounds.
@@ -16957,7 +17039,7 @@ static void CG_G2AnimEntModelLoad(centity_t* cent)
 	if (c_model_name && c_model_name[0])
 	{
 		char modelName[MAX_QPATH] = { 0 };
-		int skin_id = 0;
+		int skinID = 0;
 
 		strcpy(modelName, c_model_name);
 
@@ -17005,12 +17087,12 @@ static void CG_G2AnimEntModelLoad(centity_t* cent)
 				cent->m_pVehicle->m_pVehicleInfo->skin[0])
 			{
 				//use a custom skin
-				skin_id = trap->R_RegisterSkin(va("models/players/%s/model_%s.skin", modelName,
+				skinID = trap->R_RegisterSkin(va("models/players/%s/model_%s.skin", modelName,
 					BG_VehicleSkinName(cent->m_pVehicle->m_pVehicleInfo->skin, cent->currentState.number)));
 			}
 			else
 			{
-				skin_id = trap->R_RegisterSkin(va("models/players/%s/model_default.skin", modelName));
+				skinID = trap->R_RegisterSkin(va("models/players/%s/model_default.skin", modelName));
 			}
 			strcpy(modelName, va("models/players/%s/model.glm", modelName));
 
@@ -17019,7 +17101,7 @@ static void CG_G2AnimEntModelLoad(centity_t* cent)
 		}
 		else
 		{
-			skin_id = CG_HandleAppendedSkin(modelName); //get the skin if there is one.
+			skinID = CG_HandleAppendedSkin(modelName); //get the skin if there is one.
 		}
 
 		if (cent->ghoul2)
@@ -17028,7 +17110,8 @@ static void CG_G2AnimEntModelLoad(centity_t* cent)
 			trap->G2API_CleanGhoul2Models(&cent->ghoul2);
 		}
 
-		trap->G2API_InitGhoul2Model(&cent->ghoul2, modelName, 0, skin_id, 0, 0, 0);
+		trap->G2API_InitGhoul2Model(&cent->ghoul2, modelName, 0, skinID, 0, 0, 0);
+		cent->npcSkinModelIndex = cent->currentState.modelIndex;
 
 		if (cent->ghoul2)
 		{
@@ -17139,7 +17222,7 @@ static void CG_G2AnimEntModelLoad(centity_t* cent)
 				}
 			}
 
-			trap->G2API_SetSkin(cent->ghoul2, 0, skin_id, skin_id);
+			trap->G2API_SetSkin(cent->ghoul2, 0, skinID, skinID);
 
 			cent->localAnimIndex = -1;
 
@@ -17432,6 +17515,56 @@ static qboolean CG_VehicleAttachDroidUnit(centity_t* droid_cent)
 	return qfalse;
 }
 
+// SET_SKIN (Missions, 2026-12-07): the game gives an NPC another skin by changing its model entry ("model.glm*skin"), and
+// the NPC's model is only built once - so the new skin goes onto the model it has (its animation goes on). An entry with
+// another model builds that one.
+static void CG_NPCSkinRefresh(centity_t* cent)
+{
+	char newEntry[MAX_QPATH], newModel[MAX_QPATH], oldModel[MAX_QPATH];
+	char* cut;
+	int skin;
+
+	if (cent->npcSkinModelIndex == cent->currentState.modelIndex || cent->currentState.NPC_class == CLASS_VEHICLE)
+	{
+		return;
+	}
+	if (!cent->npcSkinModelIndex)
+	{
+		cent->npcSkinModelIndex = cent->currentState.modelIndex;
+		return;
+	}
+	Q_strncpyz(newEntry, CG_ConfigString(CS_MODELS + cent->currentState.modelIndex), sizeof newEntry);
+	Q_strncpyz(oldModel, CG_ConfigString(CS_MODELS + cent->npcSkinModelIndex), sizeof oldModel);
+	cent->npcSkinModelIndex = cent->currentState.modelIndex;
+	Q_strncpyz(newModel, newEntry, sizeof newModel);
+	if ((cut = strchr(newModel, '*')) != NULL)
+	{
+		*cut = 0;
+	}
+	if ((cut = strchr(oldModel, '*')) != NULL)
+	{
+		*cut = 0;
+	}
+	if (Q_stricmp(newModel, oldModel))
+	{
+		CG_G2AnimEntModelLoad(cent);
+		cent->npcLocalSurfOff = 0;
+		cent->npcLocalSurfOn = 0;
+		return;
+	}
+	skin = CG_HandleAppendedSkin(newEntry);
+	if (!skin && (cut = Q_strrchr(newModel, '/')) != NULL)
+	{
+		// no skin named: the model's default
+		*cut = 0;
+		skin = trap->R_RegisterSkin(va("%s/model_default.skin", newModel));
+	}
+	if (skin)
+	{
+		trap->G2API_SetSkin(cent->ghoul2, 0, skin, skin);
+	}
+}
+
 void CG_G2Animated(centity_t* cent)
 {
 #ifdef SMOOTH_G2ANIM_LERPANGLES
@@ -17444,6 +17577,11 @@ void CG_G2Animated(centity_t* cent)
 		CG_G2AnimEntModelLoad(cent);
 		cent->npcLocalSurfOff = 0;
 		cent->npcLocalSurfOn = 0;
+		return;
+	}
+	CG_NPCSkinRefresh(cent);
+	if (!cent->ghoul2)
+	{
 		return;
 	}
 
@@ -18863,7 +19001,9 @@ static void SmoothTrueView(vec3_t eye_angles)
 		|| cg.predictedPlayerState.legsAnim == BOTH_ROLL_F2
 		|| cg.predictedPlayerState.legsAnim == BOTH_FLIP_B
 		|| cg.predictedPlayerState.legsAnim == BOTH_ROLL_B
-		|| cg.predictedPlayerState.legsAnim == BOTH_FLIP_BACK1)
+		|| cg.predictedPlayerState.legsAnim == BOTH_FLIP_BACK1
+		|| cg.predictedPlayerState.legsAnim == BOTH_FLIP_BACK2
+		|| cg.predictedPlayerState.legsAnim == BOTH_FLIP_BACK3)
 	{
 		//you don't want flipping so use cg.refdef.viewangles as the view
 		use_ref_def = qtrue;
@@ -21121,12 +21261,66 @@ static void CG_SaberIgnitionStep(const centity_t* cent, saberInfo_t* saber)
 #define DROID_WRECK_SMOKE_TIME 60000
 #define DROID_WRECK_SPARK_TIME 30000 // DH 11:13: more sparks (was 10 s, one every 1.2-2.8 s)
 
+// a dead probe droid has no death anim: it tips over onto its side over 0.7 s (DH 2026-11-16). The MP cgame draws
+// players and NPCs from the yaw only, so the roll is added here (SP does it in the game's CorpsePhysics).
+static void CG_ProbeCorpseTip(const centity_t* cent, vec3_t angles, matrix3_t axis)
+{
+	static int deadSince[MAX_GENTITIES];
+	const int num = cent->currentState.number;
+	float t = 0;
+
+	if (num < 0 || num >= MAX_GENTITIES)
+	{
+		return;
+	}
+	if (cent->currentState.eType != ET_NPC || cent->currentState.NPC_class != CLASS_PROBE
+		|| !(cent->currentState.eFlags & EF_DEAD))
+	{
+		deadSince[num] = 0;
+		return;
+	}
+	if (!deadSince[num] || deadSince[num] > cg.time)
+	{
+		deadSince[num] = cg.time;
+	}
+	t = (float)(cg.time - deadSince[num]) / 700.0f;
+	if (t > 1.0f)
+	{
+		t = 1.0f;
+	}
+	angles[ROLL] += 80.0f * t * t;
+	AnglesToAxis(angles, axis);
+}
+
 static qboolean CG_DroidWreckClass(const centity_t* cent)
 {
 	if (cent->currentState.eType == ET_NPC)
 	{
-		return cent->currentState.NPC_class == CLASS_REMOTE || cent->currentState.NPC_class == CLASS_SABER_DROID
-			? qtrue : qfalse;
+		// every droid NPC (DH 2026-11-16, was remote + saber droid); same list as the game's G_IsDroidClass (NPC.c),
+		// whose droid bodies now stay 2-3 s before they disintegrate
+		switch (cent->currentState.NPC_class)
+		{
+		case CLASS_GONK:
+		case CLASS_INTERROGATOR:
+		case CLASS_MARK1:
+		case CLASS_MARK2:
+		case CLASS_MOUSE:
+		case CLASS_PROBE:
+		case CLASS_PROTOCOL:
+		case CLASS_R2D2:
+		case CLASS_R5D2:
+		case CLASS_REMOTE:
+		case CLASS_SEEKER:
+		case CLASS_SENTRY:
+		case CLASS_SABER_DROID:
+		case CLASS_ASSASSIN_DROID:
+		case CLASS_SBD:
+		case CLASS_BATTLEDROID:
+		case CLASS_DROIDEKA:
+			return qtrue;
+		default:
+			return qfalse;
+		}
 	}
 	return cent->currentState.botclass == BCLASS_SABER_DROID ? qtrue : qfalse;
 }
@@ -21648,7 +21842,7 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 	const void* info = cent->ghoul2;
 	if (st->info != info)
 	{
-		memset(st, 0, sizeof *st); // another model instance in this slot (new figure, new model)
+		memset(st, 0, sizeof * st); // another model instance in this slot (new figure, new model)
 		st->info = info;
 	}
 	if (es->eFlags & EF_DEAD || cent->isRagging)
@@ -21798,7 +21992,7 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 	const float feet_plane = cent->lerpOrigin[2] + fig.bottom;
 	const float seconds = (float)dt * 0.001f;
 	const qboolean running = mode == 2 && PM_RunningAnim(fig.legs) ? qtrue : qfalse;
-	float lead[2][2] = { { 0.0f, 0.0f }, { 0.0f, 0.0f } };
+	float lead[2][2] = { { 0.0f, 0.0f },{ 0.0f, 0.0f } };
 	float foot_speed[2] = { 0.0f, 0.0f };
 	if (mode == 2)
 	{
@@ -22110,7 +22304,7 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 	vec3_t fwd = { 0 }, right = { 0 };
 	const vec3_t yaw_angles = { 0.0f, legs_yaw, 0.0f };
 	AngleVectors(yaw_angles, fwd, right, NULL);
-	vec3_t model_normal[2] = { { 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 1.0f } };
+	vec3_t model_normal[2] = { { 0.0f, 0.0f, 1.0f },{ 0.0f, 0.0f, 1.0f } };
 	qboolean tilted = qfalse;
 	const float min_z = cosf(DEG2RAD(FOOTIK_MAX_TILT));
 	for (int leg = 0; leg < 2; leg++)
@@ -22658,22 +22852,31 @@ void CG_Player(centity_t* cent)
 		trap->G2API_RemoveGhoul2Model(&cent->ghoul2, 3);
 	}
 
-	// SJE: the model's own jets also burn while a built-in jetpack class (rockettrooper player/bot) flies with the
-	// jetpack item (PM_JETPACK sets the jetpack flags; EF2_FLYING is the NPC flight)
-	if (((cent->currentState.NPC_class == CLASS_BOBAFETT ||
+	// a script lit the jets of a Boba Fett, Mandalorian or Jango NPC (SET_BOBA_JET_PACK, g_ICARUScb.c Q3_SetBobaJetPack):
+	// the flames of his flight without the flight
+	const qboolean scriptJets = cent->currentState.eType == ET_NPC && cent->currentState.eFlags2 & EF2_GENERIC_NPC_FLAG
+		&& (cent->currentState.NPC_class == CLASS_BOBAFETT || cent->currentState.NPC_class == CLASS_MANDO
+			|| cent->currentState.NPC_class == CLASS_JANGO || cent->currentState.NPC_class == CLASS_JANGODUAL);
+
+	if (((cent->currentState.botclass == BCLASS_BOBAFETT ||
+		cent->currentState.botclass == BCLASS_JANGO_NOJP ||
+		cent->currentState.NPC_class == CLASS_BOBAFETT ||
 		cent->currentState.NPC_class == CLASS_ROCKETTROOPER ||
-		BG_ClassIsJetpackFlyer(cent->currentState.botclass)) && cent->currentState.eFlags2 & EF2_FLYING
-		|| BG_ClassHasBuiltInJetpack(cent->currentState.botclass) && cent->currentState.eFlags & EF_JETPACK
-		&& cent->currentState.eFlags & (EF_JETPACK_ACTIVE | EF_JETPACK_FLAMING | EF3_JETPACK_HOVER))
+		cent->currentState.botclass == BCLASS_MANDOLORIAN ||
+		cent->currentState.botclass == BCLASS_MANDOLORIAN1 ||
+		cent->currentState.botclass == BCLASS_MANDOLORIAN2) && cent->currentState.eFlags2 & EF2_FLYING || scriptJets)
 		&& !(cent->currentState.eFlags & EF_DEAD))
 	{
 		mdxaBone_t mat = { 0 };
 		vec3_t flame_pos = { 0 }, flame_dir = { 0 };
 		qboolean wj = qfalse;
-		// the rockettrooper's own jet flame (SP RT_FlyStart: rockettrooper/flameNEW), Boba's for the others
-		const fxHandle_t flame_effect = cent->currentState.NPC_class == CLASS_ROCKETTROOPER ||
-			cent->currentState.botclass == BCLASS_ROCKETTROOPER
-			? cgs.effects.mBlueJet
+		fxHandle_t flame_effect = cent->currentState.botclass == BCLASS_BOBAFETT ||
+			cent->currentState.botclass == BCLASS_JANGO_NOJP ||
+			cent->currentState.NPC_class == CLASS_BOBAFETT ||
+			cent->currentState.botclass == BCLASS_MANDOLORIAN ||
+			cent->currentState.botclass == BCLASS_MANDOLORIAN1 ||
+			cent->currentState.botclass == BCLASS_MANDOLORIAN2
+			? cgs.effects.mBobaJet
 			: cgs.effects.mBobaJet;
 
 		if (cent->bobaInit == qfalse)
@@ -23291,6 +23494,7 @@ void CG_Player(centity_t* cent)
 	VectorCopy(legs.origin, legs.oldorigin); // don't positionally lerp at all
 
 	CG_G2PlayerAngles(cent, legs.axis, root_angles);
+	CG_ProbeCorpseTip(cent, root_angles, legs.axis);
 	CG_G2PlayerHeadAnims(cent);
 
 	if (cent->currentState.eFlags2 & EF2_HELD_BY_MONSTER
@@ -23300,16 +23504,26 @@ void CG_Player(centity_t* cent)
 		centity_t* rancor = &cg_entities[cent->currentState.lookTarget];
 		if (rancor)
 		{
-			BG_AttachToRancor(rancor->ghoul2, //ghoul2 info
-				rancor->lerpAngles[YAW],
-				rancor->lerpOrigin,
-				cg.time,
-				cgs.game_models,
-				rancor->modelScale,
-				rancor->currentState.eFlags2 & EF2_GENERIC_NPC_FLAG,
-				legs.origin,
-				legs.angles,
-				NULL);
+			if (rancor->currentState.NPC_class == CLASS_SAND_CREATURE)
+			{
+				// its own tag, as the server (G_HeldByMonster) and SP: the model has no jaw bone and no hand - the rancor's
+				// bolt names found nothing on it (the team, 2026-12-08)
+				BG_AttachToSandCreature(rancor->ghoul2, rancor->lerpAngles[YAW], rancor->lerpOrigin, cg.time, cgs.game_models,
+					rancor->modelScale, legs.origin, legs.angles, NULL);
+			}
+			else
+			{
+				BG_AttachToRancor(rancor->ghoul2, //ghoul2 info
+					rancor->lerpAngles[YAW],
+					rancor->lerpOrigin,
+					cg.time,
+					cgs.game_models,
+					rancor->modelScale,
+					rancor->currentState.eFlags2 & EF2_GENERIC_NPC_FLAG,
+					legs.origin,
+					legs.angles,
+					NULL);
+			}
 
 			if (cent->isRagging)
 			{

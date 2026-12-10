@@ -1474,6 +1474,14 @@ static void CG_TryPlayCustomSound(vec3_t origin, const int entityNum, const soun
 		return;
 	}
 
+	if (channel == CHAN_VOICE && CG_BotVoiceTeammate(entityNum))
+	{
+		// (DH 2026-12-10) the only human's bot teammate: heard map-wide and shown on the voice chat list
+		CG_BotVoiceSpoke(entityNum);
+		trap->S_StartSound(NULL, entityNum, CHAN_VOICE_GLOBAL, c_sound);
+		return;
+	}
+
 	trap->S_StartSound(origin, entityNum, channel, c_sound);
 }
 
@@ -2659,7 +2667,16 @@ void CG_EntityEvent(centity_t* cent, vec3_t position)
 		}
 		if (sound_index)
 		{
-			trap->S_StartSound(NULL, es->number, CHAN_VOICE, sound_index);
+			if (CG_BotVoiceTeammate(es->number))
+			{
+				// (DH 2026-12-10) the only human's bot teammate taunts: heard map-wide, shown on the voice chat list
+				CG_BotVoiceSpoke(es->number);
+				trap->S_StartSound(NULL, es->number, CHAN_VOICE_GLOBAL, sound_index);
+			}
+			else
+			{
+				trap->S_StartSound(NULL, es->number, CHAN_VOICE, sound_index);
+			}
 		}
 		break;
 

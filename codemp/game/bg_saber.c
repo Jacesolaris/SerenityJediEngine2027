@@ -4977,6 +4977,13 @@ static qboolean PM_SaberBlocking(void)
 				//already have one...?
 				next_move = (saberMoveName_t)pm->ps->saberBounceMove;
 			}
+			else if (pm->ps->saberMove == LS_PARRY_UP || pm->ps->saberMove == LS_PARRY_FRONT || pm->ps->saberMove == LS_PARRY_WALK
+				|| pm->ps->saberMove == LS_PARRY_WALK_DUAL || pm->ps->saberMove == LS_PARRY_WALK_STAFF)
+			{
+				// PM_BrokenParryForParry draws Q_irand for these: in the pmove the same on the server and in the
+				// client's prediction (each drew its own, and the player's own swing changed when the server's came)
+				next_move = PM_irand_timesync(0, 1) ? LS_H1_B_ : LS_H1_T_;
+			}
 			else
 			{
 				next_move = PM_BrokenParryForParry(pm->ps->saberMove);
@@ -6269,6 +6276,13 @@ void PM_WeaponLightsaber(void)
 			pm->ps->torsoTimer = 1;
 			return;
 		}
+		else if (((pm->cmd.buttons & BUTTON_ATTACK) && !pm->ps->saberInFlight) ||
+			PM_SaberInKata(pm->ps->saberMove) ||
+			PM_InKataAnim(pm->ps->torsoAnim))
+		{
+			// As SP (WP_SaberThrow): attack + alt attack with the saber in hand is the special attack, and no throw
+			// during one. Without this the throw below took every attack + alt attack, so no special ever started.
+		}
 		else if (pm->ps->weaponTime < 1 &&
 			pm->ps->saberCanThrow &&
 			!BG_HasYsalamiri(pm->gametype, pm->ps) &&
@@ -6626,6 +6640,14 @@ weapChecks:
 				// 2026-11-10 (audit): holding block. The blocking code sets the pose. The calls that were here worked out a
 				// blocking / idle pose and threw the result away (and the SS_BLASTER branch was the same as the else).
 			}
+		}
+		else if (!pm->ps->saberInFlight)
+		{
+			// (DH 2026-12-07) bots and NPCs, as SP's else-branch (bg_pmove.cpp PM_WeaponLightsaber): back to the ready
+			// move. Without it a bot's torso kept the last frame of a force gesture (push / pull / grip hand) after the
+			// hand came down, 1.5 - 3.6 s, until some other move happened to replace it ("animations stick", team
+			// report). The thrown saber is left alone: guiding it sets the saber-pull pose further up.
+			PM_SetSaberMove(LS_READY);
 		}
 
 		if (pm->ps->weaponstate == WEAPON_RAISING)

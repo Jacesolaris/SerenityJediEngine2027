@@ -1828,6 +1828,16 @@ qboolean PM_AdjustAnglesForHeldByMonster(gentity_t* ent, const gentity_t* monste
 	return qtrue;
 }
 
+// Which of the two dodge leans straight forward / back (PM_UpdateViewAngles): it was Q_irand, so the server and the
+// client's prediction each drew their own - the dodging player saw one lean and then the server's other one. Now from the
+// command's time and the client, the same on both sides (PM_UpdateViewAngles also runs outside a pmove: not pm).
+static qboolean PM_DodgeLeanFirst(const playerState_t* ps, const usercmd_t* cmd)
+{
+	int seed = cmd->serverTime * 31 + ps->clientNum * 1103;
+	Q_random(&seed); // mix the seed once
+	return Q_random(&seed) >= 0.5f ? qtrue : qfalse;
+}
+
 qboolean G_OkayToLean(const playerState_t* ps, const usercmd_t* cmd, const qboolean interruptOkay)
 {
 	if ((ps->clientNum < MAX_CLIENTS || G_ControlledByPlayer(&g_entities[ps->clientNum])) //player
@@ -2228,7 +2238,7 @@ void PM_UpdateViewAngles(int saberAnimLevel, playerState_t* ps, usercmd_t* cmd, 
 					{
 						anim = ps->torsoAnim;
 					}
-					else if (Q_irand(0, 1))
+					else if (PM_DodgeLeanFirst(ps, cmd))
 					{
 						anim = BOTH_DODGE_FL;
 					}
@@ -2244,7 +2254,7 @@ void PM_UpdateViewAngles(int saberAnimLevel, playerState_t* ps, usercmd_t* cmd, 
 					{
 						anim = ps->torsoAnim;
 					}
-					else if (Q_irand(0, 1))
+					else if (PM_DodgeLeanFirst(ps, cmd))
 					{
 						anim = BOTH_DODGE_B;
 					}

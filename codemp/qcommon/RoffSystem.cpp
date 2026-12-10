@@ -359,6 +359,11 @@ int CROFFSystem::Cache(const char* file, const qboolean isClient)
 			len = FS_ReadFile(va("scriptsmp/%s.rof", otherPath), reinterpret_cast<void**>(&data));
 			if (len <= 0)
 			{
+				// no MP version: the SP one, as the scripts (ICARUS_RegisterScript, 2026-12-07)
+				len = FS_ReadFile(va("scripts/%s.rof", otherPath), reinterpret_cast<void**>(&data));
+			}
+			if (len <= 0)
+			{
 				Com_Printf(S_COLOR_RED"Could not open .ROF file '%s'\n", file);
 				return 0;
 			}

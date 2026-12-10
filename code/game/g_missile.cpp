@@ -2049,7 +2049,7 @@ static void G_MissileImpact(gentity_t* ent, trace_t* trace, const int hit_loc = 
 	// the player's bolt blocking holding block nearly gone since the BOTH_BOLT_BLOCK_ anims, SJE SP)
 	if (d_blockinfo->integer >= 2 && other && other->client && other->s.number == 0 && ent->s.eType == ET_MISSILE)
 	{
-		extern int WP_SaberBlockCost(gentity_t* defender, const gentity_t* attacker, vec3_t hit_locs);
+		extern int WP_SaberBlockCost(gentity_t * defender, const gentity_t * attacker, vec3_t hit_locs);
 		const playerState_t& bps = other->client->ps;
 		const int would_block = wp_saber_must_block(other, ent, qfalse, trace->endpos, -1, -1);
 		vec3_t bolt_from = {}, bolt_dir = {}; // (as wp_saber_must_block: where the bolt comes from)

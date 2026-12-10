@@ -2607,7 +2607,7 @@ void CG_Weapon_f(void)
 	{
 		if (cg.snap->ps.weaponTime < 1)
 		{
-			if (!cg.snap->ps.saberHolstered && CG_WeaponSelectable(WP_MELEE))
+			if (cg.snap->ps.saberHolstered != 2 && CG_WeaponSelectable(WP_MELEE))
 			{
 				num = WP_MELEE;
 

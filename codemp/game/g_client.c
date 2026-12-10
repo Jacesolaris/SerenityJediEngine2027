@@ -62,6 +62,7 @@ static vec3_t playerMins = { -15, -15, DEFAULT_MINS_2 };
 static vec3_t playerMaxs = { 15, 15, DEFAULT_MAXS_2 };
 
 extern int g_siegeRespawnCheck;
+extern qboolean BG_SaberIsCrossguard(const saberInfo_t* saber); // bg_saberLoad.c
 
 void WP_SaberAddG2Model(gentity_t* saberent, const char* saber_model, qhandle_t saber_skin);
 void WP_SaberRemoveG2Model(gentity_t* saberent);
@@ -3225,8 +3226,10 @@ qboolean client_userinfo_changed(const int clientNum)
 		if (G_AdminLoginLocked(client->sess.IP) <= 0)
 		{
 			G_AdminLoginGood(client->sess.IP);
+			extern void Admin_PrintHelp(const gentity_t* ent); // g_cmds.c
 			ent->client->pers.iamanadmin = 1;
 			ent->r.svFlags |= SVF_ADMIN;
+			Admin_PrintHelp(ent); // the admin help and commands go to him only (2026-12-10)
 			strcpy(ent->client->pers.login, g_adminlogin_saying.string);
 			strcpy(ent->client->pers.logout, g_adminlogout_saying.string);
 		}
@@ -3929,6 +3932,8 @@ void SetTeamQuick(const gentity_t* ent, const int team, const qboolean doBegin);
 #include "ai_main.h"
 extern bot_state_t* botstates[MAX_CLIENTS];
 extern void Bot_GiveStartingCredits(bot_state_t* bs);
+extern void G_MissionCheckContinue(void);
+extern void G_MissionSendObjectives(int clientNum);
 
 void ClientBegin(const int clientNum, const qboolean allowTeamReset)
 {
@@ -3954,8 +3959,6 @@ void ClientBegin(const int clientNum, const qboolean allowTeamReset)
 	{
 		// Missions: continue a saved mission (g_missionContinue), the objective list for this player (g_target.c,
 		// g_ICARUScb.c)
-		extern void G_MissionCheckContinue(void);
-		extern void G_MissionSendObjectives(int clientNum);
 		G_MissionCheckContinue();
 		G_MissionSendObjectives(clientNum);
 	}
@@ -4857,6 +4860,28 @@ void ClientSpawn(gentity_t* ent)
 				ent->client->ps.fd.saberAnimLevel = SS_MEDIUM;
 			}
 			ent->client->saberCycleQueue = ent->client->ps.fd.saberAnimLevel;
+		}
+
+		// (DH 2026-12-08) Two sabers or a staff have a style of their own (dual / staff), and SP starts such a figure in
+		// it, with all its blades. Here the style taken from the session (above) won - the client's last single-saber
+		// style, or none at all on the first spawn - and the check after it lets every style pass, so Grievous, Maul,
+		// Ahsoka ... spawned in a single-saber style with one blade (the "initial saber holstered mode" further down
+		// turns the other off) until the style key was pressed. The block that gives the sabers' own style further up
+		// only runs when the sabers changed at this spawn, which they have not on the first one.
+		{
+			const qboolean twoSabers = ent->client->saber[0].model[0] && ent->client->saber[1].model[0] ? qtrue : qfalse;
+			const qboolean staff = !twoSabers && ent->client->saber[0].numBlades > 1 && !BG_SaberIsCrossguard(&ent->client->saber[0]) ? qtrue : qfalse;
+			const int ownStyle = twoSabers ? SS_DUAL : staff ? SS_STAFF : SS_NONE;
+			const int level = ent->client->ps.fd.saberAnimLevel;
+
+			if (ownStyle != SS_NONE && level != ownStyle
+				&& WP_SaberStyleValidForSaber(&ent->client->saber[0], &ent->client->saber[1], 0, ownStyle)
+				&& (level < SS_FAST || level >= SS_NUM_SABER_STYLES
+					|| !WP_SaberStyleValidForSaber(&ent->client->saber[0], &ent->client->saber[1], 0, level)))
+			{// not a style all the blades can be used with: the sabers' own
+				ent->client->ps.fd.saberAnimLevel = ent->client->ps.fd.saberDrawAnimLevel = ownStyle;
+				ent->client->sess.saberLevel = ent->client->saberCycleQueue = ownStyle;
+			}
 		}
 	}
 
@@ -6458,7 +6483,7 @@ spawn_done:
 			client->ps.stats[STAT_ARMOR] = 300;
 			ClassItemHealthSetup(ent);
 			client->ps.stats[STAT_HOLDABLE_ITEMS] |= 1 << HI_SENTRY_GUN;
-			client->ps.stats[STAT_HOLDABLE_ITEMS] |= 1 << HI_JETPACK;
+			//client->ps.stats[STAT_HOLDABLE_ITEMS] |= 1 << HI_JETPACK;
 			client->ps.stats[STAT_HOLDABLE_ITEMS] |= 1 << HI_FLAMETHROWER;
 			client->ps.stats[STAT_MAX_HEALTH] = 100;
 			break;
@@ -7458,7 +7483,11 @@ spawn_done:
 				if (!(ent->r.svFlags & SVF_BOT))
 				{
 					client->ps.powerups[PW_INVINCIBLE] = level.time + g_spawnInvulnerability.integer;
-					ent->flags |= FL_GODMODE;
+					if (!(ent->flags & FL_GODMODE))
+					{
+						ent->flags |= FL_GODMODE;
+						ent->client->ruleGodMode = qtrue; // (the rule in ClientThink_real takes it back)
+					}
 				}
 				client->ps.eFlags |= EF_INVULNERABLE;
 				client->invulnerableTimer = level.time + g_spawnInvulnerability.integer;

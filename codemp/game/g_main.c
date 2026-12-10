@@ -300,6 +300,8 @@ qboolean G_IsOutcastSPMap(const char* mapname)
 	return qfalse;
 }
 
+extern void G_FighterRoute_Load(void);
+extern void Pilot_Reset(void);
 void G_InitGame(int levelTime, int randomSeed, int restart)
 {
 	int i = 0;
@@ -701,7 +703,9 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 	}
 
 	// parse the key/value pairs and spawn gentities
+	Rail_Reset();
 	G_SpawnEntitiesFromString(qfalse);
+	Rail_Initialize();
 
 	// gameplay weather state (acid rain / lava weather damage) from the weather configstrings: the map's
 	// fx_rain etc. have just set them, and on a map_restart they are still there from before
@@ -718,9 +722,7 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 	// general initialization
 	G_FindTeams();
 
-	extern void G_FighterRoute_Load(void);
 	G_FighterRoute_Load(); // the ships' route on a space map, the AI pilots' bookkeeping (ai_fighter.c)
-	extern void Pilot_Reset(void);
 	Pilot_Reset(); // the swoop pilots' bookkeeping (AI_Vehicle.c)
 
 	// make sure we have flags for CTF, etc
@@ -4481,6 +4483,9 @@ static qboolean G_SprintReallyMoves(const gentity_t* ent)
 	return moves;
 }
 
+extern void WP_RagHeldExpire(void);
+extern void G_FighterRoute_Frame(void);
+extern void Pilot_Update(void);
 void G_RunFrame(const int levelTime)
 {
 	int i = 0;
@@ -4612,11 +4617,8 @@ void G_RunFrame(const int levelTime)
 	level.previousTime = level.time;
 	level.time = levelTime;
 	G_Pazaak_RunFrame();
-	extern void WP_RagHeldExpire(void);
 	WP_RagHeldExpire(); // a body no longer held by Force Grip / Grasp: its clients' ragdoll lets go (w_force.c)
-	extern void G_FighterRoute_Frame(void);
 	G_FighterRoute_Frame(); // AI pilots for the empty ships, ship_wp_show (ai_fighter.c)
-	extern void Pilot_Update(void);
 	Pilot_Update(); // free swoops for the swoop pilots, fly-by sounds (AI_Vehicle.c)
 
 	if (level.gametype == GT_SINGLE_PLAYER) // (DH 2026-11-02: also at g_allowNPC 0, the needed NPCs walk)
@@ -4664,6 +4666,7 @@ void G_RunFrame(const int levelTime)
 	// get any cvar changes
 	G_UpdateCvars();
 
+	Rail_Update();
 	G_RancorPitThink(); // the rancor on mp/duel7, the wampa on mp/ctf2 + mp/duel9 (NPC_spawn.c)
 
 #ifdef _G_FRAME_PERFANAL

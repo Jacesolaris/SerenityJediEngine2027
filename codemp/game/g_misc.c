@@ -6073,12 +6073,14 @@ INACTIVE - Start off, has to be activated to be usable
 "target"	thing to use when successfully opened
 "target2"	thing to use when player uses the panel without the key
 */
-char KeyPool[10]; //key pool for security keys
+// key pool for security keys. (2026-12-07: was 10 chars, and the name was strcpy'd in: t2_rancor's "prisonerKey1" (12 + 1)
+// ran over the end. A panel without a key name opened for an empty pool, and crashed on none.)
+char KeyPool[MAX_QPATH];
 static void panel_touch(gentity_t* self, gentity_t* other, trace_t* trace)
 {
 	if (self->genericValue1 < level.time)
 	{
-		if (strcmp(KeyPool, self->message) == 0)
+		if (self->message && KeyPool[0] && Q_stricmp(KeyPool, self->message) == 0)
 		{
 			//we have the key to this door.
 			//for now, just unlock when used
@@ -6140,7 +6142,7 @@ qboolean INV_GoodieKeyGive(gentity_t* target)
 qboolean INV_SecurityKeyGive(gentity_t* target, const char* keyname)
 {
 	//add this key to the key pool
-	strcpy(KeyPool, keyname);
+	Q_strncpyz(KeyPool, keyname ? keyname : "", sizeof KeyPool);
 	return qtrue;
 }
 

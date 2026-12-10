@@ -175,6 +175,7 @@ int PM_BlockingPoseForsaber_anim_levelDual(void);
 int PM_BlockingPoseForsaber_anim_levelStaff(void);
 int PM_BlockingPoseForsaber_anim_levelSingle(void);
 int PM_IdlePoseForsaber_anim_level();
+int PM_irand_timesync(const int val1, const int val2);
 
 static void pm_set_water_level_at_point(vec3_t org, int* waterlevel, int* watertype);
 
@@ -10448,7 +10449,7 @@ qboolean PM_WeponRestAnim(const int anim)
 	case BOTH_STAND1IDLE1_MAUL:
 	case BOTH_STAND9IDLE1_ANI:
 	case BOTH_STAND9IDLE1_MD:
-	// (MD9 PR #27: BOTH_WALK_BLASTER / _HEAVY / _PISTOL are aimed weapon gaits, PM_AimedWeaponGaitAnim - not rest anims)
+		// (MD9 PR #27: BOTH_WALK_BLASTER / _HEAVY / _PISTOL are aimed weapon gaits, PM_AimedWeaponGaitAnim - not rest anims)
 	case BOTH_WALK_BAZOOKA:
 	case BOTH_WALK_GRENADE:
 	case BOTH_JOG_BAZOOKA:
@@ -11905,7 +11906,7 @@ static int PM_GunStanceClass(const gentity_t* ent)
 	}
 	switch (ent->client->ps.weapon)
 	{
-	// SJE's guns (MD9's extra pistols and rifles are SJE's WP_BLASTER_PISTOL / WP_BLASTER with other models)
+		// SJE's guns (MD9's extra pistols and rifles are SJE's WP_BLASTER_PISTOL / WP_BLASTER with other models)
 	case WP_BLASTER_PISTOL:
 	case WP_BRYAR_PISTOL:
 	case WP_SBD_PISTOL:
@@ -12175,7 +12176,7 @@ static void PM_HandleSprint(qboolean is_wanting_sprint)
 				g_entities[pm->ps->clientNum].client->IsSprinting = qtrue;
 				if (pm->ps->sprintFuel < 17)
 				{
-					pm->ps->sprintFuel -= 10;
+					pm->ps->sprintFuel = pm->ps->sprintFuel > 10 ? pm->ps->sprintFuel - 10 : 0;
 				}
 			}
 		}
@@ -12187,7 +12188,7 @@ static void PM_HandleSprint(qboolean is_wanting_sprint)
 				g_entities[pm->ps->clientNum].client->IsSprinting = qtrue;
 				if (pm->ps->sprintFuel < 17)
 				{
-					pm->ps->sprintFuel -= 10;
+					pm->ps->sprintFuel = pm->ps->sprintFuel > 10 ? pm->ps->sprintFuel - 10 : 0;
 				}
 			}
 		}
@@ -12623,10 +12624,10 @@ static int PM_InAirLoopForTakeOff(const int anim)
 	case BOTH_FLIP_F_GALEN:
 		// a forward flip ends facing forward: the figure's own in-air loop (SJE: its model group's BOTH_INAIR1,
 		// game/bg_modelanims.h; MD9 asks its animation style)
-		{
-			const int own = BG_ModelAnim(PM_ModelName(), BOTH_INAIR1);
-			return own >= 0 && PM_HasAnimation(pm->gent, own) ? own : BOTH_INAIR1;
-		}
+	{
+		const int own = BG_ModelAnim(PM_ModelName(), BOTH_INAIR1);
+		return own >= 0 && PM_HasAnimation(pm->gent, own) ? own : BOTH_INAIR1;
+	}
 	default:
 		return -1;
 	}
@@ -12665,6 +12666,27 @@ static void PM_JumpIntoAirLoop(void)
 	// the upper body goes along when it only follows the legs
 	const int parts = pm->ps->torsoAnim == legs_anim && pm->ps->torsoAnimTimer <= 0 ? SETANIM_BOTH : SETANIM_LEGS;
 	PM_SetAnim(pm, parts, loop_anim, SETANIM_FLAG_OVERRIDE, g_jumpAirLoop->integer);
+}
+
+// (DH 2026-12-10) A sprint clip by its name (BOTH_SPRINT, BOTH_SPRINT_PISTOL, BOTH_SPRINT_BLASTER_BDROID ...)
+static qboolean PM_IsSprintAnim(const int anim)
+{
+	return anim >= 0 && anim < MAX_ANIMATIONS && animTable[anim].name && strstr(animTable[anim].name, "SPRINT") ? qtrue : qfalse;
+}
+
+// (DH 2026-12-10) On the ground the legs have left the sprint, but the upper body still plays it: nothing put a new torso
+// anim over it (the stun baton has no aim / ready pose of its own for the walk), so the torso sprinted on while the legs
+// walked. The torso goes with the legs again; the torso code sets its weapon pose over that as usual.
+static void PM_TorsoLeaveSprint(void)
+{
+	const int torso = pm->ps->torsoAnim;
+	const int legs = pm->ps->legsAnim;
+
+	if (pm->ps->groundEntityNum == ENTITYNUM_NONE || torso == legs || !PM_IsSprintAnim(torso) || PM_IsSprintAnim(legs))
+	{
+		return;
+	}
+	PM_SetAnim(pm, SETANIM_TORSO, legs, SETANIM_FLAG_OVERRIDE);
 }
 
 static void PM_Footsteps(void)
@@ -13020,267 +13042,267 @@ static void PM_Footsteps(void)
 	}
 
 	if (!pm->cmd.forwardmove && !pm->cmd.rightmove || pm->ps->speed == 0)
-	// if not trying to move - or pressing against something without getting on (the player; PM_CheckMoveBlocked)
-	if ((!pm->cmd.forwardmove && !pm->cmd.rightmove) || pm_moveBlocked)
-	{
-		// standing: no sprint. (The sprint flags were cleared in the moving branches below only: they stayed set, and the
-		// stamina went on draining, when he stopped by letting go of forward first or stood at a wall; Bug 72, DH 2026-12-01)
-		PM_RemoveSprintFlag(qtrue);
-		if (PM_GunStanceOn())
+		// if not trying to move - or pressing against something without getting on (the player; PM_CheckMoveBlocked)
+		if ((!pm->cmd.forwardmove && !pm->cmd.rightmove) || pm_moveBlocked)
 		{
-			return; // a gun stance takes the legs too (PM_GunStance, at the end of the animation step)
-		}
-		if (pm->gent && pm->gent->client && (pm->gent->client->NPC_class == CLASS_ATST || pm->gent->client->NPC_class == CLASS_DROIDEKA))
-		{
-			if (!PM_AdjustStandAnimForSlope())
+			// standing: no sprint. (The sprint flags were cleared in the moving branches below only: they stayed set, and the
+			// stamina went on draining, when he stopped by letting go of forward first or stood at a wall; Bug 72, DH 2026-12-01)
+			PM_RemoveSprintFlag(qtrue);
+			if (PM_GunStanceOn())
 			{
-				PM_SetAnim(pm, SETANIM_LEGS, BOTH_STAND1, SETANIM_FLAG_NORMAL);
+				return; // a gun stance takes the legs too (PM_GunStance, at the end of the animation step)
 			}
-		}
-		else if (pm->gent && pm->gent->client && pm->gent->client->NPC_class == CLASS_SBD)
-		{
-			if (!PM_AdjustStandAnimForSlope())
-			{
-				PM_SetAnim(pm, SETANIM_LEGS, SBD_WEAPON_STANDING, SETANIM_FLAG_NORMAL);
-			}
-		}
-		else if (pm->ps->pm_flags & PMF_DUCKED)
-		{
-			if (!PM_InOnGroundAnim(pm->ps))
+			if (pm->gent && pm->gent->client && (pm->gent->client->NPC_class == CLASS_ATST || pm->gent->client->NPC_class == CLASS_DROIDEKA))
 			{
 				if (!PM_AdjustStandAnimForSlope())
 				{
-					if (!flipping)
-					{
-						if (pm->ps->weapon == WP_MELEE ||
-							pm->ps->weapon == WP_BLASTER_PISTOL ||
-							pm->ps->weapon == WP_BRYAR_PISTOL ||
-							pm->ps->weapon == WP_SBD_PISTOL ||
-							pm->ps->weapon == WP_BLASTER ||
-							pm->ps->weapon == WP_DISRUPTOR ||
-							pm->ps->weapon == WP_TUSKEN_RIFLE ||
-							pm->ps->weapon == WP_BOWCASTER ||
-							pm->ps->weapon == WP_DEMP2 ||
-							pm->ps->weapon == WP_FLECHETTE ||
-							pm->ps->weapon == WP_ROCKET_LAUNCHER ||
-							pm->ps->weapon == WP_CONCUSSION ||
-							pm->ps->weapon == WP_REPEATER ||
-							pm->ps->weapon == WP_Z6_ROTARY_CANNON)
-						{
-							PM_SetAnim(pm, SETANIM_LEGS, BOTH_CROUCH2, SETANIM_FLAG_NORMAL);
-						}
-						else
-						{
-							PM_SetAnim(pm, SETANIM_LEGS, BOTH_CROUCH1, SETANIM_FLAG_NORMAL);
-						}
-					}
+					PM_SetAnim(pm, SETANIM_LEGS, BOTH_STAND1, SETANIM_FLAG_NORMAL);
 				}
-			}
-		}
-		else
-		{
-			if (pm->ps->legsAnimTimer && PM_LandingAnim(pm->ps->legsAnim))
-			{
-				//still in a landing anim, let it play
-				return;
-			}
-			if (pm->ps->legsAnimTimer
-				&& (pm->ps->legsAnim == BOTH_THERMAL_READY
-					|| pm->ps->legsAnim == BOTH_THERMAL_THROW
-					|| pm->ps->legsAnim == BOTH_ATTACK10))
-			{
-				//still in a thermal anim, let it play
-				return;
-			}
-			qboolean saber_in_air = qtrue;
-
-			if (pm->ps->saberInFlight)
-			{
-				if (PM_SaberInBrokenParry(pm->ps->saberMove) ||
-					pm->ps->saberBlocked == BLOCKED_PARRY_BROKEN ||
-					PM_DodgeAnim(pm->ps->torsoAnim))
-				{
-					saber_in_air = qfalse;
-				}
-
-				int entNum = pm->ps->saberEntityNum;
-
-				if (entNum > 0 && entNum < ENTITYNUM_WORLD)
-				{
-					gentity_t* saberEnt = &g_entities[entNum];
-
-					if (saberEnt->inuse && saberEnt->s.pos.trType == TR_STATIONARY)
-					{
-						saber_in_air = qfalse;
-					}
-				}
-			}
-			if (pm->gent && pm->gent->client && pm->gent->client->NPC_class == CLASS_GALAKMECH)
-			{
-				//NOTE: stand1 is with the helmet retracted, stand1to2 is the helmet going into place
-				PM_SetAnim(pm, SETANIM_BOTH, BOTH_STAND2, SETANIM_FLAG_NORMAL);
 			}
 			else if (pm->gent && pm->gent->client && pm->gent->client->NPC_class == CLASS_SBD)
 			{
-				PM_SetAnim(pm, SETANIM_BOTH, SBD_WEAPON_STANDING, SETANIM_FLAG_NORMAL);
-			}
-			else if (pm->ps->weapon == WP_SABER
-				&& pm->ps->saberInFlight
-				&& saber_in_air
-				&& (!pm->ps->dualSabers || !pm->ps->saber[1].Active()))
-			{
 				if (!PM_AdjustStandAnimForSlope())
 				{
-					if (pm->ps->legsAnim != BOTH_LOSE_SABER && !PM_SaberInMassiveBounce(pm->ps->torsoAnim) || !pm->
-						ps->legsAnimTimer)
-					{
-						switch (pm->gent->client->ps.saberAnimLevel)
-						{
-						case SS_FAST:
-						case SS_TAVION:
-						case SS_MEDIUM:
-						case SS_STRONG:
-						case SS_DESANN:
-						case SS_DUAL:
-							PM_SetAnim(pm, SETANIM_LEGS, PM_ModelSaberAnim(BOTH_SABERPULL), SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-							break;
-						case SS_BLASTER: // SS_BLASTER (2026-10-14)
-							PM_SetAnim(pm, SETANIM_LEGS, PM_ModelSaberAnim(BOTH_SABERPULL), SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-							break;
-						case SS_STAFF:
-							PM_SetAnim(pm, SETANIM_LEGS, BOTH_SABERPULL_ALT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-							break;
-						default:;
-						}
-					}
+					PM_SetAnim(pm, SETANIM_LEGS, SBD_WEAPON_STANDING, SETANIM_FLAG_NORMAL);
 				}
 			}
-			else if (pm->ps->weapon == WP_SABER
-				&& pm->ps->SaberLength() > 0
-				&& (pm->ps->SaberActive() || !g_noIgniteTwirl->integer
-					&& !is_holding_block_button_and_attack
-					&& !is_holding_block_button)
-				&& !pm->ps->saberInFlight
-				&& !PM_SaberDrawPutawayAnim(pm->ps->legsAnim))
+			else if (pm->ps->pm_flags & PMF_DUCKED)
 			{
-				if (!PM_AdjustStandAnimForSlope())
+				if (!PM_InOnGroundAnim(pm->ps))
 				{
-					int legs_anim = 0;
-					if (((pm->ps->torsoAnim == BOTH_SPINATTACK6 || pm->ps->torsoAnim == BOTH_SPINATTACK6_GRIEV)
-						|| pm->ps->torsoAnim == BOTH_SPINATTACK7
-						|| pm->ps->torsoAnim == BOTH_SPINATTACKGRIEVOUS
-						|| PM_SaberInAttack(pm->ps->saberMove)
-						|| PM_SaberInTransitionAny(pm->ps->saberMove))
-						&& pm->ps->legsAnim != BOTH_FORCELONGLEAP_LAND
-						&& pm->ps->legsAnim != BOTH_FORCEJUMPDASH_LAND
-						&& (pm->ps->groundEntityNum == ENTITYNUM_NONE //in air
-							|| !PM_JumpingAnim(pm->ps->torsoAnim) && !PM_InAirKickingAnim(pm->ps->torsoAnim)))
-					{
-						legs_anim = pm->ps->torsoAnim;
-					}
-					else
-					{
-						if (is_holding_block_button)
-						{
-							if ((pm->ps->saberAnimLevel == SS_DUAL)) // SS_BLASTER (2026-10-14)
-							{
-								legs_anim = PM_BlockingPoseForsaber_anim_levelDual();
-							}
-							else if (pm->ps->saberAnimLevel == SS_STAFF)
-							{
-								legs_anim = PM_BlockingPoseForsaber_anim_levelStaff();
-							}
-							else // 2026-11-10 (audit): the "else if (pm->ps->saberAnimLevel == SS_BLASTER)" branch here was the same code; merged
-							{
-								legs_anim = PM_BlockingPoseForsaber_anim_levelSingle();
-							}
-						}
-						else
-						{
-							legs_anim = PM_IdlePoseForsaber_anim_level();
-						}
-					}
-					PM_SetAnim(pm, SETANIM_LEGS, legs_anim, SETANIM_FLAG_NORMAL);
-				}
-			}
-			else if (valid_npc && pm->ps->weapon > WP_SABER && pm->ps->weapon < WP_DET_PACK)
-				//Being careful or carrying a 2-handed weapon
-			{
-				//Squadmates use BOTH_STAND3
-				const int old_anim = pm->ps->legsAnim;
-				if (old_anim != BOTH_GUARD_LOOKAROUND1 && (old_anim != BOTH_GUARD_IDLE1 && old_anim != BOTH_GUARD_IDLE1_BDROID)
-					&& old_anim != BOTH_STAND2TO4
-					&& old_anim != BOTH_STAND4TO2 && old_anim != BOTH_STAND4)
-				{
-					//Don't auto-override the guard idles
 					if (!PM_AdjustStandAnimForSlope())
 					{
-						PM_SetAnim(pm, SETANIM_LEGS, BOTH_STAND3, SETANIM_FLAG_NORMAL);
+						if (!flipping)
+						{
+							if (pm->ps->weapon == WP_MELEE ||
+								pm->ps->weapon == WP_BLASTER_PISTOL ||
+								pm->ps->weapon == WP_BRYAR_PISTOL ||
+								pm->ps->weapon == WP_SBD_PISTOL ||
+								pm->ps->weapon == WP_BLASTER ||
+								pm->ps->weapon == WP_DISRUPTOR ||
+								pm->ps->weapon == WP_TUSKEN_RIFLE ||
+								pm->ps->weapon == WP_BOWCASTER ||
+								pm->ps->weapon == WP_DEMP2 ||
+								pm->ps->weapon == WP_FLECHETTE ||
+								pm->ps->weapon == WP_ROCKET_LAUNCHER ||
+								pm->ps->weapon == WP_CONCUSSION ||
+								pm->ps->weapon == WP_REPEATER ||
+								pm->ps->weapon == WP_Z6_ROTARY_CANNON)
+							{
+								PM_SetAnim(pm, SETANIM_LEGS, BOTH_CROUCH2, SETANIM_FLAG_NORMAL);
+							}
+							else
+							{
+								PM_SetAnim(pm, SETANIM_LEGS, BOTH_CROUCH1, SETANIM_FLAG_NORMAL);
+							}
+						}
 					}
 				}
 			}
 			else
 			{
-				if (!PM_AdjustStandAnimForSlope())
+				if (pm->ps->legsAnimTimer && PM_LandingAnim(pm->ps->legsAnim))
 				{
-					// FIXME: Do we need this here... The imps stand is 4, not 1...
-					if (pm->gent && pm->gent->client && pm->gent->client->NPC_class == CLASS_IMPERIAL)
+					//still in a landing anim, let it play
+					return;
+				}
+				if (pm->ps->legsAnimTimer
+					&& (pm->ps->legsAnim == BOTH_THERMAL_READY
+						|| pm->ps->legsAnim == BOTH_THERMAL_THROW
+						|| pm->ps->legsAnim == BOTH_ATTACK10))
+				{
+					//still in a thermal anim, let it play
+					return;
+				}
+				qboolean saber_in_air = qtrue;
+
+				if (pm->ps->saberInFlight)
+				{
+					if (PM_SaberInBrokenParry(pm->ps->saberMove) ||
+						pm->ps->saberBlocked == BLOCKED_PARRY_BROKEN ||
+						PM_DodgeAnim(pm->ps->torsoAnim))
 					{
-						PM_SetAnim(pm, SETANIM_LEGS, BOTH_STAND4, SETANIM_FLAG_NORMAL);
+						saber_in_air = qfalse;
 					}
-					else if (pm->gent && pm->gent->client && pm->gent->client->NPC_class == CLASS_SBD)
+
+					int entNum = pm->ps->saberEntityNum;
+
+					if (entNum > 0 && entNum < ENTITYNUM_WORLD)
 					{
-						PM_SetAnim(pm, SETANIM_LEGS, SBD_WEAPON_STANDING, SETANIM_FLAG_NORMAL);
-					}
-					else if (pm->ps->weapon == WP_TUSKEN_STAFF)
-					{
-						PM_SetAnim(pm, SETANIM_LEGS, BOTH_STAND1, SETANIM_FLAG_NORMAL);
-					}
-					else
-					{
-						if (pm->gent && pm->gent->client && pm->gent->client->NPC_class == CLASS_RANCOR)
+						gentity_t* saberEnt = &g_entities[entNum];
+
+						if (saberEnt->inuse && saberEnt->s.pos.trType == TR_STATIONARY)
 						{
-							if (pm->gent->count)
+							saber_in_air = qfalse;
+						}
+					}
+				}
+				if (pm->gent && pm->gent->client && pm->gent->client->NPC_class == CLASS_GALAKMECH)
+				{
+					//NOTE: stand1 is with the helmet retracted, stand1to2 is the helmet going into place
+					PM_SetAnim(pm, SETANIM_BOTH, BOTH_STAND2, SETANIM_FLAG_NORMAL);
+				}
+				else if (pm->gent && pm->gent->client && pm->gent->client->NPC_class == CLASS_SBD)
+				{
+					PM_SetAnim(pm, SETANIM_BOTH, SBD_WEAPON_STANDING, SETANIM_FLAG_NORMAL);
+				}
+				else if (pm->ps->weapon == WP_SABER
+					&& pm->ps->saberInFlight
+					&& saber_in_air
+					&& (!pm->ps->dualSabers || !pm->ps->saber[1].Active()))
+				{
+					if (!PM_AdjustStandAnimForSlope())
+					{
+						if (pm->ps->legsAnim != BOTH_LOSE_SABER && !PM_SaberInMassiveBounce(pm->ps->torsoAnim) || !pm->
+							ps->legsAnimTimer)
+						{
+							switch (pm->gent->client->ps.saberAnimLevel)
 							{
-								PM_SetAnim(pm, SETANIM_LEGS, BOTH_STAND4, SETANIM_FLAG_NORMAL);
-							}
-							else if (pm->gent->enemy || pm->gent->wait)
-							{
-								//have an enemy or have had one since we spawned
-								PM_SetAnim(pm, SETANIM_LEGS, BOTH_STAND2, SETANIM_FLAG_NORMAL);
-							}
-							else
-							{
-								PM_SetAnim(pm, SETANIM_LEGS, BOTH_STAND1, SETANIM_FLAG_NORMAL);
+							case SS_FAST:
+							case SS_TAVION:
+							case SS_MEDIUM:
+							case SS_STRONG:
+							case SS_DESANN:
+							case SS_DUAL:
+								PM_SetAnim(pm, SETANIM_LEGS, PM_ModelSaberAnim(BOTH_SABERPULL), SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+								break;
+							case SS_BLASTER: // SS_BLASTER (2026-10-14)
+								PM_SetAnim(pm, SETANIM_LEGS, PM_ModelSaberAnim(BOTH_SABERPULL), SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+								break;
+							case SS_STAFF:
+								PM_SetAnim(pm, SETANIM_LEGS, BOTH_SABERPULL_ALT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+								break;
+							default:;
 							}
 						}
-						else if (pm->gent && pm->gent->client && pm->gent->client->NPC_class == CLASS_WAMPA)
+					}
+				}
+				else if (pm->ps->weapon == WP_SABER
+					&& pm->ps->SaberLength() > 0
+					&& (pm->ps->SaberActive() || !g_noIgniteTwirl->integer
+						&& !is_holding_block_button_and_attack
+						&& !is_holding_block_button)
+					&& !pm->ps->saberInFlight
+					&& !PM_SaberDrawPutawayAnim(pm->ps->legsAnim))
+				{
+					if (!PM_AdjustStandAnimForSlope())
+					{
+						int legs_anim = 0;
+						if (((pm->ps->torsoAnim == BOTH_SPINATTACK6 || pm->ps->torsoAnim == BOTH_SPINATTACK6_GRIEV)
+							|| pm->ps->torsoAnim == BOTH_SPINATTACK7
+							|| pm->ps->torsoAnim == BOTH_SPINATTACKGRIEVOUS
+							|| PM_SaberInAttack(pm->ps->saberMove)
+							|| PM_SaberInTransitionAny(pm->ps->saberMove))
+							&& pm->ps->legsAnim != BOTH_FORCELONGLEAP_LAND
+							&& pm->ps->legsAnim != BOTH_FORCEJUMPDASH_LAND
+							&& (pm->ps->groundEntityNum == ENTITYNUM_NONE //in air
+								|| !PM_JumpingAnim(pm->ps->torsoAnim) && !PM_InAirKickingAnim(pm->ps->torsoAnim)))
 						{
-							if (pm->gent->count)
+							legs_anim = pm->ps->torsoAnim;
+						}
+						else
+						{
+							if (is_holding_block_button)
 							{
-								//holding a victim
-								PM_SetAnim(pm, SETANIM_LEGS, BOTH_HOLD_IDLE, SETANIM_FLAG_NORMAL);
+								if ((pm->ps->saberAnimLevel == SS_DUAL)) // SS_BLASTER (2026-10-14)
+								{
+									legs_anim = PM_BlockingPoseForsaber_anim_levelDual();
+								}
+								else if (pm->ps->saberAnimLevel == SS_STAFF)
+								{
+									legs_anim = PM_BlockingPoseForsaber_anim_levelStaff();
+								}
+								else // 2026-11-10 (audit): the "else if (pm->ps->saberAnimLevel == SS_BLASTER)" branch here was the same code; merged
+								{
+									legs_anim = PM_BlockingPoseForsaber_anim_levelSingle();
+								}
 							}
 							else
 							{
-								//not holding a victim
-								PM_SetAnim(pm, SETANIM_LEGS, BOTH_STAND1, SETANIM_FLAG_NORMAL);
+								legs_anim = PM_IdlePoseForsaber_anim_level();
 							}
+						}
+						PM_SetAnim(pm, SETANIM_LEGS, legs_anim, SETANIM_FLAG_NORMAL);
+					}
+				}
+				else if (valid_npc && pm->ps->weapon > WP_SABER && pm->ps->weapon < WP_DET_PACK)
+					//Being careful or carrying a 2-handed weapon
+				{
+					//Squadmates use BOTH_STAND3
+					const int old_anim = pm->ps->legsAnim;
+					if (old_anim != BOTH_GUARD_LOOKAROUND1 && (old_anim != BOTH_GUARD_IDLE1 && old_anim != BOTH_GUARD_IDLE1_BDROID)
+						&& old_anim != BOTH_STAND2TO4
+						&& old_anim != BOTH_STAND4TO2 && old_anim != BOTH_STAND4)
+					{
+						//Don't auto-override the guard idles
+						if (!PM_AdjustStandAnimForSlope())
+						{
+							PM_SetAnim(pm, SETANIM_LEGS, BOTH_STAND3, SETANIM_FLAG_NORMAL);
+						}
+					}
+				}
+				else
+				{
+					if (!PM_AdjustStandAnimForSlope())
+					{
+						// FIXME: Do we need this here... The imps stand is 4, not 1...
+						if (pm->gent && pm->gent->client && pm->gent->client->NPC_class == CLASS_IMPERIAL)
+						{
+							PM_SetAnim(pm, SETANIM_LEGS, BOTH_STAND4, SETANIM_FLAG_NORMAL);
 						}
 						else if (pm->gent && pm->gent->client && pm->gent->client->NPC_class == CLASS_SBD)
 						{
 							PM_SetAnim(pm, SETANIM_LEGS, SBD_WEAPON_STANDING, SETANIM_FLAG_NORMAL);
 						}
-						else
+						else if (pm->ps->weapon == WP_TUSKEN_STAFF)
 						{
 							PM_SetAnim(pm, SETANIM_LEGS, BOTH_STAND1, SETANIM_FLAG_NORMAL);
+						}
+						else
+						{
+							if (pm->gent && pm->gent->client && pm->gent->client->NPC_class == CLASS_RANCOR)
+							{
+								if (pm->gent->count)
+								{
+									PM_SetAnim(pm, SETANIM_LEGS, BOTH_STAND4, SETANIM_FLAG_NORMAL);
+								}
+								else if (pm->gent->enemy || pm->gent->wait)
+								{
+									//have an enemy or have had one since we spawned
+									PM_SetAnim(pm, SETANIM_LEGS, BOTH_STAND2, SETANIM_FLAG_NORMAL);
+								}
+								else
+								{
+									PM_SetAnim(pm, SETANIM_LEGS, BOTH_STAND1, SETANIM_FLAG_NORMAL);
+								}
+							}
+							else if (pm->gent && pm->gent->client && pm->gent->client->NPC_class == CLASS_WAMPA)
+							{
+								if (pm->gent->count)
+								{
+									//holding a victim
+									PM_SetAnim(pm, SETANIM_LEGS, BOTH_HOLD_IDLE, SETANIM_FLAG_NORMAL);
+								}
+								else
+								{
+									//not holding a victim
+									PM_SetAnim(pm, SETANIM_LEGS, BOTH_STAND1, SETANIM_FLAG_NORMAL);
+								}
+							}
+							else if (pm->gent && pm->gent->client && pm->gent->client->NPC_class == CLASS_SBD)
+							{
+								PM_SetAnim(pm, SETANIM_LEGS, SBD_WEAPON_STANDING, SETANIM_FLAG_NORMAL);
+							}
+							else
+							{
+								PM_SetAnim(pm, SETANIM_LEGS, BOTH_STAND1, SETANIM_FLAG_NORMAL);
+							}
 						}
 					}
 				}
 			}
+			return;
 		}
-		return;
-	}
 
 	//maybe call this every frame, even when moving?
 	if (pm->gent && pm->gent->client && pm->gent->client->NPC_class == CLASS_ATST)
@@ -14047,6 +14069,8 @@ static void PM_Footsteps(void)
 	}
 
 DoFootSteps:
+
+	PM_TorsoLeaveSprint(); // (DH 2026-12-10) the torso out of the sprint when the legs are (the stun baton)
 
 	// check for footstep / splash sounds
 	old = pm->ps->bobCycle;
@@ -19994,6 +20018,13 @@ static qboolean PM_SaberBlocking()
 			{
 				//already have one...?
 				next_move = static_cast<saberMoveName_t>(pm->ps->saberBounceMove);
+			}
+			else if (pm->ps->saberMove == LS_PARRY_UP || pm->ps->saberMove == LS_PARRY_FRONT || pm->ps->saberMove == LS_PARRY_WALK
+				|| pm->ps->saberMove == LS_PARRY_WALK_DUAL || pm->ps->saberMove == LS_PARRY_WALK_STAFF)
+			{
+				// PM_BrokenParryForParry draws Q_irand for these: in the pmove the same on the server and in the
+				// client's prediction (each drew its own, and the player's own swing changed when the server's came)
+				next_move = PM_irand_timesync(0, 1) ? LS_H1_B_ : LS_H1_T_;
 			}
 			else
 			{

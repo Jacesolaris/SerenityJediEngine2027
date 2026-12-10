@@ -339,6 +339,10 @@ void SP_misc_model_cargo_small(gentity_t* ent);
 void SP_misc_camera(gentity_t* self);
 void SP_misc_spotlight(gentity_t* self);
 void SP_misc_security_panel(gentity_t* self);
+// Missions: t1_rail's rail system (g_rail.c, 2026-12-07)
+void SP_rail_mover(gentity_t* ent);
+void SP_rail_track(gentity_t* ent);
+void SP_rail_lane(gentity_t* ent);
 // Missions: SP-only entities of the JA / JO campaign maps (g_misc.c, Claude 2026-11-11)
 void SP_item_security_key(gentity_t* self);
 void SP_target_gravity_change(gentity_t* self);
@@ -506,10 +510,10 @@ void SP_misc_turret(gentity_t* ent);
 void SP_misc_turretG2(gentity_t* base);
 void SP_misc_panel_turret(gentity_t* ent);
 
-void SP_item_botroam(gentity_t* ent)
+static void SP_item_botroam(gentity_t* ent)
 {}
 
-void SP_gametype_item(gentity_t* ent)
+static void SP_gametype_item(gentity_t* ent)
 {
 	gitem_t* item = NULL;
 	char* value = NULL;
@@ -765,6 +769,9 @@ spawn_t spawns[] = {
 	{ "npc_HazardTrooper", SP_NPC_HazardTrooper },
 	{ "path_corner", SP_path_corner },
 	{ "point_combat", SP_point_combat },
+	{ "rail_lane", SP_rail_lane },
+	{ "rail_mover", SP_rail_mover },
+	{ "rail_track", SP_rail_track },
 	{ "ref_tag", SP_reference_tag },
 	{ "ref_tag_huge", SP_reference_tag },
 	{ "shooter_blaster", SP_shooter_blaster },
@@ -1921,12 +1928,12 @@ static void SP_worldspawn(void)
 }
 
 //rww - Planning on having something here?
-qboolean SP_bsp_worldspawn(void)
+static qboolean SP_bsp_worldspawn(void)
 {
 	return qtrue;
 }
 
-void G_PrecacheSoundsets(void)
+static void G_PrecacheSoundsets(void)
 {
 	int countedSets = 0;
 
@@ -1947,7 +1954,7 @@ void G_PrecacheSoundsets(void)
 	}
 }
 
-void G_LinkLocations(void)
+static void G_LinkLocations(void)
 {
 	int i = 0, n = 0;
 
@@ -2069,6 +2076,7 @@ static void G_MissionForceUsePuzzles(void)
 	}
 }
 
+extern void G_MissionCutsceneLevelStart(void);
 void G_SpawnEntitiesFromString(const qboolean inSubBSP)
 {
 	// allow calls to G_Spawn*()
@@ -2104,7 +2112,6 @@ void G_SpawnEntitiesFromString(const qboolean inSubBSP)
 
 	if (!inSubBSP && level.gametype == GT_SINGLE_PLAYER)
 	{
-		extern void G_MissionCutsceneLevelStart(void);
 		G_MissionCutsceneLevelStart(); // (a replay keeps the map's first cutscene from playing again: g_ICARUScb.c)
 		G_MissionSpawnExtraEntities();
 		G_MissionForceUsePuzzles();

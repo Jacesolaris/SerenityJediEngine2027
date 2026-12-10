@@ -76,7 +76,13 @@ extern pml_t pml;
 extern cvar_t* g_ICARUSDebug;
 extern cvar_t* g_timescale;
 extern cvar_t* g_synchSplitAnims;
+#ifdef _DEBUG
+extern cvar_t* d_animLog;
+extern cvar_t* d_animLogEnt;
+#endif
+#ifndef FINAL_BUILD
 extern cvar_t* g_AnimWarning;
+#endif
 extern cvar_t* g_noFootSlide;
 extern cvar_t* g_gaitFootMatch;
 extern cvar_t* g_gaitBlend;
@@ -6734,7 +6740,7 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim, const int setAnimParts, in
 	// resultspeed of 0 froze it at 1% speed for the whole hold, so he slid along in one frame.
 	if (g_noFootSlide->integer
 		&& anim_foot_move
-		&& gent->resultspeed >= 1.0f
+		&& (gent->resultspeed >= 1.0f || !in_camera)
 		&& animSpeed >= 0.0f
 		//FIXME: either read speed from animation.cfg or only do this for NPCs
 		//for whom we've specifically determined the proper numbers!
@@ -6750,7 +6756,10 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim, const int setAnimParts, in
 		&& gent->client->NPC_class != CLASS_PROTOCOL
 		&& gent->client->NPC_class != CLASS_R2D2
 		&& gent->client->NPC_class != CLASS_R5D2
-		&& gent->client->NPC_class != CLASS_SEEKER)
+		&& gent->client->NPC_class != CLASS_SEEKER
+		// the mark2 droid's kneeling down and getting up use the run start / stop slots: no run, it stands while they
+		// play, so they played at 1% speed (a kneel of 115 seconds)
+		&& !(gent->client->NPC_class == CLASS_MARK2 && (anim == BOTH_RUN1START || anim == BOTH_RUN1STOP)))
 	{
 		const bool walking = !!PM_WalkingAnim(anim);
 		const bool has_dual = gent->client->ps.saberAnimLevel == SS_DUAL;
@@ -6947,6 +6956,17 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim, const int setAnimParts, in
 				anim,
 				animTable[anim].name);
 		}
+	}
+#endif
+
+#ifdef _DEBUG
+	// d_animLog 1 (Debug builds only, 2026-11-03): the anims the player (and entity d_animLogEnt) start on the legs /
+	// torso, in the same lines as MP's d_animLog (bg_panimate.c BG_AnimLog), to compare SP and MP. No gameplay change.
+	if (d_animLog && d_animLog->integer && (body_play || tors_play)
+		&& (gent->s.number == 0 || gent->s.number == d_animLogEnt->integer) && anim >= 0 && anim < MAX_ANIMATIONS)
+	{
+		Com_Printf("ANIMLOG %8d ent %3d %-5s %4d %s\n", actual_time, gent->s.number,
+			body_play && tors_play ? "BOTH" : body_play ? "LEGS" : "TORSO", anim, animTable[anim].name);
 	}
 #endif
 
@@ -9479,65 +9499,8 @@ void PM_TorsoAnimation()
 					}
 					break;
 
+				// (DH 2026-12-10) the stun baton is aimed and held like the bowcaster (MD9 SP): its own case is gone
 				case WP_STUN_BATON:
-
-					if (pm->ps->forcePowersActive & 1 << FP_GRIP && pm->ps->forcePowerLevel[FP_GRIP] > FORCE_LEVEL_1)
-					{// holding an enemy aloft with force-grip
-						return;
-					}
-					if (pm->ps->forcePowersActive & 1 << FP_LIGHTNING && pm->ps->forcePowerLevel[FP_LIGHTNING] > FORCE_LEVEL_1)
-					{// Zapping an enemy with force-lightning
-						return;
-					}
-					if (pm->ps->forcePowersActive & 1 << FP_GRASP && pm->ps->forcePowerLevel[FP_GRASP] > FORCE_LEVEL_1)
-					{// Holding an enemy aloft with force-grasp
-						return;
-					}
-					if (weaponBusy)
-					{ // weapon is busy, so don't change the anim
-						if (pm->gent->alt_fire)
-						{ //alt fire
-							PM_HoldTorsoAimPose(pm, BOTH_ATTACK3);// from hip
-						}
-						else
-						{ //normal fire
-							if (cg.renderingThirdPerson)
-							{ //third person
-								PM_HoldTorsoAimPose(pm, BOTH_ATTACK4); // from shoulder
-							}
-							else
-							{ // first person
-								PM_HoldTorsoAimPose(pm, BOTH_ATTACK_FP); // from center of body
-							}
-						}
-					}
-					else
-					{ // weapon is not busy, so set the idle anim
-						if (cg.renderingThirdPerson)
-						{
-							if (pm->cmd.buttons & BUTTON_WALKING)
-							{
-								if (is_walking_and_blocking == qtrue)
-								{
-									PM_SetAnim(pm, SETANIM_TORSO, TORSO_WEAPONREADY4, SETANIM_FLAG_NORMAL);
-								}
-								else
-								{
-									PM_SetAnim(pm, SETANIM_TORSO, TORSO_WEAPONIDLE4, SETANIM_FLAG_NORMAL);
-								}
-							}
-							else
-							{
-								PM_SetAnim(pm, SETANIM_TORSO, BOTH_STAND3, SETANIM_FLAG_NORMAL);
-							}
-						}
-						else
-						{
-							PM_SetAnim(pm, SETANIM_TORSO, TORSO_WEAPONIDLE4, SETANIM_FLAG_NORMAL);
-						}
-					}
-					break;
-
 				case WP_BLASTER:
 				case WP_BOWCASTER:
 				case WP_DEMP2:
@@ -10772,7 +10735,7 @@ qboolean PM_StandingAnim(const int anim)
 	//NOTE: does not check idles or special (cinematic) stands
 	switch (anim)
 	{
-	// the gun stances of the weapon set (g_gunStance)
+		// the gun stances of the weapon set (g_gunStance)
 	case BOTH_STANCE_READY_BLASTER:
 	case BOTH_STANCE_READY_BLASTER_IDLE:
 	case BOTH_STANCE_READY_PISTOL:

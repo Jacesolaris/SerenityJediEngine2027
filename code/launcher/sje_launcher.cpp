@@ -2638,7 +2638,7 @@ namespace
 		case kHitStartPending:
 			TryStart(hwnd, g_launcher.pending_start);
 			return;
-		// SET UP A SERVER
+			// SET UP A SERVER
 		case kHitSrvLan: g_launcher.server.internet = false; break;
 		case kHitSrvNpcOff: g_launcher.server.allow_npc = false; break;
 		case kHitSrvNpcOn: g_launcher.server.allow_npc = true; break;

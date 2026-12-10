@@ -265,7 +265,7 @@ static void G_ClassSetDontFlee(const gentity_t* self)
 
 extern void Vehicle_Register(gentity_t* ent);
 extern void RT_FlyStart(gentity_t* self);
-extern void SandCreature_ClearTimers(gentity_t* ent);
+extern void SandCreature_ClearTimers(void);
 extern void NPC_GalakMech_Init(gentity_t* ent);
 extern cvar_t* g_noAutoFollow;
 extern qboolean droideka_npc(const gentity_t* ent);
@@ -298,7 +298,7 @@ static void NPC_SetMiscDefaultData(gentity_t* ent)
 		ent->contents = 0; //can't be hit?
 		ent->takedamage = qfalse; //can't be killed
 		ent->flags |= FL_NO_KNOCKBACK;
-		SandCreature_ClearTimers(ent);
+		SandCreature_ClearTimers();
 	}
 	else if (ent->client->NPC_class == CLASS_BOBAFETT)
 	{

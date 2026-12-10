@@ -12664,6 +12664,210 @@ static void CG_DrawSaberLockMeter(void)
 	CG_FillRect(x, y + h + 3.0f, w * time_frac, 2.0f, timer);
 }
 
+/*
+===================
+Voice chat (DH 2026-12-07)
+
+The engine (client/cl_voip.cpp) keeps cl_voipSpeakers: 16 hex digits, one bit for each client we hear right now and
+our own bit while our voice goes out. Their names go down the left of the screen with the voice icon, and the same
+icon floats over their heads (CG_PlayerSprites). cl_voipShowSpeakers 0 hides both.
+===================
+*/
+static int cg_voipMaskFrame = -1;
+static unsigned int cg_voipMask; // clients 0..31 (MAX_CLIENTS)
+
+static void CG_VoipRefreshMask(void)
+{
+	if (cg_voipMaskFrame == cg.clientFrame)
+	{
+		return;
+	}
+	cg_voipMaskFrame = cg.clientFrame;
+	cg_voipMask = 0;
+
+	const size_t len = strlen(cl_voipSpeakers.string);
+	const char* p = len > 8 ? cl_voipSpeakers.string + len - 8 : cl_voipSpeakers.string; // the low 32 bits
+	for (; *p; p++)
+	{
+		int digit;
+		if (*p >= '0' && *p <= '9')
+			digit = *p - '0';
+		else if (*p >= 'a' && *p <= 'f')
+			digit = *p - 'a' + 10;
+		else if (*p >= 'A' && *p <= 'F')
+			digit = *p - 'A' + 10;
+		else
+		{
+			cg_voipMask = 0;
+			return;
+		}
+		cg_voipMask = cg_voipMask << 4 | (unsigned int)digit;
+	}
+}
+
+/*
+(DH 2026-12-10) Bot teammates talk like voice chat players (cg_voipBotTeammates 1, the sound menus).
+When we are the only human playing (bots don't count, nor spectators) and it is a team game (or Missions, where every
+player is on one side), a voice line of a bot on our team (anger, victory, gloat, taunt, ... : cg_event.c) is played on
+CHAN_VOICE_GLOBAL, at full volume wherever he is on the map, and his name and the talk icon show on the voice chat list
+on the left (and over his head) while he speaks, as a real player's would.
+*/
+#define BOT_VOICE_SHOW_TIME	2500 // ms his name stays on the list after a line (the sound system can't tell us its length)
+
+static int cg_botVoiceUntil[MAX_CLIENTS];
+
+qboolean CG_BotVoiceTeammate(const int clientNum)
+{
+	if (!cg_voipBotTeammates.integer || !cg.snap || clientNum < 0 || clientNum >= MAX_CLIENTS
+		|| clientNum == cg.snap->ps.clientNum)
+	{
+		return qfalse;
+	}
+	if (cgs.gametype < GT_TEAM && cgs.gametype != GT_SINGLE_PLAYER)
+	{
+		return qfalse;
+	}
+
+	const clientInfo_t* ci = &cgs.clientinfo[clientNum];
+	if (!ci->infoValid || ci->botSkill == -1 || ci->team == TEAM_SPECTATOR)
+	{
+		return qfalse; // not a bot (botSkill -1 is a real human player)
+	}
+
+	const int my_num = cg.snap->ps.clientNum;
+	if (my_num < 0 || my_num >= MAX_CLIENTS)
+	{
+		return qfalse; // (C6385: the index is checked before cgs.clientinfo is read)
+	}
+	const team_t my_team = cgs.clientinfo[my_num].team;
+	if (my_team == TEAM_SPECTATOR || cg.snap->ps.persistant[PERS_TEAM] == TEAM_SPECTATOR)
+	{
+		return qfalse;
+	}
+	if (cgs.gametype >= GT_TEAM && ci->team != my_team)
+	{
+		return qfalse;
+	}
+
+	int humans = 0;
+	for (int i = 0; i < MAX_CLIENTS; i++)
+	{
+		const clientInfo_t* other = &cgs.clientinfo[i];
+		if (other->infoValid && other->botSkill == -1 && other->team != TEAM_SPECTATOR && ++humans > 1)
+		{
+			return qfalse; // another real player: bots sound as normal
+		}
+	}
+	return qtrue;
+}
+
+void CG_BotVoiceSpoke(const int clientNum)
+{
+	if (clientNum >= 0 && clientNum < MAX_CLIENTS)
+	{
+		cg_botVoiceUntil[clientNum] = cg.time + BOT_VOICE_SHOW_TIME;
+	}
+}
+
+static unsigned int CG_BotVoiceMask(void)
+{
+	unsigned int mask = 0;
+
+	if (!cg_voipBotTeammates.integer)
+	{
+		return 0;
+	}
+	for (int i = 0; i < MAX_CLIENTS; i++)
+	{
+		if (cg_botVoiceUntil[i] > cg.time)
+		{
+			if (cg_botVoiceUntil[i] - cg.time > BOT_VOICE_SHOW_TIME)
+			{
+				cg_botVoiceUntil[i] = 0; // cg.time went back (a new map, a restart)
+				continue;
+			}
+			if (cgs.clientinfo[i].infoValid && cgs.clientinfo[i].botSkill != -1)
+			{
+				mask |= 1u << i;
+			}
+		}
+	}
+	return mask;
+}
+
+qboolean CG_VoipSpeaking(const int clientNum)
+{
+	if (clientNum < 0 || clientNum >= MAX_CLIENTS || !cl_voipShowSpeakers.integer)
+	{
+		return qfalse;
+	}
+	CG_VoipRefreshMask();
+	return (cg_voipMask | CG_BotVoiceMask()) & 1u << clientNum ? qtrue : qfalse;
+}
+
+#define VOIP_LIST_X		6.0f
+#define VOIP_LIST_Y		150.0f
+#define VOIP_ROW_H		15.0f
+#define VOIP_LIST_MAX	10
+#define VOIP_TEXT_SCALE	0.6f
+
+static void CG_DrawVoipSpeakers(void)
+{
+	static const vec4_t back = { 0.0f, 0.0f, 0.0f, 0.45f };
+	vec4_t white = { 1.0f, 1.0f, 1.0f, 1.0f };
+	int shown = 0, more = 0;
+	float y = VOIP_LIST_Y;
+
+	if (!cl_voipShowSpeakers.integer)
+	{
+		return;
+	}
+	CG_VoipRefreshMask();
+	const unsigned int mask = cg_voipMask | CG_BotVoiceMask(); // + bot teammates talking (cg_voipBotTeammates)
+	if (!mask)
+	{
+		return;
+	}
+
+	for (int i = 0; i < MAX_CLIENTS; i++)
+	{
+		const clientInfo_t* ci = &cgs.clientinfo[i];
+		if (!(mask & 1u << i) || !ci->infoValid)
+		{
+			continue;
+		}
+		if (shown >= VOIP_LIST_MAX)
+		{
+			more++;
+			continue;
+		}
+
+		// a strip in the speaker's team colour on the left of his row
+		vec4_t team = { 0.85f, 0.85f, 0.85f, 0.9f };
+		if (ci->team == TEAM_RED)
+		{
+			team[0] = 1.0f; team[1] = 0.3f; team[2] = 0.25f;
+		}
+		else if (ci->team == TEAM_BLUE)
+		{
+			team[0] = 0.35f; team[1] = 0.55f; team[2] = 1.0f;
+		}
+
+		const float textW = (float)CG_Text_Width(ci->name, VOIP_TEXT_SCALE, FONT_SMALL);
+		CG_FillRect(VOIP_LIST_X - 2.0f, y - 1.0f, 18.0f + textW + 6.0f, VOIP_ROW_H - 1.0f, back);
+		CG_FillRect(VOIP_LIST_X - 2.0f, y - 1.0f, 2.0f, VOIP_ROW_H - 1.0f, team);
+		trap->R_SetColor(NULL);
+		CG_DrawPic(VOIP_LIST_X + 2.0f, y, 12.0f, 12.0f, cgs.media.vchatShader);
+		CG_Text_Paint(VOIP_LIST_X + 18.0f, y + 1.0f, VOIP_TEXT_SCALE, white, ci->name, 0, 0, ITEM_TEXTSTYLE_SHADOWED, FONT_SMALL);
+		y += VOIP_ROW_H;
+		shown++;
+	}
+	if (more)
+	{
+		CG_Text_Paint(VOIP_LIST_X + 18.0f, y + 1.0f, VOIP_TEXT_SCALE, white, va("+%i", more), 0, 0, ITEM_TEXTSTYLE_SHADOWED, FONT_SMALL);
+	}
+}
+
 extern qboolean CG_InServerCamera(void);
 extern void CG_DrawServerCameraBars(void);
 static void CG_Draw2D(void)
@@ -13183,6 +13387,9 @@ static void CG_Draw2D(void)
 
 		CG_DrawSiegeDeathTimer(timeRemaining);
 	}
+
+	// (DH 2026-12-07) voice chat: who talks, on the left
+	CG_DrawVoipSpeakers();
 
 	// the radial weapon / force wheel (cg_weapons.c)
 	CG_DrawMDWheel();

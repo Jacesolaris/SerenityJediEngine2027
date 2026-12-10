@@ -79,33 +79,35 @@ extern vec3_t gPainPoint;
 #define	START_TIME_FIND_WAYPOINT	FRAMETIME*5 // time-delay after map start after which it's okay to try to find your best waypoint
 
 // gentity->flags
-#define	FL_GODMODE				0x00000010
-#define	FL_NOTARGET				0x00000020
-#define	FL_TEAMSLAVE			0x00000400	// not the first on the team
-#define FL_NO_KNOCKBACK			0x00000800
-#define FL_DROPPED_ITEM			0x00001000
-#define FL_NO_BOTS				0x00002000	// spawn point not for bot use
-#define FL_NO_HUMANS			0x00004000	// spawn point just for bots
-#define FL_FORCE_GESTURE		0x00008000	// force gesture on client
-#define FL_INACTIVE				0x00010000	// inactive
-#define FL_NAVGOAL				0x00020000	// for npc nav stuff
-#define	FL_DONT_SHOOT			0x00040000
-#define FL_SHIELDED				0x00080000
-#define FL_UNDYING				0x00100000	// takes damage down to 1, but never dies
-#define FL_LOCK_PLAYER_WEAPONS	0x00200000	// No bone angle overrides, no pitch or roll in full angles
-#define FL_RED_CROSSHAIR		0x00400000	// Crosshair red on me
-#define	FL_DINDJARIN			0x00800000	// protected from all damage except lightsabers for 20% of the time
-#define	FL_BOBAFETT 			0x01000000	// protected from all damage
-#define	FL_BOUNCE				0x00100000		// for missiles
-#define	FL_BOUNCE_HALF			0x00200000		// for missiles
-#define	FL_BOUNCE_SHRAPNEL		0x00400000		// special shrapnel flag
-#define	FL_VEH_BOARDING			0x00800000		// special shrapnel flag
+#define	FL_GODMODE				    0x00000010
+#define FL_NO_SABER_RETURN		    0x00000040	// script SET_NO_SABER_RETURN: an NPC's saber that lies on the floor is not pulled back (SP)
+#define	FL_NOTARGET				    0x00000020
+#define	FL_TEAMSLAVE			    0x00000400	// not the first on the team
+#define FL_NO_KNOCKBACK			    0x00000800
+#define FL_DROPPED_ITEM			    0x00001000
+#define FL_NO_BOTS				    0x00002000	// spawn point not for bot use
+#define FL_NO_HUMANS			    0x00004000	// spawn point just for bots
+#define FL_FORCE_GESTURE		    0x00008000	// force gesture on client
+#define FL_INACTIVE				    0x00010000	// inactive
+#define FL_NAVGOAL				    0x00020000	// for npc nav stuff
+#define	FL_DONT_SHOOT			    0x00040000
+#define FL_SHIELDED				    0x00080000
+#define FL_UNDYING				    0x00100000	// takes damage down to 1, but never dies
+#define FL_LOCK_PLAYER_WEAPONS	    0x00200000	// No bone angle overrides, no pitch or roll in full angles
+#define FL_RED_CROSSHAIR		    0x00400000	// Crosshair red on me
+#define	FL_DINDJARIN			    0x00800000	// protected from all damage except lightsabers for 20% of the time
+#define	FL_BOBAFETT 			    0x01000000	// protected from all damage
+#define	FL_BOUNCE				    0x00100000		// for missiles
+#define	FL_BOUNCE_HALF			    0x00200000		// for missiles
+#define	FL_BOUNCE_SHRAPNEL		    0x00400000		// special shrapnel flag
+#define	FL_VEH_BOARDING			    0x00800000		// special shrapnel flag
 #define FL_DMG_BY_SABER_ONLY		0x01000000 //only take dmg from saber
 #define FL_DMG_BY_HEAVY_WEAP_ONLY	0x02000000 //only take dmg from explosives
 #define FL_BBRUSH					0x04000000 //I am a breakable brush
 #define FL_NO_IMPACT_DMG			0x08000000	// Will not take impact damage
 #define	FL_SABERDAMAGE_RESIST		0x10000000	// protected from all damage except lightsabers for 20% of the time
 #define FL_NOFORCE				    0x20000000
+#define FL_BLOCKPOINTMODE			0x40000000	// script SET_ENDLESS_BP: the block points are always full (SP)
 
 #define SABERTWEAK_INTERPOLATE			(0x0001u) // use SP style interpolation, also fix various small issues
 #define SABERTWEAK_PROLONGDAMAGE		(0x0002u) // allow damaging in wind-up and return animations
@@ -1209,6 +1211,8 @@ struct gclient_s
 	int repulseHoverEnd;		// FP_REPULSE: released, he floats on until this time (a moment after the blast), 0 = no
 	int repulseSaberHolster;	// FP_REPULSE: saberHolstered before the charge put it out, -1 = it was not on
 	int deadlySightNextTick;	// FP_DEADLYSIGHT: next damage tick
+
+	qboolean ruleGodMode;		// FL_GODMODE is on only by a rule (typing = chat protection, spawn protection); g_active.c takes it back
 };
 
 //animations
@@ -1482,6 +1486,11 @@ typedef struct level_locals_s
 	// Missions: target_gravity_change GLOBAL (JO doom_shields) sets the gravity for the rest of this map only
 	qboolean missionGravitySet;
 	float missionGravity;
+
+	// Missions: a script's SET_VADERBREATH / SET_VADERDAMAGEDBREATH (SP: the cvars cg_setVaderBreath / cg_setVaderBreathdamaged,
+	// cleared with every map) - g_active.c G_ScriptVaderBreath
+	qboolean scriptVaderBreath;
+	qboolean scriptVaderBreathDamaged;
 } level_locals_t;
 
 qboolean sje_is_ally(const gentity_t* ent, const gentity_t* other);
@@ -1718,6 +1727,15 @@ void G_PlayDoorLoopSound(gentity_t* ent);
 void G_PlayDoorSound(gentity_t* ent, int type);
 void G_RunMover(gentity_t* ent);
 void Touch_DoorTrigger(gentity_t* ent, gentity_t* other, trace_t* trace);
+
+//
+// g_rail.c (t1_rail's rail system, as SP)
+//
+void Rail_Reset(void);
+void Rail_Initialize(void);
+void Rail_Update(void);
+void Rail_LockCenterOfTrack(const char* trackName);
+void Rail_UnLockCenterOfTrack(const char* trackName);
 
 //
 // g_trigger.c

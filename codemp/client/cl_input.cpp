@@ -26,6 +26,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "client.h"
 #include "cl_cgameapi.h"
 #include "cl_uiapi.h"
+#include "cl_voip.h"
 #ifndef _WIN32
 #include <cmath>
 #endif
@@ -2055,6 +2056,9 @@ void CL_WritePacket(void)
 		const int index = (i & (MAX_RELIABLE_COMMANDS - 1));
 		MSG_WriteString(&buf, clc.reliableCommands[index]);
 	}
+
+	// (DH 2026-12-07) voice chat: the recorded frames since the last packet (only to a server that takes them)
+	CL_VoipWritePacket(&buf);
 
 	// ---------------------------------------------------------
 	// Determine how many usercmds to send

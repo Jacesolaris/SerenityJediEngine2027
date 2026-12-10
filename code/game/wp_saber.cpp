@@ -22297,7 +22297,7 @@ static void ForceGripWide(gentity_t* self, gentity_t* traceEnt)
 	{
 		return;
 	}
-	if ((traceEnt == player && player->flags & FL_NOFORCE || G_MPHasYsalamiri(traceEnt)))
+	if ((traceEnt == player && (player->flags & FL_NOFORCE || G_MPHasYsalamiri(traceEnt))))
 		return;
 #else
 	if (!traceEnt || traceEnt == self || traceEnt->bmodel || (traceEnt->health <= 0 && traceEnt->takedamage) || (traceEnt->NPC && traceEnt->NPC->scriptFlags & SCF_NO_FORCE))
@@ -23193,7 +23193,7 @@ void ForceGripAdvanced(gentity_t* self)
 	{
 		return;
 	}
-	if ((traceEnt == player && player->flags & FL_NOFORCE || G_MPHasYsalamiri(traceEnt)))
+	if ((traceEnt == player && (player->flags & FL_NOFORCE || G_MPHasYsalamiri(traceEnt))))
 		return;
 #else
 	if (!traceEnt || traceEnt == self || traceEnt->bmodel || (traceEnt->health <= 0 && traceEnt->takedamage) || (traceEnt->NPC && traceEnt->NPC->scriptFlags & SCF_NO_FORCE))
@@ -23690,7 +23690,7 @@ void ForceGripBasic(gentity_t* self)
 	{
 		return;
 	}
-	if ((traceEnt == player && player->flags & FL_NOFORCE || G_MPHasYsalamiri(traceEnt)))
+	if ((traceEnt == player && (player->flags & FL_NOFORCE || G_MPHasYsalamiri(traceEnt))))
 		return;
 #else
 	if (!traceEnt || traceEnt == self || traceEnt->bmodel || (traceEnt->health <= 0 && traceEnt->takedamage) || (traceEnt->NPC && traceEnt->NPC->scriptFlags & SCF_NO_FORCE))
@@ -30285,7 +30285,7 @@ void ForceGrasp(gentity_t* self)
 	{
 		return;
 	}
-	if ((traceEnt == player && player->flags & FL_NOFORCE || G_MPHasYsalamiri(traceEnt)))
+	if (G_MPHasYsalamiri(traceEnt))
 		return;
 #else
 	//rww - RAGDOLL_END
@@ -30902,7 +30902,11 @@ void WP_BlockPointsRegenerate(const gentity_t* self, const int override_amt)
 	const qboolean is_holding_block_button = ((self->client->ps.ManualBlockingFlags & 1 << MBF_HOLDINGBLOCK) != 0) ? qtrue : qfalse;
 	//Normal Blocking
 
-	if (!is_holding_block_button)
+	if (self->flags & FL_BLOCKPOINTMODE)
+	{// script SET_ENDLESS_BP (SP): whenever points would come back, all of them do
+		self->client->ps.blockPoints = BLOCK_POINTS_MAX;
+	}
+	else if (!is_holding_block_button)
 	{
 		if (self->client->ps.blockPoints < BLOCK_POINTS_MAX)
 		{
@@ -30924,7 +30928,11 @@ void WP_BlockPointsRegenerate(const gentity_t* self, const int override_amt)
 
 void WP_BlockPointsRegenerate_over_ride(const gentity_t* self, const int override_amt)
 {
-	if (self->client->ps.blockPoints < BLOCK_POINTS_MAX)
+	if (self->flags & FL_BLOCKPOINTMODE)
+	{// script SET_ENDLESS_BP (SP)
+		self->client->ps.blockPoints = BLOCK_POINTS_MAX;
+	}
+	else if (self->client->ps.blockPoints < BLOCK_POINTS_MAX)
 	{
 		if (override_amt)
 		{

@@ -729,11 +729,60 @@ static void Cmd_God_f(gentity_t* ent)
 {
 	char* msg = NULL;
 
-	ent->flags ^= FL_GODMODE;
+	if (ent->client && ent->client->ruleGodMode)
+	{
+		// typed with the console open: the flag is on only as chat protection (g_active.c). Keep it on, as the cheat's
+		// own now - a plain toggle would turn it off and say "OFF"
+		ent->client->ruleGodMode = qfalse;
+	}
+	else
+	{
+		ent->flags ^= FL_GODMODE;
+	}
 	if (!(ent->flags & FL_GODMODE))
 		msg = "godmode OFF";
 	else
 		msg = "godmode ON";
+
+	trap->SendServerCommand(ent - g_entities, va("print \"%s\n\"", msg));
+}
+
+/*
+==================
+Cmd_Undying_f
+
+"undying [health]" as SP has it: damage takes the client down to 1 health, but he never dies (FL_UNDYING) - also not
+from what god mode lets through (a hurt trigger, a crushing door, a fall into the deep)
+
+argv(0) undying
+==================
+*/
+static void Cmd_Undying_f(gentity_t* ent)
+{
+	char* msg = NULL;
+
+	ent->flags ^= FL_UNDYING;
+	if (!(ent->flags & FL_UNDYING))
+	{
+		msg = "undead mode OFF";
+	}
+	else
+	{
+		char arg[MAX_TOKEN_CHARS] = { 0 };
+		int max = 999;
+
+		trap->Argv(1, arg, sizeof arg);
+		if (atoi(arg))
+		{
+			max = atoi(arg);
+		}
+		ent->health = ent->maxHealth = max;
+		if (ent->client)
+		{
+			ent->client->ps.stats[STAT_HEALTH] = ent->client->ps.stats[STAT_MAX_HEALTH] = max;
+		}
+		msg = "undead mode ON";
+	}
 
 	trap->SendServerCommand(ent - g_entities, va("print \"%s\n\"", msg));
 }
@@ -3175,7 +3224,7 @@ static void Admin_CleanText(char* text)
 	Q_strstrip(text, "\"\n\r;%", "'    ");
 }
 
-static void Admin_PrintHelp(const gentity_t* ent)
+void Admin_PrintHelp(const gentity_t* ent)
 {
 	trap->SendServerCommand(ent - g_entities, "print \""
 		"^3Admin commands (^7Adminmenu^3 opens the admin menu):\n"
@@ -3188,7 +3237,11 @@ static void Admin_PrintHelp(const gentity_t* ent)
 		"^7Adminstatus ^5- players, IPs, admins and mutes\n"
 		"^7Adminnoclip   Admingoto <player>   Adminbring <player>\n"
 		"^7Adminchangemap <gametype number> <map>\n"
-		"^7Adminnpc spawn <NPC> / kill ^5- with g_cheatoverride 1\n\"");
+		"^7Adminnpc spawn <NPC> / kill ^5- with g_cheatoverride 1\n"
+		// (2026-12-10: these were printed to everybody by the ui at start-up, ui_main.c; now admins only)
+		"------Type (seta cl_noprint 0) to see text------\n"
+		"------Type (helpdebug) to open debug command list------\n"
+		"------Type (Adminlogin <password>) to log in as admin------\n\"");
 }
 
 // "Adminban <player> [time] [reason]"
@@ -4578,6 +4631,12 @@ void Cmd_SaberAttackCycle_f(gentity_t* ent)
 					ent->client->ps.fd.saberAnimLevel = SS_FAST;
 				}
 			}
+			else if (!ent->client->ps.saberInFlight)
+			{// both off (after a bow or a meditation), SP: "first one is off, too, so just turn that one on"
+				G_Sound(ent, CHAN_AUTO, ent->client->saber[0].soundOn);
+				ent->client->ps.saberHolstered = 1;
+				ent->client->ps.fd.saberAnimLevel = SS_FAST;
+			}
 
 			if (d_saberStanceDebug.integer)
 			{
@@ -4642,6 +4701,15 @@ void Cmd_SaberAttackCycle_f(gentity_t* ent)
 						ent->client->saberCycleQueue = ent->client->saber[0].singleBladeStyle;
 					}
 				}
+			}
+		}
+		else if (!ent->client->ps.saberInFlight)
+		{// all blades off (after a bow or a meditation), SP: "first one is not even on, turn only it on"
+			G_Sound(ent, CHAN_AUTO, ent->client->saber[0].soundOn);
+			ent->client->ps.saberHolstered = 1;
+			if (ent->client->saber[0].singleBladeStyle != SS_NONE)
+			{
+				ent->client->ps.fd.saberAnimLevel = ent->client->saber[0].singleBladeStyle;
 			}
 		}
 		if (d_saberStanceDebug.integer)
@@ -5258,6 +5326,7 @@ command_t commands[] = {
 	{ "tell", Cmd_Tell_f, 0 },
 	{ "thedestroyer", Cmd_TheDestroyer_f, CMD_CHEAT | CMD_ALIVE | CMD_NOINTERMISSION },
 	{ "t_use", Cmd_TargetUse_f, CMD_CHEAT | CMD_ALIVE },
+	{ "undying", Cmd_Undying_f, CMD_CHEAT | CMD_ALIVE | CMD_NOINTERMISSION },
 	{ "voice_cmd", Cmd_VoiceCommand_f, CMD_NOINTERMISSION },
 	{ "vote", Cmd_Vote_f, CMD_NOINTERMISSION },
 	{ "where", Cmd_Where_f, CMD_NOINTERMISSION },

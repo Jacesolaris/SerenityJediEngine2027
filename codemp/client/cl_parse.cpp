@@ -26,6 +26,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 #include "client.h"
 #include "cl_cgameapi.h"
+#include "cl_voip.h"
 #include "qcommon/stringed_ingame.h"
 
 #ifdef USE_INTERNAL_ZLIB
@@ -48,6 +49,8 @@ char* svc_strings[256] = {
 	"svc_snapshot",
 	"svc_setgame",
 	"svc_mapchange",
+	"svc_EOF",
+	"svc_voip",
 };
 
 static void SHOWNET(msg_t* msg, char* s)
@@ -497,6 +500,9 @@ void CL_SystemInfoChanged(void)
 	// Update serverId
 	// ----------------------------------------------------------------------
 	cl.serverId = atoi(Info_ValueForKey(systemInfo, "sv_serverid"));
+
+	// (DH 2026-12-07) does the server pass voice on (and which targets does it allow)
+	CL_VoipSystemInfo(systemInfo);
 
 	// ----------------------------------------------------------------------
 	// Demo playback: do not modify cvars
@@ -957,6 +963,9 @@ void CL_ParseServerMessage(msg_t* msg)
 		case svc_mapchange:
 			if (cls.cgameStarted)
 				CGVM_MapChange();
+			break;
+		case svc_voip:
+			CL_VoipParse(msg);
 			break;
 		}
 	}

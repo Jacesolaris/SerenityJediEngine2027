@@ -1398,7 +1398,7 @@ S_SpatializeOrigin
 Used for spatializing s_channels
 =================
 */
-static void S_SpatializeOrigin(const vec3_t origin, const float master_vol, int* left_vol, int* right_vol, const int channel)
+void S_SpatializeOrigin(const vec3_t origin, const float master_vol, int* left_vol, int* right_vol, const int channel) // (not static: the voice chat places voices with it, cl_voip.cpp)
 {
 	float lscale = 0.0f, rscale = 0.0f;
 	vec3_t source_vec;

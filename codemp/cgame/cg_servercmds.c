@@ -1591,6 +1591,22 @@ static void CG_KillLoopSounds_f(void)
 		CG_S_StopLoopingSound(trackerent->currentState.number, -1);
 }
 
+// Missions: a script's SET_CONSOLE_COMMAND "soundstop" (SP ran it on the player's console, e.g. the end of md_boh) -
+// every sound and the music stop
+static void CG_SoundStop_f(void) {
+	trap->SendConsoleCommand("soundstop\n");
+}
+
+// (DH 2026-12-10) a shown cutscene was skipped (g_ICARUScb.c G_CameraSkip): the line an actor is saying stops
+static void CG_StopVoices_f(void)
+{
+	for (int i = 0; i < MAX_GENTITIES; i++)
+	{
+		trap->S_MuteSound(i, CHAN_VOICE);
+		trap->S_MuteSound(i, CHAN_VOICE_GLOBAL);
+	}
+}
+
 static void CG_RestoreClientGhoul_f(void)
 {
 	const int argNum = trap->Cmd_Argc();
@@ -1926,39 +1942,41 @@ void CG_MissionObjectives_f(void)
 }
 
 static serverCommand_t commands[] = {
-	{ "chat", CG_Chat_f },
-	{ "mobj", CG_MissionObjective_f },
-	{ "mobjclear", CG_MissionObjectiveClear_f },
+	{ "chat",            CG_Chat_f },
+	{ "mobj",            CG_MissionObjective_f },
+	{ "mobjclear",       CG_MissionObjectiveClear_f },
 	{ "clientLevelShot", CG_ClientLevelShot_f },
-	{ "cp", CG_CenterPrint_f },
-	{ "cps", CG_CenterPrintSE_f },
-	{ "cs", CG_ConfigStringModified },
-	{ "ircg", CG_RestoreClientGhoul_f },
-	{ "kg2", CG_KillGhoul2_f },
-	{ "kls", CG_KillLoopSounds_f },
-	{ "lchat", CG_Chat_f },
+	{ "cp",              CG_CenterPrint_f },
+	{ "cps",             CG_CenterPrintSE_f },
+	{ "cs",              CG_ConfigStringModified },
+	{ "ircg",            CG_RestoreClientGhoul_f },
+	{ "kg2",             CG_KillGhoul2_f },
+	{ "kls",             CG_KillLoopSounds_f },
+	{ "lchat",           CG_Chat_f },
 	// loaddeferred can be both a servercmd and a consolecmd
-	{ "loaddefered", CG_LoadDeferredPlayers }, // FIXME: spelled wrong, but not changing for demo
-	{ "pzk", CG_Pazaak_f },
-	{ "ltchat", CG_Chat_f },
-	{ "map_restart", CG_MapRestart },
-	{ "nfr", CG_NewForceRank_f },
-	{ "print", CG_Print_f },
-	{ "rcg", CG_RestoreClientGhoul_f },
-	{ "remapShader", CG_RemapShader_f },
-	{ "sb", CG_SiegeBriefingDisplay_f },
-	{ "scl", CG_SiegeClassSelect_f },
-	{ "scores", CG_ParseScores },
-	{ "spc", CG_SiegeProfileMenu_f },
-	{ "sxd", CG_ParseSiegeExtendedData },
-	{ "tchat", CG_Chat_f },
-	{ "tinfo", CG_ParseTeamInfo },
-	{ "briefmenu", CG_menubrief_f },
+	{ "loaddefered",     CG_LoadDeferredPlayers }, // FIXME: spelled wrong, but not changing for demo
+	{ "pzk",             CG_Pazaak_f },
+	{ "ltchat",          CG_Chat_f },
+	{ "map_restart",     CG_MapRestart },
+	{ "nfr",             CG_NewForceRank_f },
+	{ "print",           CG_Print_f },
+	{ "rcg",             CG_RestoreClientGhoul_f },
+	{ "remapShader",     CG_RemapShader_f },
+	{ "sb",              CG_SiegeBriefingDisplay_f },
+	{ "scl",             CG_SiegeClassSelect_f },
+	{ "scores",          CG_ParseScores },
+	{ "soundstop",		 CG_SoundStop_f },
+	{ "stopvoices",      CG_StopVoices_f },
+	{ "spc",             CG_SiegeProfileMenu_f },
+	{ "sxd",             CG_ParseSiegeExtendedData },
+	{ "tchat",           CG_Chat_f },
+	{ "tinfo",           CG_ParseTeamInfo },
+	{ "briefmenu",       CG_menubrief_f },
 	{ "inGameCinematic", CG_inGameCinematic_f },
-	{ "LMSWin", CG_LMSWin_f },
-	{ "LMSLose", CG_LMSLose_f },
-	{ "openadminmenu", CG_AdminMenu_f },
-	{ "wvlooks", CG_WeaponLooks_f },
+	{ "LMSWin",          CG_LMSWin_f },
+	{ "LMSLose",         CG_LMSLose_f },
+	{ "openadminmenu",   CG_AdminMenu_f },
+	{ "wvlooks",         CG_WeaponLooks_f },
 };
 
 static const size_t num_commands = ARRAY_LEN(commands);

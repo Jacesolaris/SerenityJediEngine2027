@@ -242,7 +242,11 @@ enum svc_ops_e
 	svc_snapshot,
 	svc_setgame,
 	svc_mapchange,
-	svc_EOF
+	svc_EOF,
+	svc_voip
+	// (DH 2026-12-07) voice chat: [byte sender] [byte target] [byte generation] [short sequence] [byte frames]
+	// [short length] [length bytes: per frame a short size and the Opus frame]. Only to clients whose userinfo
+	// has cl_voipProtocol VOIP_PROTOCOL - an older client would drop on the unknown command.
 };
 
 //
@@ -258,7 +262,26 @@ enum clc_ops_e
 	// [[usercmd_t]
 	clc_clientCommand,
 	// [string] message
-	clc_EOF
+	clc_EOF,
+	clc_voip
+	// (DH 2026-12-07) voice chat, between the client commands and the move: [byte target] [byte generation]
+	// [short sequence] [byte frames] [short length] [length bytes]. Only to servers whose systeminfo has
+	// sv_voipProtocol VOIP_PROTOCOL - an older server would take it for a bad command byte and lose the move.
+};
+
+// MP voice chat (DH 2026-12-07): client/cl_voip.cpp records, cleans and encodes, server/sv_voip.cpp passes it on
+#define VOIP_PROTOCOL			"opus1"	// systeminfo sv_voipProtocol / userinfo cl_voipProtocol when both sides speak it
+#define VOIP_MAX_FRAMES			6		// Opus frames of 20 ms in one clc_voip / svc_voip
+#define VOIP_MAX_FRAME_BYTES	250		// one frame (32 kbit/s: about 80 bytes)
+#define VOIP_MAX_DATA			((VOIP_MAX_FRAME_BYTES + 2) * VOIP_MAX_FRAMES)
+#define VOIP_QUEUE_LENGTH		32		// packets waiting on the server for one listener's next snapshot
+
+enum voipTarget_e
+{
+	VOIP_TARGET_TEAM,	// own team (in a game without teams: every player; spectators among themselves)
+	VOIP_TARGET_ALL,	// everyone - only where the server allows it (sv_voipAllTalk)
+	VOIP_TARGET_NEAR,	// everyone within sv_voipProximity units, heard from where he stands
+	VOIP_TARGET_COUNT
 };
 
 /*

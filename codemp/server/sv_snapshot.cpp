@@ -980,6 +980,9 @@ void SV_SendClientSnapshot(client_t* client)
 	// and the playerState_t
 	SV_WriteSnapshotToClient(client, &msg);
 
+	// (DH 2026-12-07) the voice of the others he hears, since his last snapshot
+	SV_VoipWrite(client, &msg);
+
 	// Add any download data if the client is downloading
 	SV_WriteDownloadToClient(client, &msg);
 

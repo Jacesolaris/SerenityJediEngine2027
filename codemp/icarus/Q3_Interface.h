@@ -287,6 +287,64 @@ DISABLE,	//camera disable
 SHAKE,		//camera shake
 FOLLOW,		//camera follow
 
+// SP set fields the SP missions' scripts use (MD's and JA's, in Missions, 2026-12-07). At the end, so the numbers above
+// stay as they were (the engine's ICARUS reads them through the game).
+SET_ANIM_LOWER_FORCED,
+SET_ANIM_UPPER_FORCED,
+SET_ANIM_BOTH_FORCED,
+SET_ANIM_HOLDTIME_LOWER_FORCED,
+SET_ANIM_HOLDTIME_UPPER_FORCED,
+SET_ANIM_HOLDTIME_BOTH_FORCED,
+SET_ANIM_SPEED_LOWER_FORCED,
+SET_ANIM_SPEED_UPPER_FORCED,
+SET_ANIM_SPEED_BOTH_FORCED,
+SET_PLAYER_CLEAR_ALL,
+SET_SABER1,
+SET_SABER2,
+SET_SABER1_COLOR1,
+SET_SABER1_COLOR2,
+SET_SABER2_COLOR1,
+SET_SABER2_COLOR2,
+SET_FORCE_DESTRUCTION_LEVEL,
+SET_FORCE_STASIS_LEVEL,
+SET_FORCE_GRASP_LEVEL,
+SET_FORCE_REPULSE_LEVEL,
+SET_FORCE_LIGHTNING_STRIKE_LEVEL,
+SET_FORCE_FEAR_LEVEL,
+SET_FORCE_DEADLYSIGHT_LEVEL,
+SET_FORCE_PROJECTION_LEVEL,
+SET_FORCE_BLAST_LEVEL,
+SET_FORCE_DARK_STASIS_LEVEL,
+SET_FORCE_HEAL,
+SET_FORCE_PUSH,
+SET_FORCE_PUSH_FAKE,
+SET_FORCE_GRIP,
+SET_FORCE_LIGHTNING,
+SET_FORCE_SABERTHROW,
+SET_FORCE_RAGE,
+SET_DAMAGEENTITY,
+SET_CLOAK,
+SET_FIRE_WEAPON_NO_ANIM,
+SET_DISMEMBER_LIMB,
+SET_NPC_SCALE,
+SET_SECURITY_KEY,
+SET_OBJECTIVE_SUCCEEDED_NO_UPDATE,
+SET_MORELIGHT_PLAYER,
+// (known, no MP counterpart yet: taken without doing anything, so they don't become script variables)
+SET_SKIN,
+SET_SABERCOLLISIONS,
+SET_NO_ANGLES,
+SET_ENDLESS_BP,
+SET_NO_SABER_RETURN,
+SET_AUTOBLOCKING_OFF,
+SET_VADERBREATH,
+SET_VADERDAMAGEDBREATH,
+SET_BOBA_JET_PACK,
+SET_CONSOLE_COMMAND,
+// t1_rail: stop / restart the centre track of a rail_track (g_rail.c)
+SET_RAILCENTERTRACKLOCKED,
+SET_RAILCENTERTRACKUNLOCKED,
+
 //# #eol
 SET_
 } setType_t;
@@ -324,7 +382,7 @@ void ICam_Shake(float intensity, int duration);
 void RemoveComma(char* comma);
 void ICam_Follow(const char* cameraGroup, float speed, float initLerp);
 void Q3_SetBroadcast(int entID, qboolean broadcast);
-void Q3_SetRenderCullRadius(int entID, float float_data);
+static void Q3_SetRenderCullRadius(int entID, float float_data);
 void Q3_SetForcePower(int entID, int forcePower, qboolean powerOn);
 
 #ifdef __cplusplus

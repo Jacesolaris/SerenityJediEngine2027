@@ -2318,7 +2318,12 @@ static qboolean CG_PlayerLegsYawFromMovement(const centity_t* cent, const vec3_t
 	//figure out what the offset, if any, should be
 	if (velocity[0] || velocity[1])
 	{
-		const float move_yaw = vectoyaw(velocity);
+		// (DH 2026-12-07) running backwards the legs face away from the move: the offset is taken from the reversed move,
+		// so they come after the view as they do running forward. Before, the back run's offset came from the move itself
+		// (about 180 off the view): under 30 degrees it fell into the 150-degree cut and was dropped - the legs turned with
+		// the view at once ("snappy") - and above it jumped to the full swing limit
+		const qboolean backwards = cent->gent->client->ps.pm_flags & PMF_BACKWARDS_RUN ? qtrue : qfalse;
+		const float move_yaw = backwards ? AngleNormalize360(vectoyaw(velocity) + 180.0f) : vectoyaw(velocity);
 		add_angle = AngleDelta(cent->lerpAngles[YAW], move_yaw) * -1;
 		if (add_angle > 150 || add_angle < -150)
 		{
@@ -2334,10 +2339,6 @@ static qboolean CG_PlayerLegsYawFromMovement(const centity_t* cent, const vec3_t
 			else if (add_angle < swing_tol_min)
 			{
 				add_angle = swing_tol_min;
-			}
-			if (cent->gent->client->ps.pm_flags & PMF_BACKWARDS_RUN)
-			{
-				add_angle *= -1;
 			}
 			turn_rate = 5;
 		}
@@ -2408,12 +2409,9 @@ static void CG_StrafeLegsYaw(const centity_t* cent, float* yaw)
 		{
 			off = 0.0f;
 		}
-		if (ps.pm_flags & PMF_BACKWARDS_RUN)
-		{
-			off = -off; // (CG_PlayerLegsYawFromMovement turns the other way while running backwards)
-		}
 	}
-	const float move_yaw = DEG2RAD(cent->lerpAngles[YAW] + off);
+	// (CG_PlayerLegsYawFromMovement takes the reversed move while running backwards: the move handed in points back then)
+	const float move_yaw = DEG2RAD(cent->lerpAngles[YAW] + off + (ps.pm_flags & PMF_BACKWARDS_RUN ? 180.0f : 0.0f));
 	const vec3_t move = { cosf(move_yaw), sinf(move_yaw), 0.0f };
 	// (the swing limits stay a run's 60: legs a run had turned further come round at the turning rate, not in one frame)
 	CG_PlayerLegsYawFromMovement(cent, move, yaw, cent->lerpAngles[YAW], -60, 60, qtrue);
@@ -3196,7 +3194,11 @@ static qboolean CG_TurnHipsToLegs(const gentity_t* gent, CGhoul2Info* ghl, const
 		return qfalse;
 	}
 	frame = frame < static_cast<float>(first) ? static_cast<float>(first) : frame > static_cast<float>(last - 1) ? static_cast<float>(last - 1) : frame;
-	flags &= ~BONE_ANIM_BLEND;
+	// only the root's animation flags: G2API_GetBoneAnimIndex gives all of the bone's flags and G2API_SetBoneAnimIndex
+	// keeps whatever it is given - an angles flag of the root (BONE_ANGLES_POSTMULT) on the hips made the renderer use
+	// their matrix as a rotation, and that matrix may hold the foot IK numbers (BONE_FOOT_IK), not a rotation: the bones
+	// below the hips were thrown far away (seen in MP, codemp CG_TurnPelvisToLegs; the same here)
+	flags &= BONE_ANIM_TOTAL & ~BONE_ANIM_BLEND;
 	gi.G2API_SetBoneAnimIndex(ghl, gent->hipsBone, first, last, blend_ms > 0 ? flags | BONE_ANIM_BLEND : flags, speed, cg.time, frame, blend_ms);
 	if (first_out)
 	{
@@ -7272,7 +7274,7 @@ qboolean CG_SaberSliceApply(gentity_t* gent, refEntity_t* ent)
 	float hottest = 0.0f;
 	// which cuts have their face on this entity, and where the newest cut's face is for its embers (DH 2026-12-03)
 	extern qboolean G_SaberSliceGoneOn(); // g_combat.cpp
-	extern int G_SaberSliceFaces(gentity_t* ent);
+	extern int G_SaberSliceFaces(gentity_t * ent);
 	const qboolean gone_on = G_SaberSliceGoneOn();
 	const int faces = gone_on ? G_SaberSliceFaces(gent) : -1;
 	qboolean ember_at_face = qfalse;
@@ -16189,7 +16191,8 @@ static void SmoothTrueView(vec3_t eye_angles)
 				|| cg.snap->ps.legsAnim == BOTH_FLIP_B
 				|| cg.snap->ps.legsAnim == BOTH_ROLL_B
 				|| cg.snap->ps.legsAnim == BOTH_FLIP_BACK1
-				|| cg.snap->ps.legsAnim == BOTH_FLIP_BACK2)
+				|| cg.snap->ps.legsAnim == BOTH_FLIP_BACK2
+				|| cg.snap->ps.legsAnim == BOTH_FLIP_BACK3)
 			{
 				//Flip animation and using cg_trueflip.integer = 2, lock the eyemovement
 				eye_range = qfalse;
@@ -16205,7 +16208,9 @@ static void SmoothTrueView(vec3_t eye_angles)
 		|| cg.snap->ps.legsAnim == BOTH_ROLL_F2
 		|| cg.snap->ps.legsAnim == BOTH_FLIP_B
 		|| cg.snap->ps.legsAnim == BOTH_ROLL_B
-		|| cg.snap->ps.legsAnim == BOTH_FLIP_BACK1)
+		|| cg.snap->ps.legsAnim == BOTH_FLIP_BACK1
+		|| cg.snap->ps.legsAnim == BOTH_FLIP_BACK2
+		|| cg.snap->ps.legsAnim == BOTH_FLIP_BACK3)
 	{
 		//you don't want flipping so use cg.refdef.viewangles as the view
 		use_ref_def = qtrue;
@@ -16770,7 +16775,7 @@ static vmCvar_t cg_footIKLeanScale;
 constexpr float FOOTIK_MAX_DROP = 18.0f;        // the pelvis comes down by at most this (a step is 18)
 constexpr float FOOTIK_MAX_LIFT = 18.0f;        // an ankle is never raised by more than this
 constexpr float FOOTIK_STAND_MAX_LIFT = 18.0f;  // standing: an ankle is raised by at most this. (10 for an hour on 2.12.: the lower leg then
-                                                // hung straight in the air over a step of 16 - DH: "streckt das rechte Bein zu sehr durch".)
+// hung straight in the air over a step of 16 - DH: "streckt das rechte Bein zu sehr durch".)
 constexpr float FOOTIK_TRACE_UP = 20.0f;        // the ground is looked for from this far above the box's bottom
 constexpr float FOOTIK_RATE = 10.0f;            // standing: how fast drop and lift follow, per second
 constexpr float FOOTIK_SETTLE_RATE = 20.0f;     // ... in the first moment after he has stopped ...
@@ -17153,7 +17158,7 @@ static void CG_FootIK(const centity_t* cent, const float legs_yaw)
 	const float feet_plane = cent->lerpOrigin[2] + gent->mins[2];
 	const float seconds = static_cast<float>(dt) * 0.001f;
 	const qboolean running = mode == 2 && PM_RunningAnim(ps->legsAnim) ? qtrue : qfalse;
-	float lead[2][2] = { { 0.0f, 0.0f }, { 0.0f, 0.0f } };
+	float lead[2][2] = { { 0.0f, 0.0f },{ 0.0f, 0.0f } };
 	float foot_speed[2] = { 0.0f, 0.0f };
 	if (mode == 2)
 	{
@@ -17482,7 +17487,7 @@ static void CG_FootIK(const centity_t* cent, const float legs_yaw)
 	vec3_t fwd = {}, right = {};
 	const vec3_t yaw_angles = { 0.0f, legs_yaw, 0.0f };
 	AngleVectors(yaw_angles, fwd, right, nullptr);
-	vec3_t model_normal[2] = { { 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 1.0f } };
+	vec3_t model_normal[2] = { { 0.0f, 0.0f, 1.0f },{ 0.0f, 0.0f, 1.0f } };
 	qboolean tilted = qfalse;
 	const float min_z = cosf(DEG2RAD(FOOTIK_MAX_TILT));
 	for (int leg = 0; leg < 2; leg++)
@@ -18074,10 +18079,10 @@ void CG_Player(centity_t* cent)
 			//Deal with facial expressions
 			CG_G2PlayerHeadAnims(cent);
 			VectorCopy(cent->lerpOrigin, ent.origin);
-				// DH 2026-12-02: a held body that swings is drawn where its ragdoll was put (g_main.cpp G_RagGripSwing) -
-				// the ragdoll's bones are kept against that place, not against the entity's origin
-				extern qboolean G_RagGripSwingPlace(const gentity_t* ent, vec3_t place);
-				G_RagGripSwingPlace(cent->gent, ent.origin);
+			// DH 2026-12-02: a held body that swings is drawn where its ragdoll was put (g_main.cpp G_RagGripSwing) -
+			// the ragdoll's bones are kept against that place, not against the entity's origin
+			extern qboolean G_RagGripSwingPlace(const gentity_t * ent, vec3_t place);
+			G_RagGripSwingPlace(cent->gent, ent.origin);
 
 			if (ent.modelScale[2] && ent.modelScale[2] != 1.0f)
 			{

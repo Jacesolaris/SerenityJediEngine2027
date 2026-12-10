@@ -1953,7 +1953,7 @@ static void ClientEvents(gentity_t* ent, int old_event_sequence)
 	{
 		// DH 2026-12-03 (as single player, MD9 PR #27): someone who runs kicks the cut-off body parts at his feet along
 		// (g_limbPhysics)
-		extern void G_LimbFeet(const gentity_t* ent); // g_combat.c
+		extern void G_LimbFeet(const gentity_t * ent); // g_combat.c
 		G_LimbFeet(ent);
 	}
 
@@ -3310,6 +3310,7 @@ static int NPC_GetRunSpeed(const gentity_t* ent)
 	case CLASS_MOUSE:
 	case CLASS_SEEKER:
 	case CLASS_REMOTE:
+	case CLASS_SAND_CREATURE: // its file's speed as in SP: 300 against the player's 250 - he just gets away by running
 		run_speed = ent->NPC->stats.runSpeed;
 		break;
 
@@ -5174,6 +5175,11 @@ static void CG_BreathPuffsVader(gentity_t* ent)
 		return;
 	}
 
+	if (level.scriptVaderBreath || level.scriptVaderBreathDamaged)
+	{// SP: while a script has set its breath, the breath of normal play is off
+		return;
+	}
+
 	if (PM_CrouchAnim(client->ps.legsAnim) ||
 		PM_CrouchAnim(client->ps.torsoAnim) ||
 		PM_LungeAnim(client->ps.torsoAnim) ||
@@ -5225,6 +5231,73 @@ static void CG_BreathPuffsVader(gentity_t* ent)
 			client->VaderBreathTime = level.time + 6000; // every 6 seconds.
 		}
 	}
+}
+
+// Missions: a script's SET_VADERBREATH / SET_VADERDAMAGEDBREATH (SP CG_SetVaderBreath / CG_SetVaderBreathDamaged). While
+// a cutscene is shown, a Vader breathes every 4 seconds with the breath of his suit. SP knows its Vaders by their NPC
+// type; a player is one by his class.
+static void G_ScriptVaderBreath(gentity_t* ent, const qboolean damaged)
+{
+	gclient_t* client = ent->client;
+	const char* type = ent->NPC_type ? ent->NPC_type : "";
+	const qboolean sprinting = client->ps.PlayerEffectFlags & 1 << PEF_SPRINTING
+		|| client->ps.PlayerEffectFlags & 1 << PEF_WEAPONSPRINTING ? qtrue : qfalse;
+	const qboolean isSuit = (ent->s.number < MAX_CLIENTS && client->pers.botclass == BCLASS_VADER)
+		|| !Q_stricmp(type, "md_vader") || !Q_stricmp(type, "md_vader_ep3") || !Q_stricmp(type, "md_vader_tv")
+		|| !Q_stricmp(type, "md_vader_anh") || !Q_stricmp(type, "md_vader_ds") || !Q_stricmp(type, "md_vad_vr") ? qtrue : qfalse;
+	const qboolean isTfu = !Q_stricmp(type, "md_vad_tfu") ? qtrue : qfalse;
+	const qboolean isBattleWorn = !Q_stricmp(type, "md_vader_bw") || !Q_stricmp(type, "md_vad2_tfu") ? qtrue : qfalse;
+	const char* sound = NULL;
+
+	if (ent->health < 1 || client->VaderBreathTime > level.time || ent->s.eFlags & EF_NODRAW || !in_camera)
+	{
+		return;
+	}
+
+	if (PM_CrouchAnim(client->ps.legsAnim) ||
+		PM_CrouchAnim(client->ps.torsoAnim) ||
+		PM_LungeAnim(client->ps.torsoAnim) ||
+		PM_RollingAnim(client->ps.legsAnim))
+	{
+		return;
+	}
+
+	if (damaged)
+	{
+		if (isSuit || isTfu)
+		{
+			sound = sprinting ? "sound/chars/darthvader/vader_fast_breath.mp3" : "sound/chars/darthvader/breath3.mp3";
+		}
+		else if (isBattleWorn)
+		{
+			sound = sprinting ? "sound/chars/darthvader/vader_fast_breath.mp3" : "sound/chars/darthvader/breath4.mp3";
+		}
+	}
+	else if (isSuit)
+	{
+		if (ent->health <= client->ps.stats[STAT_MAX_HEALTH] / 3)
+		{
+			sound = "sound/chars/darthvader/breath3.mp3";
+		}
+		else
+		{
+			sound = sprinting ? "sound/chars/darthvader/vader_fast_breath.mp3" : "sound/chars/darthvader/breath1.mp3";
+		}
+	}
+	else if (isTfu)
+	{
+		sound = sprinting ? "sound/chars/darthvader/vader_fast_breath.mp3" : "sound/chars/darthvader/breath2.mp3";
+	}
+	else if (isBattleWorn)
+	{
+		sound = sprinting ? "sound/chars/darthvader/vader_fast_breath.mp3" : "sound/chars/darthvader/breath3.mp3";
+	}
+
+	if (sound)
+	{
+		G_Sound(ent, CHAN_VOICE, G_SoundIndex(sound));
+	}
+	client->VaderBreathTime = level.time + 4000; // (in a cutscene: every 4 seconds)
 }
 
 /*
@@ -5687,6 +5760,14 @@ static void ClientThink_real(gentity_t* ent)
 	{
 		CG_BreathPuffsVader(ent);
 	}
+	if (level.scriptVaderBreath)
+	{
+		G_ScriptVaderBreath(ent, qfalse);
+	}
+	if (level.scriptVaderBreathDamaged)
+	{
+		G_ScriptVaderBreath(ent, qtrue);
+	}
 
 	// sanity check the command time to prevent speedup cheating
 	if (ucmd->serverTime > level.time + 200)
@@ -5760,20 +5841,30 @@ static void ClientThink_real(gentity_t* ent)
 		if (ent->client->invulnerableTimer <= level.time)
 		{
 			ent->client->ps.eFlags &= ~EF_INVULNERABLE;
-			if (ent->flags & FL_GODMODE)
+			if (ent->flags & FL_GODMODE && client->ruleGodMode)
 			{
 				ent->flags &= ~FL_GODMODE;
+				client->ruleGodMode = qfalse;
 			}
 		}
 	}
 
+	// Chat protection: a player who is typing cannot be hurt. The rule takes away only what a rule has given
+	// (ruleGodMode: typing, or the spawn protection's flag, which goes at the next think as it always did). It used to
+	// clear FL_GODMODE of everyone not typing, every frame - players and NPCs - so the god cheat, a script's
+	// SET_INVINCIBLE (the missions protect players and NPCs with it) and the pazaak table never held.
 	if (client->ps.eFlags & EF_TALK)
 	{
-		ent->flags |= FL_GODMODE;
+		if (!(ent->flags & FL_GODMODE))
+		{
+			ent->flags |= FL_GODMODE;
+			client->ruleGodMode = qtrue;
+		}
 	}
-	else
+	else if (client->ruleGodMode)
 	{
 		ent->flags &= ~FL_GODMODE;
+		client->ruleGodMode = qfalse;
 	}
 
 	if (ent && ent->s.eType != ET_NPC)
@@ -5784,6 +5875,7 @@ static void ClientThink_real(gentity_t* ent)
 			return;
 		}
 	}
+
 	//Check if we should have a fullbody push effect around the player
 	if (client->pushEffectTime > level.time)
 	{
@@ -6438,7 +6530,11 @@ static void ClientThink_real(gentity_t* ent)
 					if (!(ent->r.svFlags & SVF_BOT))
 					{
 						client->ps.powerups[PW_INVINCIBLE] = level.time + g_spawnInvulnerability.integer;
-						ent->flags |= FL_GODMODE;
+						if (!(ent->flags & FL_GODMODE))
+						{
+							ent->flags |= FL_GODMODE;
+							client->ruleGodMode = qtrue;
+						}
 					}
 
 					client->ps.eFlags |= EF_INVULNERABLE;
@@ -7417,6 +7513,13 @@ static void ClientThink_real(gentity_t* ent)
 	else if (ent->r.svFlags & SVF_BOT)
 	{
 		pmove.tracemask = MASK_PLAYERSOLID | CONTENTS_MONSTERCLIP;
+	}
+	else if (ent->s.eType == ET_NPC && client->NPC_class == CLASS_SAND_CREATURE)
+	{
+		// As SP, where every figure moves with its own clip mask: under the sand the creature goes through everyone
+		// (NPC_spawn.c, AI_SandCreature.c) - it has to get right under its victim to swallow him. With the players' mask
+		// it stopped at his body, a body's width away, and never attacked (the team, 2026-12-08).
+		pmove.tracemask = ent->clipmask;
 	}
 	else
 	{

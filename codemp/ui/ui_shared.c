@@ -5532,7 +5532,8 @@ static const char* g_bindCommands[] = {
 	"pazaak",
 	"shop", // the shop menu (2026-10-31, g_pazaak shop code)
 	"+md_wheel", // the radial weapon wheel (cgame)
-	"+md_forcewheel" // the same wheel on the force ring
+	"+md_forcewheel", // the same wheel on the force ring
+	"+voip"	// controls menu "Voice Chat (hold to talk)" (cl_voip.cpp, push-to-talk)
 };
 
 #define g_bindCount ARRAY_LEN(g_bindCommands)

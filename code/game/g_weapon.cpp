@@ -544,6 +544,10 @@ void G_WeaponVariantThink(gentity_t* ent)
 	if (cl && ent->s.number == 0)
 	{
 		G_Shop_PlayerThink(ent); // the shop (2026-10-31, g_pazaak.cpp): the player's owned gun looks
+		if (cl->NPC_class == CLASS_SBD)
+		{
+			cl->ps.weaponVariant = 0; // (DH 2026-12-10) the SBD fires its own arm gun only, never a variant (JKG) gun
+		}
 		return;
 	}
 
@@ -557,9 +561,11 @@ void G_WeaponVariantThink(gentity_t* ent)
 
 	if (!g_weaponVariants->integer || bgNumWeaponVariants <= 1
 		|| weapon == WP_SABER || BG_HasWeapon(&cl->ps, WP_SABER) || cl->NPC_class == CLASS_VEHICLE
-		|| WV_IsStormtrooper(ent) || cl->NPC_class == CLASS_BOBAFETT || cl->NPC_class == CLASS_MANDO)
+		|| WV_IsStormtrooper(ent) || cl->NPC_class == CLASS_BOBAFETT || cl->NPC_class == CLASS_MANDO
+		|| cl->NPC_class == CLASS_SBD)
 	{
 		// off, or a saber user (never, DH), or a vehicle, or a stormtrooper (stock guns, DH 2026-11-10); Boba / Mando: own guns + flamethrower (DH 2026-12-03)
+		// the super battle droid: its base weapon only, never a variant (JKG) gun (DH 2026-12-10)
 		cl->ps.weaponVariant = 0;
 	}
 	else if (old_variant && BG_GetWeaponVariant(old_variant, weapon))
@@ -2017,7 +2023,7 @@ static void WP_NPCAimAtEnemy(const gentity_t* ent)
 	// (either line within the limits is "facing": the eyes' or, as before, the muzzle's - a figure without a head
 	// bolt has its origin, its feet, as the eye point)
 	if ((fabs(AngleDelta(face_angles[YAW], view_angles[YAW])) > NPC_AIM_CORRECT_YAW
-			|| fabs(AngleDelta(face_angles[PITCH], view_angles[PITCH])) > NPC_AIM_CORRECT_PITCH)
+		|| fabs(AngleDelta(face_angles[PITCH], view_angles[PITCH])) > NPC_AIM_CORRECT_PITCH)
 		&& (fabs(AngleDelta(aim_angles[YAW], view_angles[YAW])) > NPC_AIM_CORRECT_YAW
 			|| fabs(AngleDelta(aim_angles[PITCH], view_angles[PITCH])) > NPC_AIM_CORRECT_PITCH))
 	{
@@ -2243,7 +2249,7 @@ static void G_AIStartReload(gentity_t* ent)
 		NPC_SetAnim(ent, SETANIM_TORSO, BOTH_RELOAD, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD | SETANIM_FLAG_RESTART);
 	}
 	{
-		extern void G_GunStancePlay(gentity_t* ent, int clip); // bg_pmove.cpp
+		extern void G_GunStancePlay(gentity_t * ent, int clip); // bg_pmove.cpp
 		G_GunStancePlay(ent, 4); // GUNCLIP_RELOAD: standing in a gun stance, the weapon set's whole-body reload (g_gunStance)
 	}
 	G_SoundOnEnt(ent, CHAN_WEAPON, "sound/weapons/reload.mp3");

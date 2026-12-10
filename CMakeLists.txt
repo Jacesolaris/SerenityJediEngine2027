@@ -430,6 +430,14 @@ endif()
 # Always use bundled minizip (sets MINIZIP_{LIBRARIES,INCLUDE_DIR})
 add_subdirectory(lib/minizip)
 
+# MP voice chat (DH 2026-12-07): Opus codec + RNNoise noise suppression + SpeexDSP echo cancellation, only the MP
+# client uses them
+if(BuildMPEngine)
+	add_subdirectory(lib/opus)
+	add_subdirectory(lib/rnnoise)
+	add_subdirectory(lib/speexdsp)
+endif()
+
 # No code analysis for the bundled third-party libraries (jpeg-9a, zlib, libpng, minizip).
 if(MSVC)
 	foreach(BundledLib bundled_libjpeg bundled_zlib bundled_libpng bundled_minizip)

@@ -427,7 +427,7 @@ static void CG_General(centity_t* cent)
 	{
 		// DH 2026-12-02: a thrown saber that is stuck in a body which has become a ragdoll is drawn by the body's bones
 		// of this frame (the game moves the saber's entity ten times a second only)
-		extern qboolean WP_SaberBodyStuckDrawn(gentity_t* saber, vec3_t origin, vec3_t angles); // wp_saber.cpp
+		extern qboolean WP_SaberBodyStuckDrawn(gentity_t * saber, vec3_t origin, vec3_t angles); // wp_saber.cpp
 		WP_SaberBodyStuckDrawn(cent->gent, cent->lerpOrigin, cent->lerpAngles);
 	}
 
@@ -763,7 +763,7 @@ static void CG_General(centity_t* cent)
 			// DH 2026-12-02: a part whose joints hang (a trunk's arms and head, an elbow, a knee) - they are drawn between the
 			// game's last two states of it, as its place is. (They were turned 20 times a second: in the grip, swung about,
 			// its arm and head moved in steps while the part itself moved smoothly.)
-			extern void G_LimbBodyDrawPose(gentity_t* ent, int draw_time); // g_combat.cpp (g_limbbody.h)
+			extern void G_LimbBodyDrawPose(gentity_t * ent, int draw_time); // g_combat.cpp (g_limbbody.h)
 			G_LimbBodyDrawPose(cent->gent, cg.time);
 		}
 		if (s1->weapon == WP_SABER && cent->gent && cent->gent->owner && cent->gent->owner->inuse)

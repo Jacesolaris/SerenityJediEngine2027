@@ -29,6 +29,7 @@ int num_roffs = 0;
 qboolean g_bCollidableRoffs = qfalse;
 
 extern void Q3_TaskIDComplete(gentity_t* ent, taskID_t taskType);
+extern void TieBomberThink(gentity_t* self);
 
 static void G_RoffNotetrackCallback(const gentity_t* cent, const char* notetrack)
 {
@@ -436,6 +437,23 @@ int G_LoadRoffs(const char* fileName)
 
 	if (len <= 0)
 	{
+		// no MP version: the SP one (scripts/), as the scripts themselves (ICARUS_RegisterScript, 2026-12-07)
+		char spFile[MAX_QPATH];
+		if (f)
+		{
+			trap->FS_Close(f);
+			f = 0;
+		}
+		Com_sprintf(spFile, sizeof spFile, "scripts/%s.rof", fileName);
+		len = trap->FS_Open(spFile, &f, FS_READ);
+	}
+
+	if (len <= 0)
+	{
+		if (f)
+		{
+			trap->FS_Close(f);
+		}
 		Com_Printf(S_COLOR_RED "Could not open .ROF file '%s'\n", fileName);
 		return roff_id;
 	}
@@ -584,7 +602,7 @@ void G_Roffs(gentity_t* ent)
 		// make it true linear... FIXME: sticks around after ROFF is done, but do we really care?
 		ent->alt_fire = qtrue;
 
-		if (!ent->think
+		if (ent->think == TieBomberThink || !ent->think
 			&& ent->s.eType != ET_MISSILE
 			&& ent->s.eType != ET_ITEM
 			&& ent->s.eType != ET_MOVER)

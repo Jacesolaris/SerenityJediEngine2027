@@ -2319,7 +2319,7 @@ static void LimbWater(gentity_t* ent, const vec3_t was)
 				static_cast<EG2_Collision>(0), 0);
 			if (surface.fraction < 1.0f && !surface.startsolid)
 			{
-				vec3_t axis[3] = { { 0.0f, 0.0f, 1.0f }, { 0.0f, 1.0f, 0.0f }, { 1.0f, 0.0f, 0.0f } };
+				vec3_t axis[3] = { { 0.0f, 0.0f, 1.0f },{ 0.0f, 1.0f, 0.0f },{ 1.0f, 0.0f, 0.0f } };
 				G_PlayEffect(surface.contents & CONTENTS_LAVA ? "env/lava_splash" : surface.contents & CONTENTS_SLIME ? "env/acid_splash" : "env/water_impact",
 					surface.endpos, axis);
 			}
@@ -3106,7 +3106,7 @@ static void G_RemoveWeaponsWithLimbs(gentity_t* ent, gentity_t* limb, const int 
 // it came from).
 static void G_HeldBodyToDrawn(const gentity_t* ent, vec3_t point)
 {
-	extern qboolean G_RagGripSwingPlace(const gentity_t* ent, vec3_t place); // g_main.cpp
+	extern qboolean G_RagGripSwingPlace(const gentity_t * ent, vec3_t place); // g_main.cpp
 	vec3_t place = {};
 	VectorCopy(ent->currentOrigin, place);
 	if (ent->client && G_RagGripSwingPlace(ent, place))

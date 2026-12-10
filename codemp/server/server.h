@@ -143,6 +143,18 @@ using demoInfo_t = struct
 	// for bots, need to maintain a separate reliableAcknowledge to record server messages into the demo file
 };
 
+// (DH 2026-12-07) one voice packet of a player, kept for a listener until his next snapshot (sv_voip.cpp)
+using voipServerPacket_t = struct voipServerPacket_s
+{
+	int sender; // client number
+	int target; // voipTarget_e
+	int generation; // a new number for every new talk burst
+	int sequence; // of the first frame
+	int frames;
+	int dataLen;
+	byte data[VOIP_MAX_DATA]; // per frame: a short size, then the Opus frame
+};
+
 using client_t = struct client_s
 {
 	clientState_t state;
@@ -202,6 +214,13 @@ using client_t = struct client_s
 	qboolean csUpdated[MAX_CONFIGSTRINGS];
 
 	demoInfo_t demo;
+
+	// (DH 2026-12-07) voice chat, sv_voip.cpp
+	qboolean hasVoip; // his userinfo says cl_voipProtocol VOIP_PROTOCOL: he may get svc_voip
+	voipServerPacket_t voipQueue[VOIP_QUEUE_LENGTH]; // voice of others waiting for his next snapshot
+	int voipQueueCount;
+	int voipFloodTime; // svs.time the flood count below started
+	int voipFloodBytes; // his own voice bytes since then
 };
 
 //=============================================================================
@@ -385,6 +404,16 @@ void SV_WriteFrameToClient(client_t* client, msg_t* msg);
 void SV_SendMessageToClient(msg_t* msg, client_t* client);
 void SV_SendClientMessages(void);
 void SV_SendClientSnapshot(client_t* client);
+
+//
+// sv_voip.cpp (DH 2026-12-07: voice chat)
+//
+void SV_VoipInit(void);
+void SV_VoipFrame(void);
+void SV_VoipUserinfoChanged(client_t* cl);
+void SV_VoipClear(client_t* cl);
+qboolean SV_VoipRead(client_t* cl, msg_t* msg);
+void SV_VoipWrite(client_t* cl, msg_t* msg);
 
 //
 // sv_game.c

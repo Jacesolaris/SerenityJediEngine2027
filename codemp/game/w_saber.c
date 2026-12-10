@@ -7733,6 +7733,23 @@ void wp_saber_start_missile_block_check(gentity_t* self, usercmd_t* ucmd)
 	{
 		//lookTarget is set by and to the monster that's holding you, no other operations can change that
 		self->client->ps.hasLookTarget = qfalse;
+
+		// a humanoid NPC's look target (a script's SET_LOOK_TARGET, his AI): the clients turn his head to it by these
+		// two (CG_G2PlayerAngles), as SP's CG_CheckLookTarget does. Set here: the lines that did it sit below all the
+		// returns (no saber, block not held, ...), so an NPC's look target never reached a client. Players and NPCs
+		// only - the clients know no place for other targets
+		if (self->s.eType == ET_NPC && BG_AnimSetIsHumanoidLike(self->localAnimIndex)
+			&& self->client->renderInfo.lookTarget >= 0 && self->client->renderInfo.lookTarget < ENTITYNUM_WORLD
+			&& self->client->renderInfo.lookTarget != self->s.number)
+		{
+			const gentity_t* look_ent = &g_entities[self->client->renderInfo.lookTarget];
+
+			if (look_ent->inuse && look_ent->client)
+			{
+				self->client->ps.hasLookTarget = qtrue;
+				self->client->ps.lookTarget = look_ent->s.number;
+			}
+		}
 	}
 
 	if (self->client->ps.weapon != WP_SABER) //saber not here
@@ -9413,6 +9430,45 @@ qboolean WP_saberKnockOutOfHand(gentity_t* saberent, gentity_t* saber_owner, vec
 	WP_BlockPointsRegenerate(saber_owner, BLOCKPOINTS_FATIGUE); //BP Reward blocker
 
 	return qtrue;
+}
+
+// SET_SABER_ORIGIN on an NPC (SP's WP_SetSaberOrigin): his saber leaves the hand and drops at this place - the saber
+// on the floor of a cutscene. It lies as one knocked out of his hand: he gets it back after a moment (DownedSaberThink)
+// unless the script also set SET_NO_SABER_RETURN. One that already lies somewhere is moved there
+void WP_SetSaberOriginNPC(gentity_t* self, vec3_t new_org)
+{
+	gentity_t* saberent;
+
+	if (!self || !self->client || self->s.eType != ET_NPC)
+	{
+		return;
+	}
+	if (self->client->ps.saberEntityNum > 0 && self->client->ps.saberEntityNum < ENTITYNUM_WORLD)
+	{
+		if (self->client->ps.saberInFlight)
+		{// thrown and on its way
+			return;
+		}
+		saberent = &g_entities[self->client->ps.saberEntityNum];
+		// WP_saberKnockOutOfHand starts it at the blade's last stored place and wants that one fresh; the place is set below
+		self->client->lastSaberStorageTime = level.time;
+		if (!WP_saberKnockOutOfHand(saberent, self, vec3_origin))
+		{
+			return;
+		}
+	}
+	else
+	{
+		saberent = &g_entities[self->client->saberStoredIndex];
+		if (!self->client->saberStoredIndex || !saberent->inuse || saberent->think != DownedSaberThink)
+		{// he has no saber, or it is not lying around
+			return;
+		}
+	}
+	G_SetOrigin(saberent, new_org);
+	saberent->s.pos.trType = TR_GRAVITY; // falls to the floor from there
+	saberent->s.pos.trTime = level.time;
+	trap->LinkEntity((sharedEntity_t*)saberent);
 }
 
 //Knock the saber out of the hands of saberOwner using the net momentum between saberOwner and others net momentum

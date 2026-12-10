@@ -51,12 +51,12 @@ typedef struct
 } lbMark_t;
 
 // the joints of a humanoid, limb by limb from the trunk outwards
-static const lbMark_t lb_arm_r[] = { { "rhumerus", 3.4f, 1.0f }, { "rradius", 2.6f, 0.8f }, { "rhand", 2.2f, 0.6f } };
-static const lbMark_t lb_arm_l[] = { { "lhumerus", 3.4f, 1.0f }, { "lradius", 2.6f, 0.8f }, { "lhand", 2.2f, 0.6f } };
-static const lbMark_t lb_leg_r[] = { { "rfemurYZ", 4.6f, 1.6f }, { "rtibia", 3.4f, 1.2f }, { "rtalus", 2.8f, 0.8f } };
-static const lbMark_t lb_leg_l[] = { { "lfemurYZ", 4.6f, 1.6f }, { "ltibia", 3.4f, 1.2f }, { "ltalus", 2.8f, 0.8f } };
-static const lbMark_t lb_neck[] = { { "cervical", 3.2f, 0.8f }, { "cranium", 4.4f, 1.4f } };
-static const lbMark_t lb_spine[] = { { "pelvis", 6.2f, 3.0f }, { "thoracic", 6.4f, 3.0f } };
+static const lbMark_t lb_arm_r[] = { { "rhumerus", 3.4f, 1.0f },{ "rradius", 2.6f, 0.8f },{ "rhand", 2.2f, 0.6f } };
+static const lbMark_t lb_arm_l[] = { { "lhumerus", 3.4f, 1.0f },{ "lradius", 2.6f, 0.8f },{ "lhand", 2.2f, 0.6f } };
+static const lbMark_t lb_leg_r[] = { { "rfemurYZ", 4.6f, 1.6f },{ "rtibia", 3.4f, 1.2f },{ "rtalus", 2.8f, 0.8f } };
+static const lbMark_t lb_leg_l[] = { { "lfemurYZ", 4.6f, 1.6f },{ "ltibia", 3.4f, 1.2f },{ "ltalus", 2.8f, 0.8f } };
+static const lbMark_t lb_neck[] = { { "cervical", 3.2f, 0.8f },{ "cranium", 4.4f, 1.4f } };
+static const lbMark_t lb_spine[] = { { "pelvis", 6.2f, 3.0f },{ "thoracic", 6.4f, 3.0f } };
 
 typedef struct
 {
@@ -66,7 +66,7 @@ typedef struct
 } lbChain_t;
 
 static const lbChain_t lb_chains[] = {
-	{ lb_arm_r, 3, 5.0f }, { lb_arm_l, 3, 5.0f }, { lb_leg_r, 3, 4.0f }, { lb_leg_l, 3, 4.0f }, { lb_neck, 2, 6.0f }, { lb_spine, 2, 0.0f }
+	{ lb_arm_r, 3, 5.0f },{ lb_arm_l, 3, 5.0f },{ lb_leg_r, 3, 4.0f },{ lb_leg_l, 3, 4.0f },{ lb_neck, 2, 6.0f },{ lb_spine, 2, 0.0f }
 };
 #define LB_CHAINS 6
 
@@ -594,7 +594,7 @@ static qboolean LB_Build(centity_t* cent, const lbBody_t* had, lbBuild_t* build)
 {
 	const int part = cent->currentState.modelGhoul2;
 	const float scale = cent->modelScale[2] > 0.0f ? cent->modelScale[2] : 1.0f;
-	memset(build, 0, sizeof *build);
+	memset(build, 0, sizeof * build);
 	memset(build->chain_with, -1, sizeof build->chain_with);
 	if (part == G2_MODELPART_SLICE)
 	{
@@ -1016,8 +1016,8 @@ static void LB_Sticks(lbBody_t* b, const qboolean root_gives)
 // spot, upwards first, then sideways.
 static qboolean LB_Unstick(const centity_t* cent, vec3_t point, const float radius)
 {
-	static const float way[9][3] = { { 0, 0, 1 }, { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 },
-		{ 0.7f, 0.7f, 0 }, { 0.7f, -0.7f, 0 }, { -0.7f, 0.7f, 0 }, { -0.7f, -0.7f, 0 } };
+	static const float way[9][3] = { { 0, 0, 1 },{ 1, 0, 0 },{ -1, 0, 0 },{ 0, 1, 0 },{ 0, -1, 0 },
+		{ 0.7f, 0.7f, 0 },{ 0.7f, -0.7f, 0 },{ -0.7f, 0.7f, 0 },{ -0.7f, -0.7f, 0 } };
 	const vec3_t mins = { -radius, -radius, -radius }, maxs = { radius, radius, radius };
 	for (int far_out = 0; far_out <= 20; far_out += 4)
 	{
@@ -1346,7 +1346,7 @@ static qboolean LB_Spine(const lbBody_t* b, const vec3_t* conf, lbSpine_t* sp)
 	const int t = b->spineT, a = b->spineA, c = b->spineB;
 	float q1[3][3];
 	vec3_t was, is;
-	memset(sp, 0, sizeof *sp);
+	memset(sp, 0, sizeof * sp);
 	for (int k = 0; k < 3; k++)
 	{
 		sp->low[k][k] = sp->mid[k][k] = sp->chest[k][k] = 1.0f;
@@ -1407,7 +1407,7 @@ static qboolean LB_SpineDrawn(const lbBody_t* b, const vec3_t* conf, const float
 
 static void LB_Pose(centity_t* cent, lbBody_t* b, const vec3_t* conf)
 {
-	static const float same[3][3] = { { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } };
+	static const float same[3][3] = { { 1.0f, 0.0f, 0.0f },{ 0.0f, 1.0f, 0.0f },{ 0.0f, 0.0f, 1.0f } };
 	float above[LB_POINTS][3][3];
 	vec3_t now[LB_POINTS];
 	lbSpine_t sp;
@@ -1501,7 +1501,7 @@ static lbBody_t* LB_Alloc(const centity_t* cent)
 	{
 		lb_of[b->entNum] = 0;
 	}
-	memset(b, 0, sizeof *b);
+	memset(b, 0, sizeof * b);
 	b->used = qtrue;
 	b->entNum = cent->currentState.number;
 	b->ghoul2 = cent->ghoul2;
@@ -1676,10 +1676,6 @@ static void LB_LetGo(lbBody_t* b, const float* q_srv, const vec3_t c_srv)
 	b->blendStart = cg.time;
 	b->heldBy = 0;
 }
-
-
-
-
 
 // a new model for this entity number (a new part, or this one made again): its body is not the old one's
 void CG_LimbBodyForget(const centity_t* cent)

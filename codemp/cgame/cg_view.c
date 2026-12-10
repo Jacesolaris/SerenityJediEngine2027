@@ -641,6 +641,24 @@ static float CG_ThirdPersonStepHold(void)
 	return cg_thirdPersonStepSmooth.integer & 1 ? hold : 0.0f;
 }
 
+// (2026-12-08) The sand creature that has the local player in its mouth, or NULL. SP has camera rules of its own for
+// this victim (cg_view.cpp, EF_HELD_BY_SAND_CREATURE): the view from in front of the creature, high above the sand,
+// measured from the creature - its victim is pulled under the ground. MP had the rancor's rules only, so the camera
+// stayed behind a player who went into the sand.
+static const centity_t* CG_HeldBySandCreature(void)
+{
+	if (cg.snap
+		&& cg.snap->ps.eFlags2 & EF2_HELD_BY_MONSTER
+		&& cg.snap->ps.hasLookTarget
+		&& cg.snap->ps.lookTarget >= 0 && cg.snap->ps.lookTarget < ENTITYNUM_WORLD
+		&& cg_entities[cg.snap->ps.lookTarget].currentState.eType == ET_NPC
+		&& cg_entities[cg.snap->ps.lookTarget].currentState.NPC_class == CLASS_SAND_CREATURE)
+	{
+		return &cg_entities[cg.snap->ps.lookTarget];
+	}
+	return NULL;
+}
+
 /*
 ===============
 CG_CalcTargetThirdPersonViewLocation
@@ -670,6 +688,13 @@ static void CG_CalcIdealThirdPersonViewTarget(void)
 
 	// Base ideal target starts at focus location
 	VectorCopy(cameraFocusLoc, cameraIdealTarget);
+
+	if (CG_HeldBySandCreature())
+	{
+		// as SP: look at a point high above the victim
+		cameraIdealTarget[2] += 192;
+		return;
+	}
 
 	// ----------------------------------------------------------------------
 	// Local aiming offsets (MP does NOT have cg.overrides)
@@ -807,6 +832,12 @@ static void CG_CalcIdealThirdPersonViewLocation(void)
 		//stay back
 		thirdPersonRange = 120.0f;
 	}
+	else if (CG_HeldBySandCreature())
+	{
+		// as SP: the camera stands in front of the creature, measured from the creature itself
+		VectorMA(CG_HeldBySandCreature()->lerpOrigin, -180.0f, camerafwd, cameraIdealLoc);
+		return;
+	}
 
 	// force long leap: further back, so the whole (flying) body is seen
 	thirdPersonRange += CG_LongLeapCameraBlend() * LONG_LEAP_CAMERA_RANGE;
@@ -917,7 +948,9 @@ static void CG_UpdateThirdPersonTargetDamp(void)
 
 	// First thing we do is trace from the first person viewpoint out to the new target location.
 	VectorClear(cameraTargetClip);
-	CG_Trace(&trace, cameraFocusLoc, cameramins, cameramaxs, cameraCurTarget, cg.snap->ps.clientNum, MASK_CAMERACLIP);
+	// (held by a sand creature, as SP: from the creature's place - its victim may be under the ground, in solid)
+	CG_Trace(&trace, CG_HeldBySandCreature() ? CG_HeldBySandCreature()->lerpOrigin : cameraFocusLoc, cameramins,
+		cameramaxs, cameraCurTarget, cg.snap->ps.clientNum, MASK_CAMERACLIP);
 	if (trace.fraction < 1.0)
 	{
 		VectorSubtract(trace.endpos, cameraCurTarget, cameraTargetClip);
@@ -1033,7 +1066,9 @@ static void CG_UpdateThirdPersonCameraDamp(void)
 	}
 
 	// Now we trace from the new target location to the new view location, to make sure there is nothing in the way.
-	CG_Trace(&trace, cameraCurTarget, cameramins, cameramaxs, cameraCurLoc, cg.snap->ps.clientNum, MASK_CAMERACLIP);
+	// (held by a sand creature, as SP: from the creature's place)
+	CG_Trace(&trace, CG_HeldBySandCreature() ? CG_HeldBySandCreature()->lerpOrigin : cameraCurTarget, cameramins,
+		cameramaxs, cameraCurLoc, cg.snap->ps.clientNum, MASK_CAMERACLIP);
 
 	if (trace.fraction < 1.0)
 	{
@@ -1141,6 +1176,11 @@ static void CG_OffsetThirdPersonView(void)
 		const centity_t* monster = &cg_entities[cg.snap->ps.lookTarget];
 		VectorSet(cameraFocusAngles, 0, AngleNormalize180(monster->lerpAngles[YAW] + 180), 0);
 		//make the look angle the vector from his mouth to me
+	}
+	else if (CG_HeldBySandCreature())
+	{
+		// as SP: level, from in front of the creature
+		VectorSet(cameraFocusAngles, 0, AngleNormalize180(CG_HeldBySandCreature()->lerpAngles[YAW] + 180), 0);
 	}
 	else if (cg.predictedPlayerState.stats[STAT_HEALTH] <= 0)
 	{
@@ -3589,6 +3629,12 @@ void CG_DrawActiveFrame(const int serverTime, const stereoFrame_t stereoView, co
 	if (cg.snap->ps.persistant[PERS_TEAM] == TEAM_SPECTATOR)
 	{
 		cg.renderingThirdPerson = 0;
+	}
+
+	if (CG_HeldBySandCreature())
+	{
+		// as SP: its victim is always seen from outside (the server ends his zoom at the grab)
+		cg.renderingThirdPerson = 1;
 	}
 
 	if (cg.snap->ps.pm_flags & PMF_FOLLOW && !cg.snap->ps.zoomMode)

@@ -35,6 +35,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "cl_cgameapi.h"
 #include "cl_uiapi.h"
 #include "cl_lan.h"
+#include "cl_voip.h"
 #include "snd_local.h"
 #include "sys/sys_loadlib.h"
 #include <game\bg_public.h>
@@ -839,6 +840,9 @@ void CL_Disconnect(const qboolean showMainMenu)
 
 	// shutting down the client so enter full screen ui mode
 	Cvar_Set("r_uiFullScreen", "1");
+
+	// (DH 2026-12-07) voice chat: nothing more to send or play from this server
+	CL_VoipDisconnect();
 
 	if (clc.demorecording)
 	{
@@ -2364,6 +2368,9 @@ void CL_Frame(int msec)
 	// drop the connection
 	CL_CheckTimeout();
 
+	// (DH 2026-12-07) voice chat: microphone recorded, cleaned and encoded for this frame's packet
+	CL_VoipFrame();
+
 	// send intentions now
 	CL_SendCmd();
 
@@ -3058,6 +3065,9 @@ void CL_Init(void)
 
 	SCR_Init();
 
+	// (DH 2026-12-07) voice chat cvars + commands
+	CL_VoipInit();
+
 	Cbuf_Execute();
 
 	Cvar_Set("cl_running", "1");
@@ -3096,6 +3106,9 @@ void CL_Shutdown(void)
 	}
 
 	CL_Disconnect(qtrue);
+
+	// (DH 2026-12-07) voice chat: close the microphone, free the codecs
+	CL_VoipShutdown();
 
 	// RJ: added the shutdown all to close down the cgame (to free up some memory, such as in the fx system)
 	CL_ShutdownAll(qtrue);
