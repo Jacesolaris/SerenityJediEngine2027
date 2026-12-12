@@ -487,6 +487,7 @@ private:
 	// The Outside Cache
 	////////////////////////////////////////////////////////////////////////////////////
 	bool			mCacheInit;			// Has It Been Cached?
+	bool			mNoMarks = false;	// no inside / outside weather brush in this map: PointOutside looks for open sky instead
 
 	struct SWeatherZone
 	{
@@ -585,6 +586,7 @@ public:
 		mOutsideShake = false;
 		mOutsidePain = 0.0;
 		mCacheInit = false;
+		mNoMarks = false;
 		SWeatherZone::mMarkedOutside = false;
 
 		mFogColor.Clear();
@@ -757,6 +759,7 @@ public:
 			if (!anyInsideOutside)
 			{
 				mCacheInit = true;
+				mNoMarks = true;
 				SWeatherZone::mMarkedOutside = false;		// Assume All Is Outside, Except Solid
 				return;
 			}
@@ -854,6 +857,7 @@ public:
 		if (!mCacheInit)
 		{
 			mCacheInit = true;
+			mNoMarks = true;
 			SWeatherZone::mMarkedOutside = false;		// Assume All Is Outside, Except Solid
 		}
 	}
@@ -866,7 +870,7 @@ public:
 	// (there PointOutside counts all of the map as inside or as outside, which says nothing about a room)
 	bool	InsideMarked(const CVec3& pos)
 	{
-		return mCacheInit && !PointOutside(pos);
+		return mCacheInit && !mNoMarks && !PointOutside(pos);
 	}
 
 	bool	PointOutside(const CVec3& pos)
@@ -874,6 +878,18 @@ public:
 		if (!mCacheInit)
 		{
 			return ContentsOutside(ri.CM_PointContents(pos.v, 0));
+		}
+		// A map without inside / outside weather brushes says nothing about its rooms: all of it counted as outside,
+		// and the weather wind blew capes and braced characters in every room. There: open sky straight above the
+		// point (as MP's game, bg_weather.c BG_WeatherPointOutside); in a wall or in water never. The particles keep
+		// the old rule.
+		if (mNoMarks)
+		{
+			if (ri.CM_PointContents(pos.v, 0) & (CONTENTS_SOLID | CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA))
+			{
+				return false;
+			}
+			return R_WeatherSkyAbove(pos.v);
 		}
 		for (int zone = 0; zone < mWeatherZones.size(); zone++)
 		{

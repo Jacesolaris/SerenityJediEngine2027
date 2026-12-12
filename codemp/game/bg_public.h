@@ -81,7 +81,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define DEFAULT_REDTEAM_NAME	"Empire"
 #define DEFAULT_BLUETEAM_NAME	"Rebellion"
 
-#define CURRENT_SJE_CLIENTVERSION		"Day-11,Month-12,Year-26,BuildNum-03" // build date
+#define CURRENT_SJE_CLIENTVERSION		"Day-12,Month-12,Year-26,BuildNum-03" // build date
 
 #define	STEPSIZE		18
 
@@ -212,7 +212,8 @@ Ghoul2 Insert End
 
 #define CS_CAMERA				(CS_BSP_MODELS + MAX_SUB_BSP)
 #define CS_CLOTH_ZONES			(CS_CAMERA + 1)	// the map's active pushers as boxes of moving air for mesh cloth (cg_clothFans)
-#define CS_MAX					(CS_CLOTH_ZONES + 1)
+#define CS_BREATH				(CS_CLOTH_ZONES + 1)	// an SP map's "breath" (worldspawn): 0 none, 1 cold breath + bubbles under water, 2 cold breath, 3 bubbles
+#define CS_MAX					(CS_BREATH + 1)
 
 #if (CS_MAX) > MAX_CONFIGSTRINGS
 #error overflow: (CS_MAX) > MAX_CONFIGSTRINGS
@@ -226,7 +227,7 @@ typedef enum {
 	G2_MODELPART_RHAND,
 	G2_MODELPART_LLEG,
 	G2_MODELPART_RLEG,
-	G2_MODELPART_SLICE = 20 // saber slice piece (g_combat.c G_SaberSlice): generic1 = bone, origin2 + angles2[0] = cut plane in that bone's space
+	G2_MODELPART_SLICE = 20 // saber slice piece (g_combat.c G_SaberSlice): generic1 = bone, origin2 + angles2[0] = cut plane in that bone's space, angles2[1] + [2] = who goes with its cut-away side, frame = which of the body's cuts it is (+1)
 } g2ModelParts_t;
 
 #define G2_MODEL_PART	50
@@ -854,6 +855,7 @@ typedef enum {
 	PW_FORCE_PUSH_RHAND,
 	PW_FORCE_PROJECTILE,
 	PW_SPHERESHIELDED,
+	PW_VAMPIRE, // SET_VAMPIRE (SP: PW_DISINT_2): the body is drawn only in mirrors / portals
 
 	PW_NUM_POWERUPS
 } powerup_t;
@@ -1426,8 +1428,30 @@ qboolean	BG_ItemNeedsUse(int gametype, const entityState_t* ent);
 #define	MASK_NPCSOLID			(CONTENTS_SOLID|CONTENTS_MONSTERCLIP|CONTENTS_BODY|CONTENTS_TERRAIN)
 #define	MASK_DEADSOLID			(CONTENTS_SOLID|CONTENTS_PLAYERCLIP|CONTENTS_TERRAIN)
 #define	MASK_WATER				(CONTENTS_WATER|CONTENTS_LAVA|CONTENTS_SLIME)
-#define	MASK_OPAQUE				(CONTENTS_SOLID|CONTENTS_SLIME|CONTENTS_LAVA|CONTENTS_TERRAIN)
-#define	MASK_SHOT				(CONTENTS_SOLID|CONTENTS_BODY|CONTENTS_CORPSE|CONTENTS_TERRAIN)
+#define	MASK_OPAQUE_BASE		(CONTENTS_SOLID|CONTENTS_SLIME|CONTENTS_LAVA|CONTENTS_TERRAIN)
+#define	MASK_OPAQUE_SP			(CONTENTS_OPAQUE|CONTENTS_SLIME|CONTENTS_LAVA|CONTENTS_TERRAIN)
+#if defined(_GAME) || defined(_CGAME)
+// SP's MASK_OPAQUE is what cannot be seen through (CONTENTS_OPAQUE), MP's is what is solid: on an SP map nobody saw
+// through a pane of glass or a force field - a guard behind a window never noticed the player, and the mind trick
+// did not reach the jailer of doom_detention behind his pane. bg_opaqueMask is SP's mask on a Mission and MP's in
+// every other gametype (bg_misc.c; set by G_CacheGametype and CG_ParseServerinfo).
+extern int bg_opaqueMask;
+#define	MASK_OPAQUE				bg_opaqueMask
+#else
+#define	MASK_OPAQUE				MASK_OPAQUE_BASE
+#endif
+#define	MASK_SHOT_BASE		(CONTENTS_SOLID|CONTENTS_BODY|CONTENTS_CORPSE|CONTENTS_TERRAIN)
+#if defined(_GAME) || defined(_CGAME)
+// SP's MASK_SHOT has CONTENTS_SHOTCLIP and MP's never had it: on an SP map a shot went through the force fields of
+// doom_shields and doom_comm and through the shot-only clip brushes, and whatever "can only be shot" (a breakable
+// model that is not solid, the TIE fighters of doom_detention) could not be hit at all. bg_shotClip is
+// CONTENTS_SHOTCLIP on a Mission and 0 in every other gametype (bg_misc.c; set by G_CacheGametype and
+// CG_ParseServerinfo). The engine keeps the plain mask and leaves the bit out when it compares (sv_world.cpp).
+extern int bg_shotClip;
+#define	MASK_SHOT				(MASK_SHOT_BASE|bg_shotClip)
+#else
+#define	MASK_SHOT				MASK_SHOT_BASE
+#endif
 
 // ET_FX States (stored in model_index2)
 
@@ -2113,6 +2137,7 @@ qboolean PM_KickingAnim(int anim);
 qboolean PM_PunchAnim(int anim);
 qboolean BG_InRoll(const playerState_t* ps, int anim);
 qboolean BG_GunStanceStanding(const playerState_t* ps, const bgEntity_t* ent, const usercmd_t* cmd, const animation_t* animations, int* gunClass); // stands in a gun stance (bg_pmove.c, bg_gunStance)
+qboolean BG_FootIKOddClass(int npc_class); // NPC classes without foot IK - the server keeps their slope poses (bg_pmove.c)
 qboolean BG_InDeathAnim(int anim);
 qboolean BG_StrafeAnim(int anim); // a side step (bg_pmove.c PM_SPStrafeLegsAnim) (MD9 PR #27)
 qboolean BG_StrafeLeftAnim(int anim); // ... to the left
@@ -2138,6 +2163,13 @@ void	BG_AddPredictableEventToPlayerstate(int new_event, int event_parm, playerSt
 void	BG_TouchJumpPad(playerState_t* ps, const entityState_t* jumppad);
 qboolean BG_ClothBlastSize(int weapon, qboolean altFire, float* radius, float* strength);	// a missile's blast on mesh cloth
 
+// the MD weapon / force wheel's state in a usercmd (cgame cg_weapons.c CG_MDWheel_CmdFlags): the top bits of its weapon
+// byte, above every weapon number (WP_NUM_WEAPONS must stay at most 64). BG_MDWheel_UserCmd takes them out again
+#define MDWHEEL_CMD_OPEN	0x40	// the wheel is open: when it closes the server gives the view's pitch back (g_active.c)
+#define MDWHEEL_CMD_BUTTONS	0x80	// attack / alt attack are the wheel's: they are taken out of the move
+#define MDWHEEL_CMD_FLAGS	(MDWHEEL_CMD_OPEN | MDWHEEL_CMD_BUTTONS)
+int BG_MDWheel_UserCmd(usercmd_t* cmd);
+
 void	BG_PlayerStateToEntityState(playerState_t* ps, entityState_t* s, qboolean snap);
 void	BG_PlayerStateToEntityStateExtraPolate(playerState_t* ps, entityState_t* s, int time, qboolean snap);
 
@@ -2152,6 +2184,7 @@ qboolean BG_AnimSetIsHumanoid(int animIndex);		// slot 0, or a set whose skeleto
 qboolean BG_AnimSetIsHumanoidLike(int animIndex);	// the above, or the rockettrooper slot 1 (was: index <= 1)
 qboolean BG_ModelOwnSkeletonGLA(const char* modelName, char* glaOut, int glaOutSize); // model uses its own player-capable GLA?
 qboolean BG_AnimSetIsRocketTrooper(int animIndex);	// the rockettrooper skeleton's set (slot 1, players/rockettrooper/animation.cfg)
+qboolean BG_AnimSetIsGonk(int animIndex);			// the gonk's own set (a player / bot drawn as the gonk)
 int		BG_SkeletonClass(int NPC_class, int animIndex);	// the NPC class whose bone layout the skeleton has (players: from the anim set)
 // SJE: jetpack bot classes (players and bots of these botclasses)
 qboolean BG_ClassIsJetpackFlyer(int botclass);		// flies with the jetpack like SP's Boba/Mando/rockettrooper (double tap jump, bot flight AI)
@@ -2286,12 +2319,34 @@ qboolean BG_SaberBuiltSkin(const char* saber_name, const char* saberModel, const
 #define BOT_PENDING_STAND_ANIM     0x2
 #define BOT_SABER_PENDING_DELAY_MS 400 // milliseconds delay before cycling saber style
 
-// bg_weather.c: gameplay side of the global weather effects (game and cgame only)
-void BG_WeatherReset(void);
-void BG_WeatherCommand(const char* command);
-float BG_WeatherFizzChance(void);
-qboolean BG_WeatherOutsidePain(void);
-qboolean BG_WeatherLava(void);
-qboolean BG_IsOutside(const vec3_t pos, int passEntityNum);
+// bg_weather.c: the global weather effects ("*rain", "*acidrain", "*lava", ...: CS_EFFECTS strings starting with '*')
+// as seen by the gameplay code, and a gameplay "is this point outside" test for the game (works on dedicated servers,
+// no renderer) and the cgame
+#define BG_WEATHER_MAX_WINDS	10	// as the vanilla renderer's wind zones (MAX_WIND_ZONES): all kinds of wind together
+#define BG_WIND_CONSTANT		10	// windKind: "constantwind"
+#define BG_WIND_ZONE			11	// windKind: "windzone" (a wind in a box only, the map's fx_wind_zone)
+typedef struct bgWeatherState_s
+{
+	qboolean raining; // lightrain / rain / heavyrain / acidrain
+	float saberFizzChance; // chance per 50 ms (one SP server frame) that a lit saber blade fizzes in the rain (as SP)
+	qboolean acidPain; // standing outside hurts: set by "acidrain", toggled by "outsidepain" (as SP vanilla)
+	qboolean lava; // lava weather
+	qboolean outsideShake; // the view shakes outside: toggled by "outsideshake" (SP: fx_rain's OUTSIDE_SHAKE, t1_rail)
+
+	// the winds, in the order they came (constantwind, wind, gustingwind, swirlingwind, windzone), as the renderers keep
+	// them: the changing ones from the server time (qcommon/q_windgust.h), so the server and every client agree
+	int numWinds;
+	int windKind[BG_WEATHER_MAX_WINDS];			// WINDGUST_* (q_windgust.h), BG_WIND_CONSTANT or BG_WIND_ZONE
+	unsigned int windSeed[BG_WEATHER_MAX_WINDS];	// the changing ones
+	vec3_t windVel[BG_WEATHER_MAX_WINDS];			// constant winds and zones
+	vec3_t windMins[BG_WEATHER_MAX_WINDS];			// zones: their box
+	vec3_t windMaxs[BG_WEATHER_MAX_WINDS];
+} bgWeatherState_t;
+
+void BG_WeatherReset(bgWeatherState_t* ws);
+void BG_WeatherParseCommand(bgWeatherState_t* ws, const char* command);
+qboolean BG_WeatherPointOutside(const vec3_t point, int pass_entity_num);
+float BG_WeatherWindAt(const bgWeatherState_t* ws, int timeMs, const vec3_t point, vec3_t dir); // speed, dir: as the renderers
+qboolean BG_WeatherGust(const vec3_t point, int timeMs, int clientNum, vec3_t dir); // BOTH_WIND: a strong gust, outside
 #define BG_WEATHER_NUM_PRESETS	10	// weather presets 0 (none) - 9, see BG_WeatherPresetName
 const char* BG_WeatherPresetName(int preset);

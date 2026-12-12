@@ -956,7 +956,7 @@ void NPC_Wampa_Pain(SHR_PAIN_PARAMS)
 		&& other != self->enemy
 		&& !(other->flags & FL_NOTARGET))
 	{
-		if (!other->s.number && !Q_irand(0, 3)
+		if (other->s.number < MAX_CLIENTS && !Q_irand(0, 3) // (a player; MP co-op: any of them)
 			|| !self->enemy
 			|| self->enemy->health == 0
 			|| self->enemy->client && self->enemy->client->NPC_class == CLASS_WAMPA

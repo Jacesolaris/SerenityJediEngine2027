@@ -11025,6 +11025,13 @@ static qboolean NPC_CanUseAdvancedFighting(void)
 	{
 		return qfalse;
 	}
+	// A script waits for him to get to a navgoal: the normal tactics, which do not stop for anything then
+	// (ST_CheckMoveState). The advanced ones drop his goal (Gunner_HoldPosition) and the script waits for ever - the
+	// officer of cairn_dock1 who runs to the alarm switch when a guard has seen the player never got there.
+	if (SHR_TaskIDPending(NPCS.NPC, TID_MOVE_NAV))
+	{
+		return qfalse;
+	}
 
 	// Distance to enemy
 	const float dist = GunnerDistanceToEnemy(NPCS.NPC);

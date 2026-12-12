@@ -25,6 +25,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 // this file holds commands that can be executed by the server console, but not remote clients
 
 #include "g_local.h"
+#include "g_nav.h"	// (missionents npc: the waypoint net)
 
 /*
 ==============================================================================
@@ -281,504 +282,7 @@ static void Svcmd_AddIP_f(void)
 	AddIP(str);
 }
 
-/*
-==============================================================================
-
-SERVER WEATHER
-
-The weather everybody gets is the "*<command>" strings in the CS_EFFECTS configstrings. Clients run them in index
-order (live as they change, all of them when they connect: CG_RegisterSounds / CG_ApplyWeather), and the game runs
-them through bg_weather.c for the acid rain / lava weather damage (G_WeatherRescan).
-
-The game sets the weather from the map's Weather/<mapname>.cfg file (G_WeatherLoadMapDefault, at map start) and with
-the "weather" command (G_WeatherCommand_f, server console or an allowed client). The strings it creates for this are
-"owned": the next change blanks them (the 64 effect slots would run out otherwise), and new ones always go after every
-weather string the game doesn't own (map entities such as fx_rain), so a client that connects later runs everything in
-the same order as the clients that saw the changes live.
-
-Before this the map file was exec'd as console commands ("r_weather N"): on a listen server that only reached the host's
-renderer (which turned it into r_weather's own preset, or cleared the weather with r_weather 0), on a dedicated server
-it only set a cvar. Neither made a configstring, so other players and the gameplay code never had the map's weather.
-
-==============================================================================
-*/
-
-#define G_WEATHER_MAX_OWNED		16	// configstrings one weather change may own
-#define G_WEATHER_MAX_COMMANDS	8	// weather commands one change may set (the vanilla renderer has 5 clouds anyway)
-
-static int gWeatherOwned[G_WEATHER_MAX_OWNED];
-static int gWeatherNumOwned;
-
-static qboolean G_WeatherIsOwned(const int index)
-{
-	for (int i = 0; i < gWeatherNumOwned; i++)
-	{
-		if (gWeatherOwned[i] == index)
-		{
-			return qtrue;
-		}
-	}
-	return qfalse;
-}
-
-static qboolean G_WeatherStringInUse(const char* str)
-{
-	char s[MAX_STRING_CHARS] = { 0 };
-
-	for (int i = 1; i < MAX_FX; i++)
-	{
-		trap->GetConfigstring(CS_EFFECTS + i, s, sizeof s);
-		if (s[0] && !strcmp(s, str))
-		{
-			return qtrue;
-		}
-	}
-	return qfalse;
-}
-
-// sets "*<command>" in the first free effect slot after 'after', returns the slot or -1 if there is none
-static int G_WeatherAddString(const char* command, const int after)
-{
-	char str[MAX_QPATH] = { 0 };
-	char s[MAX_STRING_CHARS] = { 0 };
-	int i = 0;
-
-	Com_sprintf(str, sizeof str, "*%s", command);
-
-	// keep it different from every other effect string, or G_EffectIndex would hand this slot to a map entity
-	// asking for the same weather (and the next change would blank it). Trailing spaces: every weather parser skips them
-	size_t len = strlen(str);
-	while (G_WeatherStringInUse(str) && len < sizeof str - 1)
-	{
-		str[len++] = ' ';
-		str[len] = '\0';
-	}
-
-	for (i = after + 1; i < MAX_FX; i++)
-	{
-		trap->GetConfigstring(CS_EFFECTS + i, s, sizeof s);
-		if (!s[0])
-		{
-			break;
-		}
-	}
-
-	if (i >= MAX_FX || gWeatherNumOwned >= G_WEATHER_MAX_OWNED)
-	{
-		trap->Print(S_COLOR_YELLOW "WARNING: no free effect configstring for the weather \"%s\"\n", command);
-		return -1;
-	}
-
-	trap->SetConfigstring(CS_EFFECTS + i, str);
-	gWeatherOwned[gWeatherNumOwned++] = i;
-	return i;
-}
-
-// new map (not on map_restart, which keeps the configstrings): nothing is owned yet
-void G_WeatherNewMap(void)
-{
-	gWeatherNumOwned = 0;
-}
-
-/*
-=================
-G_SetWeather
-
-Replaces the weather the game set before with these commands (without the '*'). clearFirst sends a "clear" before
-them, which also removes the weather of the map's entities.
-=================
-*/
-static void G_SetWeather(const char* const* commands, const int numCommands, const qboolean clearFirst)
-{
-	char s[MAX_STRING_CHARS] = { 0 };
-	int last = 0;
-	int i = 0;
-
-	// the strings of the last change go
-	for (i = 0; i < gWeatherNumOwned; i++)
-	{
-		trap->SetConfigstring(CS_EFFECTS + gWeatherOwned[i], "");
-	}
-	gWeatherNumOwned = 0;
-
-	// the new ones go after all the other weather strings
-	for (i = 1; i < MAX_FX; i++)
-	{
-		trap->GetConfigstring(CS_EFFECTS + i, s, sizeof s);
-		if (s[0] == '*')
-		{
-			last = i;
-		}
-	}
-
-	if (clearFirst)
-	{
-		last = G_WeatherAddString("clear", last);
-	}
-
-	for (i = 0; i < numCommands && last >= 0; i++)
-	{
-		if (commands[i] && commands[i][0])
-		{
-			last = G_WeatherAddString(commands[i], last);
-		}
-	}
-
-	// the gameplay weather is now what a client that connects now would get
-	G_WeatherRescan();
-}
-
-// a weather command for G_SetWeather from a preset number ("4") or a weather command name, NULL if it is neither
-static const char* G_WeatherCommandForWord(const char* word)
-{
-	static const char* const names[] = {
-		"lightrain", "rain", "acidrain", "heavyrain", "snow", "lava", "spacedust", "sand", "Sandstorm", "fog",
-		"heavyrainfog", "light_fog", "wind", "gustingwind", "outsidepain"
-	};
-
-	if (!word || !word[0])
-	{
-		return NULL;
-	}
-
-	if (word[0] >= '0' && word[0] <= '9')
-	{
-		return BG_WeatherPresetName(atoi(word));
-	}
-
-	for (size_t i = 0; i < ARRAY_LEN(names); i++)
-	{
-		if (!Q_stricmp(word, names[i]))
-		{
-			return names[i];
-		}
-	}
-	return NULL;
-}
-
-// the map's Weather/<mapname>.cfg ("r_weather N" lines, one weather each, as in SP): returns the number of commands
-static int G_WeatherReadMapFile(const char** commands, const int maxCommands)
-{
-	char mapname[MAX_QPATH] = { 0 };
-	char buf[2048] = { 0 };
-	fileHandle_t f = 0;
-	int num = 0;
-
-	trap->Cvar_VariableStringBuffer("mapname", mapname, sizeof mapname);
-	if (!mapname[0])
-	{
-		return 0;
-	}
-
-	const int len = trap->FS_Open(va("Weather/%s.cfg", mapname), &f, FS_READ);
-	if (!f)
-	{
-		return 0; // most maps have none
-	}
-	if (len <= 0 || len >= (int)sizeof buf)
-	{
-		trap->FS_Close(f);
-		return 0;
-	}
-	trap->FS_Read(buf, len, f);
-	trap->FS_Close(f);
-	buf[len] = '\0';
-
-	// statements are split by line ends and ';', each is "r_weather <preset>" (or "weather <preset or name>")
-	char* p = buf;
-	while (*p && num < maxCommands)
-	{
-		char* end = p;
-		char word[2][MAX_QPATH] = { 0 };
-		int words = 0;
-
-		while (*end && *end != '\n' && *end != '\r' && *end != ';')
-		{
-			end++;
-		}
-		const char next = *end;
-		*end = '\0';
-
-		while (*p && words < 2)
-		{
-			int n = 0;
-			while (*p == ' ' || *p == '\t')
-			{
-				p++;
-			}
-			while (*p && *p != ' ' && *p != '\t' && n < MAX_QPATH - 1)
-			{
-				word[words][n++] = *p++;
-			}
-			word[words][n] = '\0';
-			if (!n)
-			{
-				break;
-			}
-			words++;
-		}
-
-		if (words == 2 && (!Q_stricmp(word[0], "r_weather") || !Q_stricmp(word[0], "weather")))
-		{
-			const char* command = G_WeatherCommandForWord(word[1]);
-			if (command)
-			{
-				commands[num++] = command;
-			}
-		}
-
-		p = next ? end + 1 : end;
-	}
-
-	return num;
-}
-
-/*
-=================
-G_WeatherLoadMapDefault
-
-Map start: the weather from the map's Weather/<mapname>.cfg file, for everybody, added to the weather the map's
-entities set (as SP adds it). Players can show their own choice instead (r_weather) or none (cg_weather 0), see
-CG_ApplyWeather; the damage always follows this server weather.
-=================
-*/
-void G_WeatherLoadMapDefault(void)
-{
-	const char* commands[G_WEATHER_MAX_COMMANDS] = { 0 };
-	char mapname[MAX_QPATH] = { 0 };
-	static const char* const rend2NoWeatherMaps[] = {
-		// as SP g_itemLoad.cpp: no file weather on these with rend2
-		"yavin1", "demo", "01nar", "md2_bd_ch", "md_sn_intro_jedi", "md_ch_battledroids", "md_ep4_intro", "secbase",
-		"level0", "SJE_ImperialBase", "kejim_post"
-	};
-
-	if (g_AllowWeather.integer != 1)
-	{
-		return;
-	}
-
-	trap->Cvar_VariableStringBuffer("mapname", mapname, sizeof mapname);
-	if (com_rend2.integer == 1)
-	{
-		for (size_t i = 0; i < ARRAY_LEN(rend2NoWeatherMaps); i++)
-		{
-			if (!Q_stricmp(mapname, rend2NoWeatherMaps[i]))
-			{
-				return;
-			}
-		}
-	}
-
-	const int num = G_WeatherReadMapFile(commands, G_WEATHER_MAX_COMMANDS);
-	if (num > 0)
-	{
-		G_SetWeather(commands, num, qfalse);
-	}
-}
-
-static void G_WeatherUsage(const gentity_t* ent)
-{
-	const char* text =
-		"usage: weather <type>   sets the server weather for everybody\n"
-		"  clear (or 0, none) | default (the map's weather) | snow (1) | rain (2) | lava (3) | sand (4) |\n"
-		"  heavyrainfog (5) | fog (6) | acidrain (7) | wind (8) | spacedust (9) |\n"
-		"  lightrain | heavyrain | light_fog | gustingwind | Sandstorm\n";
-
-	// the weather strings everybody runs, what the weather damage sees now and whether the asking player is outside
-	char list[256] = { 0 };
-	char s[MAX_STRING_CHARS] = { 0 };
-	for (int i = 1; i < MAX_FX; i++)
-	{
-		trap->GetConfigstring(CS_EFFECTS + i, s, sizeof s);
-		if (s[0] == '*')
-		{
-			Q_strcat(list, sizeof list, va(" [%s]", s + 1));
-		}
-	}
-	const char* state = va("Server weather:%s\nacid rain %s (g_acidRainDamage %d), lava %s (g_lavaWeatherDamage %d)%s\n",
-		list[0] ? list : " none", BG_WeatherOutsidePain() ? "on" : "off", g_acidRainDamage.integer,
-		BG_WeatherLava() ? "on" : "off", g_lavaWeatherDamage.integer,
-		ent && ent->client ? (BG_IsOutside(ent->r.currentOrigin, ent->s.number) ? ", you are outside" : ", you are inside") : "");
-
-	if (ent)
-	{
-		trap->SendServerCommand(ent - g_entities, va("print \"%s%s\"", text, state));
-	}
-	else
-	{
-		trap->Print("%s%s", text, state);
-	}
-}
-
-/*
-=================
-G_WeatherCommand_f
-
-"weather <type>" from the server console (ent NULL) or a client (g_cmds.c, which checks it is allowed).
-The named types keep their old meaning (sand = wind + sand, fog = heavyrainfog), numbers are the menu's presets.
-=================
-*/
-void G_WeatherCommand_f(const gentity_t* ent)
-{
-	char arg[MAX_TOKEN_CHARS] = { 0 };
-	const char* commands[G_WEATHER_MAX_COMMANDS] = { 0 };
-	int num = 0;
-
-	trap->Argv(1, arg, sizeof arg);
-
-	if (!arg[0])
-	{
-		G_WeatherUsage(ent);
-		return;
-	}
-
-	if (!Q_stricmp(arg, "clear") || !Q_stricmp(arg, "none") || !Q_stricmp(arg, "off") || !strcmp(arg, "0"))
-	{
-		// nothing
-	}
-	else if (!Q_stricmp(arg, "default") || !Q_stricmp(arg, "map"))
-	{
-		// the map's weather again: its entities' weather strings (copied, they come after the "clear"), then the file
-		char s[MAX_STRING_CHARS] = { 0 };
-		static char entityWeather[G_WEATHER_MAX_COMMANDS][MAX_QPATH];
-
-		for (int i = 1; i < MAX_FX && num < G_WEATHER_MAX_COMMANDS; i++)
-		{
-			trap->GetConfigstring(CS_EFFECTS + i, s, sizeof s);
-			if (s[0] == '*' && !G_WeatherIsOwned(i))
-			{
-				Q_strncpyz(entityWeather[num], s + 1, sizeof entityWeather[num]);
-				commands[num] = entityWeather[num];
-				num++;
-			}
-		}
-		if (g_AllowWeather.integer == 1)
-		{
-			num += G_WeatherReadMapFile(commands + num, G_WEATHER_MAX_COMMANDS - num);
-		}
-	}
-	else if (!Q_stricmp(arg, "rain"))
-	{
-		commands[num++] = "rain 500";
-	}
-	else if (!Q_stricmp(arg, "sand") || !Q_stricmp(arg, "sandstorm"))
-	{
-		commands[num++] = "wind";
-		commands[num++] = "sand";
-	}
-	else if (!Q_stricmp(arg, "fog"))
-	{
-		commands[num++] = "heavyrainfog";
-	}
-	else if (!Q_stricmp(arg, "spacedust"))
-	{
-		commands[num++] = "spacedust 4000";
-	}
-	else if (!Q_stricmp(arg, "acidrain"))
-	{
-		commands[num++] = "acidrain 500";
-	}
-	else
-	{
-		const char* command = G_WeatherCommandForWord(arg);
-		if (!command)
-		{
-			G_WeatherUsage(ent);
-			return;
-		}
-		commands[num++] = command;
-	}
-
-	G_SetWeather(commands, num, qtrue);
-
-	if (ent)
-	{
-		trap->SendServerCommand(ent - g_entities, va("print \"Server weather: %s\n\"", arg));
-	}
-	else
-	{
-		trap->Print("Server weather: %s\n", arg);
-	}
-}
-
-/*
-=================
-G_WeatherSetWord
-
-The server weather for one word of the "weather" command ("clear", "default", "rain", "2" ...); qfalse when the word is
-no weather. The named types keep their old meaning (sand = wind + sand, fog = heavyrainfog), numbers are the menu's
-presets. Also what a mission script's weather change sets (g_ICARUScb.c, SET_CONSOLE_COMMAND).
-=================
-*/
-qboolean G_WeatherSetWord(const char* arg)
-{
-	const char* commands[G_WEATHER_MAX_COMMANDS] = { 0 };
-	int num = 0;
-
-	if (!arg || !arg[0])
-	{
-		return qfalse;
-	}
-
-	if (!Q_stricmp(arg, "clear") || !Q_stricmp(arg, "none") || !Q_stricmp(arg, "off") || !strcmp(arg, "0"))
-	{
-		// nothing
-	}
-	else if (!Q_stricmp(arg, "default") || !Q_stricmp(arg, "map"))
-	{
-		// the map's weather again: its entities' weather strings (copied, they come after the "clear"), then the file
-		char s[MAX_STRING_CHARS] = { 0 };
-		static char entityWeather[G_WEATHER_MAX_COMMANDS][MAX_QPATH];
-
-		for (int i = 1; i < MAX_FX && num < G_WEATHER_MAX_COMMANDS; i++)
-		{
-			trap->GetConfigstring(CS_EFFECTS + i, s, sizeof s);
-			if (s[0] == '*' && !G_WeatherIsOwned(i))
-			{
-				Q_strncpyz(entityWeather[num], s + 1, sizeof entityWeather[num]);
-				commands[num] = entityWeather[num];
-				num++;
-			}
-		}
-		if (g_AllowWeather.integer == 1)
-		{
-			num += G_WeatherReadMapFile(commands + num, G_WEATHER_MAX_COMMANDS - num);
-		}
-	}
-	else if (!Q_stricmp(arg, "rain"))
-	{
-		commands[num++] = "rain 500";
-	}
-	else if (!Q_stricmp(arg, "sand") || !Q_stricmp(arg, "sandstorm"))
-	{
-		commands[num++] = "wind";
-		commands[num++] = "sand";
-	}
-	else if (!Q_stricmp(arg, "fog"))
-	{
-		commands[num++] = "heavyrainfog";
-	}
-	else if (!Q_stricmp(arg, "spacedust"))
-	{
-		commands[num++] = "spacedust 4000";
-	}
-	else if (!Q_stricmp(arg, "acidrain"))
-	{
-		commands[num++] = "acidrain 500";
-	}
-	else
-	{
-		const char* command = G_WeatherCommandForWord(arg);
-		if (!command)
-		{
-			return qfalse;
-		}
-		commands[num++] = command;
-	}
-
-	G_SetWeather(commands, num, qtrue);
-	return qtrue;
-}
+// (the server weather - "weather" command, map default weather: g_weather.c, as MD9 - 2026-12-11)
 
 void G_Rename_Player(gentity_t* player, const char* newname)
 {
@@ -1820,6 +1324,35 @@ static void Svcmd_MissionContinue_f(void)
 	}
 }
 
+// "missionplayers": who is in the mission and how he is doing, one line per client - for the host's console and to
+// look at a mission with several players from outside (rcon): loading or in, team, health, down or dead, where he
+// stands and on what
+static void Svcmd_MissionPlayers_f(void)
+{
+	extern qboolean G_MissionIsDowned(int clientNum);
+	static const char* const teamNames[] = { "free", "red", "blue", "spectator" };
+
+	trap->Print("map time %.1f s\n", (level.time - level.startTime) / 1000.0f);
+	for (int i = 0; i < level.maxclients; i++)
+	{
+		const gentity_t* ent = &g_entities[i];
+		if (!ent->client || ent->client->pers.connected == CON_DISCONNECTED)
+		{
+			continue;
+		}
+		const gclient_t* cl = ent->client;
+		const int team = cl->sess.sessionTeam;
+		const char* state = cl->pers.connected != CON_CONNECTED ? "loading"
+			: team == TEAM_SPECTATOR ? "watching"
+			: cl->ps.pm_type == PM_DEAD || ent->health <= 0 ? "dead"
+			: G_MissionIsDowned(i) ? "down" : "up";
+		trap->Print("%2i %-8s %-9s health %3i  at %.0f %.0f %.0f  on %i%s  %s" S_COLOR_WHITE "\n", i, state,
+			team >= 0 && team < (int)ARRAY_LEN(teamNames) ? teamNames[team] : "?", ent->health,
+			cl->ps.origin[0], cl->ps.origin[1], cl->ps.origin[2], cl->ps.groundEntityNum,
+			ent->r.svFlags & SVF_BOT ? "  bot" : "", cl->pers.netname);
+	}
+}
+
 // "runscript [<ent targetname>] <script>": run a script on an entity, as SP's cheat command of the same name (without a
 // targetname: on the first player). Developer command (sv_cheats 1), e.g. to try one set field of a mission script
 static void Svcmd_RunScript_f(void)
@@ -1919,9 +1452,635 @@ static void Svcmd_Use_f(void)
 	G_UseTargets2(player, player, name);
 }
 
+// "missionents": a map's building blocks from outside (the host's console, rcon) - what is there and in what state.
+//   missionents                    the players' keys, and how many entities of each class there are
+//   missionents <text>             every entity whose classname or targetname has <text> ("keys": whoever carries a
+//                                  key, every key that lies about, every panel)
+//   missionents use <nr> [<cl>]    use entity <nr> as client <cl> does (default: the first player there is);
+//                                  <nr> may be a text instead: the first entity whose class or name has it
+//   missionents touch <nr> [<cl>]  entity <nr> is touched by that client
+//   missionents hurt <nr> <dmg> [sniper]   damage entity <nr>, from that player ("sniper": as the sniper shot)
+//   missionents hurt <nr> <dmg> <nr2>      ... a blaster hit from entity <nr2> (an NPC hit by another one)
+//   missionents shot [<cl>]        what a shot from client <cl>'s eye along his view hits, and how far he sees
+//   missionents fire <pitch> <yaw> <wp> [<cl>]   that client fires weapon <wp> along pitch / yaw (and its missiles)
+//   missionents aim <nr> [<cl> [<dist>]]   turn that client's view at entity <nr> (and say whether he aims at it now);
+//                                  <dist>: first move him that far from it, towards where he stands
+//   missionents npc <nr>           what NPC <nr> is doing: movement, behaviour, goal, the script tasks he waits for
+//   missionents put <nr> x y z [vx vy vz]   put entity <nr> there (a client with that speed)
+//   missionents node <n> [<n2>]    waypoint node <n>: where, its edges (cost, failed); <n2>: path cost and next node to it
+static gentity_t* MissionEnts_Player(const int argNum)
+{
+	char arg[16];
+
+	if (trap->Argc() > argNum)
+	{
+		trap->Argv(argNum, arg, sizeof arg);
+		const int num = atoi(arg);
+		if (num >= 0 && num < level.maxclients && g_entities[num].inuse && g_entities[num].client)
+		{
+			return &g_entities[num];
+		}
+		return NULL;
+	}
+	for (int i = 0; i < level.maxclients; i++)
+	{
+		if (g_entities[i].inuse && g_entities[i].client && g_entities[i].client->pers.connected == CON_CONNECTED
+			&& g_entities[i].client->sess.sessionTeam != TEAM_SPECTATOR)
+		{
+			return &g_entities[i];
+		}
+	}
+	return NULL;
+}
+
+static void MissionEnts_Line(const gentity_t* ent)
+{
+	const float* org = ent->client ? ent->client->ps.origin : ent->r.currentOrigin;
+	const float* ang = ent->client ? ent->client->ps.viewangles : ent->r.currentAngles;
+	vec3_t mid;
+
+	if (ent->r.bmodel && ent->r.linked && VectorCompare(org, vec3_origin))
+	{
+		// brushes without an origin of their own: the middle of where they are
+		VectorAdd(ent->r.absmin, ent->r.absmax, mid);
+		VectorScale(mid, 0.5f, mid);
+		org = mid;
+	}
+
+	trap->Print("%4i %s", ent->s.number, ent->classname ? ent->classname : "?");
+	if (ent->targetname && ent->targetname[0])
+	{
+		trap->Print(" \"%s\"", ent->targetname);
+	}
+	trap->Print("  at %.0f %.0f %.0f  ang %.0f %.0f %.0f  hp %i  flags %i  cont %x  state %i  count %i", org[0], org[1],
+		org[2], ang[0], ang[1], ang[2], ent->health, ent->spawnflags, ent->r.contents, ent->moverState, ent->count);
+	if (ent->client)
+	{
+		trap->Print("  shield %i", ent->client->ps.stats[STAT_ARMOR]);
+		if (ent->s.powerups)
+		{
+			trap->Print("  powerups %x", ent->s.powerups); // (bits: 1 << PW_...)
+		}
+		if (ent->s.eType == ET_NPC)
+		{
+			trap->Print("  team %i/%i", ent->client->playerTeam, ent->client->enemyTeam);
+			if (ent->enemy)
+			{
+				trap->Print("  enemy %i", ent->enemy->s.number);
+			}
+			if (ent->NPC && (ent->NPC->confusionTime > level.time || ent->NPC->charmedTime > level.time))
+			{
+				trap->Print(ent->NPC->charmedTime > level.time ? "  charmed" : "  confused");
+			}
+			if (ent->behaviorSet[BSET_MINDTRICK] && ent->behaviorSet[BSET_MINDTRICK][0])
+			{
+				trap->Print("  mindtrick \"%s\"", ent->behaviorSet[BSET_MINDTRICK]);
+			}
+		}
+		else
+		{
+			trap->Print("  force %i trick %i", ent->client->ps.fd.forcePower, ent->client->ps.fd.forcePowerLevel[FP_TELEPATHY]);
+			if (ent->enemy)
+			{
+				trap->Print("  enemy %i", ent->enemy->s.number);
+			}
+			// (his gear: weapon in hand, owned weapons, the levels of all force powers in forcePowers_t order - heal,
+			// levitation ... sight, saber offense, saber defense, saber throw, stasis ...)
+			char levels[NUM_FORCE_POWERS + 1] = { 0 };
+			for (int fp = 0; fp < NUM_FORCE_POWERS; fp++)
+			{
+				levels[fp] = (char)('0' + Com_Clampi(0, 9, ent->client->ps.fd.forcePowerLevel[fp]));
+			}
+			trap->Print("  wp %i weapons %x/%x known %x levels %s%s%s", ent->client->ps.weapon,
+				ent->client->ps.stats[STAT_WEAPONS], ent->client->ps.stats[STAT_WEAPONS2], ent->client->ps.fd.forcePowersKnown,
+				levels, ent->flags & FL_LOCK_PLAYER_WEAPONS ? "  locked" : "",
+				ent->client->ps.userInt3 & 1 << FLAG_USEHINT ? "  usehint" : "");
+			// (the gravity he has (a script's target_gravity_change), a script's lock on all players: SET_PLAYER_LOCKED)
+			extern qboolean player_locked;
+			trap->Print("  grav %i%s", ent->client->ps.gravity, player_locked ? "  playerlocked" : "");
+		}
+	}
+	if (ent->message && ent->message[0])
+	{
+		trap->Print("  key \"%s\"", ent->message);
+	}
+	trap->Print("%s%s%s%s%s%s%s\n", ent->r.linked ? "" : "  unlinked", ent->use ? "  use" : "", ent->touch ? "  touch" : "",
+		ent->flags & FL_INACTIVE ? "  inactive" : "", ent->s.eFlags & EF_NODRAW ? "  nodraw" : "",
+		ent->r.svFlags & SVF_NOCLIENT ? "  notsent" : "", ent->s.model_index2 ? (ent->s.modelGhoul2 ? "  model2(g2)" : "  model2") : "");
+}
+
+static void Svcmd_MissionEnts_f(void)
+{
+	extern void INV_KeysPrint(void);
+	extern stringID_table_t animTable[MAX_ANIMATIONS + 1];
+	char arg[MAX_TOKEN_CHARS] = { 0 };
+
+	if (trap->Argc() > 1)
+	{
+		trap->Argv(1, arg, sizeof arg);
+	}
+
+	if (!arg[0])
+	{
+		INV_KeysPrint();
+		for (int i = 0; i < level.num_entities; i++)
+		{
+			const gentity_t* ent = &g_entities[i];
+			int j, n = 0;
+
+			if (!ent->inuse || !ent->classname)
+			{
+				continue;
+			}
+			for (j = 0; j < i; j++)
+			{
+				if (g_entities[j].inuse && g_entities[j].classname && !Q_stricmp(g_entities[j].classname, ent->classname))
+				{
+					break;
+				}
+			}
+			if (j < i)
+			{
+				continue; // counted with the first of its class
+			}
+			for (j = i; j < level.num_entities; j++)
+			{
+				if (g_entities[j].inuse && g_entities[j].classname && !Q_stricmp(g_entities[j].classname, ent->classname))
+				{
+					n++;
+				}
+			}
+			trap->Print("%4i %s\n", n, ent->classname);
+		}
+		return;
+	}
+
+	if (!Q_stricmp(arg, "use") || !Q_stricmp(arg, "hurt") || !Q_stricmp(arg, "touch"))
+	{
+		char numArg[MAX_QPATH] = { 0 };
+		const qboolean hurt = !Q_stricmp(arg, "hurt") ? qtrue : qfalse;
+		gentity_t* who = MissionEnts_Player(hurt ? 99 : 3);
+
+		trap->Argv(2, numArg, sizeof numArg);
+		int num = atoi(numArg);
+		if (numArg[0] && !isdigit((unsigned char)numArg[0]))
+		{
+			// not a number: the first entity whose classname or targetname has that text
+			for (num = MAX_CLIENTS; num < level.num_entities; num++)
+			{
+				const gentity_t* e = &g_entities[num];
+				if (e->inuse && ((e->classname && Q_stristr(e->classname, numArg)) || (e->targetname && Q_stristr(e->targetname, numArg))))
+				{
+					break;
+				}
+			}
+		}
+		if (trap->Argc() < 3 || num < 0 || num >= level.num_entities || !g_entities[num].inuse)
+		{
+			trap->Print("missionents %s: no entity %s\n", arg, numArg);
+			return;
+		}
+		gentity_t* ent = &g_entities[num];
+		if (!who)
+		{
+			trap->Print("missionents %s: no player\n", arg);
+			return;
+		}
+		if (hurt)
+		{
+			char dmgArg[16] = { 0 }, modArg[16] = { 0 };
+
+			trap->Argv(3, dmgArg, sizeof dmgArg);
+			trap->Argv(4, modArg, sizeof modArg);
+			// (a player is hurt by the world: from a team mate the missions' friendly fire rule would stop it)
+			// ("kill": through any protection - the god cheat, a script's invincibility; "sniper" / "saber": that kind of hit)
+			gentity_t* attacker = num < MAX_CLIENTS ? &g_entities[ENTITYNUM_WORLD] : who;
+			const qboolean kill = !Q_stricmp(modArg, "kill") ? qtrue : qfalse;
+			if (isdigit((unsigned char)modArg[0]))
+			{
+				// a hit from that entity (an NPC shot by another one: a team mate's stray bolt)
+				const int from = atoi(modArg);
+				if (from < 0 || from >= level.num_entities || !g_entities[from].inuse)
+				{
+					trap->Print("missionents hurt: no entity %s\n", modArg);
+					return;
+				}
+				G_Damage(ent, &g_entities[from], &g_entities[from], NULL, NULL, atoi(dmgArg), 0, MOD_BLASTER);
+			}
+			else
+			{
+				G_Damage(ent, attacker, attacker, NULL, NULL, atoi(dmgArg), kill ? DAMAGE_NO_PROTECTION : 0,
+					kill ? MOD_SUICIDE : !Q_stricmp(modArg, "sniper") ? MOD_DISRUPTOR_SNIPER
+					: !Q_stricmp(modArg, "saber") ? MOD_SABER : MOD_UNKNOWN);
+			}
+		}
+		else if (!Q_stricmp(arg, "touch"))
+		{
+			if (ent->touch)
+			{
+				trace_t tr;
+
+				memset(&tr, 0, sizeof tr);
+				ent->touch(ent, who, &tr);
+			}
+		}
+		else
+		{
+			GlobalUse(ent, who, who);
+		}
+		if (ent->inuse)
+		{
+			MissionEnts_Line(ent);
+		}
+		else
+		{
+			trap->Print("%4i is gone\n", num);
+		}
+		return;
+	}
+
+	if (!Q_stricmp(arg, "shot"))
+	{
+		gentity_t* who = MissionEnts_Player(2);
+		trace_t tr;
+		vec3_t start, end, fwd;
+
+		if (!who)
+		{
+			trap->Print("missionents shot: no player\n");
+			return;
+		}
+		VectorCopy(who->client->ps.origin, start);
+		start[2] += who->client->ps.viewheight;
+		AngleVectors(who->client->ps.viewangles, fwd, NULL, NULL);
+		VectorMA(start, 8192.0f, fwd, end);
+		trap->Trace(&tr, start, NULL, NULL, end, who->s.number, MASK_SHOT, qfalse, 0, 0);
+		trap->Print("shot mask %x: %.0f units, hits %i %s, contents %x, at %.0f %.0f %.0f\n", MASK_SHOT, tr.fraction * 8192.0f,
+			tr.entityNum, tr.entityNum < ENTITYNUM_MAX_NORMAL && g_entities[tr.entityNum].classname
+			? g_entities[tr.entityNum].classname
+			: tr.entityNum == ENTITYNUM_WORLD ? "world" : "-", tr.contents, tr.endpos[0], tr.endpos[1], tr.endpos[2]);
+		// and how far he sees along it (what the NPCs' eyes and a mind trick go by)
+		trap->Trace(&tr, start, NULL, NULL, end, who->s.number, MASK_OPAQUE | CONTENTS_BODY, qfalse, 0, 0);
+		trap->Print("sight mask %x: %.0f units, hits %i %s, contents %x, at %.0f %.0f %.0f\n", MASK_OPAQUE | CONTENTS_BODY,
+			tr.fraction * 8192.0f, tr.entityNum, tr.entityNum < ENTITYNUM_MAX_NORMAL && g_entities[tr.entityNum].classname
+			? g_entities[tr.entityNum].classname
+			: tr.entityNum == ENTITYNUM_WORLD ? "world" : "-", tr.contents, tr.endpos[0], tr.endpos[1], tr.endpos[2]);
+		return;
+	}
+
+	if (!Q_stricmp(arg, "fire") && trap->Argc() > 4)
+	{
+		// one shot of weapon <wp> from client <cl>'s eye along pitch / yaw, and the missiles it made (a test with no
+		// one at the keys: does a bolt burst, bounce...): missionents fire <pitch> <yaw> <wp> [<cl> [alt]]
+		// (2026-12-10: <cl> may be an NPC - its number, or the first living one whose name / NPC type has that text -
+		// for its damage; pitch "ziel": aimed at the first player's eyes, or with a name for yaw at that NPC's; each
+		// missile's damage is printed)
+		static qboolean hadMissile[MAX_GENTITIES];
+		char pitchArg[16] = { 0 }, yawArg[16] = { 0 }, wpArg[16] = { 0 }, clArg[MAX_QPATH] = { 0 }, altArg[16] = { 0 };
+		gentity_t* who = NULL;
+		vec3_t angles = { 0 };
+
+		trap->Argv(2, pitchArg, sizeof pitchArg);
+		trap->Argv(3, yawArg, sizeof yawArg);
+		trap->Argv(4, wpArg, sizeof wpArg);
+		trap->Argv(5, clArg, sizeof clArg);
+		trap->Argv(6, altArg, sizeof altArg);
+		const int wp = atoi(wpArg);
+		const qboolean alt = !Q_stricmp(altArg, "alt") ? qtrue : qfalse;
+		if (clArg[0] && (!isdigit((unsigned char)clArg[0]) || atoi(clArg) >= MAX_CLIENTS))
+		{
+			for (int i = MAX_CLIENTS; i < level.num_entities && !who; i++)
+			{
+				gentity_t* e = &g_entities[i];
+				if (e->inuse && e->client && e->NPC && e->health > 0 && (isdigit((unsigned char)clArg[0]) ? i == atoi(clArg)
+					: (e->targetname && Q_stristr(e->targetname, clArg)) || (e->NPC_type && Q_stristr(e->NPC_type, clArg))))
+				{
+					who = e;
+				}
+			}
+		}
+		else
+		{
+			who = MissionEnts_Player(5);
+		}
+		if (!who || who->health <= 0 || wp <= WP_NONE || wp >= WP_NUM_WEAPONS)
+		{
+			trap->Print("missionents fire: no living player / NPC %s or no weapon %s\n", clArg, wpArg);
+			return;
+		}
+		for (int i = 0; i < MAX_GENTITIES; i++)
+		{
+			hadMissile[i] = g_entities[i].inuse && g_entities[i].s.eType == ET_MISSILE ? qtrue : qfalse;
+		}
+		const gentity_t* target = MissionEnts_Player(99);
+		if (!Q_stricmp(pitchArg, "ziel") && yawArg[0] && !isdigit((unsigned char)yawArg[0]) && yawArg[0] != '-')
+		{
+			// "ziel <name>": at the first living NPC whose name / NPC type has that text
+			target = NULL;
+			for (int i = MAX_CLIENTS; i < level.num_entities && !target; i++)
+			{
+				const gentity_t* e = &g_entities[i];
+				if (e != who && e->inuse && e->client && e->NPC && e->health > 0
+					&& ((e->targetname && Q_stristr(e->targetname, yawArg)) || (e->NPC_type && Q_stristr(e->NPC_type, yawArg))))
+				{
+					target = e;
+				}
+			}
+		}
+		if (!Q_stricmp(pitchArg, "ziel") && target && target != who)
+		{
+			vec3_t from, to, dir;
+
+			VectorCopy(who->client->ps.origin, from);
+			from[2] += who->client->ps.viewheight;
+			VectorCopy(target->client->ps.origin, to);
+			to[2] += target->client->ps.viewheight;
+			VectorSubtract(to, from, dir);
+			vectoangles(dir, angles);
+		}
+		else
+		{
+			angles[PITCH] = atof(pitchArg);
+			angles[YAW] = atof(yawArg);
+		}
+		SetClientViewAngle(who, angles);
+		who->client->ps.weapon = wp;
+		who->s.weapon = wp;
+		if (alt && wp == WP_DISRUPTOR)
+		{
+			who->client->ps.zoomMode = 1; // (its alt shot only comes zoomed, WP_FireDisruptor - a sniper NPC zooms too)
+		}
+		FireWeapon(who, alt);
+		for (int i = 0; i < level.num_entities; i++)
+		{
+			const gentity_t* m = &g_entities[i];
+			if (m->inuse && m->s.eType == ET_MISSILE && !hadMissile[i] && m->r.ownerNum == who->s.number)
+			{
+				MissionEnts_Line(m);
+				trap->Print("        speed %.0f %.0f %.0f  bounces %i  damage %i  splash %i over %i\n", m->s.pos.trDelta[0],
+					m->s.pos.trDelta[1], m->s.pos.trDelta[2], m->bounceCount, m->damage, m->splashDamage, m->splashRadius);
+			}
+		}
+		return;
+	}
+
+	if (!Q_stricmp(arg, "aim") && trap->Argc() > 2)
+	{
+		// turn client <cl>'s view at the middle of entity <nr>: missionents aim <nr> [<cl>]
+		char numArg[16] = { 0 };
+		gentity_t* who = MissionEnts_Player(3);
+		vec3_t eye, mid, dir, angles;
+
+		trap->Argv(2, numArg, sizeof numArg);
+		const int num = atoi(numArg);
+		if (num < 0 || num >= level.num_entities || !g_entities[num].inuse || !who)
+		{
+			trap->Print("missionents aim: no entity %s or no player\n", numArg);
+			return;
+		}
+		const gentity_t* ent = &g_entities[num];
+		VectorAdd(ent->r.absmin, ent->r.absmax, mid);
+		VectorScale(mid, 0.5f, mid);
+		if (trap->Argc() > 4)
+		{
+			// "missionents aim <nr> <cl> <dist>": first put him <dist> units behind it - away from the NPC's goal, else
+			// on the line back to where he stands (short of walls) - to follow someone a script walks
+			char distArg[16] = { 0 };
+			trace_t tr;
+			vec3_t away, dest;
+
+			trap->Argv(4, distArg, sizeof distArg);
+			if (ent->NPC && ent->NPC->goalEntity)
+			{
+				VectorSubtract(ent->r.currentOrigin, ent->NPC->goalEntity->r.currentOrigin, away);
+			}
+			else
+			{
+				VectorSubtract(who->client->ps.origin, ent->r.currentOrigin, away);
+			}
+			away[2] = 0.0f;
+			VectorNormalize(away);
+			VectorMA(ent->r.currentOrigin, (float)atof(distArg), away, dest);
+			dest[2] = ent->r.currentOrigin[2] + 8.0f;
+			trap->UnlinkEntity((sharedEntity_t*)who); // (his own body would stop the trace)
+			trap->Trace(&tr, ent->r.currentOrigin, who->r.mins, who->r.maxs, dest, num, MASK_PLAYERSOLID, qfalse, 0, 0);
+			if (!tr.startsolid)
+			{
+				VectorCopy(tr.endpos, who->client->ps.origin);
+				VectorCopy(tr.endpos, who->r.currentOrigin);
+			}
+			trap->LinkEntity((sharedEntity_t*)who);
+		}
+		VectorCopy(who->client->ps.origin, eye);
+		eye[2] += who->client->ps.viewheight;
+		VectorSubtract(mid, eye, dir);
+		vectoangles(dir, angles);
+		SetClientViewAngle(who, angles);
+		trap->Print("missionents aim: client %i looks at %i (%.0f units), aimed at: %s\n", who->s.number, num,
+			VectorLength(dir), G_PlayerAimsAt(num) ? "yes" : "no");
+		return;
+	}
+
+	if (!Q_stricmp(arg, "npc") && trap->Argc() > 2)
+	{
+		// what an NPC is doing: missionents npc <nr>
+		char numArg[16] = { 0 };
+
+		trap->Argv(2, numArg, sizeof numArg);
+		const int num = atoi(numArg);
+		if (trap->Argc() < 3 || num < 0 || num >= level.num_entities || !g_entities[num].inuse || !g_entities[num].client
+			|| !g_entities[num].NPC)
+		{
+			trap->Print("missionents npc: no NPC %s\n", numArg);
+			return;
+		}
+		const gentity_t* ent = &g_entities[num];
+		const playerState_t* ps = &ent->client->ps;
+		const gentity_t* goal = ent->NPC->goalEntity;
+		trace_t tr;
+
+		MissionEnts_Line(ent);
+		trap->Trace(&tr, ps->origin, ent->r.mins, ent->r.maxs, ps->origin, ent->s.number, ent->clipmask, qfalse, 0, 0);
+		trap->Print("     vel %.0f %.0f %.0f  ground %i  pm_type %i  pm_flags %x  in solid %i (ent %i)  clip %x  box %.0f %.0f %.0f / %.0f %.0f %.0f\n",
+			ps->velocity[0], ps->velocity[1], ps->velocity[2], ps->groundEntityNum, ps->pm_type, ps->pm_flags,
+			tr.startsolid, tr.entityNum, ent->clipmask, ent->r.mins[0], ent->r.mins[1], ent->r.mins[2], ent->r.maxs[0],
+			ent->r.maxs[1], ent->r.maxs[2]);
+		trap->Print("     bstate %i  temp %i  default %i  scriptFlags %x%s  aiFlags %x  weapon %i  legs %s (%i ms)  torso %s (%i ms)  cmd %i %i %i buttons %x\n",
+			ent->NPC->behaviorState, ent->NPC->tempBehavior, ent->NPC->defaultBehavior, ent->NPC->scriptFlags,
+			G_PlayerAimsAt(num) ? " (aimed at)" : "",
+			ent->NPC->aiFlags, ps->weapon, ps->legsAnim >= 0 && ps->legsAnim < MAX_ANIMATIONS ? animTable[ps->legsAnim].name : "?",
+			ps->legsTimer, ps->torsoAnim >= 0 && ps->torsoAnim < MAX_ANIMATIONS ? animTable[ps->torsoAnim].name : "?",
+			ps->torsoTimer, ent->client->pers.cmd.forwardmove, ent->client->pers.cmd.rightmove, ent->client->pers.cmd.upmove,
+			ent->client->pers.cmd.buttons);
+		if (goal)
+		{
+			trap->Print("     goal %i %s \"%s\" at %.0f %.0f %.0f  radius %i  away %.0f\n", goal->s.number,
+				goal->classname ? goal->classname : "?", goal->targetname ? goal->targetname : "", goal->r.currentOrigin[0],
+				goal->r.currentOrigin[1], goal->r.currentOrigin[2], ent->NPC->goalRadius,
+				Distance(goal->r.currentOrigin, ps->origin));
+			// the waypoint net (NAVNEW_MoveToGoal): his node and the goal's, the nearest ones now, the path between them
+			const int nearMe = trap->Nav_GetNearestNode((sharedEntity_t*)ent, ent->waypoint, NF_CLEAR_PATH, WAYPOINT_NONE);
+			const int nearGoal = goal->client ? trap->Nav_GetNearestNode((sharedEntity_t*)goal, goal->waypoint, NF_CLEAR_PATH, WAYPOINT_NONE)
+				: trap->Nav_GetNearestNode((sharedEntity_t*)goal, WAYPOINT_NONE, 0, WAYPOINT_NONE);	// (the clear-path test, also
+			// the one from its last node, needs a client: a navgoal crashed it)
+			vec3_t at = { 0 };
+			trap->Print("     nav: %i nodes  his node %i (nearest %i", trap->Nav_GetNumNodes(), ent->waypoint, nearMe);
+			if (nearMe >= 0)
+			{
+				trap->Nav_GetNodePosition(nearMe, at);
+				trap->Print(" at %.0f %.0f %.0f, %i edges", at[0], at[1], at[2], trap->Nav_GetNodeNumEdges(nearMe));
+			}
+			trap->Print(")  goal node %i (nearest %i", goal->waypoint, nearGoal);
+			if (nearGoal >= 0)
+			{
+				trap->Nav_GetNodePosition(nearGoal, at);
+				trap->Print(" at %.0f %.0f %.0f", at[0], at[1], at[2]);
+			}
+			trap->Print(")  path cost %i  no-node wait %i / %i ms\n", nearMe >= 0 && nearGoal >= 0 ? trap->Nav_GetPathCost(nearMe, nearGoal) : -1,
+				ent->noWaypointTime - level.time, goal->noWaypointTime - level.time);
+		}
+		trap->Print("     waiting for:");
+		for (int i = 0; i < NUM_TIDS; i++)
+		{
+			if (ent->taskID[i] != -1)
+			{
+				trap->Print(" task %i", i);
+			}
+		}
+		trap->Print("\n");
+		return;
+	}
+
+	if (!Q_stricmp(arg, "node") && trap->Argc() > 2)
+	{
+		// a waypoint node and its edges: missionents node <n> [<n2>]
+		char numArg[16] = { 0 };
+		vec3_t at = { 0 };
+
+		trap->Argv(2, numArg, sizeof numArg);
+		const int node = atoi(numArg);
+		if (node < 0 || node >= trap->Nav_GetNumNodes())
+		{
+			trap->Print("missionents node: no node %s (%i nodes)\n", numArg, trap->Nav_GetNumNodes());
+			return;
+		}
+		trap->Nav_GetNodePosition(node, at);
+		const int edges = trap->Nav_GetNodeNumEdges(node);
+		trap->Print("node %i at %.0f %.0f %.0f  radius %i  %i edges\n", node, at[0], at[1], at[2], trap->Nav_GetNodeRadius(node),
+			edges);
+		for (int i = 0; i < edges; i++)
+		{
+			const int other = trap->Nav_GetNodeEdge(node, i);
+			if (other < 0 || other >= trap->Nav_GetNumNodes())
+			{
+				trap->Print("  -> %i (not a node)\n", other);
+				continue;
+			}
+			trap->Nav_GetNodePosition(other, at);
+			trap->Print("  -> %i at %.0f %.0f %.0f  cost %i  failed %i\n", other, at[0], at[1], at[2],
+				trap->Nav_GetEdgeCost(node, other), trap->Nav_EdgeFailed(node, other));
+		}
+		if (trap->Argc() > 3)
+		{
+			trap->Argv(3, numArg, sizeof numArg);
+			const int to = atoi(numArg);
+			if (to >= 0 && to < trap->Nav_GetNumNodes())
+			{
+				trap->Print("  path to %i: cost %i  next node %i\n", to, trap->Nav_GetPathCost(node, to),
+					trap->Nav_GetBestNode(node, to, NODE_NONE));
+				// what stands between the two: NAVNEW_TestNodeConnectionBlocked's box (a player's, STEPSIZE up), once against
+				// the world and the bodies, once against bodies only (as it is when it marks an edge failed)
+				const vec3_t boxMins = { -15, -15, DEFAULT_MINS_2 + STEPSIZE }, boxMaxs = { 15, 15, DEFAULT_MAXS_2 };
+				vec3_t toAt = { 0 };
+				trap->Nav_GetNodePosition(node, at);
+				trap->Nav_GetNodePosition(to, toAt);
+				for (int pass = 0; pass < 2; pass++)
+				{
+					trace_t tr;
+					trap->Trace(&tr, at, boxMins, boxMaxs, toAt, ENTITYNUM_NONE, pass ? CONTENTS_BODY : MASK_NPCSOLID | CONTENTS_BOTCLIP,
+						qfalse, 0, 0);
+					const gentity_t* hit = tr.entityNum < ENTITYNUM_MAX_NORMAL ? &g_entities[tr.entityNum] : NULL;
+					trap->Print("  line to %i (%s): %.2f%s  hit %i %s \"%s\" at %.0f %.0f %.0f\n", to, pass ? "bodies" : "world+bodies",
+						tr.fraction, tr.startsolid ? " startsolid" : "", tr.entityNum, hit && hit->classname ? hit->classname : "",
+						hit && hit->targetname ? hit->targetname : "", tr.endpos[0], tr.endpos[1], tr.endpos[2]);
+				}
+			}
+		}
+		return;
+	}
+
+	if (!Q_stricmp(arg, "put") && trap->Argc() > 5)
+	{
+		// put entity <nr> at x y z, a client (NPC, player) with that speed: missionents put <nr> x y z [vx vy vz]
+		// (an NPC thrown over an edge, say)
+		char a[32] = { 0 };
+		vec3_t org = { 0 }, vel = { 0 };
+
+		trap->Argv(2, a, sizeof a);
+		const int num = atoi(a);
+		if (num < 0 || num >= level.num_entities || !g_entities[num].inuse)
+		{
+			trap->Print("missionents put: no entity %s\n", a);
+			return;
+		}
+		for (int i = 0; i < 3; i++)
+		{
+			trap->Argv(3 + i, a, sizeof a);
+			org[i] = atof(a);
+			if (trap->Argc() > 6 + i)
+			{
+				trap->Argv(6 + i, a, sizeof a);
+				vel[i] = atof(a);
+			}
+		}
+		gentity_t* ent = &g_entities[num];
+		if (ent->client)
+		{
+			VectorCopy(org, ent->client->ps.origin);
+			VectorCopy(vel, ent->client->ps.velocity);
+			ent->client->ps.groundEntityNum = ENTITYNUM_NONE;
+		}
+		G_SetOrigin(ent, org);
+		trap->LinkEntity((sharedEntity_t*)ent);
+		MissionEnts_Line(ent);
+		return;
+	}
+
+	const qboolean keys = !Q_stricmp(arg, "keys") ? qtrue : qfalse;
+	if (keys)
+	{
+		INV_KeysPrint();
+	}
+	for (int i = 0; i < level.num_entities; i++)
+	{
+		const gentity_t* ent = &g_entities[i];
+
+		if (!ent->inuse)
+		{
+			continue;
+		}
+		if (keys)
+		{
+			if (!(ent->message && ent->message[0] && (ent->s.eType == ET_NPC || ent->touch))
+				&& !(ent->classname && !Q_stricmp(ent->classname, "misc_security_panel")))
+			{
+				continue;
+			}
+		}
+		else if (!(ent->classname && Q_stristr(ent->classname, arg)) && !(ent->targetname && Q_stristr(ent->targetname, arg))
+			&& !(ent->script_targetname && Q_stristr(ent->script_targetname, arg)))
+		{
+			continue;
+		}
+		MissionEnts_Line(ent);
+	}
+}
+
 svcmd_t svcmds[] = {
 	{ "addbot", Svcmd_AddBot_f, qfalse },
 	{ "mission_continue", Svcmd_MissionContinue_f, qfalse },
+	{ "missionents", Svcmd_MissionEnts_f, qfalse },
+	{ "missionplayers", Svcmd_MissionPlayers_f, qfalse },
 	{ "runscript", Svcmd_RunScript_f, qfalse },
 	{ "use", Svcmd_Use_f, qfalse },
 	{ "wp_autogrid", Svcmd_WPAutoGrid_f, qfalse },

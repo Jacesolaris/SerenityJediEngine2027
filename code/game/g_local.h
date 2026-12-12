@@ -72,7 +72,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define	FL_DONT_SHOOT			  0x00002000	// Can target him, but not shoot him
 #define	FL_UNDYING				  0x00004000	// Takes damage down to 1 point, but does not die
 //#define FL_NO_SABER_RETURN		  0x00008000	//prevents NPC hilts from being auto-returned to their hand after a short time.
-#define FL_NOFORCE       		  0x00008000	
+#define FL_NOFORCE       		  0x00008000
 #define FL_LOCK_PLAYER_WEAPONS	  0x00010000	// player can't switch weapons... ask james if there's a better spot for this
 #define FL_DISINTEGRATED		  0x00020000	// marks that the corpse has already been disintegrated
 #define FL_FORCE_PULLABLE_ONLY	  0x00040000	// cannot be force pushed

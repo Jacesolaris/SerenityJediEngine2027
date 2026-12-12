@@ -3813,7 +3813,7 @@ qboolean CheckItemCanBePickedUpByNPC(const gentity_t* item, const gentity_t* pic
 		return qfalse;
 	}
 	if (item->flags & FL_DROPPED_ITEM
-		&& item->activator != &g_entities[0]
+		&& !(item->activator && item->activator->s.number < MAX_CLIENTS) // (not dropped by a player; SP: the player)
 		&& pickerupper->s.number
 		&& pickerupper->s.weapon == WP_NONE
 		&& pickerupper->enemy

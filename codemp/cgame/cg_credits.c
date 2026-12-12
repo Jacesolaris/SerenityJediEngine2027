@@ -66,7 +66,7 @@ static struct
 {
 	qboolean active;
 	int startTime; // of the cards: one after the other, CARD_MILLISECONDS each, then the scroll (the same moments on
-	               // every client, whatever its frame rate: they all leave together at the end)
+	// every client, whatever its frame rate: they all leave together at the end)
 	int endTime; // when the last of it was gone (0: not yet)
 	int nextCard, linesLeft;
 	qhandle_t font;

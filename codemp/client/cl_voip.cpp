@@ -66,7 +66,7 @@ namespace
 	constexpr int VOIP_STREAMS = MAX_CLIENTS + 1;
 	constexpr int VOIP_RING = 16384; // samples per stream at the mixer's rate (a power of two)
 	constexpr int VOIP_SPEAK_MSEC = 600; // a player counts as talking this long after his last frame (bridges the short
-	                                     // pauses between sentences, so his name does not blink in the list)
+	// pauses between sentences, so his name does not blink in the list)
 	constexpr int VOIP_PTT_TAIL_MSEC = 250; // push-to-talk keeps sending this long after the key is let go
 	constexpr int VOIP_VAD_HOLD_MSEC = 400; // voice activation keeps sending this long after the last speech
 	constexpr int VOIP_REF_RING = 1 << 17; // echo reference: 2.7 s of what the mixer plays, mono, 48 kHz
@@ -596,7 +596,7 @@ void S_VoipPaint(portable_samplepair_t* buffer, const int startTime, const int e
 		}
 	}
 
-	for (int s = 0; any && s < VOIP_STREAMS; s++)
+	for (int s = 0; any&& s < VOIP_STREAMS; s++)
 	{
 		const voipStream_t* st = &voip.stream[s];
 		if (!st->ring)

@@ -26,6 +26,7 @@ made it: as far off as the body's swing had put it, going to nothing (in the gri
 */
 #include "cg_local.h"
 #include "ghoul2/G2.h"
+#include "game/bg_sliceowned.h"
 
 #define LB_POINTS 16 // (a trunk with both arms, neck, head and the two joints of its spine: 14)
 #define LB_COUNT 64
@@ -84,6 +85,8 @@ typedef struct
 	const char* self[LB_POINTS];
 	qboolean down[LB_POINTS]; // it hangs on its parent the other way round (the trunk below the chest)
 	signed char chain_with[4]; // a trunk piece, per arm / leg: 1 its first joint goes with it, 2 the rest does (-1: not asked)
+	qboolean mask_known; // the piece's cuts have their owners: 'chain_mask' says which joints of each chain are the piece's
+	int chain_mask[6]; // bit i: the chain's joint i (-1: not asked)
 	int root_joints; // how many joints of the next chain are rigid with the root (99: all of it)
 	int chain_before; // the point the next chain's first joint comes after (a piece's cut point), -1 none
 } lbBuild_t;
@@ -119,6 +122,8 @@ typedef struct
 	vec3_t settleAt[LB_POINTS];
 	qboolean chainKnown;
 	signed char chainWith[4];
+	qboolean maskKnown; // (as chainWith, by the cuts' owners: LB_OwnedMask)
+	int chainMask[6];
 	// the run (world)
 	qboolean running;
 	vec3_t pos[LB_POINTS];
@@ -146,6 +151,7 @@ typedef struct
 	vec3_t blendMove; // the held point against where the server has that point, when let go
 	qboolean yawKept;
 	float yawQuat[4]; // the turn about the upright it kept from the swing (world): drawn turned so about its root's centre
+	int yawFadeStart; // the server runs the part as a body (g_limbbody.c): the kept turn goes, from then (0: not)
 	// cut off a held body that swings: it begins where the body was drawn - so far off where the server has it at first
 	int bornTime; // 0: not
 	vec3_t bornOff;
@@ -395,8 +401,9 @@ static int LB_Add(lbBuild_t* build, const vec3_t pos, const float radius, const 
 
 // the joints of chain 'c' from index 'from' up to (not with) 'to', and the tip past the last one if the chain is whole.
 // 'planes' / 'signs': a joint has to be on the kept side of each (sign +1: the positive side is kept).
-static void LB_AddChain(centity_t* cent, lbBuild_t* build, const int c, const int from, const int to, float (*planes)[4], const float* signs,
-	const int plane_count, const float scale)
+// ('keep_mask': the chain's joints that are the part's, bit i joint i - by its cuts' owners; -1 every joint)
+static void LB_AddChainMask(centity_t* cent, lbBuild_t* build, const int c, const int from, const int to, float (*planes)[4], const float* signs,
+	const int plane_count, const float scale, const int keep_mask)
 {
 	const lbChain_t* chain = &lb_chains[c];
 	vec3_t last = { 0 }, before = { 0 };
@@ -406,7 +413,7 @@ static void LB_AddChain(centity_t* cent, lbBuild_t* build, const int c, const in
 	for (int i = 0; i < chain->count && i < to; i++)
 	{
 		vec3_t p;
-		qboolean kept = qtrue;
+		qboolean kept = keep_mask >> i & 1 ? qtrue : qfalse; // (no mask: every joint)
 		int n;
 		if (!LB_BonePos(cent, chain->marks[i].bone, p, NULL))
 		{
@@ -427,6 +434,12 @@ static void LB_AddChain(centity_t* cent, lbBuild_t* build, const int c, const in
 		}
 		if (!kept)
 		{
+			if (keep_mask != -1 && !have_last)
+			{
+				// (a joint that is not the part's still says where the limb comes from: the tip's direction)
+				VectorCopy(p, before);
+				have_before = qtrue;
+			}
 			continue;
 		}
 		if (have_last)
@@ -453,7 +466,7 @@ static void LB_AddChain(centity_t* cent, lbBuild_t* build, const int c, const in
 			kept_joints++;
 		}
 	}
-	if (have_last && have_before && chain->tip > 0.0f && to >= chain->count)
+	if (have_last && have_before && chain->tip > 0.0f && to >= chain->count && keep_mask >> (chain->count - 1) & 1)
 	{
 		vec3_t dir, tip;
 		VectorSubtract(last, before, dir);
@@ -487,6 +500,107 @@ static int LB_FindMark(const char* bone, int* index)
 		}
 	}
 	return -1;
+}
+
+static void LB_AddChain(centity_t* cent, lbBuild_t* build, const int c, const int from, const int to, float (*planes)[4], const float* signs,
+	const int plane_count, const float scale)
+{
+	LB_AddChainMask(cent, build, c, from, to, planes, signs, plane_count, scale, -1);
+}
+
+// A piece's cuts with their owners (single player 689b78e, g_limbbody.h LimbBody_Owned): what each cut does to each
+// joint of the chains (BG_SLICEOWNED_*), as the server decided at the cut and every client draws it. A piece whose
+// cuts have their owners is built by them: the joints whose flesh is drawn with it are its points - what is drawn with
+// a piece is the piece's, and an arm that goes with a head piece hangs and swings.
+#define LB_MARKS 16
+typedef struct
+{
+	int count;
+	float sign[MAX_SABER_SLICES]; // +1 the piece's own cut (it IS its cut-away side), -1 a cut its body had before
+	float plane[MAX_SABER_SLICES][4]; // model space
+	signed char mode[MAX_SABER_SLICES][LB_MARKS]; // by lb_mark_names
+} lbOwned_t;
+static const char* lb_mark_names[LB_MARKS]; // every chain's joints, chain by chain (the names stay where they are)
+static int lb_mark_first[LB_CHAINS];
+
+// qfalse: one of the piece's cuts has no owners (an older server, g_saberSliceOwned 0) - the piece is built the old way
+static qboolean LB_Owned(centity_t* cent, lbOwned_t* o)
+{
+	int n = 0;
+	for (int c = 0; c < LB_CHAINS; c++)
+	{
+		lb_mark_first[c] = n;
+		for (int i = 0; i < lb_chains[c].count && n < LB_MARKS; i++)
+		{
+			lb_mark_names[n++] = lb_chains[c].marks[i].bone;
+		}
+	}
+	o->count = 0;
+	for (int s = 0; s < cent->saberSliceCount && s < MAX_SABER_SLICES; s++)
+	{
+		const saberSliceSeg_t* seg = SaberSlice_FindSeg(cent->saberSliceBone[s], LB_HasBone, cent->ghoul2);
+		const int bolt = seg ? trap->G2API_AddBolt(cent->ghoul2, 0, seg->bone) : -1;
+		mdxaBone_t m;
+		if (bolt < 0 || !CG_SaberSliceOwnedModes(cent, s, lb_mark_names, n, o->mode[o->count]))
+		{
+			return qfalse;
+		}
+		memset(&m, 0, sizeof m);
+		trap->G2API_GetBoltMatrix(cent->ghoul2, 0, bolt, &m, vec3_origin, vec3_origin, cg.time, cgs.game_models, cent->modelScale);
+		if (!SaberSlice_PlaneFromBone((const float(*)[4])m.matrix, cent->saberSlicePlane[s], o->plane[o->count]))
+		{
+			return qfalse;
+		}
+		o->sign[o->count] = cent->saberSliceInvert & 1 << s ? 1.0f : -1.0f;
+		o->count++;
+	}
+	return o->count > 0 ? qtrue : qfalse;
+}
+
+// is joint 'i' of chain 'c' the piece's - is the flesh round it drawn with the piece?
+static qboolean LB_OwnedJoint(centity_t* cent, const lbOwned_t* o, const int c, const int i)
+{
+	const int mark = lb_mark_first[c] + i;
+	vec3_t p;
+	if (mark >= LB_MARKS || !LB_BonePos(cent, lb_chains[c].marks[i].bone, p, NULL))
+	{
+		return qfalse;
+	}
+	for (int k = 0; k < o->count; k++)
+	{
+		const int mode = o->mode[k][mark];
+		if (mode < 0)
+		{
+			return qfalse; // (the skeleton has no such joint)
+		}
+		if (mode == BG_SLICEOWNED_PLANE)
+		{
+			// the plane itself cuts this bone's flesh: by the side its joint is on
+			if ((DotProduct(o->plane[k], p) - o->plane[k][3]) * o->sign[k] < -1.0f)
+			{
+				return qfalse;
+			}
+		}
+		else if ((mode == BG_SLICEOWNED_GONE) != (o->sign[k] > 0.0f))
+		{
+			return qfalse; // the cut-away side has it and the piece is the other side - or the other way round
+		}
+	}
+	return qtrue;
+}
+
+// the joints of chain 'c' that are the piece's, as bits (bit i: joint i)
+static int LB_OwnedMask(centity_t* cent, const lbOwned_t* o, const int c)
+{
+	int mask = 0;
+	for (int i = 0; i < lb_chains[c].count; i++)
+	{
+		if (LB_OwnedJoint(cent, o, c, i))
+		{
+			mask |= 1 << i;
+		}
+	}
+	return mask;
 }
 
 // A trunk piece: which arms and legs go with it, as the renderer draws them (single player f8cbeba). The renderer lets
@@ -596,6 +710,7 @@ static qboolean LB_Build(centity_t* cent, const lbBody_t* had, lbBuild_t* build)
 	const float scale = cent->modelScale[2] > 0.0f ? cent->modelScale[2] : 1.0f;
 	memset(build, 0, sizeof * build);
 	memset(build->chain_with, -1, sizeof build->chain_with);
+	memset(build->chain_mask, -1, sizeof build->chain_mask);
 	if (part == G2_MODELPART_SLICE)
 	{
 		// a saber slice piece: the side of its own cut that flies, less what earlier cuts had taken off the body
@@ -607,6 +722,8 @@ static qboolean LB_Build(centity_t* cent, const lbBody_t* had, lbBuild_t* build)
 		const saberSliceSeg_t* own_seg = NULL;
 		vec3_t joint, child, along, cut;
 		float across, t;
+		static lbOwned_t owned; // (one build at a time)
+		qboolean by_owners = qfalse;
 		for (int c = 0; c < LB_CHAINS; c++)
 		{
 			chain_end[c] = lb_chains[c].count;
@@ -664,6 +781,10 @@ static qboolean LB_Build(centity_t* cent, const lbBody_t* had, lbBuild_t* build)
 		t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
 		VectorMA(joint, t, along, cut);
 		LB_Add(build, cut, own_seg->radius * scale * 0.8f, 1.0f);
+		// a piece whose cuts have their owners is built by them (LB_Owned; found when it is first built and kept after: a
+		// joint the plane itself cuts goes by its side, and the pose still blends for a moment after the cut)
+		by_owners = LB_Owned(cent, &owned);
+		build->mask_known = by_owners;
 		if (SaberSlice_IsTorso(own_slot))
 		{
 			// through the trunk: the spine's and the neck's joints on the far side, and of every arm and leg what goes
@@ -673,6 +794,13 @@ static qboolean LB_Build(centity_t* cent, const lbBody_t* had, lbBuild_t* build)
 			{
 				build->root_joints = c == 5 ? 99 : 1;
 				build->chain_before = -1;
+				if (by_owners)
+				{
+					const int mask = had && had->maskKnown && had->chainMask[c] != -1 ? had->chainMask[c] : LB_OwnedMask(cent, &owned, c);
+					build->chain_mask[c] = mask;
+					LB_AddChainMask(cent, build, c, 0, 99, NULL, NULL, 0, scale, mask);
+					continue;
+				}
 				if (c < 4)
 				{
 					// (found once, when the piece is first built: the pose may still blend a moment after the cut)
@@ -711,7 +839,17 @@ static qboolean LB_Build(centity_t* cent, const lbBody_t* had, lbBuild_t* build)
 			{
 				build->root_joints = c == 4 ? 99 : 1;
 				build->chain_before = 0;
-				LB_AddChain(cent, build, c, index + 1, 99, planes, signs, plane_count, scale);
+				if (by_owners)
+				{
+					// (also: what an earlier cut further down this limb took is not the piece's)
+					const int mask = had && had->maskKnown && had->chainMask[c] != -1 ? had->chainMask[c] : LB_OwnedMask(cent, &owned, c);
+					build->chain_mask[c] = mask;
+					LB_AddChainMask(cent, build, c, index + 1, 99, NULL, NULL, 0, scale, mask);
+				}
+				else
+				{
+					LB_AddChain(cent, build, c, index + 1, 99, planes, signs, plane_count, scale);
+				}
 			}
 			if (build->count < 2)
 			{
@@ -783,6 +921,11 @@ static void LB_Wire(centity_t* cent, lbBody_t* b, const lbBuild_t* build, const 
 	{
 		memcpy(b->chainWith, build->chain_with, sizeof b->chainWith);
 		b->chainKnown = qtrue;
+	}
+	if (build->mask_known)
+	{
+		memcpy(b->chainMask, build->chain_mask, sizeof b->chainMask);
+		b->maskKnown = qtrue;
 	}
 	b->limp = qfalse;
 	b->spineT = b->spineA = b->spineB = -1;
@@ -1548,7 +1691,10 @@ static void LB_RootDrawn(const lbBody_t* b, const int t, const float* q_srv, con
 	const float f = b->blendStart ? 1.0f - (float)(t - b->blendStart) / (float)LB_HOLD_BLEND_MS : 0.0f;
 	if (b->yawKept)
 	{
-		LB_QuatMul(b->yawQuat, q_srv, base);
+		float yaw_q[4];
+		const float g = b->yawFadeStart ? 1.0f - (float)(t - b->yawFadeStart) / (float)LB_HOLD_BLEND_MS : 1.0f;
+		LB_QuatBlend(none, b->yawQuat, g < 0.0f ? 0.0f : g > 1.0f ? 1.0f : g, yaw_q);
+		LB_QuatMul(yaw_q, q_srv, base);
 	}
 	else
 	{
@@ -1659,6 +1805,7 @@ static void LB_LetGo(lbBody_t* b, const float* q_srv, const vec3_t c_srv)
 		b->yawQuat[2] = 0.0f;
 		b->yawQuat[3] = whole[3] / len;
 		b->yawKept = qtrue;
+		b->yawFadeStart = 0;
 		LB_QuatMul(whole, yaw_back, b->blendQuat);
 		LB_QuatMul(b->yawQuat, q_srv, base);
 	}
@@ -1780,6 +1927,18 @@ void CG_LimbBodyFrame(centity_t* cent)
 	{
 		b->yawKept = qfalse; // (switched off: drawn where the server has it)
 		b->bornTime = 0;
+	}
+	// DH 2026-12-04: a part the server runs as a body (g_limbbody.c: its way is a TR_LINEAR_STOP trajectory) lies and turns
+	// by its real shape there - drawn turned about the upright as it swung, it would stand into a wall the body keeps it
+	// out of. The kept turn goes within 0.3 s of the first think that runs it.
+	if (b->yawKept && !holder && !b->yawFadeStart && cent->currentState.pos.trType == TR_LINEAR_STOP)
+	{
+		b->yawFadeStart = cg.time;
+	}
+	if (b->yawFadeStart && (cg.time - b->yawFadeStart >= LB_HOLD_BLEND_MS || cg.time < b->yawFadeStart))
+	{
+		b->yawKept = qfalse;
+		b->yawFadeStart = 0;
 	}
 	if (b->bornTime && (cg.time - b->bornTime >= LB_HOLD_BLEND_MS || cg.time < b->bornTime))
 	{

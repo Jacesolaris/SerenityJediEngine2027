@@ -1565,6 +1565,11 @@ NPC_ApplyRoff
 void NPC_ApplyRoff(void)
 {
 	BG_PlayerStateToEntityState(&NPCS.NPC->client->ps, &NPCS.NPC->s, qfalse);
+	// that call marks the entity as a player's (MP only; SP's has no entity type to set). ClientThink_real puts the
+	// type back after it, this did not: an NPC that follows a ROFF went to the clients as a player with its entity
+	// number as client number, and every client dropped with "Bad clientNum on player entity" (cairn_dock1: the
+	// interrogator droid of the prison cutscene).
+	NPCS.NPC->s.eType = ET_NPC;
 	// use the precise origin for linking
 	trap->LinkEntity((sharedEntity_t*)NPCS.NPC);
 }

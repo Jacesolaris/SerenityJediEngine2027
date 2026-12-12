@@ -315,6 +315,7 @@ struct gentity_s
 	int painDebounceTime;
 	int attackDebounceTime;
 	int alliedTeam; // only useable by this team, never target this team
+	int turretNPCTeam; // misc_turret(G2): 1 + the NPC team (NPCTEAM_*) it is on and never shoots, as SP's noDamageTeam; 0 none (2026-12-12)
 
 	int roffid; // if roffname != NULL then set on spawn
 
@@ -597,6 +598,7 @@ struct gentity_s
 	// not cut again (G_SaberSlice, g_saberSliceGone). 4 = MAX_SABER_SLICES
 	int saberSliceGoneSlot[4];
 	float saberSliceGonePlane[4][4];
+	float saberSliceGoneOwned[4][2]; // ... and who went with it (the cut's owners, G_SaberSliceOwners; 0 0: not decided)
 };
 
 #define DAMAGEREDIRECT_HEAD		1
@@ -1204,6 +1206,8 @@ struct gclient_s
 	// the SJE SP force powers ported to MP (w_force.c, 2026-10-12)
 	int graspEntityNum;			// FP_GRASP: who we hold + 1 (0 = nobody; the client struct is zeroed on spawn)
 	int graspStartTime;
+	int gripTargetSpawn;		// DH 2026-12-04: Force Grip's target, one with a client: its PERS_SPAWN_COUNT + 1 when he took it (0: a part)
+	int graspTargetSpawn;		// ... the same for Force Grasp
 	int repulseChargeStart;		// FP_REPULSE: when the charge began (0 = not charging)
 	int repulseBlastTime;		// FP_REPULSE: when the released charge blasts (the throw frame of the anim), 0 = none
 	int repulseBlastCharge;		// FP_REPULSE: the charge time of that blast (its strength)
@@ -1213,6 +1217,22 @@ struct gclient_s
 	int deadlySightNextTick;	// FP_DEADLYSIGHT: next damage tick
 
 	qboolean ruleGodMode;		// FL_GODMODE is on only by a rule (typing = chat protection, spawn protection); g_active.c takes it back
+
+	// Missions: he looks through another entity and steers it (ps.viewEntity, the script command SET_VIEWENTITY; g_active.c)
+	usercmd_t viewEntityCmd;	// his keys and mouse of this move: they are the entity's, he himself stands still
+	vec3_t viewEntityAngles;	// where he looked when it began: his body keeps that, and he looks there again afterwards
+	int viewEntityKeysHeld;		// the key he left it with is still down (1 jump, 2 block, 4 use): it does nothing until he lets go
+
+	// g_missionSPFall: a fall hurts as in SP (bg_pmove.c PM_SPFallDamage)
+	int spFallDamage;			// what the landing of this move costs by SP's rule; ClientEvents deals it in place of MP's own
+	qboolean triggerPushed;		// a push trigger threw him (SP: PMF_TRIGGER_PUSHED): the landing after it costs nothing
+	float spJumpZStart;			// SP's ps.jumpZStart: the height his fall counts from (bg_pmove.c PM_SPJumpZStart); 0 on the ground
+
+	// the MD weapon / force wheel (its state comes in his moves, bg_misc.c BG_MDWheel_UserCmd; g_active.c G_MDWheel_Move)
+	qboolean mdWheelOpen;		// open in his last move
+	int mdWheelPitch;			// his view's pitch (short units) before it opened: it goes back there when the wheel closes
+	int mdWheelLastPitch;		// his last move's pitch
+	char mdForceLevelsSent[NUM_FORCE_POWERS + 1];	// his force levels as his wheel was told last ("mdfplv", g_active.c)
 };
 
 //animations
@@ -1310,6 +1330,17 @@ typedef struct
 	int cs_index;
 	vec3_t origin;
 } locationData_t;
+
+// Missions, g_missionStoryGear 1: a player's gear (weapons, items, force powers, style) between his death and respawn
+typedef struct
+{
+	qboolean spawned; // he came into this map's game (saved / given back from then on)
+	qboolean saved;   // what follows is his, kept at his respawn
+	qboolean locked;  // FL_LOCK_PLAYER_WEAPONS
+	int weapons, weapons2, weapon, items, item, known, saberAnimLevel;
+	int ammo[AMMO_MAX];
+	int levels[NUM_FORCE_POWERS];
+} missionStoryGear_t;
 
 typedef struct level_locals_s
 {
@@ -1466,8 +1497,7 @@ typedef struct level_locals_s
 
 	// tests if it is a sp map in loading time
 	qboolean sp_map;
-	qboolean is_outcast_map;
-	qboolean is_outcast_mp_map;
+	qboolean is_outcast_map; // a Jedi Outcast map, SP or MP (G_IsOutcastMap; was two lists with is_outcast_mp_map, 2026-12-12)
 	qboolean is_duel_mp_map;
 	qboolean is_no_Dlight_map;
 	qboolean NoCubeMapping_Maps;
@@ -1491,6 +1521,17 @@ typedef struct level_locals_s
 	// cleared with every map) - g_active.c G_ScriptVaderBreath
 	qboolean scriptVaderBreath;
 	qboolean scriptVaderBreathDamaged;
+
+	// Missions: the mind trick level this map's scripts gave the player (SET_FORCE_MINDTRICK_LEVEL); every player has at
+	// least this, on top of what he picked (g_ICARUScb.c G_MissionGiveMindTrick)
+	int missionMindTrick;
+
+	// Missions, g_missionStoryGear 1 (g_ICARUScb.c G_MissionStoryGearSpawn): the force power levels this map's scripts
+	// set for the player (a bit per power in missionStoryForceSet), and each player's weapons and force powers as he had
+	// them before his respawn, given back to him
+	int missionStoryForceSet;
+	int missionStoryForce[NUM_FORCE_POWERS];
+	missionStoryGear_t missionStoryGear[MAX_CLIENTS];
 } level_locals_t;
 
 qboolean sje_is_ally(const gentity_t* ent, const gentity_t* other);
@@ -1624,6 +1665,9 @@ qboolean G_EntitiesFree(void);
 qboolean G_ActivateBehavior(gentity_t* self, int bset);
 void G_EmplacedChairThink(gentity_t* ent); // g_weapon.c: SP emplaced gun chairs (2026-11-18)
 qboolean G_IsOutcastSPMap(const char* mapname); // g_main.c: a Jedi Outcast SP map (2026-11-18)
+qboolean G_IsOutcastMap(const char* mapname); // g_main.c: a Jedi Outcast map, SP or MP: played as JKO (2026-12-12)
+qboolean G_OutcastMapNow(void); // g_main.c: the map being loaded is one (also before level is set up)
+qboolean NPC_OutcastGame(void); // NPC_stats.c: a Jedi Outcast game for the NPCs (SP's is_outcast_map)
 int G_NPCTeamForName(const char* name); // NPC_stats.c: a team name ("enemy", "TEAM_ENEMY", "NPCTEAM_ENEMY") to its NPCTEAM_, -1 if none (2026-11-19)
 
 void GetAnglesForDirection(const vec3_t p1, const vec3_t p2, vec3_t out);
@@ -1804,6 +1848,10 @@ int TeamCount(int ignoreclientNum, team_t team);
 int TeamLeader(int team);
 team_t PickTeam(int ignoreclientNum);
 void SetClientViewAngle(gentity_t* ent, vec3_t angle);
+void G_SetViewEntity(gentity_t* self, gentity_t* viewEntity); // (g_active.c)
+qboolean G_ClearViewEntity(gentity_t* ent);
+gentity_t* G_ViewEntityController(const gentity_t* self);
+void G_MiscCameraPlayerCmd(gentity_t* self, gentity_t* player, const usercmd_t* cmd); // (g_misc.c, a security camera)
 gentity_t* SelectSpawnPoint(vec3_t avoidPoint, vec3_t origin, vec3_t angles, team_t team, qboolean isbot);
 void MaintainBodyQueue(gentity_t* ent);
 void ClientRespawn(gentity_t* ent);
@@ -1814,6 +1862,7 @@ void player_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker
 // Missions downed / revive (g_target.c)
 qboolean G_MissionDownPlayer(gentity_t* targ, int mod);
 qboolean G_MissionIsDowned(int clientNum);
+qboolean G_PlayerAimsAt(int entNum); // g_utils.c: a player's crosshair is on it (SP's g_crosshairEntNum)
 void G_MissionClearDown(int clientNum);
 void G_MissionDownThink(gentity_t* ent, usercmd_t* ucmd);
 void G_DroidVanishThink(gentity_t* ent);
@@ -1918,13 +1967,16 @@ void G_CheckClientTimeouts(gentity_t* ent);
 void ClientThink(const int clientNum, const usercmd_t* ucmd);
 void ClientEndFrame(gentity_t* ent);
 void G_RunClient(gentity_t* ent);
-void G_WeatherInitFromConfigstrings(void);
+// g_weather.c: the server weather (CS_EFFECTS "*..." strings) and its damage (as MD9, 2026-12-11)
+void G_WeatherInit(void);
 void G_WeatherRescan(void);
+void G_WeatherEffectCreated(const char* name);
+void G_WeatherDamageCheck(gentity_t* ent);
 void G_RunWeatherDamage(void);
-// g_svcmds.c: the server weather (CS_EFFECTS "*..." strings)
 void G_WeatherNewMap(void);
 void G_WeatherLoadMapDefault(void);
 void G_WeatherCommand_f(const gentity_t* ent);
+qboolean G_SPFallRule(void);
 
 //
 // g_team.c
@@ -2168,6 +2220,13 @@ int G_MissionSquadCount(int ignore, int* bots);
 void G_MissionQueueAdd(const gentity_t* ent);
 void G_MissionQueueRemove(int clientNum);
 void G_MissionSquadThink(void);
+// g_target.c: a start spot's targets wait until the map's NPCs are in (as SP)
+qboolean G_MissionDeferSpawnTargets(const gentity_t* spot, const gentity_t* ent);
+void G_MissionSpawnTargetsThink(void);
+// g_client.c: a player's force powers in a mission are his character's (g_missionCharForce; NPC_stats.c reads them)
+qboolean G_MissionCharacterForceFor(const gentity_t* ent, int levels[NUM_FORCE_POWERS]);
+qboolean G_MissionCharacterForce(gentity_t* ent);
+int NPC_ForceLevelsOf(const char* npc_name, int levels[NUM_FORCE_POWERS]);
 void G_UpdateCvars(void);
 
 extern gameImport_t* trap;

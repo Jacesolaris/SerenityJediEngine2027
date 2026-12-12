@@ -64,6 +64,7 @@ cvar_t* r_measureOverdraw;
 cvar_t* r_inGameVideo;
 cvar_t* r_fastsky;
 cvar_t* r_distanceCull;				// view distance override, 0 = the map's own (as in rend2 and the SP renderer)
+cvar_t* r_voidFog;					// where a world view draws nothing: the fog colour instead of black (as in the SP renderer)
 cvar_t* r_drawSun;
 cvar_t* r_dynamiclight;
 cvar_t* r_Turn_Off_dynamiclight;
@@ -1759,6 +1760,10 @@ static void R_Register()
 	r_ignoreGLErrors = ri.Cvar_Get("r_ignoreGLErrors", "1", CVAR_ARCHIVE_ND, "");
 	r_fastsky = ri.Cvar_Get("r_fastsky", "0", CVAR_ARCHIVE_ND, "");
 	r_distanceCull = ri.Cvar_Get("r_distanceCull", "0", CVAR_ARCHIVE_ND, "View distance in map units, whatever the map's worldspawn distanceCull says (0 = the map's own)");
+	// r_voidFog (as SP): 1 = where the view distance cuts the world off and nothing lies behind, the picture shows the colour
+	// of the fog the view point is in - not the black every frame starts from (0 = as before). Maps with a global fog are
+	// left as they were: they already clear to their fog colour.
+	r_voidFog = ri.Cvar_Get("r_voidFog", "1", CVAR_ARCHIVE_ND, "Where the view distance cuts the map off: the colour of the fog the view point is in instead of black (0 = off)");
 	r_inGameVideo = ri.Cvar_Get("r_inGameVideo", "1", CVAR_ARCHIVE_ND, "");
 	r_drawSun = ri.Cvar_Get("r_drawSun", "0", CVAR_ARCHIVE_ND, "");
 	r_dynamiclight = ri.Cvar_Get("r_dynamiclight", "1", CVAR_ARCHIVE, "");

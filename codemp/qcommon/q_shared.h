@@ -1561,7 +1561,8 @@ typedef struct siegePers_s
 #define FLAG_ICELOOK		28	// status looks (2026-11-16, JKG body overlays): frozen by the cryoban grenade / its cloud: ice
 #define FLAG_CARBONITE		29	// frozen by a "hitfreeze" gun (the carbonite rifle): carbonite
 #define FLAG_STUNLOOK		30	// stunned by a stun grenade: the blue stun glow
-#define FLAG_RAGHELD		28	// a dead body held by Force Grip / Grasp (w_force.c DoGripCorpse): its ragdoll hangs and swings (cg_players.c, 2026-12-03)
+#define FLAG_RAGHELD		0	// (was 28, the same bit as FLAG_ICELOOK; 2026-12-11)	// a dead body held by Force Grip / Grasp (w_force.c DoGripCorpse): its ragdoll hangs and swings (cg_players.c, 2026-12-03)
+#define FLAG_USEHINT		31	// the use key would do something here - a use trigger he stands in, a panel in reach (g_utils.c G_UseHint): the use icon (MD9 has 23, taken in SJE)
 
 #define DODGE_BOLTBLOCK			1	//standard DP cost to block a missile bolt
 #define DODGE_BOWCASTERBLOCK	2

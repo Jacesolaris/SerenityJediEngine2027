@@ -601,8 +601,9 @@ static void SV_ClipMoveToEntities(moveclip_t* clip)
 			{
 				if (touch->r.svFlags & SVF_OWNERNOTSHARED)
 				{
-					if (clip->contentmask != (MASK_SHOT | CONTENTS_LIGHTSABER) &&
-						clip->contentmask != (MASK_SHOT))
+					// (a Mission's shots carry CONTENTS_SHOTCLIP as well, as SP's do: it is still a shot)
+					if ((clip->contentmask & ~CONTENTS_SHOTCLIP) != (MASK_SHOT | CONTENTS_LIGHTSABER) &&
+						(clip->contentmask & ~CONTENTS_SHOTCLIP) != (MASK_SHOT))
 					{
 						//it's not a laser hitting the other "missile", don't care then
 						continue;
@@ -636,8 +637,9 @@ static void SV_ClipMoveToEntities(moveclip_t* clip)
 			continue;
 		}
 
-		if ((clip->contentmask == (MASK_SHOT | CONTENTS_LIGHTSABER) || clip->contentmask == MASK_SHOT) && (touch->r.
-			contents > 0 && touch->r.contents & CONTENTS_NOSHOT))
+		if (((clip->contentmask & ~CONTENTS_SHOTCLIP) == (MASK_SHOT | CONTENTS_LIGHTSABER) || (clip->contentmask & ~
+			CONTENTS_SHOTCLIP) == MASK_SHOT) && (touch->r.
+				contents > 0 && touch->r.contents & CONTENTS_NOSHOT))
 		{
 			continue;
 		}

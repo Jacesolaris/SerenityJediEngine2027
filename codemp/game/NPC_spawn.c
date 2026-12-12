@@ -346,6 +346,38 @@ extern void Boba_SetBolts(const gentity_t* ent);
 void DetermineDodgeMax(const gentity_t* ent);
 extern void Saboteur_Cloak(gentity_t* self);
 
+// a player who is in the game (not just connecting, not a spectator)
+static qboolean NPC_SpawnPlayerInGame(const gentity_t* player)
+{
+	return player->inuse && player->client && player->client->pers.connected == CON_CONNECTED
+		&& player->client->sess.sessionTeam != TEAM_SPECTATOR ? qtrue : qfalse;
+}
+
+// The player a companion follows from its spawn on. SP: the player. Here the one nearest to it; when he dies the follow
+// behaviour looks for another one (NPC_BSFollowLeader_UpdateLeader).
+static gentity_t* NPC_SpawnLeader(const gentity_t* ent)
+{
+	gentity_t* nearest = NULL;
+	float nearestDist = 0;
+
+	for (int i = 0; i < level.maxclients; i++)
+	{
+		gentity_t* player = &g_entities[i];
+
+		if (NPC_SpawnPlayerInGame(player) && player->health > 0)
+		{
+			const float dist = DistanceSquared(player->r.currentOrigin, ent->r.currentOrigin);
+
+			if (!nearest || dist < nearestDist)
+			{
+				nearest = player;
+				nearestDist = dist;
+			}
+		}
+	}
+	return nearest ? nearest : &g_entities[0];
+}
+
 static void NPC_SetMiscDefaultData(gentity_t* ent)
 {
 	if (ent->spawnflags & SFB_CINEMATIC)
@@ -665,7 +697,7 @@ static void NPC_SetMiscDefaultData(gentity_t* ent)
 	else
 	{
 		ent->NPC->defaultBehavior = BS_FOLLOW_LEADER;
-		ent->client->leader = &g_entities[0]; //player
+		ent->client->leader = NPC_SpawnLeader(ent); //player
 	}
 	break;
 
@@ -2159,6 +2191,8 @@ gentity_t* NPC_Spawn_Do(gentity_t* ent)
 	// had been written into this field (NPC_ParseParms; SP keeps it in s.radius), so every sand creature had a turf of
 	// its own height, 24 units around its spawn point, and never reached anyone (the team, 2026-12-08).
 	newent->radius = ent->radius;
+	// As SP: the spawner's bounceCount holds AI flags for its NPC ("nodelay", SP_NPC_spawner)
+	newent->NPC->aiFlags |= ent->bounceCount;
 
 	for (int index = BSET_FIRST; index < NUM_BSETS; index++)
 	{
@@ -2342,13 +2376,23 @@ void NPC_ShySpawn(gentity_t* ent)
 	ent->nextthink = level.time + SHY_THINK_TIME;
 	ent->think = NPC_ShySpawn;
 
-	//rwwFIXMEFIXME: Care about other clients not just 0?
-	if (DistanceSquared(g_entities[0].r.currentOrigin, ent->r.currentOrigin) <= SHY_SPAWN_DISTANCE_SQR)
-		return;
+	// (SP: the player. Here every player in the game: it appears neither next to one of them nor before his eyes.
+	// It asked client 0 only - a slot that can be empty - so it could pop up in front of the other players.)
+	for (int i = 0; i < level.maxclients; i++)
+	{
+		gentity_t* player = &g_entities[i];
 
-	if (InFOV(ent, &g_entities[0], 80, 64)) // FIXME: hardcoded fov
-		if (NPC_ClearLOS2(&g_entities[0], ent->r.currentOrigin))
+		if (!NPC_SpawnPlayerInGame(player))
+		{
+			continue;
+		}
+		if (DistanceSquared(player->r.currentOrigin, ent->r.currentOrigin) <= SHY_SPAWN_DISTANCE_SQR)
 			return;
+
+		if (InFOV(ent, player, 80, 64)) // FIXME: hardcoded fov
+			if (NPC_ClearLOS2(player, ent->r.currentOrigin))
+				return;
+	}
 
 	ent->think = 0;
 	ent->nextthink = 0;
@@ -2494,91 +2538,6 @@ extern void Precashe_Key(void);
 
 /*
 -------------------------
-Missions (GT_SINGLE_PLAYER) and g_allowNPC (DH 2026-11-02)
-
-g_allowNPC 0: only the NPCs the level needs spawn. Needed: a spawner whose killing fires something (deathtarget /
-target / target2: kill objectives, door counters, the mission waves of ext_data/mission_ents), or whose name is listed
-for the map in ext_data/mission_npcs.dat (its NPC_targetname, or "@" + its targetname when it has none: the map's scripts
-affect, kill, remove, use it or make it an enemy / leader / view target; built from the campaign scripts, DH may add
-names). The old list of NPC types stays allowed too. g_allowNPC 1: every NPC of the level (the old per-map crash bans
-were removed 2026-11-25).
--------------------------
-*/
-#define MISSION_NPCS_FILE		"ext_data/mission_npcs.dat"
-#define MISSION_NPCS_MAXSIZE	65536
-
-static qboolean NPC_MissionNeeded(const gentity_t* self)
-{
-	static char buf[MISSION_NPCS_MAXSIZE];
-	static int loadedLevel = -1;
-	char mapname[MAX_QPATH] = { 0 };
-	char* s = NULL;
-
-	if (level.gametype != GT_SINGLE_PLAYER)
-	{
-		return qfalse;
-	}
-	if (G_SpawnString("deathtarget", "", &s) && s[0] || self->target && self->target[0]
-		|| self->target2 && self->target2[0])
-	{
-		return qtrue;
-	}
-
-	if (loadedLevel != level.startTime)
-	{
-		fileHandle_t f = 0;
-		const int len = trap->FS_Open(MISSION_NPCS_FILE, &f, FS_READ);
-		loadedLevel = level.startTime;
-		buf[0] = 0;
-		if (f)
-		{
-			if (len > 0 && len < (int)sizeof buf)
-			{
-				trap->FS_Read(buf, len, f);
-				buf[len] = 0;
-			}
-			trap->FS_Close(f);
-		}
-	}
-	if (!buf[0])
-	{
-		return qfalse;
-	}
-
-	trap->Cvar_VariableStringBuffer("mapname", mapname, sizeof mapname);
-	const char* p = buf;
-	while (1)
-	{
-		const char* token = COM_ParseExt(&p, qtrue);
-		if (!token[0])
-		{
-			return qfalse;
-		}
-		if (Q_stricmp(token, mapname))
-		{
-			SkipRestOfLine(&p);
-			continue;
-		}
-		while ((token = COM_ParseExt(&p, qfalse))[0])
-		{
-			if (token[0] == '@')
-			{
-				if (self->targetname && !Q_stricmp(token + 1, self->targetname))
-				{
-					return qtrue;
-				}
-			}
-			else if (self->NPC_targetname && !Q_stricmp(token, self->NPC_targetname))
-			{
-				return qtrue;
-			}
-		}
-		return qfalse;
-	}
-}
-
-/*
--------------------------
 Missions: cutscene-only actors never spawn (DH 2026-11-03)
 
 A cutscene in a mission is not shown (g_ICARUScb.c), so the NPCs that only play in a map's start cutscene (Kyle and the
@@ -2657,7 +2616,6 @@ static qboolean NPC_MissionCutsceneActor(const gentity_t* self)
 void SP_NPC_spawner(gentity_t* self)
 {
 	int t = 0;
-	const qboolean needed = NPC_MissionNeeded(self); // (Missions: the level needs this NPC, above)
 
 	if (NPC_MissionCutsceneActor(self))
 	{
@@ -2667,65 +2625,16 @@ void SP_NPC_spawner(gentity_t* self)
 		return;
 	}
 
-	if (level.gametype == GT_SINGLE_PLAYER && !g_allowNPC.integer) //singleplayer npcs turned off
+	// (Missions, DH 2026-12-10: every NPC of the map spawns, as in SP - g_allowNPC 0 kept only the ones a script or a
+	// counter needs, 39 of kejim_post's 128, half the level was empty. That g_allowNPC 0 stood in his MP profile.)
+	if (level.gametype != GT_SINGLE_PLAYER) //not single player so no npcs
 	{
-		// exceptions so scripts can run
-		if (!needed && !(Q_stricmp(self->NPC_type, "ImpOfficer") == 0
-			|| Q_stricmp(self->NPC_type, "ImpOfficer2") == 0
-			|| Q_stricmp(self->NPC_type, "ImpCommander") == 0
-			|| Q_stricmp(self->NPC_type, "Imperial") == 0
-			|| Q_stricmp(self->NPC_type, "Imperial2") == 0
-			|| Q_stricmp(self->NPC_type, "ImperialJK2") == 0
-			|| Q_stricmp(self->NPC_type, "kyle") == 0
-			|| Q_stricmp(self->NPC_type, "Kyle2") == 0
-			|| Q_stricmp(self->NPC_type, "Kyle_boss") == 0
-			|| Q_stricmp(self->NPC_type, "KyleJK2") == 0
-			|| Q_stricmp(self->NPC_type, "KyleJK2noforce") == 0
-			|| Q_stricmp(self->NPC_type, "Kyle_JKA") == 0
-			|| Q_stricmp(self->NPC_type, "outcast_jedi") == 0
-			|| Q_stricmp(self->NPC_type, "Player") == 0
-			|| Q_stricmp(self->NPC_type, "Player1") == 0
-			|| Q_stricmp(self->NPC_type, "Player2") == 0
-			|| Q_stricmp(self->NPC_type, "Player3") == 0
-			|| Q_stricmp(self->NPC_type, "Jan") == 0
-			|| Q_stricmp(self->NPC_type, "Jan2") == 0
-			|| Q_stricmp(self->NPC_type, "JanJK2") == 0
-			|| Q_stricmp(self->NPC_type, "sand_creature") == 0
-			|| Q_stricmp(self->NPC_type, "sand_creature_fast") == 0
-			|| Q_stricmp(self->NPC_type, "mutant_rancor") == 0
-			|| Q_stricmp(self->NPC_type, "wampa") == 0
-			|| Q_stricmp(self->NPC_type, "Prisoner") == 0
-			|| Q_stricmp(self->NPC_type, "Prisoner2") == 0
-			|| Q_stricmp(self->NPC_type, "Prisoner3") == 0
-			|| Q_stricmp(self->NPC_type, "rancor") == 0
-			|| Q_stricmp(self->NPC_type, "rancor2") == 0
-			|| Q_stricmp(self->NPC_type, "probe") == 0
-			|| Q_stricmp(self->NPC_type, "mark1") == 0
-			|| Q_stricmp(self->NPC_type, "mark2") == 0
-			|| Q_stricmp(self->NPC_type, "Luke") == 0
-			|| Q_stricmp(self->NPC_type, "LukeJK2") == 0
-			|| Q_stricmp(self->NPC_type, "lannik_racto") == 0
-			|| Q_stricmp(self->NPC_type, "interrogator") == 0
-			|| Q_stricmp(self->NPC_type, "gonk") == 0
-			|| Q_stricmp(self->NPC_type, "gonk2") == 0
-			|| Q_stricmp(self->NPC_type, "wampa") == 0))
-		{
-			self->think = G_FreeEntity;
-			self->nextthink = level.time;
-			return;
-		}
+		self->think = G_FreeEntity;
+		self->nextthink = level.time;
+		return;
 	}
-	else
-	{
-		if (level.gametype != GT_SINGLE_PLAYER) //not single player so no npcs
-		{
-			self->think = G_FreeEntity;
-			self->nextthink = level.time;
-			return;
-		}
-		// (2026-11-25, Jace: the per-map NPC bans here - t1_fatal, t3_hevil, vjun3, t3_rift, t1_rail, t1_sour, t2_rouge,
-		// t3_byss - were old crash workarounds for problems that no longer exist: gone, every NPC of the map spawns)
-	}
+	// (2026-11-25, Jace: the per-map NPC bans here - t1_fatal, t3_hevil, vjun3, t3_rift, t1_rail, t1_sour, t2_rouge,
+	// t3_byss - were old crash workarounds for problems that no longer exist: gone, every NPC of the map spawns)
 
 	if (!self->fullName || !self->fullName[0])
 	{
@@ -2753,6 +2662,13 @@ void SP_NPC_spawner(gentity_t* self)
 		if (G_SpawnInt("noExtraSounds", "0", &garbage))
 		{
 			self->r.svFlags |= SVF_NO_EXTRA_SOUNDS;
+		}
+		// As SP: "nodelay" on a Reborn or a cultist - he attacks at once, without the wait before a duel.
+		// (bounceCount goes into the spawned NPC's aiFlags, NPC_Spawn_Do; a map's "bouncecount" key is not for NPCs)
+		self->bounceCount = 0;
+		if (G_SpawnInt("nodelay", "0", &garbage))
+		{
+			self->bounceCount |= NPCAI_NO_JEDI_DELAY;
 		}
 	}
 
@@ -3017,13 +2933,42 @@ SHY - Spawner is shy
 */
 void SP_NPC_Kyle(gentity_t* self)
 {
+	// as SP's SP_NPC_Kyle (2026-12-12): JKO's Kyle in a Jedi Outcast game (Dark Forces: df2_kyle), else the map's - no
+	// cloak at the academy, with the cloak on the maps SP gives it, either one elsewhere
 	if (self->spawnflags & 1)
 	{
 		self->NPC_type = "Kyle_boss";
 	}
+	else if (NPC_OutcastGame())
+	{
+		self->NPC_type = com_outcast.integer == 4 ? "df2_kyle" : "Kyle";
+	}
 	else
 	{
-		self->NPC_type = "Kyle";
+		static const char* noCloak[] = { "academy1", "academy2", "academy3", "academy4", "academy5", "academy6", "t1_inter" };
+		static const char* cloak[] = { "yavin1", "yavin1b", "t1_sour", "t1_suprise", "t1_rail", "t3_byss", "vjun1", "vjun2",
+			"vjun3", "kor2" };
+		int i = 0;
+
+		self->NPC_type = NULL;
+		for (i = 0; i < (int)ARRAY_LEN(noCloak) && !self->NPC_type; i++)
+		{
+			if (!Q_stricmp(level.sjemapname, noCloak[i]))
+			{
+				self->NPC_type = "Kyle";
+			}
+		}
+		for (i = 0; i < (int)ARRAY_LEN(cloak) && !self->NPC_type; i++)
+		{
+			if (!Q_stricmp(level.sjemapname, cloak[i]))
+			{
+				self->NPC_type = "Kyle2";
+			}
+		}
+		if (!self->NPC_type)
+		{
+			self->NPC_type = Q_irand(0, 1) ? "Kyle" : "Kyle2";
+		}
 	}
 
 	WP_SetSaberModel(NULL, CLASS_KYLE);
@@ -4957,6 +4902,8 @@ NOTARGET by default
 */
 void SP_NPC_Droid_Mouse(gentity_t* self)
 {
+	// (In a mission "mouse" is SP's mouse droid - NPC_stats.c NPC_ParmsFor. MP's own "mouse" is a Reborn with a red
+	// saber; the SP maps have one that drives round - kejim_post, t1_fatal - and kejim_base one the player steers.)
 	self->NPC_type = "mouse";
 
 	SP_NPC_spawner(self);

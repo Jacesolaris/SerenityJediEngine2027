@@ -151,6 +151,7 @@ field_t fields[] = {
 	{ "attackscript", FOFS(behaviorSet[BSET_ATTACK]), F_STRING }, //name of script to run
 	{ "awakescript", FOFS(behaviorSet[BSET_AWAKE]), F_STRING }, //name of script to run
 	{ "blockedscript", FOFS(behaviorSet[BSET_BLOCKED]), F_STRING }, //name of script to run
+	{ "bouncecount", FOFS(bounceCount), F_INT }, //SP's maps: how often a target_counter starts over (-1 = for ever)
 	{ "chunksize", FOFS(mass), F_FLOAT }, //for func_breakables
 	{ "classname", FOFS(classname), F_STRING },
 	{ "closetarget", FOFS(closetarget), F_STRING }, //for doors
@@ -225,6 +226,7 @@ field_t fields[] = {
 	{ "teamnodmg", FOFS(teamnodmg), F_INT },
 	{ "teamowner", FOFS(s.teamowner), F_INT },
 	{ "teamuser", FOFS(alliedTeam), F_INT },
+	{ "turfrange", FOFS(radius), F_FLOAT }, //SP's maps: how far a sand creature goes from where it was put
 	{ "usescript", FOFS(behaviorSet[BSET_USE]), F_STRING }, //name of script to run
 	{ "victoryscript", FOFS(behaviorSet[BSET_VICTORY]), F_STRING }, //name of script to run
 	{ "wait", FOFS(wait), F_FLOAT },
@@ -490,6 +492,7 @@ void SP_waypoint_navgoal_2(gentity_t* ent);
 void SP_waypoint_navgoal_1(gentity_t* ent);
 
 void SP_CreateWind(gentity_t* ent);
+void SP_CreateWindZone(gentity_t* ent);
 void SP_CreateSpaceDust(gentity_t* ent);
 void SP_CreateSnow(gentity_t* ent);
 void SP_CreateRain(gentity_t* ent);
@@ -600,6 +603,7 @@ spawn_t spawns[] = {
 	{ "fx_snow", SP_CreateSnow },
 	{ "fx_spacedust", SP_CreateSpaceDust },
 	{ "fx_wind", SP_CreateWind },
+	{ "fx_wind_zone", SP_CreateWindZone },
 	{ "fx_lava", SP_CreateLava },
 	{ "gametype_item", SP_gametype_item },
 	{ "info_camp", SP_info_camp },
@@ -1034,6 +1038,17 @@ void G_SpawnGEntityFromSpawnVars(qboolean inSubBSP)
 	{
 		G_SpawnInt("notsingle", "0", &i);
 		if (i)
+		{
+			ADJUST_AREAPORTAL();
+			G_FreeEntity(ent);
+			return;
+		}
+		// SP's SpawnForCurrentDifficultySetting: an SP map leaves things out by the difficulty - spawnflag 256 is not
+		// there on easy, 512 not on medium, 1024 not on hard (g_npcspskill is SP's g_spskill here). SP never loads a
+		// map above 2, so 2048 stays free for the classes' own flags and the hardest setting spawns as hard does.
+		// Without it a Mission had all its enemies and all its supplies on every difficulty, and ns_starpad the
+		// counters for Lando's path of all three difficulties at once.
+		if (ent->spawnflags & 1 << (8 + Com_Clampi(0, 2, g_npcspskill.integer)))
 		{
 			ADJUST_AREAPORTAL();
 			G_FreeEntity(ent);
@@ -1866,6 +1881,11 @@ static void SP_worldspawn(void)
 	trap->Cvar_Update(&g_gravity);
 
 	G_SpawnString("enableBreath", "0", &text);
+
+	// SP's "breath" (SP sets cg_drawBreath from it): cold breath at the mouths on hoth2, hoth3, t3_rift, bubbles under
+	// water on yavin2. The clients draw it (cg_players.c CG_MapBreathPuffs).
+	G_SpawnString("breath", "0", &text);
+	trap->SetConfigstring(CS_BREATH, text);
 
 	G_SpawnString("soundSet", "default", &text);
 	trap->SetConfigstring(CS_GLOBAL_AMBIENT_SET, text);

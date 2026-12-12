@@ -36,6 +36,7 @@ set(MPCGameGameFiles
 	"${MPDir}/game/bg_misc.c"
 	"${MPDir}/game/bg_panimate.c"
 	"${MPDir}/game/bg_skeleton.c"
+	"${MPDir}/game/bg_sliceowned.cpp"
 	"${MPDir}/game/bg_pmove.c"
 	"${MPDir}/game/bg_saber.c"
 	"${MPDir}/game/bg_saberLoad.c"
@@ -51,6 +52,7 @@ set(MPCGameGameFiles
 	"${MPDir}/game/bg_local.h"
 	"${MPDir}/game/bg_public.h"
 	"${MPDir}/game/bg_saga.h"
+	"${MPDir}/game/bg_sliceowned.h"
 	"${MPDir}/game/bg_weapons.h"
 	"${SharedDir}/game/surfaceflags.h"
 	)
@@ -60,6 +62,7 @@ set(MPCGameFiles ${MPCGameFiles} ${MPCGameGameFiles})
 set(MPCGameCgameFiles
 	"${MPDir}/cgame/cg_camera.c"
 	"${MPDir}/cgame/cg_consolecmds.c"
+	"${MPDir}/cgame/cg_credits.c"
 	"${MPDir}/cgame/cg_cvar.c"
 	"${MPDir}/cgame/cg_draw.c"
 	"${MPDir}/cgame/cg_drawtools.c"
@@ -96,6 +99,7 @@ set(MPCGameCgameFiles
 	"${MPDir}/cgame/fx_force.c"
 	"${MPDir}/cgame/fx_heavyrepeater.c"
 	"${MPDir}/cgame/fx_rocketlauncher.c"
+	"${MPDir}/cgame/fx_atst.c"
 	"${SharedDir}/cgame/animtable.h"
 	"${MPDir}/cgame/cg_camera.h"
 	"${MPDir}/cgame/cg_holster.h"

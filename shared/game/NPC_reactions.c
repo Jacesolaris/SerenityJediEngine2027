@@ -302,9 +302,8 @@ static void NPC_CheckAttacker(gentity_t* other, const int mod)
 		}
 	}
 
-	//OJKFIXME: clientNum 0
-	//Special case player interactions
-	if (other == &g_entities[0])
+	//Special case player interactions (any player: with client 0 only, the others were ordinary attackers)
+	if (other->s.number < MAX_CLIENTS)
 	{
 		//Account for the skill level to skew the results
 		float luckThreshold = 0.0f;
@@ -709,7 +708,7 @@ static void NPC_ChoosePainAnimation(gentity_t* self, const gentity_t* other, vec
 	}
 	else if (self->client->playerTeam == NPCTEAM_PLAYER &&
 		other != NULL &&
-		other->s.number == 0)
+		other->s.number < MAX_CLIENTS) // (hit by a player - any of them, MP co-op)
 	{
 		pain_chance = 1.1f;
 	}
@@ -1141,7 +1140,7 @@ void NPC_Pain(gentity_t* self, gentity_t* attacker, const int damage)
 				}
 				return;
 			}
-			if (self->NPC && !other->s.number) //should be assumed, but...
+			if (self->NPC && other->s.number < MAX_CLIENTS) //should be assumed, but... (any player, MP co-op)
 			{
 				//dammit, stop that!
 				if (self->NPC->charmedTime)
@@ -1375,10 +1374,12 @@ void NPC_Touch(gentity_t* self, gentity_t* other, trace_t* trace)
 	if (self->message && self->health <= 0)
 	{
 		//I am dead and carrying a key
-		if (other && other->client && other->s.number < MAX_CLIENTS)
+		if (other && other->client && other->s.number < MAX_CLIENTS && other->health > 0)
 		{
 			//player touched me
-			//char *text;
+			// (SP's texts, and one that repeats while he stands on the body only every two seconds: 2026-12-09)
+			static int cantCarryTime = 0;
+			const qboolean sayCant = level.time >= cantCarryTime || level.time < cantCarryTime - 2000 ? qtrue : qfalse;
 			qboolean keyTaken = qfalse;
 			//int sendnum = -1; // give him my key
 			if (Q_stricmp("goodie", self->message) == 0)
@@ -1386,14 +1387,18 @@ void NPC_Touch(gentity_t* self, gentity_t* other, trace_t* trace)
 				//a goodie key
 				if ((keyTaken = INV_GoodieKeyGive(other)) == qtrue)
 				{
-					//text = va("cp \"%s\n\"", G_GetStringEdString("SP_INGAME", "TOOK_IMPERIAL_GOODIE_KEY"));
-					trap->SendServerCommand(-1, "cp \"You took the goodie key.\n\"");
+					//text = va("cp \"%s\n\"", G_GetStringEdString("MD_MP_GAME", "TOOK_IMPERIAL_GOODIE_KEY"));
+					trap->SendServerCommand(-1, "cp @SP_INGAME_TOOK_IMPERIAL_GOODIE_KEY");
 				}
 				else
 				{
 					//sendnum = other->s.number;
-					//text = va("cp \"%s\n\"", G_GetStringEdString("SP_INGAME", "CANT_CARRY_GOODIE_KEY"));
-					trap->SendServerCommand(-1, "cp \"You cant carry the goodie key.\n\"");
+					//text = va("cp \"%s\n\"", G_GetStringEdString("MD_MP_GAME", "CANT_CARRY_GOODIE_KEY"));
+					if (sayCant)
+					{
+						cantCarryTime = level.time + 2000;
+						trap->SendServerCommand(other - g_entities, "cp @SP_INGAME_CANT_CARRY_GOODIE_KEY");
+					}
 				}
 			}
 			else
@@ -1401,14 +1406,18 @@ void NPC_Touch(gentity_t* self, gentity_t* other, trace_t* trace)
 				//a named security key
 				if ((keyTaken = INV_SecurityKeyGive(other, self->message)) == qtrue)
 				{
-					//text = va("cp \"%s\n\"", G_GetStringEdString("SP_INGAME", "TOOK_IMPERIAL_SECURITY_KEY"));
-					trap->SendServerCommand(-1, "cp \"You took the securitye key.\n\"");
+					//text = va("cp \"%s\n\"", G_GetStringEdString("MD_MP_GAME", "TOOK_IMPERIAL_SECURITY_KEY"));
+					trap->SendServerCommand(-1, "cp @SP_INGAME_TOOK_IMPERIAL_SECURITY_KEY");
 				}
 				else
 				{
 					//sendnum = other->s.number;
-					//text = va("cp \"%s\n\"", G_GetStringEdString("SP_INGAME", "CANT_CARRY_SECURITY_KEY"));
-					trap->SendServerCommand(-1, "cp \"You cant carry the security key.\n\"");
+					//text = va("cp \"%s\n\"", G_GetStringEdString("MD_MP_GAME", "CANT_CARRY_SECURITY_KEY"));
+					if (sayCant)
+					{
+						cantCarryTime = level.time + 2000;
+						trap->SendServerCommand(other - g_entities, "cp @SP_INGAME_CANT_CARRY_SECURITY_KEY");
+					}
 				}
 			}
 			if (keyTaken)

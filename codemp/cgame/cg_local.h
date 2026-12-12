@@ -573,6 +573,8 @@ typedef struct centity_s {
 	int				saberSliceCount;
 	int				saberSliceBone[MAX_SABER_SLICES];	// SABERSLICE_BONE_*
 	float			saberSlicePlane[MAX_SABER_SLICES][4];
+	float			saberSliceOwned[MAX_SABER_SLICES][2];	// who goes with each cut's cut-away side, as the server decided at the cut (0 0: not decided)
+	int				saberSliceOrder[MAX_SABER_SLICES];	// which of its body's cuts each one is (the server's piece s.frame - 1; an older server: as we saw them)
 	int				saberSliceTime[MAX_SABER_SLICES];	// cg.time of each cut (the cut face cools down)
 	int				saberSliceInvert;					// bit i: this is the cut-off piece of cut i
 	int				saberSliceFxTime;					// next ember puff
@@ -1663,6 +1665,7 @@ typedef struct cgMedia_s {
 	qhandle_t messageLitOn;
 	qhandle_t messageLitOff;
 	qhandle_t messageObjCircle;
+	qhandle_t qhFontMenu; // the menu font (albertus_bold) for the weapon / force wheel's names (MD9 2026-12-10); 0: none
 } cgMedia_t;
 
 // Stored FX handles
@@ -1844,6 +1847,8 @@ typedef struct cgEffects_s {
 	fxHandle_t lavaSplash;
 	fxHandle_t acidSplash;
 	fxHandle_t breath;
+	fxHandle_t mapBreath;		// an SP map's cold breath (CS_BREATH, CG_MapBreathPuffs)
+	fxHandle_t mapWaterBreath;	// and its bubbles under water
 
 	fxHandle_t destructionProjectile;
 	fxHandle_t destructionHit;
@@ -1966,6 +1971,11 @@ typedef struct cgs_s {
 	cg_staticmodel_t	miscStaticModels[MAX_STATIC_MODELS];
 
 	int m_nerf;
+	// the global weather from the server's "*..." CS_EFFECTS strings (CG_ParseWeatherEffect), for the saber rain fizz
+	bgWeatherState_t	weather;
+	// the server's weather whatever this client shows (r_weather, cg_weather): the wind brace is predicted from it, as
+	// the game decides it (bg_weather.c BG_WeatherGust) (as MD9, 2026-12-11)
+	bgWeatherState_t	serverWeather;
 } cgs_t;
 
 typedef struct siegeExtended_s
@@ -2034,12 +2044,17 @@ int CG_LastAttacker(void);
 void CG_LoadMenus(const char* menuFile);
 void CG_KeyEvent(int key, qboolean down);
 void CG_MouseEvent(int x, int y);
-void CG_MDWheel_Down_f(void);
-void CG_MDWheel_ForceDown_f(void);
+void CG_MDWheel_Down_f(void);				// +md_wheel / -md_wheel: held, the pick on letting go (as SP)
 void CG_MDWheel_Up_f(void);
-void CG_MDWheel_Cancel(void);
-qboolean CG_MDWheel_KeyEvent(int key, qboolean down);
-qboolean CG_MDWheel_MouseEvent(int x, int y);
+void CG_MDWheel_ForceDown_f(void);			// +md_forcewheel / -md_forcewheel and md_wheel_open: toggles
+void CG_MDWheel_ForceUp_f(void);
+void CG_MDWheel_Open_f(void);
+void CG_MDWheel_Frame(void);				// every frame before SetUserCmdValue (cg_view.c)
+qboolean CG_MDWheel_SwitchRing(void);		// weapnext / weapprev while it is open
+float CG_MDWheel_SensitivityScale(void);
+int CG_MDWheel_CmdFlags(void);				// its MDWHEEL_CMD_ bits for the usercmd's weapon byte
+void CG_MDWheel_Reset(void);
+void CG_MDWheel_ForceLevels_f(void);		// the server command "mdfplv"
 void CG_DrawMDWheel(void);
 qboolean CG_VoipSpeaking(int clientNum); // (DH 2026-12-07) voice chat, cg_draw.c
 qboolean CG_BotVoiceTeammate(int clientNum); // (DH 2026-12-10) a bot teammate talks like a voice chat player, cg_draw.c
@@ -2063,6 +2078,7 @@ void CG_TestModelNextSkin_f(void);
 void CG_TestModelPrevSkin_f(void);
 void CG_AddBufferedSound(sfxHandle_t sfx);
 float CG_CameraBlendAlpha(float alpha);
+int CG_ViewEntityNum(void); // the entity this client looks through (ps.viewEntity, a droid he steers), 0 = none
 
 void CG_DrawActiveFrame(const int serverTime, const stereoFrame_t stereoView, const qboolean demoPlayback);
 /*
@@ -2171,6 +2187,7 @@ qboolean CG_SaberSliceApply(centity_t* cent, refEntity_t* ent);
 qboolean CG_SaberSlicePiece(centity_t* cent);
 void CG_SaberSliceClear(centity_t* cent);
 void CG_SaberSliceTransfer(centity_t* body, centity_t* from);
+qboolean CG_SaberSliceOwnedModes(const centity_t* cent, int cut, const char* const* bones, int count, signed char* modes);
 void CG_AddRefEntityWithPowerups(const refEntity_t* ent, const entityState_t* state);
 void CG_NewClientInfo(int clientNum, qboolean entities_initialized);
 sfxHandle_t	CG_CustomSound(int clientNum, const char* sound_name);
@@ -2193,6 +2210,7 @@ void CG_LoadDeferredPlayers(void);
 // cg_events.c
 //
 void CG_CheckEvents(centity_t* cent);
+int CG_EventParmFromNet(int event, int eventParm);
 const char* CG_PlaceString(int rank);
 void CG_EntityEvent(centity_t* cent, vec3_t position);
 void CG_PainEvent(centity_t* cent, int health);
@@ -2349,6 +2367,13 @@ qboolean CG_ConsoleCommand(void);
 void CG_InitConsoleCommands(void);
 
 //
+// cg_credits.c (Missions: the closing credits of a campaign)
+extern qboolean cg_missionDarkSide; // (Missions: the players are on the dark side, cg_servercmds.c "mdark")
+void CG_Credits_Start(qboolean darkSide);
+qboolean CG_Credits_Active(void);
+void CG_Credits_Stop(void);
+void CG_Credits_Frame(void);
+
 // cg_servercmds.c
 //
 void CG_ExecuteNewServerCommands(int latestSequence);

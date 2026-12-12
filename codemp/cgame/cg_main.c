@@ -610,7 +610,7 @@ static void CG_AS_Register(void)
 WEATHER SHOWN
 
 The server's weather is the "*<command>" CS_EFFECTS strings: the map's entities (fx_rain ...), the map's default from
-its Weather/<mapname>.cfg file and the "weather" command (game g_svcmds.c). What this client shows:
+its Weather/<mapname>.cfg file and the "weather" command (game g_weather.c). What this client shows:
 - cg_weather 0 (or r_weather below 0): no weather at all.
 - r_weather 1 - 9 (the menu's weather selector): that preset instead of the server's weather.
 - r_weather 0: the server's weather, so the map's default.
@@ -639,8 +639,10 @@ static int CG_WeatherShown(void)
 
 static void CG_WeatherSend(const char* command)
 {
-	BG_WeatherCommand(command); // gameplay copy of the shown weather (saber fizz in rain, bg_weather.c)
 	trap->RE_WorldEffectCommand(command);
+
+	// the gameplay copy of the shown weather (saber rain fizz)
+	BG_WeatherParseCommand(&cgs.weather, command);
 }
 
 // sends the renderer the whole weather this client shows
@@ -678,9 +680,31 @@ void CG_WeatherCvarChanged(void)
 	CG_ApplyWeather();
 }
 
+// the server's weather as the game keeps it (g_weather.c: all the "*" strings in index order when the map starts, each
+// new one as it comes), whatever this client shows - the wind brace is predicted from it (bg_weather.c BG_WeatherGust)
+static void CG_ServerWeatherRescan(void)
+{
+	BG_WeatherReset(&cgs.serverWeather);
+	for (int i = 1; i < MAX_FX; i++)
+	{
+		const char* s = CG_ConfigString(CS_EFFECTS + i);
+		if (s[0] == '*')
+		{
+			BG_WeatherParseCommand(&cgs.serverWeather, s);
+		}
+	}
+}
+
+const bgWeatherState_t* CG_ServerWeather(void)
+{
+	return &cgs.serverWeather;
+}
+
 //a global weather effect (rain, snow, etc): a CS_EFFECTS string starting with '*' arrived or changed
 void CG_ParseWeatherEffect(const char* str)
 {
+	BG_WeatherParseCommand(&cgs.serverWeather, str); // the server's weather, whatever this client shows
+
 	// before the map is up CG_Init sends them all; with the player's own choice or no weather they don't show
 	if (!cgWeatherReady || CG_WeatherShown() != 0)
 	{
@@ -1382,6 +1406,8 @@ static void CG_RegisterEffects(void)
 	cgs.effects.acidSplash = trap->FX_RegisterEffect("env/acid_splash");
 	cgs.effects.breath = trap->FX_RegisterEffect("misc/breath");
 	cgs.effects.breath = trap->FX_RegisterEffect("misc/breathSith");
+	cgs.effects.mapBreath = trap->FX_RegisterEffect("misc/breath");
+	cgs.effects.mapWaterBreath = trap->FX_RegisterEffect("misc/waterbreath");
 }
 
 //===================================================================================
@@ -2982,6 +3008,10 @@ void CG_Init(const int serverMessageNum, const int serverCommandSequence, const 
 	memset(&cgs, 0, sizeof cgs);
 	memset(cg_weapons, 0, sizeof cg_weapons);
 
+	// menu font: overhead names and the weapon / force wheel (as MD8 / SP). After the memset: set before it, it was
+	// always 0 and both fell back to the small fonts
+	cgs.media.qhFontMenu = trap->R_RegisterFont("albertus_bold");
+
 	cg.clientNum = clientNum;
 
 	cgs.processedSnapshotNum = serverMessageNum;
@@ -3134,6 +3164,7 @@ void CG_Init(const int serverMessageNum, const int serverCommandSequence, const 
 	CG_RegisterCvars();
 
 	CG_InitConsoleCommands();
+	CG_MDWheel_Reset();
 
 	cg.renderingThirdPerson = cg_thirdPerson.integer;
 
@@ -3176,7 +3207,8 @@ void CG_Init(const int serverMessageNum, const int serverCommandSequence, const 
 
 	// no weather until the map is loaded (CG_ApplyWeather below)
 	cgWeatherReady = qfalse;
-	BG_WeatherReset();
+	BG_WeatherReset(&cgs.weather);
+	CG_ServerWeatherRescan(); // (the gameplay copy of the server's weather: all of it now, new strings as they come)
 
 	CG_RegisterSounds();
 
@@ -3286,6 +3318,7 @@ Called before every level change or subsystem restart
 */
 void CG_Shutdown(void)
 {
+	CG_MDWheel_Reset();
 	BG_ClearAnimsets(); //free all dynamic allocations made through the engine
 
 	CG_DestroyAllGhoul2();

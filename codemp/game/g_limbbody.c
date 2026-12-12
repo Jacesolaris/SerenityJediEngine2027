@@ -45,12 +45,12 @@ typedef struct
 } lbMark_t;
 
 // the joints of a humanoid, limb by limb from the trunk outwards (as single player and cg_limbbody.c)
-static const lbMark_t lb_arm_r[] = { { "rhumerus", 3.4f, 1.0f }, { "rradius", 2.6f, 0.8f }, { "rhand", 2.2f, 0.6f } };
-static const lbMark_t lb_arm_l[] = { { "lhumerus", 3.4f, 1.0f }, { "lradius", 2.6f, 0.8f }, { "lhand", 2.2f, 0.6f } };
-static const lbMark_t lb_leg_r[] = { { "rfemurYZ", 4.6f, 1.6f }, { "rtibia", 3.4f, 1.2f }, { "rtalus", 2.8f, 0.8f } };
-static const lbMark_t lb_leg_l[] = { { "lfemurYZ", 4.6f, 1.6f }, { "ltibia", 3.4f, 1.2f }, { "ltalus", 2.8f, 0.8f } };
-static const lbMark_t lb_neck[] = { { "cervical", 3.2f, 0.8f }, { "cranium", 4.4f, 1.4f } };
-static const lbMark_t lb_spine[] = { { "pelvis", 6.2f, 3.0f }, { "thoracic", 6.4f, 3.0f } };
+static const lbMark_t lb_arm_r[] = { { "rhumerus", 3.4f, 1.0f },{ "rradius", 2.6f, 0.8f },{ "rhand", 2.2f, 0.6f } };
+static const lbMark_t lb_arm_l[] = { { "lhumerus", 3.4f, 1.0f },{ "lradius", 2.6f, 0.8f },{ "lhand", 2.2f, 0.6f } };
+static const lbMark_t lb_leg_r[] = { { "rfemurYZ", 4.6f, 1.6f },{ "rtibia", 3.4f, 1.2f },{ "rtalus", 2.8f, 0.8f } };
+static const lbMark_t lb_leg_l[] = { { "lfemurYZ", 4.6f, 1.6f },{ "ltibia", 3.4f, 1.2f },{ "ltalus", 2.8f, 0.8f } };
+static const lbMark_t lb_neck[] = { { "cervical", 3.2f, 0.8f },{ "cranium", 4.4f, 1.4f } };
+static const lbMark_t lb_spine[] = { { "pelvis", 6.2f, 3.0f },{ "thoracic", 6.4f, 3.0f } };
 
 typedef struct
 {
@@ -60,7 +60,7 @@ typedef struct
 } lbChain_t;
 
 static const lbChain_t lb_chains[] = {
-	{ lb_arm_r, 3, 5.0f }, { lb_arm_l, 3, 5.0f }, { lb_leg_r, 3, 4.0f }, { lb_leg_l, 3, 4.0f }, { lb_neck, 2, 6.0f }, { lb_spine, 2, 0.0f }
+	{ lb_arm_r, 3, 5.0f },{ lb_arm_l, 3, 5.0f },{ lb_leg_r, 3, 4.0f },{ lb_leg_l, 3, 4.0f },{ lb_neck, 2, 6.0f },{ lb_spine, 2, 0.0f }
 };
 #define LB_CHAINS 6
 
@@ -170,7 +170,7 @@ static lbBody_t* LB_Alloc(const gentity_t* ent)
 				continue; // (its part is still there)
 			}
 		}
-		memset(b, 0, sizeof *b);
+		memset(b, 0, sizeof * b);
 		b->entNum = ent->s.number;
 		b->life = ent->freetime;
 		b->quat[0] = 1.0f;
@@ -269,7 +269,7 @@ static qboolean LB_BoneMatrix(const lbSrc_t* src, const char* bone, mdxaBone_t* 
 	{
 		return qfalse;
 	}
-	memset(m, 0, sizeof *m);
+	memset(m, 0, sizeof * m);
 	trap->G2API_GetBoltMatrix(src->body->ghoul2, 0, bolt, m, src->angles, src->origin, level.time, NULL, src->body->modelScale);
 	return qtrue;
 }
@@ -989,8 +989,8 @@ static void LB_Trace(trace_t* tr, const gentity_t* ent, const vec3_t start, cons
 // a point that sits in the world (a door closed on it, a lift came up under it): to the nearest free spot, upwards first
 static qboolean LB_Unstick(const gentity_t* ent, vec3_t point, const float radius)
 {
-	static const float way[9][3] = { { 0, 0, 1 }, { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 },
-		{ 0.7f, 0.7f, 0 }, { 0.7f, -0.7f, 0 }, { -0.7f, 0.7f, 0 }, { -0.7f, -0.7f, 0 } };
+	static const float way[9][3] = { { 0, 0, 1 },{ 1, 0, 0 },{ -1, 0, 0 },{ 0, 1, 0 },{ 0, -1, 0 },
+		{ 0.7f, 0.7f, 0 },{ 0.7f, -0.7f, 0 },{ -0.7f, 0.7f, 0 },{ -0.7f, -0.7f, 0 } };
 	for (int far_out = 0; far_out <= 20; far_out += 4)
 	{
 		for (int w = 0; w < (far_out ? 9 : 1); w++)

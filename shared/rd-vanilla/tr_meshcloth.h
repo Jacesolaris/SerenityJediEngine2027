@@ -450,3 +450,47 @@ inline void MC_EdgePoint(const float* pa, const float* na, const float* pb, cons
 		n[0] = na[0]; n[1] = na[1]; n[2] = na[2];
 	}
 }
+
+// The weather's "outside" on a map that has no inside / outside weather brushes (R_IsOutside: tr_WorldEffects.cpp,
+// rend2 tr_weather.cpp): open sky straight above the point. The cloth asks up to four times per caped character and
+// frame, SP's game a few times per character, so one trace per 16-unit cell and second is kept in a small table (any
+// thread: one 64-bit word per slot). skyTrace(pos) traces; world is the map the table belongs to, nowMs the clock.
+// A map with no sky surface at all (hoth3, t3_stamp) has nothing to find: there all of it stays outside, as before -
+// worldHasSky() is asked once per map.
+#include <atomic>
+#include <cstdint>
+#include <cmath>
+template <typename SkyTrace, typename WorldHasSky>
+inline bool MC_SkyAboveCached(const float* pos, const void* world, const int nowMs, SkyTrace skyTrace, WorldHasSky worldHasSky)
+{
+	static std::atomic<uint64_t> table[4096];
+	static std::atomic<const void*> tableWorld{ nullptr };
+	static std::atomic<bool> tableWorldHasSky{ false };
+	if (tableWorld.load(std::memory_order_acquire) != world)
+	{
+		for (auto& slot : table)
+		{
+			slot.store(0, std::memory_order_relaxed);
+		}
+		tableWorldHasSky.store(worldHasSky(), std::memory_order_relaxed);
+		tableWorld.store(world, std::memory_order_release);
+	}
+	if (!tableWorldHasSky.load(std::memory_order_relaxed))
+	{
+		return true;
+	}
+	const uint64_t cx = static_cast<uint64_t>(static_cast<int>(floorf((pos[0] + 65536.0f) * (1.0f / 16.0f))) & 8191);
+	const uint64_t cy = static_cast<uint64_t>(static_cast<int>(floorf((pos[1] + 65536.0f) * (1.0f / 16.0f))) & 8191);
+	const uint64_t cz = static_cast<uint64_t>(static_cast<int>(floorf((pos[2] + 65536.0f) * (1.0f / 16.0f))) & 8191);
+	const uint64_t gen = static_cast<uint64_t>((nowMs >> 10) & 255);
+	const uint64_t tag = (cx | cy << 13 | cz << 26) << 10 | gen << 2 | 1u;
+	std::atomic<uint64_t>& slot = table[(cx * 73856093u ^ cy * 19349663u ^ cz * 83492791u) & 4095u];
+	const uint64_t kept = slot.load(std::memory_order_relaxed);
+	if ((kept & ~static_cast<uint64_t>(2)) == tag)
+	{
+		return (kept & 2) != 0;
+	}
+	const bool sky = skyTrace(pos);
+	slot.store(tag | (sky ? 2u : 0u), std::memory_order_relaxed);
+	return sky;
+}

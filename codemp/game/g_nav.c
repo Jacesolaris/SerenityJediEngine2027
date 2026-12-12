@@ -984,6 +984,20 @@ qboolean NAV_AvoidCollision(gentity_t* self, gentity_t* goal, navInfo_t* info)
 	return qtrue;
 }
 
+// a door standing open, not moving: its open place is pos1 for a START_OPEN door (SP_func_door swaps them), else pos2.
+// Its panel can still be in the way of an NPC's straight line to the next waypoint (he brushes the edge of it), but
+// the doorway is open: that must not mark the edge failed. ns_starpad (DH 2026-12-10): the cockpit doors start open
+// and are used only by the end cinematic; Lando inside_ship3 -> t164 grazed one panel, the edge through the doorway
+// was failed for good and he never found his way back in to the console (inside_ship4), so the fuel panels stayed off.
+static qboolean NAV_DoorStandsOpen(const gentity_t* door)
+{
+	if (door->spawnflags & 1)
+	{
+		return door->moverState == MOVER_POS1 ? qtrue : qfalse;
+	}
+	return door->moverState == MOVER_POS2 ? qtrue : qfalse;
+}
+
 /*
 -------------------------
 NAV_TestBestNode
@@ -1068,7 +1082,8 @@ int NAV_TestBestNode(const gentity_t* self, const int startID, const int endID, 
 			{
 				//a locked door!
 				//path is blocked by a locked door, mark it as such if instructed to do so
-				if (failEdge)
+				// (not one standing open: the way through it is free, we only brush its panel - NAV_DoorStandsOpen)
+				if (failEdge && !NAV_DoorStandsOpen(blocker))
 				{
 					trap->Nav_AddFailedEdge(self->s.number, startID, endID);
 				}
@@ -1399,6 +1414,42 @@ targetname - name you would use in script when setting a navgoal (like so:)
 radius - how far from the navgoal an ent can be before it thinks it reached it - default is "0" which means no radius check, just have to touch it
 */
 
+// Missions (SP maps): SP puts every waypoint_navgoal into its nav graph too, with its target links (g_navigator.cpp
+// NAV::SpawnedPoint, PT_GOALNODE), and map makers linked waypoints through them: ns_starpad's ramp into the fuel ship
+// runs t159 - t164 (a navgoal) - t165, so in MP Lando stood below it for good. MP's graph has only such hard links, so
+// a navgoal becomes a node only when a link reaches it (a node without edges would be some NPC's "nearest node" with
+// no way anywhere): NAV_CalculatePaths adds them. (DH 2026-12-10)
+#define MAX_NAVGOAL_NODES	256	// (bespin_streets has the most navgoals: 107)
+typedef struct navgoalNode_s
+{
+	waypointData_t links;
+	vec3_t origin;
+	int spawnflags;
+	unsigned int radius;
+} navgoalNode_t;
+static navgoalNode_t navgoalNodes[MAX_NAVGOAL_NODES];
+static int numNavgoalNodes = 0;
+
+static void NAV_StoreNavgoal(gentity_t* ent)
+{
+	if (level.gametype != GT_SINGLE_PLAYER || !navCalculatePaths || !ent->targetname || !ent->targetname[0]
+		|| numNavgoalNodes >= MAX_NAVGOAL_NODES)
+	{
+		return;
+	}
+	navgoalNode_t* goal = &navgoalNodes[numNavgoalNodes++];
+	memset(goal, 0, sizeof * goal);
+	Q_strncpyz(goal->links.targetname, ent->targetname, MAX_QPATH);
+	Q_strncpyz(goal->links.target, ent->target ? ent->target : "", MAX_QPATH);
+	Q_strncpyz(goal->links.target2, ent->target2 ? ent->target2 : "", MAX_QPATH);
+	Q_strncpyz(goal->links.target3, ent->target3 ? ent->target3 : "", MAX_QPATH);
+	Q_strncpyz(goal->links.target4, ent->target4 ? ent->target4 : "", MAX_QPATH);
+	goal->links.nodeID = -1;
+	VectorCopy(ent->r.currentOrigin, goal->origin);
+	goal->spawnflags = ent->spawnflags;
+	goal->radius = waypoint_getRadius(ent);
+}
+
 void SP_waypoint_navgoal(gentity_t* ent)
 {
 	const int radius = ent->radius ? (int)ent->radius | NAVGOAL_USE_RADIUS : 12;
@@ -1411,6 +1462,13 @@ void SP_waypoint_navgoal(gentity_t* ent)
 		Com_Printf(S_COLOR_RED"ERROR: Waypoint_navgoal %s at %s in solid!\n", ent->targetname,
 			vtos(ent->r.currentOrigin));
 		assert(0);
+	}
+	// (as in SP a navgoal in solid stays out of the graph, SOLID_OK or not; the check above, without a clipmask, hits
+	// nothing)
+	ent->clipmask = MASK_DEADSOLID;
+	if (!G_CheckInSolid(ent, qfalse))
+	{
+		NAV_StoreNavgoal(ent);
 	}
 	TAG_Add(ent->targetname, NULL, ent->s.origin, ent->s.angles, radius, RTF_NAVGOAL);
 
@@ -1702,9 +1760,10 @@ static int numStoredWaypoints = 0;
 //static waypointData_t *tempWaypointList=0;
 static waypointData_t tempWaypointList[MAX_STORED_WAYPOINTS]; //rwwFIXMEFIXME: Need.. dynamic.. memory
 
-static void NAV_ClearStoredWaypoints(void)
+void NAV_ClearStoredWaypoints(void)
 {
 	numStoredWaypoints = 0;
+	numNavgoalNodes = 0;
 }
 
 void NAV_StoreWaypoint(const gentity_t* ent)
@@ -1726,6 +1785,8 @@ void NAV_StoreWaypoint(const gentity_t* ent)
 		//rwwFIXMEFIXME: commented this out so I can load some of the SP levels.
 		return;
 	}
+	// (the list is used again on each map: nothing of the last one's waypoint in this place)
+	memset(&tempWaypointList[numStoredWaypoints], 0, sizeof tempWaypointList[numStoredWaypoints]);
 	if (ent->targetname)
 	{
 		Q_strncpyz(tempWaypointList[numStoredWaypoints].targetname, ent->targetname, MAX_QPATH);
@@ -1770,6 +1831,70 @@ static int NAV_GetStoredWaypoint(const char* targetname)
 	return -1;
 }
 
+// does one of these links (target .. target4) name <name>?
+static qboolean NAV_LinksName(const waypointData_t* links, const char* name)
+{
+	return !Q_stricmp(links->target, name) || !Q_stricmp(links->target2, name) || !Q_stricmp(links->target3, name)
+		|| !Q_stricmp(links->target4, name) ? qtrue : qfalse;
+}
+
+// Missions: the navgoals a link reaches (their own targets naming a waypoint or another such navgoal, or a waypoint's
+// or navgoal's target naming them) become nodes and stored waypoints, so the hard links below take them in
+static void NAV_AddLinkedNavgoals(void)
+{
+	qboolean linked[MAX_NAVGOAL_NODES] = { 0 };
+	qboolean more = qtrue;
+
+	while (more)
+	{
+		// (a navgoal reached only through another navgoal: until nothing new is reached)
+		more = qfalse;
+		for (int i = 0; i < numNavgoalNodes; i++)
+		{
+			const waypointData_t* goal = &navgoalNodes[i].links;
+			if (linked[i])
+			{
+				continue;
+			}
+			for (int w = 0; w < numStoredWaypoints && !linked[i]; w++)
+			{
+				if (NAV_LinksName(&tempWaypointList[w], goal->targetname)
+					|| (tempWaypointList[w].targetname[0] && NAV_LinksName(goal, tempWaypointList[w].targetname)))
+				{
+					linked[i] = qtrue;
+				}
+			}
+			for (int j = 0; j < numNavgoalNodes && !linked[i]; j++)
+			{
+				if (j != i && linked[j] && (NAV_LinksName(&navgoalNodes[j].links, goal->targetname)
+					|| NAV_LinksName(goal, navgoalNodes[j].links.targetname)))
+				{
+					linked[i] = qtrue;
+				}
+			}
+			if (linked[i])
+			{
+				more = qtrue;
+			}
+		}
+	}
+	int added = 0;
+	for (int i = 0; i < numNavgoalNodes && numStoredWaypoints < MAX_STORED_WAYPOINTS; i++)
+	{
+		if (linked[i])
+		{
+			navgoalNode_t* goal = &navgoalNodes[i];
+			goal->links.nodeID = trap->Nav_AddRawPoint(goal->origin, goal->spawnflags, goal->radius);
+			tempWaypointList[numStoredWaypoints++] = goal->links;
+			added++;
+		}
+	}
+	if (added && developer.integer)
+	{
+		Com_Printf("Missions: %i navgoals linked into the waypoint graph\n", added);
+	}
+}
+
 void NAV_CalculatePaths(const char* filename, int checksum)
 {
 	int target = 0;
@@ -1786,6 +1911,8 @@ void NAV_CalculatePaths(const char* filename, int checksum)
 	memset(fatalErrorString, 0, sizeof(fatalErrorString));
 	fatalErrorPointer = &fatalErrorString[0];
 #endif
+	NAV_AddLinkedNavgoals();
+
 #if _HARD_CONNECT
 
 	//Find all connections and hard connect them

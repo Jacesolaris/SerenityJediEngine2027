@@ -914,6 +914,13 @@ using netField_t = struct netField_s
 #endif
 };
 
+// (2026-12-09) A sound index on the net. MAX_SOUNDS is 512 here (256 in the original), but every field that carries
+// a sound index was still sent with 8 bits: a sound over 255 arrived as another one (index & 255), and number 256
+// arrived as 0 - no sound; the client then asked for a sound without a name, a fatal error (kejim_post in Missions).
+// The fields: eventParm, loopSound, csSounds_* (entity) and externalEventParm (player, it becomes eventParm).
+#define SOUND_INDEX_BITS 9
+static_assert(MAX_SOUNDS <= 1 << SOUND_INDEX_BITS, "a sound index must fit into SOUND_INDEX_BITS");
+
 // using the stringizing operator to save typing...
 #define	NETF(x) #x,offsetof(entityState_t, x)
 
@@ -980,7 +987,7 @@ netField_t entityStateFields[] =
 	{ NETF(owner), GENTITYNUM_BITS },
 	{ NETF(model_index2), 8 },
 	// why was this changed from 0 to 8 ?
-	{ NETF(eventParm), 8 },
+	{ NETF(eventParm), SOUND_INDEX_BITS }, // (was 8: it carries a sound index, see SOUND_INDEX_BITS)
 	// unknown about size?
 	{ NETF(saberMove), 8 },
 	{ NETF(apos.trDelta[1]), 0 },
@@ -1003,7 +1010,7 @@ netField_t entityStateFields[] =
 	//		return;
 	//	}
 	{ NETF(modelGhoul2), 8 },
-	{ NETF(loopSound), 8 },
+	{ NETF(loopSound), SOUND_INDEX_BITS }, // (was 8)
 	{ NETF(origin2[0]), 0 },
 	// multiple purpose bit flag
 	{ NETF(shouldtarget), 1 },
@@ -1043,7 +1050,7 @@ netField_t entityStateFields[] =
 	{ NETF(soundSetIndex), 8 }, //rww - if MAX_AMBIENT_SETS is changed from 256, REMEMBER TO CHANGE THIS
 	// looks like this can be reduced to 4? (ship parts = 4, people parts = 2)
 	{ NETF(brokenLimbs), 8 }, //up to 8 limbs at once (not that that many are used)
-	{ NETF(csSounds_Std), 8 }, //soundindex must be 8 unless max sounds is changed
+	{ NETF(csSounds_Std), SOUND_INDEX_BITS }, //soundindex must be 8 unless max sounds is changed (it was: 512)
 	// used extensively
 	{ NETF(saberInFlight), 1 },
 	{ NETF(angles2[0]), 0 },
@@ -1080,10 +1087,10 @@ netField_t entityStateFields[] =
 	// used only in one spot for seige
 	{ NETF(boltToPlayer), 6 },
 	{ NETF(npcSaber2), 9 },
-	{ NETF(csSounds_Combat), 8 },
-	{ NETF(csSounds_Extra), 8 },
-	{ NETF(csSounds_Jedi), 8 },
-	{ NETF(csSounds_Custom), 8 },
+	{ NETF(csSounds_Combat), SOUND_INDEX_BITS },
+	{ NETF(csSounds_Extra), SOUND_INDEX_BITS },
+	{ NETF(csSounds_Jedi), SOUND_INDEX_BITS },
+	{ NETF(csSounds_Custom), SOUND_INDEX_BITS },
 	// used only for surfaces on NPCs
 	{ NETF(surfacesOn), 32 }, //allow up to 32 surfaces in the bitflag
 	{ NETF(boneIndex2), 6 },
@@ -1105,8 +1112,8 @@ netField_t entityStateFields[] =
 	{ NETF(userInt2), 8 }, // was 1: saber fatigue, for the bars over the heads (BG_PlayerStateToEntityState)
 	{ NETF(userInt3), 32 }, // was 1: the FLAG_* bits (q_shared.h, up to bit 22) go to the clients
 	{ NETF(userFloat1), 1 },
-	{ NETF(userFloat2), 1 },
-	{ NETF(userFloat3), 1 },
+	{ NETF(userFloat2), 0 }, // was 1: script anim speed of the torso (SET_ANIM_SPEED_UPPER_FORCED)
+	{ NETF(userFloat3), 0 }, // was 1: script anim speed of the legs (SET_ANIM_SPEED_LOWER_FORCED)
 	{ NETF(userVec1[0]), 1 },
 	{ NETF(userVec1[1]), 1 },
 	{ NETF(userVec1[2]), 1 },
@@ -1577,7 +1584,7 @@ netField_t playerStateFields[] =
 	{ PSF(saberFatigueChainCount), 4 },
 	{ PSF(BlasterAttackChainCount), 4 },
 	{ PSF(pm_type), 8 },
-	{ PSF(externalEventParm), 8 },
+	{ PSF(externalEventParm), SOUND_INDEX_BITS },
 	{ PSF(eventParms[0]), -16 },
 	{ PSF(lookTarget), GENTITYNUM_BITS },
 	//{ PSF(vehOrientation[0]), 0 },
@@ -1660,12 +1667,12 @@ netField_t playerStateFields[] =
 	//{ PSF(hyperSpaceAngles[0]), 0 },//only used by vehicle?
 
 	//rww - for use by mod authors only
-	{ PSF(userInt1), 1 },
+	{ PSF(userInt1), 4 }, // was 1: the LOCK_* view / move lock bits (4) go to the clients for their prediction (MD9 8b89db8 put them in a stat; SJE has no free stat)
 	{ PSF(userInt2), 1 },
 	{ PSF(userInt3), 32 }, // was 1: the FLAG_* bits (q_shared.h, up to bit 22)
 	{ PSF(userFloat1), 1 },
-	{ PSF(userFloat2), 1 },
-	{ PSF(userFloat3), 1 },
+	{ PSF(userFloat2), 0 }, // was 1: script anim speed of the torso (SET_ANIM_SPEED_UPPER_FORCED)
+	{ PSF(userFloat3), 0 }, // was 1: script anim speed of the legs (SET_ANIM_SPEED_LOWER_FORCED)
 	{ PSF(userVec1[0]), 1 },
 	{ PSF(userVec1[1]), 1 },
 	{ PSF(userVec1[2]), 1 },
@@ -1728,7 +1735,8 @@ netField_t playerStateFields[] =
 	{ PSF(SaberSmashLastStartTime), 32 },
 	{ PSF(Smash_Count), 32 },
 	{ PSF(weaponVariant), 8 }, // weapon variant (2026-10-31)
-	{ PSF(lastShotTime), 32 } // the gun holds its aim pose after a shot: the client predicts it too (2026-11-04)
+	{ PSF(lastShotTime), 32 }, // the gun holds its aim pose after a shot: the client predicts it too (2026-11-04)
+	{ PSF(viewEntity), GENTITYNUM_BITS } // the entity a player looks through and steers (script SET_VIEWENTITY), as SP
 };
 
 netField_t pilotPlayerStateFields[] =
@@ -1757,7 +1765,7 @@ netField_t pilotPlayerStateFields[] =
 	{ PSF(externalEvent), 10 },
 	{ PSF(eventParms[1]), 8 },
 	{ PSF(pm_type), 8 },
-	{ PSF(externalEventParm), 8 },
+	{ PSF(externalEventParm), SOUND_INDEX_BITS },
 	{ PSF(eventParms[0]), -16 },
 	{ PSF(weaponChargeSubtractTime), 32 }, //? really need 32 bits??
 	{ PSF(weaponChargeTime), 32 }, //? really need 32 bits??
@@ -1895,12 +1903,12 @@ netField_t pilotPlayerStateFields[] =
 	//{ PSF(hyperSpaceAngles[2]), 0 },//only used by vehicle?
 
 	//rww - for use by mod authors only
-	{ PSF(userInt1), 1 },
+	{ PSF(userInt1), 4 }, // was 1: the LOCK_* view / move lock bits (4) go to the clients for their prediction (MD9 8b89db8 put them in a stat; SJE has no free stat)
 	{ PSF(userInt2), 1 },
 	{ PSF(userInt3), 32 }, // was 1: the FLAG_* bits (q_shared.h, up to bit 22)
 	{ PSF(userFloat1), 1 },
-	{ PSF(userFloat2), 1 },
-	{ PSF(userFloat3), 1 },
+	{ PSF(userFloat2), 0 }, // was 1: script anim speed of the torso (SET_ANIM_SPEED_UPPER_FORCED)
+	{ PSF(userFloat3), 0 }, // was 1: script anim speed of the legs (SET_ANIM_SPEED_LOWER_FORCED)
 	{ PSF(userVec1[0]), 1 },
 	{ PSF(userVec1[1]), 1 },
 	{ PSF(userVec1[2]), 1 },
@@ -1963,7 +1971,8 @@ netField_t pilotPlayerStateFields[] =
 	{ PSF(SaberSmashLastStartTime), 32 },
 	{ PSF(Smash_Count), 32 },
 	{ PSF(weaponVariant), 8 }, // weapon variant (2026-10-31)
-	{ PSF(lastShotTime), 32 } // the gun holds its aim pose after a shot: the client predicts it too (2026-11-04)
+	{ PSF(lastShotTime), 32 }, // the gun holds its aim pose after a shot: the client predicts it too (2026-11-04)
+	{ PSF(viewEntity), GENTITYNUM_BITS } // the entity a player looks through and steers (script SET_VIEWENTITY), as SP
 };
 
 netField_t vehPlayerStateFields[] =
@@ -2008,7 +2017,7 @@ netField_t vehPlayerStateFields[] =
 	{ PSF(externalEvent), 10 },
 	{ PSF(eventParms[1]), 8 },
 	{ PSF(pm_type), 8 },
-	{ PSF(externalEventParm), 8 },
+	{ PSF(externalEventParm), SOUND_INDEX_BITS },
 	{ PSF(eventParms[0]), -16 },
 	{ PSF(vehOrientation[0]), 0 },
 	{ PSF(vehOrientation[1]), 0 },
@@ -2038,12 +2047,12 @@ netField_t vehPlayerStateFields[] =
 	{ PSF(hyperSpaceAngles[2]), 0 },
 
 	//rww - for use by mod authors only
-	{ PSF(userInt1), 1 },
+	{ PSF(userInt1), 4 }, // was 1: the LOCK_* view / move lock bits (4) go to the clients for their prediction (MD9 8b89db8 put them in a stat; SJE has no free stat)
 	{ PSF(userInt2), 1 },
 	{ PSF(userInt3), 32 }, // was 1: the FLAG_* bits (q_shared.h, up to bit 22)
 	{ PSF(userFloat1), 1 },
-	{ PSF(userFloat2), 1 },
-	{ PSF(userFloat3), 1 },
+	{ PSF(userFloat2), 0 }, // was 1: script anim speed of the torso (SET_ANIM_SPEED_UPPER_FORCED)
+	{ PSF(userFloat3), 0 }, // was 1: script anim speed of the legs (SET_ANIM_SPEED_LOWER_FORCED)
 	{ PSF(userVec1[0]), 1 },
 	{ PSF(userVec1[1]), 1 },
 	{ PSF(userVec1[2]), 1 },
@@ -2181,7 +2190,7 @@ netField_t	playerStateFields[] =
 { PSF(saberFatigueChainCount), 4 },
 { PSF(BlasterAttackChainCount), 4 },
 { PSF(pm_type), 8 },
-{ PSF(externalEventParm), 8 },
+{ PSF(externalEventParm), SOUND_INDEX_BITS },
 { PSF(eventParms[0]), -16 },
 { PSF(lookTarget), GENTITYNUM_BITS },
 { PSF(vehOrientation[0]), 0 },
@@ -2259,12 +2268,12 @@ netField_t	playerStateFields[] =
 { PSF(hyperSpaceAngles[2]), 0 },
 
 //rww - for use by mod authors only
-{ PSF(userInt1), 1 },
+{ PSF(userInt1), 4 }, // was 1: the LOCK_* view / move lock bits (4) go to the clients for their prediction (MD9 8b89db8 put them in a stat; SJE has no free stat)
 { PSF(userInt2), 1 },
 { PSF(userInt3), 32 }, // was 1: the FLAG_* bits (q_shared.h, up to bit 22)
 { PSF(userFloat1), 1 },
-{ PSF(userFloat2), 1 },
-{ PSF(userFloat3), 1 },
+{ PSF(userFloat2), 0 }, // was 1: script anim speed of the torso (SET_ANIM_SPEED_UPPER_FORCED)
+{ PSF(userFloat3), 0 }, // was 1: script anim speed of the legs (SET_ANIM_SPEED_LOWER_FORCED)
 { PSF(userVec1[0]), 1 },
 { PSF(userVec1[1]), 1 },
 { PSF(userVec1[2]), 1 },
@@ -2324,8 +2333,9 @@ netField_t	playerStateFields[] =
 { PSF(SaberSmashStartTime), 32 },
 { PSF(SaberSmashLastStartTime), 32 },
 { PSF(Smash_Count), 32 },
-{ PSF(weaponVariant), 8 }, // weapon variant (2026-10-31)
-	{ PSF(lastShotTime), 32 } // the gun holds its aim pose after a shot: the client predicts it too (2026-11-04)
+	{ PSF(weaponVariant), 8 }, // weapon variant (2026-10-31)
+	{ PSF(lastShotTime), 32 }, // the gun holds its aim pose after a shot: the client predicts it too (2026-11-04)
+	{ PSF(viewEntity), GENTITYNUM_BITS } // the entity a player looks through and steers (script SET_VIEWENTITY), as SP
 };
 
 //=====_OPTIMIZED_VEHICLE_NETWORKING=======================================================================

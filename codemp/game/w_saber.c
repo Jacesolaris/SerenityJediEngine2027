@@ -7625,9 +7625,11 @@ static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, c
 		{
 			if (saber_hit_wall)
 			{
-				// Bounce on wall if allowed
+				// Bounce on wall if allowed - a floor does not bounce (as SP: a swing into the floor goes on as when the
+				// bounce is off)
 				if ((hasBounceFlag || cvarBounce == 1) &&
-					(inAttackPure || isJumpMove))
+					(inAttackPure || isJumpMove) &&
+					(tr.startsolid || tr.plane.normal[2] < MIN_WALK_NORMAL))
 				{
 					WP_SaberBounceOnWallSound(self, rSaberNum, rBladeNum);
 					self->client->ps.saberBlocked = BLOCKED_ATK_BOUNCE;
@@ -8035,7 +8037,10 @@ void wp_saber_start_missile_block_check(gentity_t* self, usercmd_t* ucmd)
 			}
 			continue;
 		}
-		if (ent->splashDamage && ent->splashRadius && !(ent->s.powerups & 1 << PW_FORCE_PROJECTILE))
+		// (a turret's bolt has a little splash, but it is a blaster bolt: blocked like one, not pushed away as an
+		// explosive - 2026-12-12, Jace; SP's turret bolts have no splash at all)
+		if (ent->splashDamage && ent->splashRadius && !(ent->s.powerups & 1 << PW_FORCE_PROJECTILE)
+			&& Q_stricmp(ent->classname ? ent->classname : "", "turret_proj"))
 		{
 			//exploding missile
 			if (ent->s.pos.trType == TR_STATIONARY && ent->s.eFlags & EF_MISSILE_STICK)
@@ -8838,6 +8843,10 @@ static void DownedSaberThink(gentity_t* saberent)
 	else if (level.time - saber_own->client->saberKnockedTime > MAX_LEAVE_TIME)
 	{
 		pull_back = qtrue;
+	}
+	if (saber_own->flags & FL_NO_SABER_RETURN && saber_own->s.eType == ET_NPC)
+	{// a script keeps this NPC's saber on the floor (SET_NO_SABER_RETURN, as SP's FL_NO_SABER_RETURN)
+		pull_back = qfalse;
 	}
 
 	if (pull_back)
@@ -10533,6 +10542,7 @@ qboolean WP_AbsorbKick(gentity_t* hitEnt, gentity_t* pusher, vec3_t push_dir)
 			hitEnt->client->ps.pm_flags |= PMF_JUMP_HELD;
 			hitEnt->client->ps.groundEntityNum = ENTITYNUM_NONE;
 			hitEnt->client->ps.fd.forceJumpZStart = hitEnt->client->ps.origin[2];
+			hitEnt->client->spJumpZStart = hitEnt->client->ps.origin[2]; // (SP: jumpZStart; g_missionSPFall)
 			hitEnt->client->ps.velocity[2] = JUMP_VELOCITY;
 			G_AddEvent(hitEnt, EV_JUMP, 0);
 			WP_BlockPointsDrain(hitEnt, FATIGUE_BP_ABSORB);

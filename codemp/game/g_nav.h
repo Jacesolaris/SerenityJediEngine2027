@@ -27,7 +27,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 #define	WAYPOINT_NONE	-1
 
-#define MAX_STORED_WAYPOINTS	512//???
+#define MAX_STORED_WAYPOINTS	1024 // (512 left out the waypoints past it: md_twj_jedi has 522, with its linked navgoals 539)
 #define MAX_WAYPOINT_REACHED_DIST_SQUARED	1024	//32 squared
 #define	MAX_COLL_AVOID_DIST					128
 #define	NAVGOAL_USE_RADIUS					16384	//Used to force the waypoint_navgoals with a manually set radius to actually do a DistanceSquared check, not just bounds overlap
@@ -82,6 +82,7 @@ extern int NAVDEBUG_curGoal;
 void NAV_Shutdown(void);
 void NAV_CalculatePaths(const char* filename, int checksum);
 void NAV_CalculateSquadPaths(const char* filename, int checksum);
+void NAV_ClearStoredWaypoints(void);
 
 void NAV_ShowDebugInfo(void);
 

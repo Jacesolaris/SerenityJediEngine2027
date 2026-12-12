@@ -687,6 +687,20 @@ static void SV_BuildClientSnapshot(client_t* client)
 	// may include portal entities that merge other viewpoints
 	SV_AddEntitiesVisibleFromPoint(org, frame, &entity_numbers, qfalse);
 
+	// A player who looks through another entity (ps.viewEntity: a droid he steers, a security camera) also gets what is
+	// visible from there, as from a portal's second viewpoint. (SP asks the game for the camera position.)
+	if (ps->viewEntity > 0 && ps->viewEntity < ENTITYNUM_WORLD)
+	{
+		sharedEntity_t* viewEnt = SV_GentityNum(ps->viewEntity);
+
+		if (viewEnt && viewEnt->r.linked)
+		{
+			vec3_t viewOrg;
+			VectorCopy(viewEnt->r.currentOrigin, viewOrg);
+			SV_AddEntitiesVisibleFromPoint(viewOrg, frame, &entity_numbers, qtrue);
+		}
+	}
+
 	// if there were portals visible, there may be out of order entities
 	// in the list which will need to be resorted for the delta compression
 	// to work correctly.  This also catches the error condition

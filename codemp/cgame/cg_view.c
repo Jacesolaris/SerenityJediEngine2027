@@ -1835,6 +1835,13 @@ static int CG_CalcFov(void)
 			}
 		}
 
+		if (CG_ViewEntityNum())
+		{
+			// through an NPC's eyes (SP: the NPC's own field of view, at most 120 - what every droid of NPCs.cfg has)
+			// or through a security camera (SP: 120)
+			fov_x = 120;
+		}
+
 		if (cg.predictedPlayerState.zoomMode == 2)
 		{
 			//binoculars
@@ -2231,6 +2238,71 @@ static void CG_WalkerViewOrigin(const int walker_num, const vec3_t walker_org, c
 	view_org[2] = smoothed_height + smoothed[2];
 }
 
+/*
+-------------------------
+The view through another entity (ps.viewEntity: the script command SET_VIEWENTITY, a droid the player steers; as SP)
+
+The server sends the entity and what can be seen from it. The view is at its eyes. An NPC turns by this player's
+mouse: its view angles are his command angles plus the delta_angles of his own player state (the server keeps them the
+same as the NPC's, g_active.c G_SetViewEntity), so the view follows the mouse at once, as his own view does.
+-------------------------
+*/
+int CG_ViewEntityNum(void)
+{
+	if (cg.snap && cg.snap->ps.viewEntity > 0 && cg.snap->ps.viewEntity < ENTITYNUM_WORLD
+		&& cg_entities[cg.snap->ps.viewEntity].currentValid && cg.snap->ps.pm_type != PM_INTERMISSION)
+	{
+		return cg.snap->ps.viewEntity;
+	}
+	return 0;
+}
+
+static void CG_ViewEntityView(void)
+{
+	const centity_t* cent = &cg_entities[cg.snap->ps.viewEntity];
+
+	VectorCopy(cent->lerpOrigin, cg.refdef.vieworg);
+	VectorCopy(cent->lerpAngles, cg.refdef.viewangles);
+
+	if (cent->currentState.eType == ET_NPC)
+	{
+		const int solid = cent->currentState.solid;
+
+		if (solid && solid != SOLID_BMODEL)
+		{
+			// its eyes: the top of its box and the usual offset (bg_pmove.c gives an NPC that view height; the box comes
+			// packed in its entity state, as for the prediction's traces)
+			cg.refdef.vieworg[2] += (float)((solid >> 16 & 255) - 32 + STANDARD_VIEWHEIGHT_OFFSET);
+		}
+		if (!cg.demoPlayback && !(cg.snap->ps.pm_flags & PMF_FOLLOW))
+		{
+			usercmd_t cmd = { 0 };
+
+			trap->GetUserCmd(trap->GetCurrentCmdNumber(), &cmd);
+			for (int i = 0; i < 3; i++)
+			{
+				// (bg_pmove.c PM_UpdateViewAngles)
+				short temp = (short)(cmd.angles[i] + cg.snap->ps.delta_angles[i]);
+
+				if (i == PITCH)
+				{
+					if (temp > 16000)
+					{
+						temp = 16000;
+					}
+					else if (temp < -16000)
+					{
+						temp = -16000;
+					}
+				}
+				cg.refdef.viewangles[i] = SHORT2ANGLE(temp);
+			}
+		}
+		cg.refdef.viewangles[ROLL] = 0;
+	}
+	AnglesToAxis(cg.refdef.viewangles, cg.refdef.viewaxis);
+}
+
 static int CG_CalcViewValues(void)
 {
 	memset(&cg.refdef, 0, sizeof cg.refdef);
@@ -2246,6 +2318,13 @@ static int CG_CalcViewValues(void)
 		VectorCopy(ps->origin, cg.refdef.vieworg);
 		VectorCopy(ps->viewangles, cg.refdef.viewangles);
 		AnglesToAxis(cg.refdef.viewangles, cg.refdef.viewaxis);
+		return CG_CalcFov();
+	}
+
+	if (CG_ViewEntityNum())
+	{
+		// through another entity's eyes
+		CG_ViewEntityView();
 		return CG_CalcFov();
 	}
 
@@ -2376,6 +2455,17 @@ static int CG_CalcViewValues(void)
 		{
 			// offset for local bobbing and kicks
 			CG_OffsetFirstPersonView();
+		}
+	}
+	// the server's weather shakes the view while the player is outside (SP: fx_rain's OUTSIDE_SHAKE, g_main.cpp
+	// WE_IsShaking -> CGCam_Shake(0.45, 100) every frame; t1_rail's ride on the train in the storm), every 50 ms as SP
+	{
+		static int nextOutsideShake = 0;
+		if (cgs.serverWeather.outsideShake && (cg.time >= nextOutsideShake || cg.time < nextOutsideShake - 1000)
+			&& BG_WeatherPointOutside(cg.predictedPlayerState.origin, cg.predictedPlayerState.clientNum))
+		{
+			CGCam_Shake(0.45f, 100);
+			nextOutsideShake = cg.time + 50;
 		}
 	}
 	// shake the camera if necessary
@@ -3436,6 +3526,10 @@ void CG_DrawActiveFrame(const int serverTime, const stereoFrame_t stereoView, co
 		return;
 	}
 
+	// the MD wheel (cg_weapons.c): its pointer from this frame's turn, its buttons; while it is open the turn is slow
+	// and the moves carry its state (the weapon byte's top bits)
+	CG_MDWheel_Frame();
+
 	// let the client system know what our weapon and zoom settings are
 	if (cg.snap && cg.snap->ps.saberLockTime > cg.time)
 	{
@@ -3459,7 +3553,7 @@ void CG_DrawActiveFrame(const int serverTime, const stereoFrame_t stereoView, co
 			//mSensitivityOverride = 5.0f;//old default value
 			mSensitivityOverride = 0.0f;
 			bUseFighterPitch = qtrue;
-			trap->SetUserCmdValue(cg.weaponSelect, mSensitivity, mPitchOverride, mYawOverride, mSensitivityOverride, cg.forceSelect, cg.itemSelect, bUseFighterPitch);
+			trap->SetUserCmdValue(cg.weaponSelect | CG_MDWheel_CmdFlags(), mSensitivity * CG_MDWheel_SensitivityScale(), mPitchOverride, mYawOverride, mSensitivityOverride, cg.forceSelect, cg.itemSelect, bUseFighterPitch);
 			isFighter = qtrue;
 		}
 	}
@@ -3483,7 +3577,7 @@ void CG_DrawActiveFrame(const int serverTime, const stereoFrame_t stereoView, co
 				mPitchOverride = 0.08f;
 				mYawOverride = 0.08f;
 			}
-			trap->SetUserCmdValue(cg.weaponSelect, mSensitivity, mPitchOverride, mYawOverride, 0.0f, cg.forceSelect, cg.itemSelect, qtrue);
+			trap->SetUserCmdValue(cg.weaponSelect | CG_MDWheel_CmdFlags(), mSensitivity * CG_MDWheel_SensitivityScale(), mPitchOverride, mYawOverride, 0.0f, cg.forceSelect, cg.itemSelect, qtrue);
 			veh = NULL;
 			//this is done because I don't want an extra assign each frame because I am so perfect and super efficient.
 		}
@@ -3516,7 +3610,7 @@ void CG_DrawActiveFrame(const int serverTime, const stereoFrame_t stereoView, co
 				}
 			}
 
-			trap->SetUserCmdValue(cg.weaponSelect, mSensitivity, mPitchOverride, mYawOverride, 0.0f, cg.forceSelect, cg.itemSelect, qfalse);
+			trap->SetUserCmdValue(cg.weaponSelect | CG_MDWheel_CmdFlags(), mSensitivity * CG_MDWheel_SensitivityScale(), mPitchOverride, mYawOverride, 0.0f, cg.forceSelect, cg.itemSelect, qfalse);
 		}
 	}
 
@@ -3644,6 +3738,12 @@ void CG_DrawActiveFrame(const int serverTime, const stereoFrame_t stereoView, co
 		cg.renderingThirdPerson = 1;
 	}
 
+	if (CG_ViewEntityNum())
+	{
+		// through another entity's eyes (a droid he steers): his own body is drawn where it stands, as SP
+		cg.renderingThirdPerson = 1;
+	}
+
 	//cutscene camera renderer
 	if (in_camera)
 	{
@@ -3702,7 +3802,7 @@ void CG_DrawActiveFrame(const int serverTime, const stereoFrame_t stereoView, co
 		CG_AddPacketEntities(qfalse); // adter calcViewValues, so predicted player state is correct
 		CG_AddMarks();
 	}
-	if (!in_camera && !CG_InServerCamera()) // (no gun in a cutscene)
+	if (!in_camera && !CG_InServerCamera() && !CG_ViewEntityNum()) // (no gun in a cutscene, nor through a droid's eyes)
 	{
 		CG_AddViewWeapon(&cg.predictedPlayerState);
 	}

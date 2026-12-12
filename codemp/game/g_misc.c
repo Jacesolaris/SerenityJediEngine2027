@@ -3747,6 +3747,29 @@ void SP_CreateWind(gentity_t* ent)
 	}
 }
 
+/*QUAKED fx_wind_zone (0 .5 .8) ?  Creates a constant wind in a local area
+Generates local wind forces (as SP: the clients' weather gets "windzone ( mins ) ( maxs ) ( velocity )", a wind in the
+brush's box only - cloth, weather particles and the wind brace feel it where they are)
+
+"angles" the direction for constant wind
+"speed"  the speed for constant wind
+*/
+void SP_CreateWindZone(gentity_t* ent)
+{
+	trap->SetBrushModel((sharedEntity_t*)ent, ent->model);
+
+	vec3_t windDir = { 0 };
+	AngleVectors(ent->s.angles, windDir, NULL, NULL);
+	G_SpawnFloat("speed", "500", &ent->speed);
+	VectorScale(windDir, ent->speed, windDir);
+
+	char temp[256] = { 0 };
+	Com_sprintf(temp, sizeof temp, "*windzone ( %.0f %.0f %.0f ) ( %.0f %.0f %.0f ) ( %.1f %.1f %.1f )",
+		ent->r.mins[0], ent->r.mins[1], ent->r.mins[2], ent->r.maxs[0], ent->r.maxs[1], ent->r.maxs[2],
+		windDir[0], windDir[1], windDir[2]);
+	G_EffectIndex(temp);
+}
+
 /*QUAKED fx_spacedust (1 0 0) (-16 -16 -16) (16 16 16)
 This world effect will spawn space dust globally into the level.
 
@@ -3788,12 +3811,83 @@ ACID    create acid rain
 
 MISTY_FOG      causes clouds of misty fog to float through the level
 */
+/*
+Missions: the lightning and thunder of an SP map's storm (fx_rain LIGHTNING 64, which HEAVY sets), as SP's
+fx_rain_think: every 1 s - "flashdelay" near a player who is outside, maybe distant thunder, maybe a bolt of lightning
+in the sky with close thunder ("chanceeffect", "chancesound", "chanceflicker": one in so many). SP also flashes the
+sky's fog with "flashcolor" - MP's renderers cannot do that; a flicker still brings its thunder.
+*/
+static void fx_rain_think(gentity_t* ent)
+{
+	gentity_t* outside[MAX_CLIENTS] = { 0 };
+	vec3_t dir = { 0 }, pos = { 0 };
+	int n = 0;
+
+	ent->nextthink = level.time + Q_irand(1000, ent->delay > 1000 ? ent->delay : 1000);
+	for (int i = 0; i < level.maxclients && n < MAX_CLIENTS; i++)
+	{
+		gentity_t* pl = &g_entities[i];
+		if (pl->inuse && pl->client && pl->client->pers.connected == CON_CONNECTED
+			&& pl->client->sess.sessionTeam != TEAM_SPECTATOR && pl->health > 0
+			&& BG_WeatherPointOutside(pl->r.currentOrigin, i))
+		{
+			outside[n++] = pl;
+		}
+	}
+	if (!n)
+	{
+		return;
+	}
+	gentity_t* pl = outside[Q_irand(0, n - 1)];
+
+	dir[0] = Q_flrand(-1.0f, 1.0f);
+	dir[1] = Q_flrand(-1.0f, 1.0f);
+	const qboolean play_effect = Q_irand(1, ent->aimDebounceTime) == 1 ? qtrue : qfalse;
+	const qboolean play_flicker = Q_irand(1, ent->attackDebounceTime) == 1 ? qtrue : qfalse;
+	const qboolean play_sound = play_effect || play_flicker || Q_irand(1, ent->genericValue5) == 1 ? qtrue : qfalse;
+
+	if (play_sound && !play_effect)
+	{
+		VectorMA(pl->r.currentOrigin, 250.0f, dir, pos);
+		G_SoundAtLoc(pos, CHAN_AUTO, G_SoundIndex(va("sound/ambience/thunder%d", Q_irand(1, 4))));
+	}
+	if (play_effect)
+	{
+		VectorMA(pl->r.currentOrigin, 400.0f, dir, pos);
+		if (play_sound)
+		{
+			G_Sound(pl, CHAN_AUTO, G_SoundIndex(va("sound/ambience/thunder_close%d", Q_irand(1, 2))));
+		}
+		pos[2] += Q_flrand(600.0f, 1000.0f); // up into the sky
+		VectorSet(dir, 0.0f, 0.0f, -1.0f);
+		gentity_t* te = G_PlayEffectID(G_EffectIndex("env/huge_lightning"), pos, dir);
+		if (te)
+		{
+			te->r.svFlags |= SVF_BROADCAST; // (up in the sky it may be outside every player's view)
+		}
+		ent->nextthink = level.time + Q_irand(100, 200);
+	}
+}
+
 //----------------------------------------------------------
 void SP_CreateRain(gentity_t* ent)
 {
+	// Missions (2026-12-10): an SP map's rain as SP has it (SP g_fx.cpp SP_CreateRain). MP had no outside shake
+	// (t1_rail's storm on the train), no lightning (HEAVY brings it) and made a plain fx_rain medium rain, where SP
+	// has light rain with wind (yavin_swamp). Other game types keep MP's own rain.
+	const qboolean asSP = level.gametype == GT_SINGLE_PLAYER ? qtrue : qfalse;
+
 	if (ent->spawnflags == 0)
 	{
-		G_EffectIndex("*rain");
+		if (asSP)
+		{
+			G_EffectIndex("*lightrain");
+			G_EffectIndex("*wind");
+		}
+		else
+		{
+			G_EffectIndex("*rain");
+		}
 		return;
 	}
 
@@ -3814,6 +3908,11 @@ void SP_CreateRain(gentity_t* ent)
 		// Automatically Get Heavy Fog
 		//-----------------------------
 		G_EffectIndex("*heavyrainfog");
+
+		if (asSP)
+		{
+			ent->spawnflags |= 64; // and lightning, as SP
+		}
 	}
 	else if (ent->spawnflags & 8)
 	{
@@ -3821,11 +3920,37 @@ void SP_CreateRain(gentity_t* ent)
 		G_EffectIndex("*acidrain");
 	}
 
+	// OUTSIDE SHAKE: the view shakes while the player is outside (cg_view.c, bg_weather.c outsideShake)
+	//===============
+	if (asSP && ent->spawnflags & 16)
+	{
+		G_EffectIndex("*outsideShake");
+	}
+
 	// MISTY FOG
 	//===========
 	if (ent->spawnflags & 32)
 	{
 		G_EffectIndex("*fog");
+	}
+
+	// LIGHTNING
+	//===========
+	if (asSP && ent->spawnflags & 64)
+	{
+		for (int i = 1; i <= 4; i++)
+		{
+			G_SoundIndex(va("sound/ambience/thunder%d", i));
+		}
+		G_SoundIndex("sound/ambience/thunder_close1");
+		G_SoundIndex("sound/ambience/thunder_close2");
+		G_EffectIndex("env/huge_lightning");
+		G_SpawnInt("flashdelay", "12000", &ent->delay);
+		G_SpawnInt("chanceflicker", "2", &ent->attackDebounceTime);
+		G_SpawnInt("chancesound", "3", &ent->genericValue5); // (SP: pushDebounceTime)
+		G_SpawnInt("chanceeffect", "4", &ent->aimDebounceTime);
+		ent->think = fx_rain_think;
+		ent->nextthink = level.time + Q_irand(4000, 8000);
 	}
 }
 
@@ -4806,22 +4931,16 @@ void CreateLaserTrap(gentity_t* laser_trap, vec3_t start, gentity_t* owner);
 void laserTrapStick(gentity_t* ent, vec3_t endpos, vec3_t normal);
 gitem_t* BG_FindItemForAmmo(const ammo_t ammo);
 
+extern void G_MapTripMineSpawn(gentity_t* ent);
+
 void SP_misc_trip_mine(gentity_t* ent)
 {
-	gentity_t* laserTrap = G_Spawn();
-	vec3_t fwd = { 0 };
-
 	//pre load the tripmine effects.
 	RegisterItem(BG_FindItemForWeapon(WP_TRIP_MINE));
 
-	CreateLaserTrap(laserTrap, ent->s.origin, &g_entities[ENTITYNUM_WORLD]);
-	laserTrap->count = 1;
-	trap->LinkEntity((sharedEntity_t*)laserTrap);
-
-	AngleVectors(ent->s.angles, fwd, NULL, NULL);
-	VectorScale(fwd, -1, fwd);
-	laserTrapStick(laserTrap, ent->s.origin, fwd);
-	laserTrap->r.svFlags |= SVF_BROADCAST; // these should show up through areaportals
+	// the map entity itself becomes the mine, as in SP: on the surface it points at; with a targetname off at the
+	// start (START_ON: on, START_OFF: hidden) and turned on and off by being used (g_weapon.c G_MapTripMineSpawn)
+	G_MapTripMineSpawn(ent);
 }
 
 #define RACK_BLASTER	1
@@ -5277,28 +5396,74 @@ void SP_misc_model_ammo_rack(gentity_t* ent)
 #define DROP_SHIELDS	2
 #define DROP_BACTA		4
 #define DROP_BATTERIES	8
-//all this stuff ported from SP
-extern void ICam_Disable(void);
+/*
+-------------------------
+misc_camera: a security camera a player looks through (ported from SP, g_misc.cpp)
+
+As SP the camera becomes the view entity of the player who uses it (ps.viewEntity, G_SetViewEntity in g_active.c): his
+own picture only. Every player looks through the camera he chose, or through none, goes on to the next one (target2)
+and comes back by himself. (Until 2026-12-09 the one cutscene camera showed it: one player used a console and every
+player's picture went to the camera, all of them held as in a cutscene, and a camera that had been looked through
+stayed invisible afterwards.)
+
+A move key or block gives him his own view back, the use key goes on to the next camera. That is asked with each of
+his commands (G_MiscCameraPlayerCmd; SP's camera_aim asked the one player's keys every 100 ms).
+-------------------------
+*/
+
+// The camera's click for the one player who goes into or out of its view. (SP: G_Sound on the player, who hears himself
+// at full volume. Here his ears are at the camera meanwhile, so it is played to him alone and from nowhere.)
+static void camera_sound(const gentity_t* player, const int soundIndex)
+{
+	vec3_t at;
+	VectorCopy(player->r.currentOrigin, at); // (G_TempEntity takes a non-const vector)
+	gentity_t* te = G_TempEntity(at, EV_GLOBAL_SOUND);
+
+	te->s.eventParm = soundIndex;
+	te->r.svFlags |= SVF_BROADCAST | SVF_SINGLECLIENT;
+	te->r.singleClient = player->s.number;
+}
+
+// he gets his own view back
+static void camera_leave(gentity_t* self, gentity_t* player)
+{
+	G_UseTargets2(self, player, self->target4);
+	G_ClearViewEntity(player);
+	camera_sound(player, self->soundPos2);
+}
 
 static void camera_die(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, int damage, int mod)
 {
 	vec3_t ang = { 0 };
+	gentity_t* user = NULL;
 
-	if (self->genericValue1)
+	//I'm dead so boot the players out of the view if they're in it.
+	for (int i = 0; i < level.maxclients; i++)
 	{
-		//I'm dead so boot the player out of the view if he's already in it.
-		G_UseTargets2(self, &g_entities[self->genericValue2], self->target4);
-		ICam_Disable();
-		G_AddEvent(self, EV_GLOBAL_SOUND, self->soundPos2);
+		gentity_t* player = &g_entities[i];
+
+		if (player->inuse && player->client && player->client->ps.viewEntity == self->s.number)
+		{
+			camera_leave(self, player);
+			if (!user)
+			{
+				user = player;
+			}
+		}
 	}
 
-	G_UseTargets2(self, &g_entities[self->genericValue2], self->closetarget);
+	// (SP: the player uses them. Here: one who looked through it, else the player who destroyed it, else the first)
+	if (!user)
+	{
+		user = attacker && attacker->client && attacker->s.number < MAX_CLIENTS ? attacker : &g_entities[0];
+	}
+	G_UseTargets2(self, user, self->closetarget);
 
 	VectorCopy(self->s.angles, ang);
 	ang[0] = 180;
 	G_PlayEffectID(G_EffectIndex("sparks/spark"), self->s.origin, ang);
 
-	//bye!
+	//bye! (a client that looks through it later shows the broken picture: it is not drawn anymore, cg_draw.c)
 	self->takedamage = qfalse;
 	self->r.contents = 0;
 	self->s.eFlags |= EF_NODRAW;
@@ -5312,15 +5477,15 @@ extern void ICam_Enable(void);
 
 void camera_use(gentity_t* self, gentity_t* other, gentity_t* activator)
 {
-	if (!activator || !activator->client || activator->s.number)
+	if (!activator || !activator->client || activator->s.number >= MAX_CLIENTS)
 	{
-		//really only usable by the player
+		//really only usable by a player (SP: the player. Here: each one for himself)
 		return;
 	}
 	self->painDebounceTime = level.time + self->wait * 1000; //FRAMETIME*5;//don't check for player buttons for 500 ms
 
 	// FIXME: I guess we are allowing them to switch to a dead camera.  Maybe we should conditionally do this though?
-	if (self->genericValue1)
+	if (activator->client->ps.viewEntity == self->s.number)
 	{
 		//I'm already viewEntity, or I'm destroyed, find next
 		gentity_t* next = NULL;
@@ -5331,92 +5496,61 @@ void camera_use(gentity_t* self, gentity_t* other, gentity_t* activator)
 		if (next)
 		{
 			//found another one
-			if (!Q_stricmp("misc_camera", next->classname))
+			if (next != self && !Q_stricmp("misc_camera", next->classname))
 			{
 				//make sure it's another camera
 				camera_use(next, other, activator);
-				//I'm not the camera anymore
-				self->genericValue1 = 0;
 			}
 		}
 		else //if ( self->health > 0 )
 		{
 			//I was the last (only?) one, clear out the viewentity
-			G_UseTargets2(self, &g_entities[self->genericValue2], self->target4);
-			ICam_Disable();
-			G_AddEvent(self, EV_GLOBAL_SOUND, self->soundPos2);
+			camera_leave(self, activator);
 		}
 	}
 	else
 	{
 		//set me as view entity
 		G_UseTargets2(self, activator, self->target3);
-		self->s.eFlags |= EF_NODRAW;
-		self->s.modelIndex = 0;
-		//G_SetViewEntity( activator, self );
-		ICam_Enable();
-		ICam_Move(self->s.origin, 0);
-		ICam_Pan(self->s.angles, vec3_origin, 0);
-		G_AddEvent(self, EV_GLOBAL_SOUND, self->soundPos1);
-		//RACC - we're makign this global instead
-		//G_Sound( activator, self->soundPos1 );
-		self->genericValue1 = 1;
-		self->genericValue2 = activator->client->ps.clientNum;
+		G_SetViewEntity(activator, self);
+		// (the use key that brought him here is still down: the next camera comes when he presses it again)
+		activator->client->viewEntityKeysHeld |= 4;
+		camera_sound(activator, self->soundPos1);
 	}
 }
 
-//ported from SP
-extern qboolean InFOV3(vec3_t spot, vec3_t from, vec3_t fromAngles, int hFOV, int vFOV);
-
-void camera_aim(gentity_t* self)
+// A player's command while he looks through this camera (g_active.c G_ViewEntityThink), as SP's camera_aim
+void G_MiscCameraPlayerCmd(gentity_t* self, gentity_t* player, const usercmd_t* cmd)
 {
-	gentity_t* player = NULL;
+	gclient_t* client = player->client;
+
+	if (cmd->forwardmove || cmd->rightmove || cmd->upmove || cmd->buttons & BUTTON_BLOCK)
+	{
+		//player wants to back out of camera
+		camera_leave(self, player);
+		self->painDebounceTime = level.time + self->wait * 1000;
+		//FRAMETIME*5;//don't check for player buttons for 500 ms
+		return;
+	}
+	if (!(cmd->buttons & BUTTON_USE))
+	{
+		client->viewEntityKeysHeld &= ~4;
+	}
+	else if (!(client->viewEntityKeysHeld & 4) && self->painDebounceTime < level.time)
+	{
+		//player pressed use button, wants to cycle to next
+		client->viewEntityKeysHeld |= 4;
+		camera_use(self, player, player);
+	}
+}
+
+static void camera_aim(gentity_t* self)
+{
 	self->nextthink = level.time + FRAMETIME;
-	if (self->genericValue1)
-	{
-		//I am the viewEntity
-		player = &g_entities[self->genericValue2];
-		if (player->client->pers.cmd.buttons & BUTTON_BLOCK || player->client->pers.cmd.forwardmove || player->client->
-			pers.cmd.rightmove || player->client->pers.cmd.upmove)
-		{
-			//player wants to back out of camera
-			G_UseTargets2(self, player, self->target4);
-			ICam_Disable();
-			G_AddEvent(self, EV_GLOBAL_SOUND, self->soundPos1);
-			//G_Sound( player, self->soundPos2 );
-			self->painDebounceTime = level.time + self->wait * 1000;
-			//FRAMETIME*5;//don't check for player buttons for 500 ms
-			if (player->client->pers.cmd.upmove > 0)
-			{
-				//stop player from doing anything for a half second after
-				player->aimDebounceTime = level.time + 500;
-			}
-			self->genericValue1 = 0;
-			self->genericValue2 = 0;
-		}
-		else if (self->painDebounceTime < level.time)
-		{
-			//check for use button
-			if (player->client->pers.cmd.buttons & BUTTON_USE)
-			{
-				//player pressed use button, wants to cycle to next
-				camera_use(self, player, player);
-			}
-		}
-		else
-		{
-			//don't draw me when being looked through
-			self->s.eFlags |= EF_NODRAW;
-			self->s.modelIndex = 0;
-		}
-	}
-	else if (self->health > 0)
-	{
-		//still alive, can draw me again
-		self->s.eFlags &= ~EF_NODRAW;
-		//RAFIXME - model_index3?
-		//self->s.modelIndex = self->s.model_index3;
-	}
+
+	// (SP hides the camera here while the player looks through it and shows it again afterwards. Here the client that
+	// looks through it leaves it out by itself, cg_ents.c: the other players still see it.)
+
 	//update my aim
 	if (self->target)
 	{
@@ -5452,35 +5586,6 @@ void camera_aim(gentity_t* self)
 
 			VectorCopy(self->r.currentAngles, self->pos1);
 			//G_SetAngles( self, angles );
-		}
-
-		if (self->genericValue1)
-		{
-			//players in camera, update angles
-			ICam_Pan(self->r.currentAngles, vec3_origin, 50);
-		}
-	}
-
-	if (self->target2 && strcmp(self->classname, "misc_spotlight") == 0)
-	{
-		//spotlights check their fov for players and fire a trigger if a player is spoted.
-		int ii = 0;
-		for (; ii < MAX_CLIENTS; ii++)
-		{
-			player = &g_entities[ii];
-
-			if (!player->inuse || !player->client)
-				continue;
-
-			if (player->client->sess.sessionTeam == TEAM_SPECTATOR)
-				continue;
-
-			if (InFOV3(player->client->ps.origin, self->r.currentOrigin,
-				self->r.currentAngles, 15, 15))
-			{
-				//found a player,
-				G_UseTargets2(self, player, self->target2);
-			}
 		}
 	}
 }
@@ -6073,14 +6178,115 @@ INACTIVE - Start off, has to be activated to be usable
 "target"	thing to use when successfully opened
 "target2"	thing to use when player uses the panel without the key
 */
-// key pool for security keys. (2026-12-07: was 10 chars, and the name was strcpy'd in: t2_rancor's "prisonerKey1" (12 + 1)
-// ran over the end. A panel without a key name opened for an empty pool, and crashed on none.)
-char KeyPool[MAX_QPATH];
+// The players' keys (Missions). SP keeps them on its one player: up to five security keys, each with its name, and
+// any number of supply ("goodie") keys. Here the players hold them together - whoever of them took a key, any of
+// them opens with it. (Until 2026-12-09 the pool was a single name: on kejim_base, where four keys are out at once,
+// every key taken threw the one before away. 2026-12-07: it had been 10 chars with the name strcpy'd in -
+// t2_rancor's "prisonerKey1" ran over the end.)
+#define KEYPOOL_MAX 5 // SP's MAX_SECURITY_KEYS
+static char KeyPool[KEYPOOL_MAX][MAX_QPATH];
+static int GoodieKeys = 0; // supply keys held
+
+void INV_KeysReset(void)
+{
+	// a new map: no key comes along, as in SP
+	memset(KeyPool, 0, sizeof KeyPool);
+	GoodieKeys = 0;
+}
+
+qboolean INV_GoodieKeyGive(const gentity_t* target)
+{
+	if (!target || !target->client)
+	{
+		return qfalse;
+	}
+	GoodieKeys++;
+	return qtrue;
+}
+
+qboolean INV_GoodieKeyTake(void)
+{
+	if (GoodieKeys > 0)
+	{
+		GoodieKeys--;
+		return qtrue;
+	}
+	//had no keys
+	return qfalse;
+}
+
+qboolean INV_SecurityKeyGive(const gentity_t* target, const char* keyname)
+{
+	if (!target || !target->client || !keyname)
+	{
+		return qfalse;
+	}
+	for (int i = 0; i < KEYPOOL_MAX; i++)
+	{
+		if (!KeyPool[i][0])
+		{
+			//fill in the first empty slot we find with this key
+			Q_strncpyz(KeyPool[i], keyname, sizeof KeyPool[i]);
+			return qtrue;
+		}
+	}
+	//couldn't find an empty slot
+	return qfalse;
+}
+
+qboolean INV_SecurityKeyCheck(const char* keyname)
+{
+	if (!keyname || !keyname[0])
+	{
+		return qfalse;
+	}
+	for (int i = 0; i < KEYPOOL_MAX; i++)
+	{
+		if (KeyPool[i][0] && !Q_stricmp(keyname, KeyPool[i]))
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+// the players' keys, for a look from outside (missionents)
+void INV_KeysPrint(void)
+{
+	trap->Print("keys: supply %i, security", GoodieKeys);
+	for (int i = 0; i < KEYPOOL_MAX; i++)
+	{
+		if (KeyPool[i][0])
+		{
+			trap->Print(" \"%s\"", KeyPool[i]);
+		}
+	}
+	trap->Print("\n");
+}
+
+// takes one key of that name away; without a name, every key
+void INV_SecurityKeyTake(const char* keyname)
+{
+	for (int i = 0; i < KEYPOOL_MAX; i++)
+	{
+		if (!keyname)
+		{
+			KeyPool[i][0] = 0;
+		}
+		else if (KeyPool[i][0] && !Q_stricmp(keyname, KeyPool[i]))
+		{
+			KeyPool[i][0] = 0;
+			return;
+		}
+	}
+}
+
+// (not a Mission: the panel as it was here - it opens when a player with the key walks into it)
 static void panel_touch(gentity_t* self, gentity_t* other, trace_t* trace)
 {
 	if (self->genericValue1 < level.time)
 	{
-		if (self->message && KeyPool[0] && Q_stricmp(KeyPool, self->message) == 0)
+		if (INV_SecurityKeyCheck(self->message))
 		{
 			//we have the key to this door.
 			//for now, just unlock when used
@@ -6094,6 +6300,49 @@ static void panel_touch(gentity_t* self, gentity_t* other, trace_t* trace)
 		}
 
 		self->genericValue1 = level.time + 5000; //don't use button for 5 seconds.
+	}
+}
+
+// Missions: SP's security_panel_use. A player uses the panel: with its key it fires its targets, the key is used up
+// and the panel is done; without, it says so and fires its target2.
+static void security_panel_use(gentity_t* self, gentity_t* other, gentity_t* activator)
+{
+	const qboolean human = activator && activator->client && activator->s.number < MAX_CLIENTS ? qtrue : qfalse;
+
+	if (!activator)
+	{
+		return;
+	}
+
+	if (human && INV_SecurityKeyCheck(self->message))
+	{
+		//congrats!
+		trap->SendServerCommand(-1, "cp @SP_INGAME_SECURITY_KEY_UNLOCKEDDOOR");
+		//use targets
+		G_UseTargets(self, activator);
+		//take key
+		INV_SecurityKeyTake(self->message);
+		//play sound
+		G_Sound(self, CHAN_AUTO, G_SoundIndex("sound/movers/sec_panel_pass.mp3"));
+		//unusable
+		self->use = NULL;
+	}
+	else
+	{
+		if (self->genericValue1 > level.time)
+		{
+			return; // (the use key repeats while it is held: not the sound and the text ten times a second)
+		}
+		self->genericValue1 = level.time + 1000;
+
+		//failure sound/display
+		if (human)
+		{
+			trap->SendServerCommand(activator - g_entities, "cp @SP_INGAME_NEED_SECURITY_KEY");
+		}
+		G_UseTargets2(self, activator, self->target2);
+		//play sound
+		G_Sound(self, CHAN_AUTO, G_SoundIndex("sound/movers/sec_panel_fail.mp3"));
 	}
 }
 
@@ -6111,12 +6360,25 @@ void SP_misc_security_panel(gentity_t* self)
 	G_SetAngles(self, self->s.angles);
 	self->s.modelIndex = G_model_index("models/map_objects/kejim/sec_panel.md3");
 	self->r.svFlags |= SVF_PLAYER_USABLE;
-	self->r.contents |= CONTENTS_TRIGGER;
-	VectorSet(self->r.mins, -16, -16, -16);
-	VectorSet(self->r.maxs, 16, 16, 16);
-	self->touch = panel_touch;
-
 	self->genericValue1 = 0; //set initial touch value.
+
+	if (level.gametype == GT_SINGLE_PLAYER)
+	{
+		// As SP's: a solid panel on the wall that a player uses. (It opened by walking into it here, never took the
+		// key, said nothing, and worked while it was still INACTIVE.)
+		G_SetOrigin(self, self->s.origin);
+		VectorSet(self->r.mins, -8, -8, -8);
+		VectorSet(self->r.maxs, 8, 8, 8);
+		self->r.contents = CONTENTS_SOLID;
+		self->use = security_panel_use;
+	}
+	else
+	{
+		self->r.contents |= CONTENTS_TRIGGER;
+		VectorSet(self->r.mins, -16, -16, -16);
+		VectorSet(self->r.maxs, 16, 16, 16);
+		self->touch = panel_touch;
+	}
 
 	trap->LinkEntity((sharedEntity_t*)self);
 }
@@ -6131,30 +6393,36 @@ void Precashe_Key(void)
 	G_SoundIndex("sound/weapons/key_pkup.wav");
 }
 
-int GoodieKeys = 0; //number of goodie keys currently held.
-qboolean INV_GoodieKeyGive(gentity_t* target)
-{
-	//add a goodie key to the goodie pool
-	GoodieKeys++;
-	return qtrue;
-}
-
-qboolean INV_SecurityKeyGive(gentity_t* target, const char* keyname)
-{
-	//add this key to the key pool
-	Q_strncpyz(KeyPool, keyname ? keyname : "", sizeof KeyPool);
-	return qtrue;
-}
-
 static void key_touch(gentity_t* self, gentity_t* other, trace_t* trace)
 {
 	//touch code for keys
-	if (other && other->s.number < MAX_CLIENTS)
+	if (!other || !other->client || other->s.number >= MAX_CLIENTS || other->health <= 0)
 	{
-		//we got touched by a player.  Pick up with the key.
-		INV_SecurityKeyGive(other, self->message);
-		G_FreeEntity(self); //remove key from game.
+		return;
 	}
+
+	//we got touched by a player.  Pick up with the key.
+	if (self->message && !Q_stricmp("goodie", self->message))
+	{
+		// a supply key its carrier left behind (G_DropKey)
+		INV_GoodieKeyGive(other);
+		trap->SendServerCommand(-1, "cp @SP_INGAME_YOU_TOOK_SUPPLY_KEY");
+	}
+	else if (self->message)
+	{
+		if (!INV_SecurityKeyGive(other, self->message))
+		{
+			if (self->genericValue1 < level.time)
+			{
+				self->genericValue1 = level.time + 2000;
+				trap->SendServerCommand(other - g_entities, "cp @SP_INGAME_CANT_CARRY_SECURITY_KEY");
+			}
+			return;
+		}
+		trap->SendServerCommand(-1, "cp @SP_INGAME_YOU_TOOK_SECURITY_KEY");
+	}
+	G_Sound(other, CHAN_AUTO, G_SoundIndex("sound/weapons/key_pkup.wav"));
+	G_FreeEntity(self); //remove key from game.
 }
 
 void SP_item_security_key(gentity_t* self)

@@ -241,7 +241,8 @@ static qboolean WV_IsStormtrooper(const gentity_t* ent)
 		"stormtrooper", "stormtrooper2", "stormtrooper_blue", "stormtrooper_red",
 		"snowtrooper", "snowtrooper2", "elitetrooper", "elitetrooper2",
 		"stofficer", "stofficer2", "stofficeralt", "stcommander", "etofficer", "etcommander",
-		"st_sniper", "sniper_stormtrooper", "rockettrooper", "rockettrooper_ver1"
+		"st_sniper", "sniper_stormtrooper", "rockettrooper", "rockettrooper_ver1",
+		"jan", "jan2", "janjk2" // Jan Ors keeps her own gun too (Jace 2026-12-12)
 	};
 	if (!ent->NPC_type || !ent->NPC_type[0])
 	{

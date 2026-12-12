@@ -308,7 +308,8 @@ static void CG_Obituary(entityState_t* ent)
 
 	if (target < 0 || target >= MAX_CLIENTS)
 	{
-		trap->Error(ERR_DROP, "CG_Obituary: target out of range");
+		// not a player: there is nothing to say, and it is no reason to leave the game
+		return;
 	}
 	ci = &cgs.clientinfo[target];
 
@@ -5387,6 +5388,31 @@ void CG_EntityEvent(centity_t* cent, vec3_t position)
 
 /*
 ==============
+CG_EventParmFromNet
+
+(2026-12-09) An event parameter that came over the net. The field has 9 bits now, as wide as a sound index
+(MAX_SOUNDS is 512; with 8 bits a sound over 255 arrived as another one, and number 256 as none). Only the events
+that carry a sound index get the wider value. For every other event it is cut to the 8 bits it always had, so a
+sender whose value does not fit (a health, a weapon bit field, an entity number) arrives exactly as before.
+==============
+*/
+int CG_EventParmFromNet(const int event, const int eventParm)
+{
+	switch (event & ~EV_EVENT_BITS)
+	{
+	case EV_GENERAL_SOUND:
+	case EV_GLOBAL_SOUND:
+	case EV_ENTITY_SOUND:
+	case EV_VOICECMD_SOUND:
+	case EV_STARTLOOPINGSOUND:
+		return eventParm;
+	default:
+		return eventParm & 0xFF;
+	}
+}
+
+/*
+==============
 CG_CheckEvents
 
 ==============
@@ -5428,5 +5454,10 @@ void CG_CheckEvents(centity_t* cent)
 	BG_EvaluateTrajectory(&cent->currentState.pos, cg.snap->serverTime, cent->lerpOrigin);
 	CG_SetEntitySoundPosition(cent);
 
+	// (the entity keeps what the server sent: a speaker's eventParm is its sound, read every frame)
+	const int netEventParm = cent->currentState.eventParm;
+
+	cent->currentState.eventParm = CG_EventParmFromNet(cent->currentState.event, netEventParm);
 	CG_EntityEvent(cent, cent->lerpOrigin);
+	cent->currentState.eventParm = netEventParm;
 }

@@ -638,6 +638,21 @@ void CFxScheduler::MaterialImpact(trace_t* tr, CEffect* effect)
 //------------------------------------------------------
 static void ReportPlayEffectError(const int id)
 {
+	// (DH 2026-12-10) 0 is the handle of an effect whose file could not be registered (that was said when it was
+	// registered): playing it does nothing, quietly. A looping effect played it every frame, and a line every frame
+	// filled the console and froze the game. Other bad ids are told once every 5 s at most; id 0 with developer only
+	static int lastPrint = -10000;
+
+	if (id == 0 && !Cvar_VariableIntegerValue("developer"))
+	{
+		return;
+	}
+	const int now = Sys_Milliseconds();
+	if (now - lastPrint < 5000 && now >= lastPrint)
+	{
+		return;
+	}
+	lastPrint = now;
 	theFxHelper.Print("CFxScheduler::PlayEffect called with invalid effect ID: %i\n", id);
 }
 

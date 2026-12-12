@@ -1102,12 +1102,15 @@ CPoly* FX_AddPoly(const vec3_t* verts, const vec2_t* st, const int numVerts,
 		return nullptr;
 	}
 
+	// a CPoly holds MAX_CPOLY_VERTS points: more were written past its arrays (the saber wall marks sent up to 10)
+	const int vert_count = numVerts > MAX_CPOLY_VERTS ? MAX_CPOLY_VERTS : numVerts < 0 ? 0 : numVerts;
+
 	auto fx = new CPoly;
 
 	if (fx)
 	{
 		// Do a cheesy copy of the verts and texture coords into our own structure
-		for (int i = 0; i < numVerts; i++)
+		for (int i = 0; i < vert_count; i++)
 		{
 			VectorCopy(verts[i], fx->mOrg[i]);
 			VectorCopy2(st[i], fx->mST[i]);
@@ -1148,7 +1151,7 @@ CPoly* FX_AddPoly(const vec3_t* verts, const vec2_t* st, const int numVerts,
 		fx->SetRot(rotation_delta);
 		fx->SetElasticity(bounce);
 		fx->SetMotionTimeStamp(motion_delay);
-		fx->SetNumVerts(numVerts);
+		fx->SetNumVerts(vert_count);
 
 		// Now that we've set our data up, let's process it into a useful format
 		fx->PolyInit();

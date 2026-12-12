@@ -22,6 +22,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "tr_local.h"
 #include "q_profile.h"
+#ifndef REND2_SP
+#include "tr_weather.h"	// R_WeatherSceneTime
+#endif
 
 int			r_firstSceneDrawSurf;
 
@@ -328,6 +331,12 @@ void RE_BeginScene(const refdef_t* fd)
 
 	tr.refdef.time = fd->time;
 	tr.refdef.rdflags = fd->rdflags;
+#ifndef REND2_SP
+	if (!(fd->rdflags & RDF_NOWORLDMODEL))
+	{
+		R_WeatherSceneTime(fd->time);	// the changing winds follow the server time (not a menu model's)
+	}
+#endif
 	tr.refdef.frameTime = MIN(fd->time - tr.refdef.lastTime, 50.f);
 
 	// copy the areamask data over and note if it has changed, which

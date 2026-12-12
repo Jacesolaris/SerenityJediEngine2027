@@ -552,12 +552,12 @@ G_RunMover
 
 ================
 */
-// a vector with no NaN / infinite / absurd component
-static qboolean G_VecSane(const vec3_t v)
+// a vector with no NaN / infinite / absurd component (a place: 1.0e7; a speed: G_DELTA_MAX)
+static qboolean G_VecSaneMax(const vec3_t v, const float most)
 {
 	for (int i = 0; i < 3; i++)
 	{
-		if (v[i] != v[i] || v[i] > 1.0e7f || v[i] < -1.0e7f)
+		if (v[i] != v[i] || v[i] > most || v[i] < -most)
 		{
 			return qfalse;
 		}
@@ -565,12 +565,22 @@ static qboolean G_VecSane(const vec3_t v)
 	return qtrue;
 }
 
+static qboolean G_VecSane(const vec3_t v)
+{
+	return G_VecSaneMax(v, 1.0e7f);
+}
+
+// a script's instant move ("move <tag> 0": Q3_Lerp2Pos makes it 1 ms) has the whole way as its speed per second - ns_starpad's
+// fly-over ships jump 11000 units back to their start, 1.1e7 a second. Only a speed beyond any map (2 * 65536 units in
+// 1 ms = 1.3e8) is broken. (DH 2026-12-10: the 1.0e7 place limit stopped those ships at the far end for good)
+#define G_DELTA_MAX 1.0e12f
+
 // DH 2026-11-02: a mover whose trajectory went non-finite (a bad script / ROFF move: t1_rail's transports) stops at its
 // last good spot, so it never reaches the clients ("RE_AddRefEntityToScene passed a refEntity which has an origin with
 // a NaN component")
 static void G_MoverSanityCheck(gentity_t* ent)
 {
-	if (!G_VecSane(ent->s.pos.trBase) || !G_VecSane(ent->s.pos.trDelta))
+	if (!G_VecSane(ent->s.pos.trBase) || !G_VecSaneMax(ent->s.pos.trDelta, G_DELTA_MAX))
 	{
 		vec3_t good = { 0 };
 		VectorCopy(G_VecSane(ent->r.currentOrigin) ? ent->r.currentOrigin : ent->s.origin, good);
@@ -589,7 +599,7 @@ static void G_MoverSanityCheck(gentity_t* ent)
 		VectorCopy(good, ent->r.currentOrigin);
 		trap->LinkEntity((sharedEntity_t*)ent);
 	}
-	if (!G_VecSane(ent->s.apos.trBase) || !G_VecSane(ent->s.apos.trDelta))
+	if (!G_VecSane(ent->s.apos.trBase) || !G_VecSaneMax(ent->s.apos.trDelta, G_DELTA_MAX))
 	{
 		ent->s.apos.trType = TR_STATIONARY;
 		VectorCopy(G_VecSane(ent->r.currentAngles) ? ent->r.currentAngles : vec3_origin, ent->s.apos.trBase);
@@ -1027,6 +1037,8 @@ void lock_doors(gentity_t* ent)
 Use_BinaryMover
 ================
 */
+extern qboolean INV_GoodieKeyTake(void);
+
 void Use_BinaryMover(gentity_t* ent, gentity_t* other, gentity_t* activator)
 {
 	if (!ent->use)
@@ -1052,6 +1064,37 @@ void Use_BinaryMover(gentity_t* ent, gentity_t* other, gentity_t* activator)
 		//a locked door, unlock it
 		un_lock_doors(ent);
 		return;
+	}
+
+	if (ent->spawnflags & MOVER_GOODIE && level.gametype == GT_SINGLE_PLAYER)
+	{
+		// SP's GOODIE door (Missions - the supply rooms, 28 doors on 11 maps): it wants a supply key from whoever
+		// opens it, takes it, and is an ordinary door from then on. It was never asked for here: every supply room
+		// stood open.
+		const qboolean human = activator && activator->client && activator->s.number < MAX_CLIENTS ? qtrue : qfalse;
+
+		if (ent->fly_sound_debounce_time > level.time)
+		{
+			return;
+		}
+		if (human && INV_GoodieKeyTake())
+		{
+			//activator has a goodie key, remove it
+			G_Sound(activator, CHAN_AUTO, G_SoundIndex("sound/movers/goodie_pass.wav"));
+			// once the goodie mover has been used, it no longer requires a goodie key
+			ent->spawnflags &= ~MOVER_GOODIE;
+		}
+		else
+		{
+			//don't have a goodie key
+			if (human)
+			{
+				G_Sound(activator, CHAN_AUTO, G_SoundIndex("sound/movers/goodie_fail.wav"));
+				ent->fly_sound_debounce_time = level.time + 5000;
+				trap->SendServerCommand(activator - g_entities, "cp @SP_INGAME_NEED_KEY_TO_OPEN");
+			}
+			return;
+		}
 	}
 
 	G_ActivateBehavior(ent, BSET_USE);
@@ -1136,12 +1179,33 @@ static void InitMover(gentity_t* ent)
 	{
 		if (strstr(ent->model2, ".glm"))
 		{
-			// GLM movers not supported in MP
-			ent->s.model_index2 = 0;
+			if (level.gametype == GT_SINGLE_PLAYER)
+			{
+				// An SP map's mover with a ghoul2 model (Missions: the ore carts of artus_mine, the glider of
+				// yavin_swamp - they were not there at all). The client makes the model's instance (CG_Mover).
+				ent->s.model_index2 = G_model_index(ent->model2);
+				ent->s.modelGhoul2 = 1;
+				ent->s.g2radius = 200;
+			}
+			else
+			{
+				// GLM movers not supported in MP
+				ent->s.model_index2 = 0;
+			}
 		}
 		else
 		{
 			ent->s.model_index2 = G_model_index(ent->model2);
+		}
+
+		// SP's "modelAngles": the model2's own rotation on top of the brush entity's (SP CG_Mover). It was not read,
+		// so SP maps' model2s stood turned the wrong way (t2_rancor: the cell gates stood across the corridor instead
+		// of in its walls; kor1's beam statues, t1_danger's ship parts, t1_surprise's crane). The client adds
+		// s.angles2 to the mover's angles for the model2 (cg_ents.c CG_Mover); a mover does not use s.angles2 else.
+		// Only while the map spawns: a func_usable that comes back (func_wait_return_solid) keeps what it got then.
+		if (level.spawning)
+		{
+			G_SpawnVector("modelAngles", "0 0 0", ent->s.angles2);
 		}
 	}
 
@@ -1633,6 +1697,12 @@ void SP_func_door(gentity_t* ent)
 
 	ent->blocked = Blocked_Door;
 
+	if (ent->spawnflags & MOVER_GOODIE && level.gametype == GT_SINGLE_PLAYER)
+	{
+		G_SoundIndex("sound/movers/goodie_fail.wav");
+		G_SoundIndex("sound/movers/goodie_pass.wav");
+	}
+
 	// default speed of 400
 	if (!ent->speed)
 		ent->speed = 400;
@@ -1977,6 +2047,31 @@ TRAIN
 #define TRAIN_START_ON		1
 #define TRAIN_TOGGLE		2
 #define TRAIN_BLOCK_STOPS	4
+#define TRAIN_LOOP			32 // Missions: SP's LOOP (a ghoul2 model2 plays its animation round and round)
+#define TRAIN_TIE			2048 // Missions: SP's TIE fighters of doom_detention
+
+// SP's path_corner flags (Missions)
+#define CORNER_TURN_TRAIN	1 // the train turns to face its way within two seconds
+#define CORNER_INVISIBLE	2 // the train is not seen from here until it moves on
+#define CORNER_YAW_TRAIN	4 // it turns about its upright axis only
+#define CORNER_ROLL_TRAIN	8 // (with YAW_TRAIN) and banks into the turn
+
+// Missions: SP hides a train at an INVISIBLE path_corner until it moves on - the TIE fighters of doom_detention wait
+// out of sight below the hangar. SP's client draws no mover that is EF_NODRAW; MP's draws it whatever the flag says,
+// so it is not sent either.
+static void Train_Show(gentity_t* ent, const qboolean show)
+{
+	if (show)
+	{
+		ent->s.eFlags &= ~EF_NODRAW;
+		ent->r.svFlags &= ~SVF_NOCLIENT;
+	}
+	else
+	{
+		ent->s.eFlags |= EF_NODRAW;
+		ent->r.svFlags |= SVF_NOCLIENT;
+	}
+}
 
 /*
 ===============
@@ -1990,6 +2085,17 @@ void Think_BeginMoving(gentity_t* ent)
 	G_PlayDoorSound(ent, BMS_START);
 	G_PlayDoorLoopSound(ent);
 	ent->s.pos.trTime = level.time;
+	if (level.gametype == GT_SINGLE_PLAYER)
+	{
+		// As SP's: a TIE fighter is seen again when it leaves, and a train eases in and out unless its map says
+		// "linear" - after a wait as well.
+		if (ent->spawnflags & TRAIN_TIE)
+		{
+			Train_Show(ent, qtrue);
+		}
+		ent->s.pos.trType = ent->alt_fire ? TR_LINEAR_STOP : TR_NONLINEAR_STOP;
+		return;
+	}
 	ent->s.pos.trType = TR_LINEAR_STOP;
 }
 
@@ -2010,8 +2116,8 @@ void Reached_Train(gentity_t* ent)
 		return; // just stop
 	}
 
-	// fire all other targets
-	G_UseTargets(next, NULL);
+	// fire all other targets (SP gives them the train as the one who did it)
+	G_UseTargets(next, level.gametype == GT_SINGLE_PLAYER ? ent : NULL);
 
 	// set the new trajectory
 	ent->nextTrain = next->nextTrain;
@@ -2044,6 +2150,39 @@ void Reached_Train(gentity_t* ent)
 
 	G_PlayDoorSound(ent, BMS_END);
 
+	if (level.gametype == GT_SINGLE_PLAYER)
+	{
+		// SP's path_corner flags. None of them was read here: the ore carts of artus_mine went round their track
+		// without turning, and the TIE fighters of doom_detention flew sideways and waited in plain sight.
+		if (next->spawnflags & (CORNER_TURN_TRAIN | CORNER_YAW_TRAIN))
+		{
+			vec3_t angs;
+
+			vectoangles(move, angs);
+			AnglesSubtract(angs, ent->r.currentAngles, angs);
+			VectorCopy(ent->r.currentAngles, ent->s.apos.trBase);
+			if (next->spawnflags & CORNER_TURN_TRAIN)
+			{
+				VectorScale(angs, 0.5f, ent->s.apos.trDelta);
+			}
+			else
+			{
+				ent->s.apos.trDelta[YAW] = angs[YAW] * 0.5f;
+				if (next->spawnflags & CORNER_ROLL_TRAIN)
+				{
+					ent->s.apos.trDelta[ROLL] = angs[YAW] * -0.1f;
+				}
+			}
+			ent->s.apos.trTime = level.time;
+			ent->s.apos.trDuration = 2000;
+			ent->s.apos.trType = ent->alt_fire ? TR_LINEAR_STOP : TR_NONLINEAR_STOP;
+		}
+		if (next->spawnflags & CORNER_INVISIBLE)
+		{
+			Train_Show(ent, qfalse); // until it moves again
+		}
+	}
+
 	// if there is a "wait" value on the target, don't start moving yet
 	if (next->wait)
 	{
@@ -2055,8 +2194,55 @@ void Reached_Train(gentity_t* ent)
 	}
 	else
 	{
+		if (level.gametype == GT_SINGLE_PLAYER && !(next->spawnflags & CORNER_INVISIBLE))
+		{
+			Train_Show(ent, qtrue); // not waiting to start, so it is seen right away (SP)
+		}
 		G_PlayDoorLoopSound(ent);
 	}
+}
+
+/*
+===============
+TrainUse
+
+Missions: SP's use of a train that has a name - it goes on to its next corner. MP used it like a door instead
+(Use_BinaryMover): a train that waits for its start jumped to the middle of the map for a moment first, and one
+that was on its way turned round.
+===============
+*/
+static void TrainUse(gentity_t* ent, gentity_t* other, gentity_t* activator)
+{
+	Reached_Train(ent);
+}
+
+/*
+===============
+func_train_die
+
+Missions: SP's TIE fighter of doom_detention is shot down - it fires its target3, blows up and is gone
+===============
+*/
+static void func_train_die(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, int damage, int mod)
+{
+	vec3_t up = { -90.0f, 0.0f, 0.0f };
+
+	if (self->target3 && self->target3[0])
+	{
+		G_UseTargets2(self, self, self->target3);
+	}
+
+	G_PlayEffectID(G_EffectIndex("explosions/fighter_explosion2"), self->r.currentOrigin, up);
+
+	// (SP frees it on the spot; here G_Damage still has it in its hands, so it goes with the next frame)
+	self->takedamage = qfalse;
+	self->r.contents = 0;
+	self->s.pos.trType = TR_STATIONARY;
+	self->s.apos.trType = TR_STATIONARY;
+	Train_Show(self, qfalse);
+	trap->LinkEntity((sharedEntity_t*)self);
+	self->think = G_FreeEntity;
+	self->nextthink = level.time + FRAMETIME;
 }
 
 /*
@@ -2137,7 +2323,11 @@ void Think_SetupTrainTargets(gentity_t* ent)
 	}
 }
 
-/*QUAKED path_corner (.5 .3 0) (-8 -8 -8) (8 8 8)
+/*QUAKED path_corner (.5 .3 0) (-8 -8 -8) (8 8 8) TURN_TRAIN INVISIBLE YAW_TRAIN ROLL_TRAIN
+(the flags are SP's and are read on a Mission only - Reached_Train)
+TURN_TRAIN	func_train moving on this path will turn to face the next path_corner within 2 seconds
+INVISIBLE - train will become invisible ( but still solid ) when it reaches this path_corner.
+		It will become visible again at the next path_corner that does not have this option checked
 Train path corners.
 Target: next path corner and other targets to fire
 "speed" speed to move to the next corner
@@ -2196,6 +2386,44 @@ void SP_func_train(gentity_t* self)
 
 	trap->SetBrushModel((sharedEntity_t*)self, self->model);
 	InitMover(self);
+
+	if (level.gametype == GT_SINGLE_PLAYER)
+	{
+		// An SP map's train, as SP's SP_func_train makes it
+		if (self->spawnflags & TRAIN_TIE)
+		{
+			// SP's "TIE hack" for the shooting gallery of doom_detention: a TIE fighter that can be shot down
+			self->s.model_index2 = G_model_index("models/map_objects/ships/tie_fighter.md3");
+			G_EffectIndex("explosions/fighter_explosion2");
+
+			self->r.contents = CONTENTS_SHOTCLIP;
+			self->takedamage = qtrue;
+			self->genericValue4 = 1; // a mover with health of its own (G_Damage)
+			VectorSet(self->r.maxs, 112, 112, 112);
+			VectorSet(self->r.mins, -112, -112, -112);
+			self->die = func_train_die;
+			trap->LinkEntity((sharedEntity_t*)self);
+		}
+
+		if (self->targetname)
+		{
+			self->use = TrainUse;
+		}
+
+		if (self->s.modelGhoul2 && self->spawnflags & TRAIN_LOOP)
+		{
+			// SP's LOOP: the ghoul2 model plays "startframe".."endframe" round and round (the glider of
+			// yavin_swamp); the client starts it (CG_Mover). Here 32 is CRUSH_THROUGH, which the map does not mean -
+			// SP takes the flag away as well.
+			int start_frame = 0, end_frame = 0;
+
+			self->spawnflags &= ~TRAIN_LOOP;
+			G_SpawnInt("startframe", "0", &start_frame);
+			G_SpawnInt("endframe", "0", &end_frame);
+			self->s.torsoAnim = start_frame; // (as EF_G2ANIMATING has them: torsoAnim the first frame, legsAnim the last)
+			self->s.legsAnim = end_frame;
+		}
+	}
 
 	self->reached = Reached_Train;
 
@@ -2407,6 +2635,20 @@ teamnodmg - if 1, team 1 can't damage this. If 2, team 2 can't damage this.
 */
 void SP_func_breakable(gentity_t* self);
 
+// SP's TOUCH_KILL (func_rotating_touch): who touches it while it turns is dead
+static void func_rotating_touch(gentity_t* self, gentity_t* other, trace_t* trace)
+{
+	if (!other->client || other->health <= 0)
+	{
+		return;
+	}
+	if (self->s.apos.trType != TR_STATIONARY)
+	{
+		G_Sound(other, CHAN_AUTO, G_SoundIndex("sound/effects/energy_crackle.wav"));
+		G_Damage(other, self, self, NULL, NULL, 10000, DAMAGE_NO_KNOCKBACK, MOD_DISRUPTOR_SNIPER);
+	}
+}
+
 void SP_func_rotating(gentity_t* ent)
 {
 	vec3_t spinangles = { 0 };
@@ -2465,7 +2707,12 @@ void SP_func_rotating(gentity_t* ent)
 			ent->s.apos.trDelta[1] = ent->speed;
 		}
 	}
-	if (ent->targetname)
+	// MP: it turns from the start unless something targets it. An SP map (Missions) says it with START_ON, as SP's
+	// SP_func_rotating - the fans of t3_hevil are named and START_ON: they stood still here, and the script that
+	// switches them off started them.
+	if (level.gametype == GT_SINGLE_PLAYER
+		? !(ent->spawnflags & 1) && (VectorCompare(spinangles, vec3_origin) || ent->targetname)
+		: ent->targetname != NULL)
 	{
 		//we're used as a target of another entity, don't move until we're triggered
 		ent->s.apos.trType = TR_STATIONARY;
@@ -2495,7 +2742,13 @@ void SP_func_rotating(gentity_t* ent)
 			ent->damage = 2;
 		}
 	}
-	if (ent->spawnflags & 2) //RADAR
+	if (ent->spawnflags & 2 && level.gametype == GT_SINGLE_PLAYER)
+	{
+		// spawnflag 2 on an SP map is TOUCH_KILL (cairn_reactor, t3_hevil), not RADAR
+		ent->touch = func_rotating_touch;
+		G_SoundIndex("sound/effects/energy_crackle.wav");
+	}
+	else if (ent->spawnflags & 2) //RADAR
 	{
 		//show up on Radar at close range and play impact sound when close...?  Range based on my size
 		ent->s.speed = Distance(ent->r.absmin, ent->r.absmax) * 0.5f;
@@ -3455,6 +3708,15 @@ void func_usable_use(gentity_t* self, const gentity_t* other, gentity_t* activat
 	}
 	else
 	{
+		// As SP: going away opens the area portal, coming back (func_wait_return_solid) closes it again.
+		// Only the closing was here, so the second use counted the portal below zero and the server
+		// ended the game (cairn_bay: "r_light2" is used twice).
+		//NOTE: MUST do this BEFORE clearing contents, or you may not open the area portal!!!
+		if (!(self->spawnflags & 1))
+		{
+			//START_OFF doesn't effect area portals
+			trap->AdjustAreaPortalState((sharedEntity_t*)self, qtrue);
+		}
 		self->s.solid = 0;
 		self->r.contents = 0;
 		self->clipmask = 0;
@@ -3473,7 +3735,16 @@ void func_usable_use(gentity_t* self, const gentity_t* other, gentity_t* activat
 
 void func_usable_pain(gentity_t* self, gentity_t* attacker, int damage)
 {
-	GlobalUse(self, attacker, attacker);
+	if (self->paintarget && self->paintarget[0])
+	{
+		// As SP: one with a "paintarget" fires that when it is hit and stays as it is (the practice targets of
+		// t2_dpred: here a hit switched the target itself off and its script never ran)
+		G_UseTargets2(self, self->activator ? self->activator : attacker, self->paintarget);
+	}
+	else
+	{
+		GlobalUse(self, attacker, attacker);
+	}
 }
 
 static void func_usable_die(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, int damage, int mod)
@@ -3561,6 +3832,14 @@ void SP_func_usable(gentity_t* self)
 		self->takedamage = qtrue;
 		self->die = func_usable_die;
 		self->pain = func_usable_pain;
+		if (level.gametype == GT_SINGLE_PLAYER)
+		{
+			// An SP map's func_usable with "health" has that health, as in SP: a hit takes from it and goes to its
+			// pain (its "paintarget", or a use), and at none it dies - used once more, then it is past hurting. Here a
+			// mover has no health unless it says so (G_Damage): every hit was a plain use, for ever, and the pain
+			// function was never reached.
+			self->genericValue4 = 1;
+		}
 	}
 
 	if (self->genericValue5 > 0)

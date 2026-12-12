@@ -124,15 +124,224 @@ static void P_SetTwitchInfo(gclient_t* client)
 	client->ps.painDirection ^= 1;
 }
 
+/*
+-------------------------
+Looking through another entity and steering it (the script command SET_VIEWENTITY, SP's G_SetViewEntity)
+
+kejim_base: the console that lets the player drive the mouse droid through the vent to open a door; doom_comm: the R5
+droids. ps.viewEntity is that entity. The client draws the view from it (cg_view.c), the server also sends what can be
+seen from there (sv_snapshot.cpp), and an NPC moves by this player's keys and mouse (ClientThink_real) while he himself
+stands still. As SP: jump or block ends it for a droid (one that cannot jump and does not fly), block for the others.
+
+The mouse: the NPC's view angles are the player's command angles plus the NPC's delta_angles, as for any client. The
+player's own delta_angles are kept the same as the NPC's, so his client can turn the view with the mouse at once, and
+his body keeps looking where it looked (viewEntityAngles) by command angles made for that.
+-------------------------
+*/
+gentity_t* G_ViewEntityController(const gentity_t* self)
+{
+	// the player who looks through this entity (SP: the one player), NULL = nobody
+	if (!self || self->s.number < MAX_CLIENTS)
+	{
+		return NULL;
+	}
+	for (int i = 0; i < level.maxclients; i++)
+	{
+		gentity_t* player = &g_entities[i];
+
+		if (player->inuse && player->client && player->client->pers.connected == CON_CONNECTED
+			&& player->client->ps.viewEntity == self->s.number)
+		{
+			return player;
+		}
+	}
+	return NULL;
+}
+
+qboolean G_ClearViewEntity(gentity_t* ent)
+{
+	if (!ent || !ent->client || !ent->client->ps.viewEntity)
+	{
+		return qfalse;
+	}
+
+	if (ent->client->ps.viewEntity > 0 && ent->client->ps.viewEntity < ENTITYNUM_WORLD)
+	{
+		gentity_t* viewEntity = &g_entities[ent->client->ps.viewEntity];
+
+		if (viewEntity->inuse && viewEntity->client && viewEntity->NPC)
+		{
+			// it goes on by itself from how it stands now (level again)
+			vec3_t angles = { 0 };
+
+			angles[YAW] = viewEntity->client->ps.viewangles[YAW];
+			viewEntity->NPC->controlledTime = 0;
+			SetClientViewAngle(viewEntity, angles);
+			G_SetAngles(viewEntity, angles);
+			VectorCopy(angles, viewEntity->NPC->lastPathAngles);
+			viewEntity->NPC->desiredYaw = angles[YAW];
+			viewEntity->NPC->desiredPitch = 0;
+		}
+		// he looks where he looked before (the delta was the entity's; viewEntityCmd is his last own command)
+		for (int i = 0; i < 3; i++)
+		{
+			ent->client->ps.delta_angles[i] = ANGLE2SHORT(ent->client->viewEntityAngles[i])
+				- ent->client->viewEntityCmd.angles[i];
+		}
+		VectorCopy(ent->client->viewEntityAngles, ent->s.angles);
+		VectorCopy(ent->client->viewEntityAngles, ent->client->ps.viewangles);
+	}
+	ent->client->ps.viewEntity = 0;
+	return qtrue;
+}
+
+void G_SetViewEntity(gentity_t* self, gentity_t* viewEntity)
+{
+	if (!self || !self->client || self->s.number >= MAX_CLIENTS || !viewEntity || !viewEntity->inuse
+		|| viewEntity->s.number < MAX_CLIENTS || viewEntity->s.number >= ENTITYNUM_WORLD)
+	{
+		return;
+	}
+	if (viewEntity->s.number == self->client->ps.viewEntity)
+	{
+		return;
+	}
+	if (viewEntity->client && G_ViewEntityController(viewEntity))
+	{
+		// another player steers it already
+		return;
+	}
+	//clear old one first
+	G_ClearViewEntity(self);
+
+	// (SP ends the zoom here)
+	self->client->ps.zoomMode = 0;
+	self->client->ps.zoomLocked = qfalse;
+	self->client->ps.zoomTime = 0;
+
+	//set new one
+	self->client->ps.viewEntity = viewEntity->s.number;
+	self->client->viewEntityCmd = self->client->pers.cmd;
+	//remember current angles
+	VectorCopy(self->client->ps.viewangles, self->client->viewEntityAngles);
+
+	if (viewEntity->client)
+	{
+		// his mouse turns it on from how it looks now
+		for (int i = 0; i < 3; i++)
+		{
+			viewEntity->client->ps.delta_angles[i] = ANGLE2SHORT(viewEntity->client->ps.viewangles[i])
+				- self->client->pers.cmd.angles[i];
+			self->client->ps.delta_angles[i] = viewEntity->client->ps.delta_angles[i];
+		}
+	}
+	trap->SendServerCommand(self - g_entities, "cps \"@SP_INGAME_EXIT_VIEW\""); // (SP's hint: Press 'JUMP' to exit.)
+}
+
+// SP bg_pmove PM_GentCantJump: these leave the view by the jump key, too
+static qboolean G_ViewEntityCantJump(const gentity_t* viewEntity)
+{
+	switch (viewEntity->client->NPC_class)
+	{
+	case CLASS_ATST:
+	case CLASS_GONK:
+	case CLASS_MARK1:
+	case CLASS_MARK2:
+	case CLASS_MOUSE:
+	case CLASS_PROBE:
+	case CLASS_PROTOCOL:
+	case CLASS_R2D2:
+	case CLASS_R5D2:
+	case CLASS_SEEKER:
+	case CLASS_REMOTE:
+	case CLASS_SENTRY:
+		return qtrue;
+	default:
+		return qfalse;
+	}
+}
+
+// a player's command while he looks through another entity (ClientThink_real, as SP's ClientThink)
+static void G_ViewEntityThink(gentity_t* ent, usercmd_t* ucmd)
+{
+	gclient_t* client = ent->client;
+	gentity_t* controlled = client->ps.viewEntity > 0 && client->ps.viewEntity < ENTITYNUM_WORLD
+		? &g_entities[client->ps.viewEntity] : NULL;
+	qboolean leave = qfalse;
+
+	client->viewEntityCmd = *ucmd;
+
+	if (!controlled || !controlled->inuse || ent->health <= 0 || client->ps.pm_type == PM_SPECTATOR
+		|| client->sess.sessionTeam == TEAM_SPECTATOR || controlled->client && controlled->health <= 0)
+	{
+		// it is gone or dead, or he is
+		leave = qtrue;
+	}
+	else if (!controlled->client && !Q_stricmp(controlled->classname, "misc_camera"))
+	{
+		// a security camera: a move key or block gives him his own view back, the use key goes on to the next camera
+		G_MiscCameraPlayerCmd(controlled, ent, ucmd);
+		if (!client->ps.viewEntity)
+		{
+			// he is out of it. Jump, block and use do nothing until he lets go of them; a move key moves him on.
+			client->viewEntityKeysHeld = (ucmd->upmove > 0 ? 1 : 0) | (ucmd->buttons & BUTTON_BLOCK ? 2 : 0)
+				| (ucmd->buttons & BUTTON_USE ? 4 : 0);
+			if (ucmd->upmove > 0)
+			{
+				ucmd->upmove = 0;
+			}
+			ucmd->buttons = 0;
+			return;
+		}
+	}
+	else if (controlled->client && G_ViewEntityCantJump(controlled) && !(controlled->client->ps.eFlags2 & EF2_FLYING))
+	{
+		//jumping gets you out of it
+		leave = ucmd->upmove > 0 || ucmd->buttons & BUTTON_BLOCK ? qtrue : qfalse;
+	}
+	else
+	{
+		leave = ucmd->buttons & BUTTON_BLOCK ? qtrue : qfalse;
+	}
+
+	if (leave)
+	{
+		// (SP: nothing for half a second. Here: not the jump or the block of the key he left it with)
+		client->viewEntityKeysHeld = (ucmd->upmove > 0 ? 1 : 0) | (ucmd->buttons & BUTTON_BLOCK ? 2 : 0);
+		G_ClearViewEntity(ent);
+		ucmd->upmove = 0;
+		ucmd->buttons = 0;
+		return;
+	}
+
+	// he himself stands still and keeps looking where he looked
+	if (controlled->client)
+	{
+		// (the NPC's move limits the pitch by changing its delta)
+		for (int i = 0; i < 3; i++)
+		{
+			client->ps.delta_angles[i] = controlled->client->ps.delta_angles[i];
+		}
+	}
+	ucmd->forwardmove = 0;
+	ucmd->rightmove = 0;
+	ucmd->upmove = 0;
+	ucmd->buttons = 0;
+	ucmd->generic_cmd = 0;
+	ucmd->weapon = (byte)client->ps.weapon;
+	ucmd->angles[PITCH] = ANGLE2SHORT(client->viewEntityAngles[PITCH]) - client->ps.delta_angles[PITCH];
+	ucmd->angles[YAW] = ANGLE2SHORT(client->viewEntityAngles[YAW]) - client->ps.delta_angles[YAW];
+	ucmd->angles[ROLL] = 0;
+}
+
 qboolean G_ControlledByPlayer(const gentity_t* self)
 {
 	if (self && self->NPC && self->NPC->controlledTime > level.time)
 	{
 		//being controlled
-		const gentity_t* controller = &g_entities[0];
-		if (controller->client && controller->client->ps.viewEntity == self->s.number)
+		if (G_ViewEntityController(self))
 		{
-			//we're the player's viewEntity
+			//we're a player's viewEntity
 			return qtrue;
 		}
 	}
@@ -250,156 +459,7 @@ extern void NPC_SetAnim(gentity_t* ent, int setAnimParts, int anim, int setAnimF
 extern void WP_ForcePowerStart(const gentity_t* self, forcePowers_t forcePower, int overrideAmt);
 extern qboolean WP_ForcePowerUsable(const gentity_t* self, forcePowers_t forcePower);
 
-/*
-=============
-Weather damage (acid rain as in SP, plus lava weather)
-
-The weather state is the game's own copy (bg_weather.c), fed from the "*" CS_EFFECTS configstrings the
-game sends, so it is the same on listen and dedicated servers and doesn't depend on the host's renderer.
-The "is outside" test is cached per entity and only run while harmful weather is active.
-=============
-*/
-#define WEATHER_OUTSIDE_CHECK_TIME	250		// re-check "outside" every 250-500 ms per entity
-#define WEATHER_OUTSIDE_CHECK_RAND	250
-#define ACID_RAIN_DAMAGE			5		// SJE SP g_active.cpp
-#define LAVA_WEATHER_DEBOUNCE_MIN	1000	// lava weather: 1-2 damage every 1-3 s
-#define LAVA_WEATHER_DEBOUNCE_MAX	3000
-
-static int weatherOutsideCheckTime[MAX_GENTITIES];
-static qboolean weatherOutside[MAX_GENTITIES];
-static int lavaWeatherPainTime[MAX_GENTITIES];
-
-// rebuild the gameplay weather state from the configstrings, in the same order a connecting client runs them
-// (all the "*" strings in index order; the weather command blanks old ones, so empty slots are skipped, not the end)
-void G_WeatherRescan(void)
-{
-	char s[MAX_STRING_CHARS] = { 0 };
-
-	BG_WeatherReset();
-
-	for (int i = 1; i < MAX_FX; i++)
-	{
-		trap->GetConfigstring(CS_EFFECTS + i, s, sizeof s);
-		if (s[0] == '*')
-		{
-			BG_WeatherCommand(s + 1);
-		}
-	}
-}
-
-// map start / map_restart
-void G_WeatherInitFromConfigstrings(void)
-{
-	memset(weatherOutsideCheckTime, 0, sizeof weatherOutsideCheckTime);
-	memset(weatherOutside, 0, sizeof weatherOutside);
-	memset(lavaWeatherPainTime, 0, sizeof lavaWeatherPainTime);
-
-	G_WeatherRescan();
-}
-
-// a time stamp "due" check that also copes with level.time starting over on a new map
-static qboolean G_WeatherTimeDue(const int nextTime, const int maxWait)
-{
-	return level.time >= nextTime || nextTime - level.time > maxWait ? qtrue : qfalse;
-}
-
-static qboolean G_WeatherEntOutside(const gentity_t* ent)
-{
-	const int num = ent->s.number;
-
-	if (G_WeatherTimeDue(weatherOutsideCheckTime[num], WEATHER_OUTSIDE_CHECK_TIME + WEATHER_OUTSIDE_CHECK_RAND))
-	{
-		weatherOutside[num] = BG_IsOutside(ent->r.currentOrigin, num);
-		weatherOutsideCheckTime[num] = level.time + WEATHER_OUTSIDE_CHECK_TIME + Q_irand(0, WEATHER_OUTSIDE_CHECK_RAND);
-	}
-	return weatherOutside[num];
-}
-
-static void G_WeatherDamageEnt(gentity_t* ent, const qboolean acid, const qboolean lava)
-{
-	const gclient_t* client = ent->client;
-	const int num = ent->s.number;
-
-	if (ent->health <= 0
-		|| client->noclip
-		|| client->tempSpectate >= level.time
-		|| client->sess.sessionTeam == TEAM_SPECTATOR
-		|| client->ps.pm_type == PM_SPECTATOR
-		|| client->ps.pm_type == PM_DEAD
-		|| client->ps.pm_type == PM_INTERMISSION
-		|| client->NPC_class == CLASS_VEHICLE) // parked vehicles would slowly blow up
-	{
-		return;
-	}
-
-	if (!G_WeatherEntOutside(ent))
-	{
-		return;
-	}
-
-	// acid rain, as SP g_active.cpp (G_Damage's MOD_SLIME branch sets the "AcidPainDebounce" timer)
-	if (acid
-		&& ent->painDebounceTime < level.time
-		&& TIMER_Done(ent, "AcidPainDebounce"))
-	{
-		if (ent->NPC
-			&& client->ps.fd.forcePowersKnown & 1 << FP_PROTECT
-			&& (client->ps.fd.forcePowersActive & 1 << FP_PROTECT || WP_ForcePowerUsable(ent, FP_PROTECT)))
-		{
-			// NPCs who know Protect keep it up instead of taking the acid
-			if (!(client->ps.fd.forcePowersActive & 1 << FP_PROTECT))
-			{
-				WP_ForcePowerStart(ent, FP_PROTECT, 0);
-			}
-		}
-		else
-		{
-			G_Damage(ent, NULL, NULL, NULL, NULL, ACID_RAIN_DAMAGE, 0, MOD_SLIME);
-		}
-	}
-
-	// lava weather (new, SP has no lava weather damage): a little burn now and then
-	if (lava
-		&& ent->health > 0
-		&& G_WeatherTimeDue(lavaWeatherPainTime[num], LAVA_WEATHER_DEBOUNCE_MAX))
-	{
-		lavaWeatherPainTime[num] = level.time + Q_irand(LAVA_WEATHER_DEBOUNCE_MIN, LAVA_WEATHER_DEBOUNCE_MAX);
-
-		if (client->ps.powerups[PW_BATTLESUIT] <= level.time)
-		{
-			G_Damage(ent, NULL, NULL, NULL, NULL, Q_irand(1, 2), DAMAGE_NO_KNOCKBACK, MOD_LAVA);
-		}
-	}
-}
-
-// once per server frame, for clients and NPCs
-void G_RunWeatherDamage(void)
-{
-	const qboolean acid = g_acidRainDamage.integer && BG_WeatherOutsidePain() ? qtrue : qfalse;
-	const qboolean lava = g_lavaWeatherDamage.integer && BG_WeatherLava() ? qtrue : qfalse;
-
-	if (!acid && !lava)
-	{
-		return;
-	}
-
-	if (level.intermissiontime)
-	{
-		return;
-	}
-
-	for (int i = 0; i < level.num_entities; i++)
-	{
-		gentity_t* ent = &g_entities[i];
-
-		if (!ent->inuse || !ent->client)
-		{
-			continue;
-		}
-
-		G_WeatherDamageEnt(ent, acid, lava);
-	}
-}
+// (weather damage: g_weather.c G_WeatherDamageCheck, as MD9 - 2026-12-11)
 
 extern void G_SetOnFire(gentity_t* self, gentity_t* attacker); // burning (w_saber.c)
 
@@ -1930,6 +1990,44 @@ void G_CheapWeaponFire(const int entNum, const int ev)
 
 /*
 ================
+G_SPFallRule
+
+g_missionSPFall (DH 2026-12-09): in this game a player's fall hurts as in SP (bg_pmove.c PM_SPFallDamage) - a mission
+is played on SP's maps, and they are built for SP's rule
+================
+*/
+qboolean G_SPFallRule(void)
+{
+	return g_missionSPFall.integer > 0 && (g_missionSPFall.integer >= 2 || level.gametype == GT_SINGLE_PLAYER);
+}
+
+// g_missionSPFall: deals what this landing costs by SP's rule (worked out as he landed). qfalse: MP's own rule counts.
+static qboolean G_SPFallHurt(gentity_t* ent)
+{
+	int damage = 0;
+
+	if (!G_SPFallRule())
+	{
+		return qfalse;
+	}
+
+	damage = ent->client->spFallDamage;
+	ent->client->spFallDamage = 0;
+	if (damage > 0)
+	{
+		ent->pain_debounce_time = level.time + 200;
+		G_Damage(ent, NULL, NULL, NULL, NULL, damage, DAMAGE_NO_ARMOR, MOD_FALLING);
+
+		if (ent->health < 1)
+		{
+			G_Sound(ent, CHAN_AUTO, G_SoundIndex("sound/player/fallsplat.wav"));
+		}
+	}
+	return qtrue;
+}
+
+/*
+================
 ClientEvents
 
 Events will be passed on to the clients for presentation,
@@ -2001,6 +2099,11 @@ static void ClientEvents(gentity_t* ent, int old_event_sequence)
 				break;
 			}
 
+			if (G_SPFallHurt(ent))
+			{
+				break; // g_missionSPFall: as SP
+			}
+
 			// Knockdown fall thresholds
 			if (PM_InKnockDownOnly(Client->ps.legsAnim))
 			{
@@ -2055,6 +2158,11 @@ static void ClientEvents(gentity_t* ent, int old_event_sequence)
 			if (dmflags.integer & DF_NO_FALLING)
 			{
 				break;
+			}
+
+			if (G_SPFallHurt(ent))
+			{
+				break; // g_missionSPFall: as SP
 			}
 
 			if (PM_InKnockDownOnly(Client->ps.legsAnim))
@@ -2813,6 +2921,9 @@ static void G_CheckClientIdleSabers(gentity_t* ent, usercmd_t* ucmd)
 		case BOTH_SABERDUAL_STANCE_IDLE: //dual saber style
 		case BOTH_SABERDUAL_STANCE_ALT: //alt dual
 			idleAnim = BOTH_STAND5IDLE1;
+			break;
+		case BOTH_STANDYODA_STICK: // Yoda with fists (SP)
+			idleAnim = BOTH_STANDYODAIDLE_STICK;
 			break;
 		case BOTH_STAND1IDLE1_YODA:
 		case BOTH_STAND1IDLE1_VADER:
@@ -5481,6 +5592,67 @@ static void ClientThink_real(gentity_t* ent)
 		return;
 	}
 
+	if (!isNPC && ent->flags & FL_LOCK_PLAYER_WEAPONS && ent->s.number < MAX_CLIENTS)
+	{
+		// Missions, g_missionStoryGear 1: a script locked his weapons (SET_LOCK_PLAYER_WEAPONS, g_ICARUScb.c) - as SP's
+		// cgame (CG_NextWeapon_f ...), no weapon change: he keeps the one in hand
+		extern qboolean G_MissionStoryGear(void);
+		if (G_MissionStoryGear())
+		{
+			ucmd->weapon = client->ps.weapon;
+		}
+	}
+
+	if (isNPC)
+	{
+		const gentity_t* controller = G_ViewEntityController(ent);
+
+		if (controller)
+		{
+			// a player looks through this NPC and steers it (G_SetViewEntity): his keys and mouse move it, as SP
+			const int serverTime = ucmd->serverTime;
+			const byte weapon = ucmd->weapon;
+
+			*ucmd = controller->client->viewEntityCmd;
+			ucmd->serverTime = serverTime;
+			ucmd->weapon = weapon;
+			ucmd->generic_cmd = 0;
+			controlledByPlayer = qtrue;
+		}
+	}
+	else if (client->ps.viewEntity)
+	{
+		G_ViewEntityThink(ent, ucmd);
+	}
+	else if (client->viewEntityKeysHeld)
+	{
+		if (client->viewEntityKeysHeld & 1 && ucmd->upmove > 0)
+		{
+			ucmd->upmove = 0;
+		}
+		else
+		{
+			client->viewEntityKeysHeld &= ~1;
+		}
+		if (client->viewEntityKeysHeld & 2 && ucmd->buttons & BUTTON_BLOCK)
+		{
+			ucmd->buttons &= ~BUTTON_BLOCK;
+		}
+		else
+		{
+			client->viewEntityKeysHeld &= ~2;
+		}
+		if (client->viewEntityKeysHeld & 4 && ucmd->buttons & BUTTON_USE)
+		{
+			// (the use key he left a security camera with: it would put him back in at once)
+			ucmd->buttons &= ~BUTTON_USE;
+		}
+		else
+		{
+			client->viewEntityKeysHeld &= ~4;
+		}
+	}
+
 	if (!isNPC && (G_Pazaak_IsPlaying(ent->s.number) || G_Shop_BotTalkingTo(ent->s.number) >= 0))
 	{
 		// he sits at a Pazaak board (g_pazaak.c), or a bot talks to a player (talk question / shop): no moving, fighting
@@ -6055,7 +6227,16 @@ static void ClientThink_real(gentity_t* ent)
 	if (ent->NPC && ent->s.NPC_class != CLASS_VEHICLE) //vehicles manage their own speed
 	{
 		//FIXME: swoop should keep turning (and moving forward?) for a little bit?
-		if (ent->NPC->combatMove == qfalse)
+		if (controlledByPlayer)
+		{
+			// a player steers it (G_SetViewEntity). As SP, whose player think gives it its walk or run speed: it moves as
+			// his keys say, with none of an NPC's slowing down before a goal or in a turn (its own goal and wish to turn
+			// are from before he took it)
+			ent->NPC->desiredSpeed = ucmd->buttons & BUTTON_WALKING ? NPC_GetWalkSpeed(ent) : NPC_GetRunSpeed(ent);
+			ent->NPC->currentSpeed = ucmd->forwardmove || ucmd->rightmove ? ent->NPC->desiredSpeed : 0;
+			client->ps.speed = ent->NPC->desiredSpeed;
+		}
+		else if (ent->NPC->combatMove == qfalse)
 		{
 			if (!(ucmd->buttons & BUTTON_USE))
 			{
@@ -8333,6 +8514,13 @@ static void ClientThink_real(gentity_t* ent)
 	// execute client events
 	ClientEvents(ent, old_event_sequence);
 
+	if (ent->client->ps.groundEntityNum != ENTITYNUM_NONE)
+	{
+		// back on the ground: the throw of a push trigger is over (SP clears PMF_TRIGGER_PUSHED at the end of the move) -
+		// before this move's triggers are touched, which may throw him again
+		ent->client->triggerPushed = qfalse;
+	}
+
 	if (pmove.useEvent)
 	{
 		//TODO: Use
@@ -8354,6 +8542,11 @@ static void ClientThink_real(gentity_t* ent)
 	if (!ent->client->noclip)
 	{
 		G_TouchTriggers(ent);
+	}
+	if (ent->s.number < MAX_CLIENTS)
+	{
+		extern void G_UseHint(gentity_t * ent);
+		G_UseHint(ent); // the use icon, as SP (g_utils.c)
 	}
 
 	// NOTE: now copy the exact origin over otherwise clients can be snapped into solid
@@ -8566,6 +8759,66 @@ void G_CheckClientTimeouts(gentity_t* ent)
 
 /*
 ==================
+G_MDWheel_Move
+
+The MD weapon / force wheel's state in his move (cgame cg_weapons.c): taken out of it, with attack / alt attack while
+they are the wheel's (bg_misc.c BG_MDWheel_UserCmd). When the wheel closes his view's pitch goes back to where it was
+when it opened, as MD SP (the client gives the yaw back itself; it has no way to set the pitch)
+==================
+*/
+static void G_MDWheel_Move(gclient_t* client)
+{
+	const qboolean open = BG_MDWheel_UserCmd(&client->pers.cmd) & MDWHEEL_CMD_OPEN ? qtrue : qfalse;
+
+	if (open && !client->mdWheelOpen)
+	{
+		// the view's pitch of his last move (bg_pmove.c PM_UpdateViewAngles: his move plus delta_angles; its clamp at
+		// straight up / down moves delta_angles, so the view is kept, not his move's angle)
+		client->mdWheelPitch = (client->mdWheelLastPitch + client->ps.delta_angles[PITCH]) & 0xffff;
+	}
+	else if (!open && client->mdWheelOpen && client->ps.stats[STAT_HEALTH] > 0 && client->ps.pm_type != PM_SPECTATOR
+		&& client->ps.pm_type != PM_INTERMISSION)
+	{
+		// this move turns on from there
+		client->ps.delta_angles[PITCH] = (client->mdWheelPitch - client->mdWheelLastPitch) & 0xffff;
+	}
+	client->mdWheelOpen = open;
+	client->mdWheelLastPitch = client->pers.cmd.angles[PITCH];
+}
+
+/*
+==================
+G_MDWheel_SendForceLevels
+
+The levels of his force powers for his wheel's "Level: N" (cgame cg_weapons.c CG_MDWheel_ForceLevels_f, the server
+command "mdfplv <one digit per power>"): the snapshots carry only levitation's, sight's and speed's (msg.cpp). Sent when
+they change, and again when his cgame asks ("mdfplv", g_cmds.c: a vid_restart)
+==================
+*/
+static void G_MDWheel_SendForceLevels(gentity_t* ent)
+{
+	gclient_t* client = ent->client;
+	char levels[NUM_FORCE_POWERS + 1];
+
+	if (client->pers.connected != CON_CONNECTED)
+	{
+		return;
+	}
+	for (int i = 0; i < NUM_FORCE_POWERS; i++)
+	{
+		const int level = client->ps.fd.forcePowerLevel[i];
+		levels[i] = (char)('0' + (level < 0 ? 0 : level > 9 ? 9 : level));
+	}
+	levels[NUM_FORCE_POWERS] = 0;
+	if (strcmp(levels, client->mdForceLevelsSent))
+	{
+		Q_strncpyz(client->mdForceLevelsSent, levels, sizeof client->mdForceLevelsSent);
+		trap->SendServerCommand(ent - g_entities, va("mdfplv %s", levels));
+	}
+}
+
+/*
+==================
 ClientThink
 
 A new command has arrived from the client
@@ -8586,6 +8839,10 @@ void ClientThink(const int clientNum, const usercmd_t* ucmd)
 	if (ucmd)
 	{
 		ent->client->pers.cmd = *ucmd;
+	}
+	if (clientNum < MAX_CLIENTS)
+	{
+		G_MDWheel_Move(ent->client);
 	}
 
 	if (ent->s.eType == ET_PLAYER)
@@ -8625,6 +8882,7 @@ void G_RunClient(gentity_t* ent)
 		g_forceClientUpdateRate.integer)
 	{
 		trap->GetUsercmd(ent - g_entities, &ent->client->pers.cmd);
+		BG_MDWheel_UserCmd(&ent->client->pers.cmd); // (the wheel's bits; G_MDWheel_Move had that move already)
 
 		ent->client->lastCmdTime = level.time;
 
@@ -8720,6 +8978,10 @@ void ClientEndFrame(gentity_t* ent)
 		isNPC = qtrue;
 	}
 
+	if (!isNPC && !(ent->r.svFlags & SVF_BOT) && ent->s.number < MAX_CLIENTS)
+	{
+		G_MDWheel_SendForceLevels(ent); // his force levels for the wheel (MD9 2026-12-10; SJE runs the shop in g_weapon.c)
+	}
 	if (ent->client->sess.sessionTeam == TEAM_SPECTATOR)
 	{
 		SpectatorClientEndFrame(ent);

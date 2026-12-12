@@ -145,6 +145,8 @@ void CG_ParseServerinfo(void)
 	cgs.showDuelHealths = atoi(Info_ValueForKey(info, "g_showDuelHealths"));
 
 	cgs.gametype = atoi(Info_ValueForKey(info, "g_gametype"));
+	bg_shotClip = cgs.gametype == GT_SINGLE_PLAYER ? CONTENTS_SHOTCLIP : 0; // SP's MASK_SHOT (bg_public.h)
+	bg_opaqueMask = cgs.gametype == GT_SINGLE_PLAYER ? MASK_OPAQUE_SP : MASK_OPAQUE_BASE; // SP's MASK_OPAQUE
 	trap->Cvar_Set("g_gametype", va("%i", cgs.gametype));
 	cgs.needpass = atoi(Info_ValueForKey(info, "g_needpass"));
 	cgs.jediVmerc = atoi(Info_ValueForKey(info, "g_jediVmerc"));
@@ -1159,6 +1161,8 @@ static void CG_MapRestart(void)
 
 	trap->R_ClearDecals();
 
+	CG_Credits_Stop(); // (Missions: the map starts again, its closing credits are off)
+
 	CG_InitLocalEntities();
 	CG_InitMarkPolys();
 	CG_KillCEntityInstances();
@@ -1708,23 +1712,53 @@ static void CG_WeaponLooks_f(void)
 	CG_SetWeaponLooks(atoi(CG_Argv(1)), CG_Argv(2));
 }
 
-static void CG_CenterPrint_f(void)
+// A centre print that is one whole StringEd key after a single '@' - SP's way ("cp @SP_INGAME_YOU_TOOK_SUPPLY_KEY" from
+// the game, an ICARUS print "@<MAP>_<REF>" the engine sends as "cp", a map's target_print): looked up as SP does
+// (cg_text.cpp CG_CenterPrint). MP's own "@@@<ref>" inside a text stays CG_CheckSVStringEdRef's. A key no string file
+// has is shown as it is, as in SP (DH 2026-12-10: "@SP_INGAME_TOOK_IMPERIAL_GOODIE_KEY" came on screen as it was)
+static qboolean CG_CenterPrintKey(const char* str, char* out, const int outSize)
 {
+	char key[256];
+	int len;
+
+	if (!str || str[0] != '@' || str[1] == '@' || !str[1])
+	{
+		return qfalse;
+	}
+	Q_strncpyz(key, str + 1, sizeof key);
+	len = (int)strlen(key);
+	while (len > 0 && (key[len - 1] == '\n' || key[len - 1] == '\r' || key[len - 1] == ' '))
+	{
+		key[--len] = '\0'; // ("centersay @KEY" and other senders put a line end after it)
+	}
+	if (!len || !trap->SE_GetStringTextString(key, out, outSize) || !out[0])
+	{
+		Com_Printf(S_COLOR_YELLOW "centre print: no string for '%s'\n", str);
+		Q_strncpyz(out, str, outSize);
+	}
+	return qtrue;
+}
+
+static void CG_CenterPrint_f(void) {
 	char strEd[MAX_STRINGED_SV_STRING] = { 0 };
 
-	CG_CheckSVStringEdRef(strEd, CG_Argv(1));
+	if (!CG_CenterPrintKey(CG_Argv(1), strEd, sizeof strEd))
+	{
+		CG_CheckSVStringEdRef(strEd, CG_Argv(1));
+	}
 	CG_CenterPrint(strEd, SCREEN_HEIGHT * 0.30, BIGCHAR_WIDTH);
 }
 
 static void CG_CenterPrintSE_f(void)
 {
 	char strEd[MAX_STRINGED_SV_STRING] = { 0 };
-	char* x = (char*)CG_Argv(1);
+	const char* x = CG_Argv(1);
 
-	if (x[0] == '@')
-		x++;
-
-	trap->SE_GetStringTextString(x, strEd, MAX_STRINGED_SV_STRING);
+	if (!CG_CenterPrintKey(x, strEd, sizeof strEd)
+		&& (!trap->SE_GetStringTextString(x[0] == '@' ? x + 1 : x, strEd, sizeof strEd) || !strEd[0]))
+	{
+		Q_strncpyz(strEd, x, sizeof strEd); // (a key no string file has: shown as it is, not as "??")
+	}
 	CG_CenterPrint(strEd, SCREEN_HEIGHT * 0.20, BIGCHAR_WIDTH);
 }
 
@@ -1933,6 +1967,23 @@ static void CG_MissionObjectiveClear_f(void)
 	CG_MissionObjectivesToCvars();
 }
 
+// the server command "mcredits <dark side>": the campaign is over (a mission script set SET_CLOSINGCREDITS), its closing
+// credits start (cg_credits.c)
+static void CG_MissionCredits_f(void)
+{
+	CG_Credits_Start(atoi(CG_Argv(1)) ? qtrue : qfalse);
+}
+
+// the server command "mdark <0|1>": the players of this mission are on the dark side (the Jedi Academy campaign's
+// choice, g_ICARUScb.c G_MissionDarkSidePlayer) - nobody is their friend any more, and the crosshair and the radar show
+// it (cg_draw.c CG_TeamColorForEnt). Sent at every spawn.
+qboolean cg_missionDarkSide;
+
+static void CG_MissionDarkSide_f(void)
+{
+	cg_missionDarkSide = atoi(CG_Argv(1)) ? qtrue : qfalse;
+}
+
 // the console command "missionobjectives": the objective list menu
 void CG_MissionObjectives_f(void)
 {
@@ -1945,6 +1996,8 @@ static serverCommand_t commands[] = {
 	{ "chat",            CG_Chat_f },
 	{ "mobj",            CG_MissionObjective_f },
 	{ "mobjclear",       CG_MissionObjectiveClear_f },
+	{ "mcredits",        CG_MissionCredits_f },
+	{ "mdark",           CG_MissionDarkSide_f },
 	{ "clientLevelShot", CG_ClientLevelShot_f },
 	{ "cp",              CG_CenterPrint_f },
 	{ "cps",             CG_CenterPrintSE_f },
@@ -1958,6 +2011,7 @@ static serverCommand_t commands[] = {
 	{ "pzk",             CG_Pazaak_f },
 	{ "ltchat",          CG_Chat_f },
 	{ "map_restart",     CG_MapRestart },
+	{ "mdfplv",          CG_MDWheel_ForceLevels_f }, // his force levels for the wheel (cg_weapons.c, MD9 2026-12-10)
 	{ "nfr",             CG_NewForceRank_f },
 	{ "print",           CG_Print_f },
 	{ "rcg",             CG_RestoreClientGhoul_f },

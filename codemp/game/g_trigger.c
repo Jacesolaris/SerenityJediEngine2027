@@ -1031,33 +1031,103 @@ trigger_push
 ==============================================================================
 */
 //trigger_push
+#define PUSH_PLAYERONLY	1		// (an SP map's flag, honoured in Missions)
 #define PUSH_LINEAR		4
+#define PUSH_NPCONLY	8		// (an SP map's flag, honoured in Missions)
 #define PUSH_RELATIVE	16
+#define PUSH_CONVEYOR	32		// (an SP map's flag, honoured in Missions)
 #define PUSH_MULTIPLE	2048
 //target_push
 #define PUSH_CONSTANT	2
 
+void trigger_push_touch(gentity_t* self, gentity_t* other, trace_t* trace);
+
+/*
+The client predicts every push trigger it is sent as a jump pad (cg_predict.c: BG_TouchJumpPad, origin2 is the
+velocity). That is right only for a plain throw that is switched on and meant for players. A trigger that pulls to a
+point or pushes at a constant speed holds a place or a direction in origin2, a conveyor belt carries only who stands
+on it, one for NPCs is not for the player and one that is switched off does nothing - those are the server's alone
+and are not sent. (Sent, a conveyor belt threw the player with its target's coordinates as his speed, and the view
+jumped in an updraft that was switched off.) Called at the spawn and whenever the trigger is switched.
+*/
+void trigger_push_net(gentity_t* self)
+{
+	const qboolean spMap = level.gametype == GT_SINGLE_PLAYER ? qtrue : qfalse;
+
+	if (self->touch == trigger_push_touch && !(self->flags & FL_INACTIVE)
+		&& !(self->spawnflags & (PUSH_LINEAR | PUSH_RELATIVE))
+		&& !(spMap && self->spawnflags & (PUSH_NPCONLY | PUSH_CONVEYOR)))
+	{
+		self->r.svFlags &= ~SVF_NOCLIENT;
+	}
+	else
+	{
+		self->r.svFlags |= SVF_NOCLIENT;
+	}
+}
+
 void trigger_push_touch(gentity_t* self, gentity_t* other, trace_t* trace)
 {
+	// (Missions play SP's maps: their push triggers have SP's flags and count their wait in seconds, as SP's g_trigger.cpp)
+	static int pushedTime[MAX_CLIENTS], pushedBy[MAX_CLIENTS];
+	const qboolean spMap = level.gametype == GT_SINGLE_PLAYER ? qtrue : qfalse;
+	const qboolean isPlayer = other->client && other->s.number < MAX_CLIENTS ? qtrue : qfalse;
+
 	if (self->flags & FL_INACTIVE)
 	{
 		//set by target_deactivate
 		return;
 	}
 
-	if (!(self->spawnflags & PUSH_LINEAR))
+	if (spMap)
+	{
+		if (self->spawnflags & PUSH_PLAYERONLY)
+		{
+			if (!isPlayer)
+			{
+				return;
+			}
+		}
+		else if (self->spawnflags & PUSH_NPCONLY && !other->NPC)
+		{
+			return;
+		}
+		if (self->spawnflags & PUSH_CONVEYOR
+			&& (other->client ? other->client->ps.groundEntityNum : other->s.groundEntityNum) == ENTITYNUM_NONE)
+		{
+			// a conveyor belt carries only who stands on it
+			return;
+		}
+	}
+
+	if (!(self->spawnflags & (PUSH_LINEAR | PUSH_RELATIVE)))
 	{
 		//normal throw
 		if (!other->client)
 		{
 			return;
 		}
+		if (other->client->ps.pm_type == PM_NORMAL || other->client->ps.pm_type == PM_JETPACK || other->client->ps.pm_type == PM_FLOAT)
+		{
+			other->client->triggerPushed = qtrue; // thrown by a trigger (SP: PMF_TRIGGER_PUSHED): this landing costs nothing
+		}
 		BG_TouchJumpPad(&other->client->ps, &self->s);
 		return;
 	}
 
-	//linear
-	if (level.time < self->painDebounceTime + self->wait) // normal 'wait' check
+	// pulled to a point (RELATIVE: origin2 is that point) or pushed at a constant speed (LINEAR: origin2 is the direction)
+	if (spMap && isPlayer)
+	{
+		// each player waits for himself: SP has one player, with the trigger's own wait only the first of several
+		// players on a conveyor belt would be carried
+		const int n = other->s.number;
+		if (self->wait > 0 && pushedBy[n] == self->s.number && level.time >= pushedTime[n]
+			&& level.time < pushedTime[n] + self->wait)
+		{
+			return;
+		}
+	}
+	else if (level.time < self->painDebounceTime + self->wait) // normal 'wait' check
 	{
 		if (self->spawnflags & PUSH_MULTIPLE) // MULTIPLE - allow multiple entities to touch this trigger in one frame
 		{
@@ -1105,24 +1175,30 @@ void trigger_push_touch(gentity_t* self, gentity_t* other, trace_t* trace)
 		}
 		VectorCopy(dir, other->client->ps.velocity);
 	}
-	else if (self->spawnflags & PUSH_LINEAR)
+	else
 	{
 		//linear dir * speed
 		VectorScale(self->s.origin2, self->speed, other->client->ps.velocity);
 	}
-	else
-	{
-		VectorCopy(self->s.origin2, other->client->ps.velocity);
-	}
 	//so we don't take damage unless we land lower than we start here...
+	other->client->triggerPushed = qtrue; // (SP: PMF_TRIGGER_PUSHED; g_missionSPFall)
 
 	if (self->wait == -1)
 	{
 		self->touch = NULL;
+		trigger_push_net(self);
 	}
 	else if (self->wait > 0)
 	{
-		self->painDebounceTime = level.time;
+		if (spMap && isPlayer)
+		{
+			pushedTime[other->s.number] = level.time;
+			pushedBy[other->s.number] = self->s.number;
+		}
+		else
+		{
+			self->painDebounceTime = level.time;
+		}
 	}
 }
 
@@ -1211,8 +1287,10 @@ void SP_trigger_push(gentity_t* self)
 {
 	init_trigger(self);
 
-	// unlike other triggers, we need to send this one to the client
-	self->r.svFlags &= ~SVF_NOCLIENT;
+	if (level.gametype == GT_SINGLE_PLAYER && self->wait > 0)
+	{
+		self->wait *= 1000; // (an SP map counts the wait in seconds, as SP's SP_trigger_push)
+	}
 
 	// make sure the client precaches this sound
 	G_SoundIndex("sound/weapons/force/jump.wav");
@@ -1224,6 +1302,9 @@ void SP_trigger_push(gentity_t* self)
 		//start on
 		self->touch = trigger_push_touch;
 	}
+
+	// unlike other triggers, this one is sent to the client - if it is a throw the client can predict
+	trigger_push_net(self);
 
 	if (self->spawnflags & 4)
 	{
@@ -1251,6 +1332,7 @@ void Use_target_push(gentity_t* self, gentity_t* other, gentity_t* activator)
 	G_ActivateBehavior(self, BSET_USE);
 
 	VectorCopy(self->s.origin2, activator->client->ps.velocity);
+	activator->client->triggerPushed = qtrue; // thrown by a trigger (SP: PMF_TRIGGER_PUSHED): this landing costs nothing
 
 	// play fly sound every 1.5 seconds
 	if (activator->fly_sound_debounce_time < level.time)
@@ -1553,12 +1635,178 @@ extern void G_SetOnFire(gentity_t* self, gentity_t* attacker); // burning (w_sab
 extern qboolean G_NearFireEffect(const gentity_t* area);
 extern qboolean G_FxRunnerIsFire(const gentity_t* ent);
 
+static void trigger_hurt_reset(gentity_t* self)
+{
+	self->attackDebounceTime = 0;
+	self->think = 0;
+}
+
+/*
+SP's hurt_touch, for an SP map (Missions). MP's own trigger hurts every 100 ms (once a second with spawnflag 16), always
+past shields and armor, anyone, without a sound. An SP map means: every server frame of SP (50 ms) or every "wait"
+seconds, shields and armor count unless NO_PROTECTION (8), spawnflag 2 is PLAYERONLY, 16 LOCKCAM, 32 FALLING,
+64 ELECTRICAL, "delay" lets the damage grow, "noise" is heard unless SILENT (4), "NPC_targetname" is the one it is for.
+SP has one player: the frame rule and the wait are kept for every player by himself here, so that several players in
+one trigger are each hurt as the one of SP is.
+*/
+#define HURT_SP_FRAME	50
+static void hurt_touch_sp(gentity_t* self, gentity_t* other)
+{
+	static int hurtTime[MAX_CLIENTS][2], hurtBy[MAX_CLIENTS][2];
+	const qboolean isPlayer = other->client && other->s.number < MAX_CLIENTS ? qtrue : qfalse;
+	const int n = other->s.number;
+	int dflags = 0, slot = 0;
+	int actual_dmg = self->damage;
+
+	if (!other->takedamage)
+	{
+		return;
+	}
+
+	if (isPlayer)
+	{
+		// this player's last hurt by this trigger (he may stand in two of them)
+		if (hurtBy[n][1] == self->s.number && hurtBy[n][0] != self->s.number)
+		{
+			slot = 1;
+		}
+		if (hurtBy[n][slot] == self->s.number && hurtTime[n][slot] <= level.time)
+		{
+			if (self->wait > 0 ? level.time < hurtTime[n][slot] + self->wait
+				: level.time / HURT_SP_FRAME == hurtTime[n][slot] / HURT_SP_FRAME)
+			{
+				return;
+			}
+		}
+		else if (hurtBy[n][slot] != self->s.number)
+		{
+			slot = hurtTime[n][0] <= hurtTime[n][1] ? 0 : 1; // the older note goes
+		}
+	}
+	else
+	{
+		if (level.time < self->painDebounceTime + self->wait) // normal 'wait' check
+		{
+			if (self->spawnflags & 2048) // MULTIPLE - allow multiple entities to touch this trigger in one frame
+			{
+				if (self->painDebounceTime && level.time > self->painDebounceTime)
+				{
+					return;
+				}
+			}
+			else
+			{
+				return;
+			}
+		}
+		// (an NPC thinks, and touches, every 50 ms here as in SP)
+	}
+
+	if (self->spawnflags & 2 && !isPlayer)
+	{
+		//player only
+		return;
+	}
+
+	if (self->NPC_targetname && self->NPC_targetname[0])
+	{
+		if (!other->script_targetname || !other->script_targetname[0]
+			|| Q_stricmp(self->NPC_targetname, other->script_targetname) != 0)
+		{
+			//not the right guy to fire me off
+			return;
+		}
+	}
+
+	// play sound
+	if (!(self->spawnflags & 4))
+	{
+		G_Sound(other, CHAN_AUTO, self->noise_index);
+	}
+
+	if (self->spawnflags & 8)
+	{
+		dflags = DAMAGE_NO_PROTECTION;
+	}
+
+	if (self->delay)
+	{
+		//Increase dmg over time
+		if (self->attackDebounceTime < self->delay)
+		{
+			actual_dmg = (int)floorf((float)self->damage * self->attackDebounceTime / self->delay);
+		}
+		self->attackDebounceTime += FRAMETIME;
+
+		self->think = trigger_hurt_reset;
+		self->nextthink = level.time + FRAMETIME * 2;
+	}
+
+	if (actual_dmg)
+	{
+		if (self->spawnflags & 64 && other->client) //electrical damage
+		{
+			// zap effect
+			other->client->ps.electrifyTime = level.time + 1000;
+		}
+
+		//make sure his jetpack is off
+		Jetpack_Off(other);
+
+		if (self->spawnflags & 32)
+		{
+			//falling death
+			G_Damage(other, self, self, NULL, NULL, actual_dmg, dflags | DAMAGE_NO_ARMOR, MOD_FALLING);
+		}
+		else
+		{
+			G_Damage(other, self, self, NULL, NULL, actual_dmg, dflags, MOD_TRIGGER_HURT);
+		}
+
+		// burning: a trigger_hurt at a map fire (a fire fx_runner in / by it) also sets them alight
+		if (other->client && other->health > 0 && G_NearFireEffect(self))
+		{
+			G_SetOnFire(other, NULL);
+		}
+
+		if (self->spawnflags & 64 && other->client && other->health <= 0) //electrical damage
+		{
+			//just killed them, make the effect last longer since dead clients don't touch triggers
+			other->client->ps.electrifyTime = level.time + 10000;
+		}
+
+		if (isPlayer)
+		{
+			hurtBy[n][slot] = self->s.number;
+			hurtTime[n][slot] = level.time;
+		}
+		else
+		{
+			self->painDebounceTime = level.time;
+		}
+	}
+
+	if (self->wait < 0)
+	{
+		self->touch = 0;
+	}
+}
+
 void hurt_touch(gentity_t* self, gentity_t* other, trace_t* trace)
 {
 	int dflags = 0;
 
 	if (!other)
 	{
+		return;
+	}
+
+	if (level.gametype == GT_SINGLE_PLAYER)
+	{
+		if (!(self->flags & FL_INACTIVE))
+		{
+			hurt_touch_sp(self, other);
+		}
 		return;
 	}
 
@@ -1717,6 +1965,19 @@ void SP_trigger_hurt(gentity_t* self)
 	}
 
 	self->r.contents = CONTENTS_TRIGGER;
+
+	if (level.gametype == GT_SINGLE_PLAYER)
+	{
+		// an SP map (hurt_touch_sp): its sound, and its times are seconds
+		if (!(self->spawnflags & 4))
+		{
+			char* s = NULL;
+			G_SpawnString("noise", "sound/world/electro", &s);
+			self->noise_index = G_SoundIndex(s);
+		}
+		self->delay *= 1000;
+		self->wait *= 1000;
+	}
 
 	// SP maps (Missions): SP's trigger_hurt can be switched on / off by anything that targets it (spawnflag 2 is
 	// PLAYERONLY there, not CAN_TARGET), e.g. the START_OFF laser beams on cairn_reactor (DH 2026-11-23)
@@ -2372,6 +2633,13 @@ extern qboolean InFOV3(vec3_t spot, vec3_t from, vec3_t fromAngles, int hFOV, in
 
 static void trigger_visible_think(gentity_t* self)
 {
+	if (self->flags & FL_INACTIVE)
+	{
+		// INACTIVE (128, init_trigger) waits for its target_activate, as SP: yavin_final's mirror (vis_portal) showed
+		// the Desann ghost before Kyle was in front of it (DH 2026-12-10)
+		self->nextthink = level.time + 100;
+		return;
+	}
 	for (int i = 0; i < MAX_CLIENTS; i++)
 	{
 		gentity_t* player = &g_entities[i];
@@ -2396,7 +2664,20 @@ static void trigger_visible_think(gentity_t* self)
 			}
 		}
 
-		if (self->genericValue1)
+		if (level.gametype == GT_SINGLE_PLAYER)
+		{
+			// a Mission: SP's cone - the dot of view and direction above 1 - FOV / 90, no FOV: 0.7 (about 45 degrees)
+			vec3_t dir = { 0 }, forward = { 0 };
+
+			VectorSubtract(self->s.origin, player->client->renderInfo.eyePoint, dir);
+			VectorNormalize(dir);
+			AngleVectors(player->client->ps.viewangles, forward, NULL, NULL);
+			if (DotProduct(forward, dir) <= (self->genericValue1 > 0 ? 1.0f - self->genericValue1 / 90.0f : 0.7f))
+			{
+				continue;
+			}
+		}
+		else if (self->genericValue1)
 		{
 			//FOV check
 			if (!InFOV3(self->s.origin, player->client->renderInfo.eyePoint, player->client->ps.viewangles,
@@ -2432,6 +2713,10 @@ void SP_trigger_visible(gentity_t* self)
 	init_trigger(self);
 
 	G_SpawnInt("FOV", "0", &self->genericValue1);
+	if (level.gametype == GT_SINGLE_PLAYER && self->radius <= 0)
+	{
+		self->radius = 512; // (SP: no radius is 512, not "any distance")
+	}
 
 	if (self->spawnflags & 1)
 	{

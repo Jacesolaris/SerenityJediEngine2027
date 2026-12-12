@@ -1145,6 +1145,9 @@ namespace ratl
 		TTConstructed mConstructed;
 
 	public:
+#ifdef _MSC_VER
+#pragma warning(suppress: 26495) // mArray is raw storage the container fills as it is used (C26495; MD9 d4923bb)
+#endif
 		array_base()
 		{}
 

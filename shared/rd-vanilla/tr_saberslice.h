@@ -29,7 +29,8 @@ limb's first bone cuts that bone's twist bone with it. Everything else
 follows its parent.
 
 Who goes with the cut-away side is decided once, by the game, when it
-cuts (SP: refEntity_t::sliceOwned, tr_types.h "A cut's OWNERS"). A cut
+cuts (refEntity_t::sliceOwned, tr_types.h "A cut's OWNERS"; in MP the
+server decides and sends it with the cut). A cut
 that comes without that is decided here when it is first drawn, and kept
 per entity (frozen modes, below).
 
@@ -318,6 +319,10 @@ draws this frame (smoothed, ragdoll) and write the world plane back, so the
 cut can't drift off the drawn body: the cgame's bolt matrices are unsmoothed,
 and a falling ragdoll could show a cut-off head on the body again.
 Call once per entity per frame, after the main model's bones are set up.
+Multiplayer (DH 2026-12-04): the game made the plane on the MP Ghoul2 API's bolt
+matrices (G2API_GetBoltMatrix), whose x and y axes are turned 90 degrees about z
+(its "90 degree offset"; single player has none). Placed on the unturned bone the
+cut stood 90 degrees off the saber's: the trunk was cut down the back.
 */
 static inline void R_SlicePlaneModelToWorld(const refEntity_t& e, const float* model, float* out)
 {
@@ -394,6 +399,15 @@ static inline void R_SliceResolvePlanes(refEntity_t& e, TBoneCache& bones, const
 					m[i][2] /= len;
 				}
 			}
+#if !defined(_JK2EXE) && !defined(REND2_SP) // MP renderers (vanilla and rend2)
+			// ... with the MP bolt matrix's axes: x = -y, y = x (above)
+			for (int i = 0; i < 3; i++)
+			{
+				const float x = m[i][0];
+				m[i][0] = -m[i][1];
+				m[i][1] = x;
+			}
+#endif
 			ok = SaberSlice_PlaneFromBone(m, e.slicePlane[s], model) != 0;
 		}
 		if (ok)
@@ -917,7 +931,7 @@ static inline const sliceModes_t* R_SliceBuildModes(const refEntity_t& e, TBoneC
 		}
 #endif
 
-		// not decided by the game (an older save, MP): decided here when this cut is first drawn, then kept
+		// not decided by the game (an older save, an older MP server, g_saberSliceOwned 0): decided here when this cut is first drawn, then kept
 		if (!frozen)
 		{
 			frozen = R_SliceFrozenFor(e, gla, frameNum);

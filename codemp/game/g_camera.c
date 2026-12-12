@@ -559,6 +559,9 @@ void EnablePlayerCameraPos(gentity_t* player)
 	//turn off zoomMode
 	player->client->ps.zoomMode = 0;
 
+	// (and the view through a droid he steers: the cutscene has his view now)
+	G_ClearViewEntity(player);
+
 	//holster sabers
 	player->client->ps.saberHolstered = 2;
 

@@ -993,7 +993,10 @@ void AS_ParseSets(void)
 
 	if (iErrorsOccured)
 	{
-		Com_Error(ERR_DROP, "....%d missing sound sets! (see above)\n", iErrorsOccured);
+		// A map that names a sound set the game does not have (ns_starpad's worldspawn: "padinterior") is played
+		// without that sound, as SP does: there the worldspawn's set is not checked at all. Leaving the game here
+		// threw every player out while the server went on, so nobody could ever join such a map.
+		Com_Printf(S_COLOR_RED"....%d missing sound sets! (see above) - played without them\n", iErrorsOccured);
 	}
 }
 

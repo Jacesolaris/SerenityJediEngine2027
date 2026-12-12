@@ -72,9 +72,10 @@ XCVAR_DEF(g_adaptRespawn, "1", NULL, CVAR_NONE, qtrue)
 XCVAR_DEF(g_allowDuelSuicide, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_allowHighPingDuelist, "1", NULL, CVAR_NONE, qtrue)
 XCVAR_DEF(g_AIsurrender, "1", NULL, CVAR_CHEAT, qfalse) // non-jawa / ugnaught NPCs surrender (SP)
-XCVAR_DEF(g_allowNPC, "1", NULL, CVAR_ARCHIVE, qtrue)
+XCVAR_DEF(g_allowNPC, "1", NULL, CVAR_ARCHIVE | CVAR_SERVERINFO, qtrue) // (serverinfo: the admin menu shows it, 2026-12-12)
 XCVAR_DEF(g_missionCutscenes, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions (2026-11-16): 1 = every player watches the cutscenes (the MP camera), 0 = they play out unseen
 XCVAR_DEF(g_missionSkipIntro, "1", NULL, CVAR_ARCHIVE, qfalse) // Missions: each map's intro is skipped from the start (ext_data/mission_intros.dat; 0 = it plays out unseen)
+XCVAR_DEF(g_missionSpawnAtTeam, "1", NULL, CVAR_ARCHIVE, qfalse) // Missions: who comes into a mission under way (late join, slower load, back after his death) starts next to the lead / a living team mate (0 = at the map's start, as before)
 XCVAR_DEF(g_missionMaxPlayers, "4", NULL, CVAR_ARCHIVE | CVAR_SERVERINFO, qtrue) // Missions (2026-11-25): players in a mission at most (1-4); more wait in a queue as spectators
 XCVAR_DEF(g_missionBots, "0", NULL, CVAR_ARCHIVE, qtrue) // Missions (2026-11-25): 1 = bots may fill the squad (a waiting human takes a bot's place), 0 = no bots in missions
 XCVAR_DEF(g_allowTeamVote, "1", NULL, CVAR_ARCHIVE, qfalse)
@@ -97,9 +98,11 @@ XCVAR_DEF(g_disableServerG2, "0", NULL, CVAR_NONE, qtrue)
 XCVAR_DEF(g_dismember, "100", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_gundismemberment, "1", NULL, CVAR_ARCHIVE, qtrue) // every gun dismemberment (head and body shots, gun cuts); 0 = off
 XCVAR_DEF(g_saberSliceGone, "1", NULL, CVAR_ARCHIVE, qtrue) // DH 2026-12-03: a part an earlier saber cut took away is not cut again (0 = as before)
+XCVAR_DEF(g_saberSliceOwned, "1", NULL, CVAR_ARCHIVE, qtrue) // a saber cut's owners: who goes with the cut-away side is decided at the cut and sent with it (0 = each client decides as before)
 XCVAR_DEF(g_saberSlice, "1", NULL, CVAR_ARCHIVE, qtrue) // saber kills cut at the blade's contact point (Jedi Survivor style); 0 = old limb dismemberment
 XCVAR_DEF(g_limbPhysics, "1", NULL, CVAR_ARCHIVE, qtrue) // cut-off body parts land, slide and lie like things, Force push / pull moves them; 0 = the old ExPhys hop
 XCVAR_DEF(g_limbEffects, "1", NULL, CVAR_ARCHIVE, qtrue) // a cut-off body part that lands hard thuds and leaves a blood mark; 0 = silent, no marks
+XCVAR_DEF(g_limbBody, "1", NULL, CVAR_ARCHIVE, qtrue) // DH 2026-12-04: a cut-off part moves as a body with its real shape (g_limbbody.c, as single player); 0 = as one point, laid flat (needs g_limbPhysics)
 XCVAR_DEF(g_gripParts, "1", NULL, CVAR_ARCHIVE, qtrue) // Force Grip / Grasp take a cut-off body part or a dead body near the aim; 0 = parts not, a body only straight ahead
 XCVAR_DEF(g_gripKeepsTop, "1", NULL, CVAR_ARCHIVE, qtrue) // a held body cut through the trunk: the upper half stays in the grip, the legs fall; 0 = the legs stay
 XCVAR_DEF(g_ragGripHang, "1", NULL, CVAR_ARCHIVE, qtrue) // a dead body held by Force Grip / Grasp is held up by its head (it hangs and swings on the clients); 0 = its origin at the view's spot, as before
@@ -129,6 +132,7 @@ XCVAR_DEF(g_jediVmerc, "0", NULL, CVAR_SERVERINFO | CVAR_LATCH | CVAR_ARCHIVE, q
 XCVAR_DEF(g_knockback, "1000", NULL, CVAR_NONE, qtrue)
 XCVAR_DEF(g_deathImpulse, "1", NULL, CVAR_ARCHIVE, qtrue) // impact-driven deaths: scale of the killing blow's throw, 0 = off (2026-11-04)
 XCVAR_DEF(g_lavaWeatherDamage, "1", NULL, CVAR_ARCHIVE, qtrue) // lava weather burns players / NPCs standing outside a little
+XCVAR_DEF(g_windAnim, "1", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // BOTH_WIND: a client standing outside in a strong gust braces against it (bg_pmove.c; 0 = off). Systeminfo: the clients predict it with the server's value (MD9 2026-12-07)
 XCVAR_DEF(g_spLocationDamage, "0", NULL, CVAR_ARCHIVE, qtrue) // 2026-11-10: 1 = SP hit location damage (head x2.8 ...) on top of g_locationBasedDamage
 XCVAR_DEF(g_locationBasedDamage, "1", NULL, CVAR_NONE, qtrue)
 XCVAR_DEF(g_log, "games.log", NULL, CVAR_ARCHIVE, qfalse)
@@ -222,7 +226,7 @@ XCVAR_DEF(timelimit, "0", NULL, CVAR_SERVERINFO | CVAR_ARCHIVE | CVAR_NORESTART,
 XCVAR_DEF(g_dodgeRegenTime, "1000", NULL, CVAR_SERVERINFO | CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_mishapRegenTime, "3000", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_debugviewlock, "0", NULL, CVAR_NONE, qfalse)
-XCVAR_DEF(g_saberAnimSpeed, "1.0", NULL, CVAR_ARCHIVE, qtrue)
+XCVAR_DEF(g_saberAnimSpeed, "1.0", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // saber swing speed of the medium (and default) style; sent to the clients, which play and predict the swings with it
 XCVAR_DEF(bg_gunStance, "2", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // standing with a gun plays the weapon set's whole-body stance / shot / reload clips (bg_pmove.c; 0 = Raven's split poses, 1 = players, 2 = bots and NPCs in a fight too; SP g_gunStance)
 XCVAR_DEF(bg_footIK, "1", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // the clients put the feet on the ground under them (cgame cg_footIK) (MD9 PR #27)
 XCVAR_DEF(bot_thinklevel, "3", NULL, CVAR_ARCHIVE, qtrue)
@@ -278,9 +282,9 @@ XCVAR_DEF(g_DebugSaberCombat, "0", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(d_attackinfo, "0", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_WeaponRemovalTime, "10", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_remove_unused_weapons, "1", NULL, CVAR_ARCHIVE, qtrue)
-XCVAR_DEF(com_outcast, "0", NULL, CVAR_ARCHIVE, qtrue)
+XCVAR_DEF(com_outcast, "0", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // (systeminfo, 2026-12-12: set by the map, G_InitGame - every client draws its HUD by the server's)
 XCVAR_DEF(g_AllowLedgeGrab, "1", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue)
-XCVAR_DEF(g_ledgeGrabMinAir, "16", NULL, CVAR_ARCHIVE, qtrue) // a ledge is grabbed only with the feet this high off the floor (DH 2026-10-26; 0 = old)
+XCVAR_DEF(g_ledgeGrabMinAir, "16", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // a ledge is grabbed only with the feet this high off the floor (DH 2026-10-26; 0 = old)
 XCVAR_DEF(g_attackskill, "3", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_saberLockCinematicCamera, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_saberdebug, "0", NULL, CVAR_ARCHIVE, qtrue)
@@ -295,7 +299,12 @@ XCVAR_DEF(g_adminpunishment_saying, "is being punished", NULL, CVAR_ARCHIVE, qtr
 XCVAR_DEF(g_adminLockFails, "5", NULL, CVAR_ARCHIVE, qfalse) // wrong admin passwords within 10 minutes that lock an IP out of admin login (2026-11-18)
 XCVAR_DEF(g_adminLockTime, "120", NULL, CVAR_ARCHIVE, qfalse) // minutes the admin login then stays locked
 XCVAR_DEF(g_adminListFile, "adminbans.txt", NULL, CVAR_ARCHIVE, qfalse) // the admin bans, mutes and login locks (g_svcmds.c)
-XCVAR_DEF(g_missionSPNPCs, "1", NULL, CVAR_ARCHIVE | CVAR_LATCH, qfalse) // SP's NPC definitions on Jedi Outcast maps: 1 in missions, 2 in any game, 0 never (NPC_stats.c, 2026-11-18)
+XCVAR_DEF(g_missionSPNPCs, "1", NULL, CVAR_ARCHIVE | CVAR_LATCH, qfalse) // NPCs as SP defines them (health, weapons, the real mouse droid ...): 1 in missions, 2 in any game, 0 never (NPC_stats.c)
+XCVAR_DEF(g_missionStartOnJoin, "1", NULL, CVAR_ARCHIVE, qfalse) // a mission map that ran without anybody starts again when its first player comes into the game, so he is in it from its first frame as in SP (g_target.c G_MissionLateStart); 0 = it runs on
+XCVAR_DEF(g_missionSPFall, "1", NULL, CVAR_ARCHIVE, qfalse) // a player's fall hurts as in SP (a quarter of what SP counts, nothing under 50): 1 in missions, 2 in any game, 0 never - MP's own, much harder rule (bg_pmove.c PM_SPFallDamage)
+XCVAR_DEF(g_missionSPShield, "1", NULL, CVAR_ARCHIVE, qfalse) // shields stop damage as in SP (at half shield or less 40 % of a hit, MP's own rule half of it; above half both stop all of it): 1 in missions, 2 in any game, 0 never (g_combat.c CheckArmor)
+XCVAR_DEF(g_missionStoryGear, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions: 1 = the players' weapons and force powers go as in SP's story, for all of them (the map's start STUN_BATON / NOWEAPON, the scripts give and take weapons, set force powers and styles, lock the weapons); their looks stay their own (g_ICARUScb.c). 0 = each keeps what he picked (DH 2026-11-02)
+XCVAR_DEF(g_missionCharForce, "1", NULL, CVAR_ARCHIVE, qfalse) // Missions (DH 2026-12-10): 1 = a player's force powers and their levels are those of the character he plays, from its NPC file as SP gives them (g_client.c G_MissionCharacterForce); 0 = his own force setup. Not with g_missionStoryGear 1 (the scripts give them)
 XCVAR_DEF(g_emplacedChair, "1", NULL, CVAR_ARCHIVE, qfalse) // emplaced_gun is SP's chair: 1 on SP maps (no "mp/" in the name) and missions, 2 everywhere, 0 never (2026-11-18)
 XCVAR_DEF(g_AllowWeather, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(com_rend2, "0", NULL, CVAR_ARCHIVE, qtrue)

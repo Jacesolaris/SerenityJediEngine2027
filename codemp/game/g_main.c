@@ -46,6 +46,7 @@ gclient_t g_clients[MAX_CLIENTS];
 qboolean gDuelExit = qfalse;
 
 void G_InitGame(int levelTime, int randomSeed, int restart);
+extern void G_LimbBodyReset(void); // g_limbbody.c
 extern void G_CivilianThink(void);
 extern void G_CivilianReset(void);
 void G_RunFrame(const int levelTime);
@@ -140,6 +141,8 @@ sharedBuffer_t gSharedBuffer;
 void WP_SaberLoadParms();
 void BG_VehicleLoadParms(void);
 
+extern void INV_KeysReset(void);
+
 static void G_CacheGametype(void)
 {
 	// check some things
@@ -161,6 +164,9 @@ static void G_CacheGametype(void)
 	}
 	else
 		level.gametype = atoi(g_gametype.string);
+
+	bg_shotClip = level.gametype == GT_SINGLE_PLAYER ? CONTENTS_SHOTCLIP : 0; // SP's MASK_SHOT (bg_public.h)
+	bg_opaqueMask = level.gametype == GT_SINGLE_PLAYER ? MASK_OPAQUE_SP : MASK_OPAQUE_BASE; // SP's MASK_OPAQUE
 
 	trap->Cvar_Set("g_gametype", va("%i", level.gametype));
 	trap->Cvar_Update(&g_gametype);
@@ -300,6 +306,51 @@ qboolean G_IsOutcastSPMap(const char* mapname)
 	return qfalse;
 }
 
+// The one Jedi Outcast map list (2026-12-12, Jace: "combine is_outcast_map and is_outcast_mp_map"): Jedi Outcast's SP
+// maps (G_IsOutcastSPMap, also the mission map test) and its MP maps. On every one of them the game is played as JKO
+// (level.is_outcast_map, com_outcast 1: the JKO HUD, the JKO NPCs and their SP outcast settings), as SP does
+qboolean G_IsOutcastMap(const char* mapname)
+{
+	static const char* mpMaps[] =
+	{
+		"ctf_bespin", "ctf_imperial", "ctf_ns_streets", "ctf_yavin", "duel_bay", "duel_bespin", "duel_carbon",
+		"duel_hangar", "duel_jedi", "duel_pit", "duel_temple", "duel_training", "ffa_bespin", "ffa_deathstar",
+		"ffa_imperial", "ffa_ns_hideout", "ffa_ns_streets", "ffa_raven", "mp/ffa_bonus1", "mp/ffa_bonus2", "ctf_bonus1",
+		"ffa_yavin"
+	};
+	int i = 0;
+
+	if (!mapname || !mapname[0])
+	{
+		return qfalse;
+	}
+	if (G_IsOutcastSPMap(mapname))
+	{
+		return qtrue;
+	}
+	for (i = 0; i < (int)ARRAY_LEN(mpMaps); i++)
+	{
+		if (!Q_stricmp(mapname, mpMaps[i]))
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+// the map being loaded is a Jedi Outcast one (also before G_InitGame has set level.is_outcast_map: NPC_LoadParms)
+qboolean G_OutcastMapNow(void)
+{
+	char mapname[MAX_QPATH] = { 0 };
+
+	if (level.is_outcast_map)
+	{
+		return qtrue;
+	}
+	trap->Cvar_VariableStringBuffer("mapname", mapname, sizeof mapname);
+	return G_IsOutcastMap(mapname);
+}
+
 extern void G_FighterRoute_Load(void);
 extern void Pilot_Reset(void);
 void G_InitGame(int levelTime, int randomSeed, int restart)
@@ -392,6 +443,8 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 
 	G_CacheGametype();
 
+	INV_KeysReset(); // (Missions) no key comes along from the map before, as in SP
+
 	G_InitWorldSession();
 
 	// initialize all entities for this game
@@ -427,6 +480,7 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 	WP_SaberLoadParms();
 
 	NPC_InitGame();
+	G_LimbBodyReset(); // (no part of the last level is a body: g_limbbody.c)
 
 	TIMER_Clear();
 
@@ -451,6 +505,12 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 	// commented line above. Was taking a lot of time to load some maps, example mp/duel7 and mp/siege_desert in FFA Mode
 	// now it will always force calculating paths
 	navCalculatePaths = qtrue;
+	// Nav_Load also emptied the server's waypoint graph first; without it the nodes of every map and map_restart were
+	// kept: ns_starpad had 384 nodes for its 192 waypoints, and after a map change the old map's nodes (at their old
+	// places) were still there for "the nearest node". So: an empty graph, and no stored waypoints, for each map.
+	// (DH 2026-12-10)
+	trap->Nav_Init();
+	NAV_ClearStoredWaypoints();
 
 	// getting mapname
 	Q_strncpyz(sje_mapname, Info_ValueForKey(serverinfo, "mapname"), sizeof sje_mapname);
@@ -469,7 +529,6 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 	level.NoCubeMapping_Maps = qfalse;
 	level.sp_map = qfalse;
 	level.is_outcast_map = qfalse;
-	level.is_outcast_mp_map = qfalse;
 	level.is_duel_mp_map = qfalse;
 	level.is_no_Dlight_map = qfalse;
 
@@ -550,7 +609,10 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 		Q_stricmp(sje_mapname, "gromas") == 0 || Q_stricmp(sje_mapname, "jabship") == 0 ||
 		Q_stricmp(sje_mapname, "narshada") == 0 || Q_stricmp(sje_mapname, "robotics") == 0 ||
 		Q_stricmp(sje_mapname, "secbase") == 0 || Q_stricmp(sje_mapname, "sewers") == 0 ||
-		Q_stricmp(sje_mapname, "talay") == 0 || Q_stricmp(sje_mapname, "testbase") == 0)
+		Q_stricmp(sje_mapname, "talay") == 0 || Q_stricmp(sje_mapname, "testbase") == 0 ||
+		// MD's own missions (2026-12-07): every md_ map is one (MD_Missions_*.pk3, 127 maps, all with only an
+		// info_player_start), their scripts come from scripts/ when there is no MP version (ICARUS_RegisterScript)
+		Q_stricmpn(sje_mapname, "md_", 3) == 0)
 	{
 		level.sp_map = qtrue;
 	}
@@ -585,25 +647,10 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 		}
 	}
 
-	if (G_IsOutcastSPMap(sje_mapname))
+	// Jedi Outcast's SP and MP maps: one list (G_IsOutcastMap, 2026-12-12)
+	if (G_IsOutcastMap(sje_mapname))
 	{
 		level.is_outcast_map = qtrue;
-	}
-
-	if (Q_stricmp(sje_mapname, "ctf_bespin") == 0 || Q_stricmp(sje_mapname, "ctf_imperial") == 0 ||
-		Q_stricmp(sje_mapname, "ctf_ns_streets") == 0 || Q_stricmp(sje_mapname, "ctf_yavin") == 0 ||
-		Q_stricmp(sje_mapname, "duel_bay") == 0 || Q_stricmp(sje_mapname, "duel_bespin") == 0 ||
-		Q_stricmp(sje_mapname, "duel_carbon") == 0 || Q_stricmp(sje_mapname, "duel_hangar") == 0 ||
-		Q_stricmp(sje_mapname, "duel_jedi") == 0 || Q_stricmp(sje_mapname, "duel_pit") == 0 ||
-		Q_stricmp(sje_mapname, "duel_temple") == 0 || Q_stricmp(sje_mapname, "duel_training") == 0 ||
-		Q_stricmp(sje_mapname, "ffa_bespin") == 0 || Q_stricmp(sje_mapname, "ffa_deathstar") == 0 ||
-		Q_stricmp(sje_mapname, "ffa_imperial") == 0 || Q_stricmp(sje_mapname, "ffa_ns_hideout") == 0 ||
-		Q_stricmp(sje_mapname, "ffa_ns_streets") == 0 || Q_stricmp(sje_mapname, "ffa_raven") == 0 ||
-		Q_stricmp(sje_mapname, "mp/ffa_bonus1") == 0 || Q_stricmp(sje_mapname, "mp/ffa_bonus2") == 0 ||
-		Q_stricmp(sje_mapname, "mp/ffa_bonus2") == 0 || Q_stricmp(sje_mapname, "ctf_bonus1") == 0 ||
-		Q_stricmp(sje_mapname, "ffa_yavin") == 0)
-	{
-		level.is_outcast_mp_map = qtrue;
 	}
 
 	if (Q_stricmp(sje_mapname, "mp/duel1") == 0 || Q_stricmp(sje_mapname, "mp/duel2") == 0 ||
@@ -620,7 +667,7 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 		level.is_no_Dlight_map = qtrue;
 	}
 
-	if (level.is_outcast_mp_map == qtrue || level.is_outcast_map == qtrue)
+	if (level.is_outcast_map == qtrue)
 	{
 		if (com_outcast.integer != 1)
 		{
@@ -709,7 +756,7 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 
 	// gameplay weather state (acid rain / lava weather damage) from the weather configstrings: the map's
 	// fx_rain etc. have just set them, and on a map_restart they are still there from before
-	G_WeatherInitFromConfigstrings();
+	G_WeatherInit();
 
 	// the map's default weather (Weather/<mapname>.cfg) as server weather. map_restart keeps the configstrings, and
 	// with them the weather (the map's, or what the weather command set)
@@ -1316,7 +1363,9 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 		}
 		else if (Q_stricmp(sje_mapname, "t2_trip") == 0)
 		{
-			if (!g_allowNPC.integer)
+			// (the race mode's clean-up, not in a mission: there g_allowNPC does nothing since DH 2026-12-10, and this took
+			// the mission's doors and the swoop at its end away)
+			if (!g_allowNPC.integer && level.gametype != GT_SINGLE_PLAYER)
 			{
 				gentity_t* ent = NULL;
 				int i2 = 0;
@@ -4631,10 +4680,13 @@ void G_RunFrame(const int levelTime)
 
 	if (level.gametype == GT_SINGLE_PLAYER) // (DH 2026-11-02: also at g_allowNPC 0, the needed NPCs walk)
 	{
-		if (d_altRoutes.integer)
-		{
-			trap->Nav_CheckAllFailedEdges();
-		}
+		// Missions: blocked edges are checked again always, not only at d_altRoutes (DH 2026-12-10). An edge through a
+		// door locked at map load (CheckBlockedEdges) or one a door / breakable / usable blocked (NAV_TestBestNode) kept
+		// Q3_INFINITE for good otherwise - kejim_post: Jan never got to control_booth1 through tripmines_door2 (nodes 3-5)
+		// even with that door standing open. CheckFailedEdge frees such an edge once nothing blocks it or the door in the
+		// way is one an NPC may open (G_EntIsUnlockedDoor) - a door behind a player-only switch stays blocked until the
+		// switch unlocks it.
+		trap->Nav_CheckAllFailedEdges();
 		trap->Nav_ClearCheckedNodes();
 
 		//remember last waypoint, clear current one
@@ -4668,6 +4720,7 @@ void G_RunFrame(const int levelTime)
 
 	Rail_Update();
 	G_RancorPitThink(); // the rancor on mp/duel7, the wampa on mp/ctf2 + mp/duel9 (NPC_spawn.c)
+	Rail_Update(); // t1_rail's passing buildings and supports (g_rail.c)
 
 #ifdef _G_FRAME_PERFANAL
 	trap->PrecisionTimer_Start(&timer_ItemRun);
@@ -5191,6 +5244,7 @@ void G_RunFrame(const int levelTime)
 	CheckTournament();
 
 	G_MissionSquadThink(); // Missions: the squad's queue (g_cmds.c)
+	G_MissionSpawnTargetsThink(); // Missions: start spot targets that waited for the map's NPCs (g_target.c)
 
 	// see if it is time to end the level
 	CheckExitRules();
@@ -5284,10 +5338,15 @@ static int G_ICARUS_PlaySound(void)
 	return Q3_PlaySound(sharedMem->taskID, sharedMem->entID, sharedMem->name, sharedMem->channel);
 }
 
+// The engine hands a script command's text over in the one shared buffer. What a command does can start another script
+// at once (the use script of a used entity, an NPC's anger script), and the first get() or set() of that script puts its
+// own text into the same buffer. So set, use, kill and remove work on a copy. (kejim_base: use( "dangerblocks" ) reached
+// the first of 90 floor blocks only - that block's script asked for a variable, and the name was gone for the other 89.
+// SP passes pointers and never had this.)
 static qboolean G_ICARUS_Set(void)
 {
-	const T_G_ICARUS_SET* sharedMem = &gSharedBuffer.set;
-	return Q3_Set(sharedMem->taskID, sharedMem->entID, sharedMem->type_name, sharedMem->data);
+	const T_G_ICARUS_SET command = gSharedBuffer.set;
+	return Q3_Set(command.taskID, command.entID, command.type_name, command.data);
 }
 
 static void G_ICARUS_Lerp2Pos(void)
@@ -5329,20 +5388,20 @@ static void G_ICARUS_Lerp2End(void)
 
 static void G_ICARUS_Use(void)
 {
-	const T_G_ICARUS_USE* sharedMem = &gSharedBuffer.use;
-	Q3_Use(sharedMem->entID, sharedMem->target);
+	const T_G_ICARUS_USE command = gSharedBuffer.use; // (a copy, see G_ICARUS_Set)
+	Q3_Use(command.entID, command.target);
 }
 
 static void G_ICARUS_Kill(void)
 {
-	const T_G_ICARUS_KILL* sharedMem = &gSharedBuffer.kill;
-	Q3_Kill(sharedMem->entID, sharedMem->name);
+	const T_G_ICARUS_KILL command = gSharedBuffer.kill; // (a copy, see G_ICARUS_Set)
+	Q3_Kill(command.entID, command.name);
 }
 
 static void G_ICARUS_Remove(void)
 {
-	const T_G_ICARUS_REMOVE* sharedMem = &gSharedBuffer.remove;
-	Q3_Remove(sharedMem->entID, sharedMem->name);
+	const T_G_ICARUS_REMOVE command = gSharedBuffer.remove; // (a copy, see G_ICARUS_Set)
+	Q3_Remove(command.entID, command.name);
 }
 
 static void G_ICARUS_Play(void)

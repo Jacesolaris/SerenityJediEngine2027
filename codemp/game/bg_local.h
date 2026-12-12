@@ -116,6 +116,11 @@ void PM_WeaponLightsaber(void);
 void PM_SetSaberMove(saberMoveName_t new_move);
 
 void PM_SetForceJumpZStart(float value);
+#ifdef _GAME
+void PM_SPJumpZStart(float z); // g_missionSPFall: SP's ps.jumpZStart, kept by the server (bg_pmove.c)
+#else
+#define PM_SPJumpZStart(z)
+#endif
 
 void BG_CycleInven(playerState_t* ps, int direction);
 

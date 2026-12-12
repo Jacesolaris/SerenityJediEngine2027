@@ -145,7 +145,9 @@ XCVAR_DEF(cg_runPitch, "0.002", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_runRoll, "0.005", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_saberClientVisualCompensation, "1", NULL, CVAR_NONE)
 XCVAR_DEF(cg_saberContact, "1", NULL, CVAR_NONE)
-XCVAR_DEF(cg_saberDynamicMarks, "1", NULL, CVAR_NONE)
+// 0 (as SP and base JKA): saber wall marks are mark polys - 10 s, a 1.5 s glow, at most MAX_MARK_POLYS of them.
+// 1: FX polys that stay cg_saberDynamicMarkTime ms (they piled up in the FX pool).
+XCVAR_DEF(cg_saberDynamicMarks, "0", NULL, CVAR_NONE)
 XCVAR_DEF(cg_saberDynamicMarkTime, "10000", NULL, CVAR_NONE) // as SP: burn marks last MARK_TOTAL_TIME (10 s), was 60000
 XCVAR_DEF(cg_saberModelTraceEffect, "0", NULL, CVAR_NONE)
 XCVAR_DEF(cg_saberTrail, "1", NULL, CVAR_ARCHIVE)
@@ -169,20 +171,20 @@ XCVAR_DEF(cg_saberLightIntensity, "1.070312", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_stats, "0", NULL, CVAR_NONE)
 XCVAR_DEF(cg_teamChatBeep, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_teamChatsOnly, "0", NULL, CVAR_ARCHIVE)
+// (DH 2026-12-07) voice chat, kept by the engine (client/cl_voip.cpp): who talks (bit mask, hex) + show it or not
+XCVAR_DEF(cl_voipSpeakers, "0000000000000000", NULL, CVAR_ROM | CVAR_TEMP)
+XCVAR_DEF(cl_voipShowSpeakers, "1", NULL, CVAR_ARCHIVE)
+// (DH 2026-12-10) the one human against bots in a team game: his bot teammates' voice lines are heard map-wide and
+// show on the voice chat list like a real player talking (cg_draw.c CG_BotVoice*)
+XCVAR_DEF(cg_voipBotTeammates, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_thirdPerson, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_thirdPersonAlpha, "1.0", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_thirdPersonAngle, "0", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_thirdPersonCameraDamp, "0.3", NULL, CVAR_NONE)
 XCVAR_DEF(cg_thirdPersonHorzOffset, "0", NULL, CVAR_ARCHIVE)
-// (DH 2026-12-10) the one human against bots in a team game: his bot teammates' voice lines are heard map-wide and
-// show on the voice chat list like a real player talking (cg_draw.c CG_BotVoice*)
-XCVAR_DEF(cg_voipBotTeammates, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_thirdPersonPitchOffset, "0", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_thirdPersonRange, "90", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_turnInPlace, "1", NULL, CVAR_ARCHIVE) // standing, the legs stay and step round with a turn clip: 0 as before, 1 every figure, 2 the own figure only
-// (DH 2026-12-07) voice chat, kept by the engine (client/cl_voip.cpp): who talks (bit mask, hex) + show it or not
-XCVAR_DEF(cl_voipSpeakers, "0000000000000000", NULL, CVAR_ROM | CVAR_TEMP)
-XCVAR_DEF(cl_voipShowSpeakers, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_turnInPlaceBlend, "1", NULL, CVAR_NONE) // into and out of a step the pose is blended; 0: in one frame
 XCVAR_DEF(cg_turnInPlaceDebug, "0", NULL, CVAR_NONE) // prints the own figure's steps
 XCVAR_DEF(cg_turnInPlaceMax, "80", NULL, CVAR_NONE) // degrees view against legs past which the legs are dragged along
@@ -308,7 +310,7 @@ XCVAR_DEF(cg_weaponcrosshairs, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_crosshairDualSize, "40", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(g_DebugSaberCombat, "0", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(d_attackinfo, "0", NULL, CVAR_ARCHIVE)
-XCVAR_DEF(com_outcast, "0", NULL, CVAR_ARCHIVE)
+XCVAR_DEF(com_outcast, "0", NULL, CVAR_SYSTEMINFO) // the server's value (systeminfo): JKO on a Jedi Outcast map, as the server sets it (2026-12-12)
 XCVAR_DEF(g_SaberInnonblockableAttackWarning, "0", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(g_IsSaberDoingAttackDamage, "0", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(g_AllowLedgeGrab, "1", NULL, CVAR_SYSTEMINFO)

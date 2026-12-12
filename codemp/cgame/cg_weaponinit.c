@@ -582,6 +582,23 @@ void CG_RegisterWeapon(const int weapon_num)
 		}
 		break;
 
+	case WP_ATST_MAIN: // SP's AT-ST weapons (fx_atst.c, 2026-12-11): SP's effects (their sounds), its emplaced muzzle flash; no flash sound, as SP's weapons.dat
+		weaponInfo->muzzleEffect = trap->FX_RegisterEffect("emplaced/muzzle_flash");
+		weaponInfo->missileTrailFunc = FX_ATSTMainProjectileThink;
+		weaponInfo->altMuzzleEffect = weaponInfo->muzzleEffect;
+		weaponInfo->altMissileTrailFunc = FX_ATSTMainProjectileThink;
+		FX_ATSTRegister(WP_ATST_MAIN);
+		break;
+
+	case WP_ATST_SIDE:
+		weaponInfo->muzzleEffect = trap->FX_RegisterEffect("emplaced/muzzle_flash");
+		weaponInfo->missileTrailFunc = FX_ATSTSideMainProjectileThink;
+		weaponInfo->altMuzzleEffect = weaponInfo->muzzleEffect;
+		weaponInfo->altMissileModel = trap->R_RegisterModel("models/weapons2/merr_sonn/projectile.md3");
+		weaponInfo->altMissileTrailFunc = FX_ATSTSideAltProjectileThink;
+		FX_ATSTRegister(WP_ATST_SIDE);
+		break;
+
 	case WP_EMPLACED_GUN:
 		weaponInfo->selectSound = trap->S_RegisterSound("sound/weapons/blaster/select.wav");
 

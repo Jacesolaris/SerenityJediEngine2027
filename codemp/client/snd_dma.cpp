@@ -1049,6 +1049,14 @@ sfxHandle_t S_RegisterSound(const char* name)
 		return 0;
 	}
 
+	// (2026-12-09) no name: no sound. S_FindName ends the program for it (ERR_FATAL), and a module gets here with
+	// the text of a config string that is not set (yet) - a sound event whose index the client does not know.
+	if (!name || !name[0])
+	{
+		Com_DPrintf(S_COLOR_YELLOW"S_RegisterSound: a sound without a name is asked for\n");
+		return 0;
+	}
+
 	if (strlen(name) >= MAX_QPATH)
 	{
 		Com_Printf(S_COLOR_RED"Sound name exceeds MAX_QPATH - %s\n", name);

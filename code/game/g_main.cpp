@@ -3590,38 +3590,30 @@ IGhoul2InfoArray& TheGameGhoul2InfoArray()
 	return gi.TheGhoul2InfoArray();
 }
 
+// The one Jedi Outcast map list, the same as MP's G_IsOutcastMap (2026-12-12): Jedi Outcast's SP maps (and the Dark
+// Forces ones SJE plays as JKO) and its MP maps
 qboolean is_outcast_map()
 {
+	static const char* maps[] =
+	{
+		"kejim_post", "kejim_base", "artus_mine", "artus_detention", "artus_topside", "valley", "yavin_temple",
+		"yavin_trial", "ns_streets", "ns_hideout", "ns_starpad", "bespin_undercity", "bespin_streets", "bespin_platform",
+		"cairn_bay", "cairn_assembly", "cairn_reactor", "cairn_dock1", "doom_comm", "doom_detention", "doom_shields",
+		"yavin_swamp", "yavin_canyon", "yavin_courtyard", "yavin_final", "dtention", "fuelstat", "gromas", "jabship",
+		"narshada", "robotics", "secbase", "sewers", "talay", "testbase", "ctf_bespin", "ctf_imperial", "ctf_ns_streets",
+		"ctf_yavin", "duel_bay", "duel_bespin", "duel_carbon", "duel_hangar", "duel_jedi", "duel_pit", "duel_temple",
+		"duel_training", "ffa_bespin", "ffa_deathstar", "ffa_imperial", "ffa_ns_hideout", "ffa_ns_streets", "ffa_raven",
+		"mp/ffa_bonus1", "mp/ffa_bonus2", "ctf_bonus1", "ffa_yavin"
+	};
 	const char* info = CG_ConfigString(CS_SERVERINFO);
 	const char* s = Info_ValueForKey(info, "mapname");
 
-	if (strcmp(s, "kejim_post") == 0
-		|| strcmp(s, "kejim_base") == 0
-		|| strcmp(s, "artus_mine") == 0
-		|| strcmp(s, "artus_detention") == 0
-		|| strcmp(s, "artus_topside") == 0
-		|| strcmp(s, "valley") == 0
-		|| strcmp(s, "yavin_temple") == 0
-		|| strcmp(s, "yavin_trial") == 0
-		|| strcmp(s, "ns_streets") == 0
-		|| strcmp(s, "ns_hideout") == 0
-		|| strcmp(s, "ns_starpad") == 0
-		|| strcmp(s, "bespin_undercity") == 0
-		|| strcmp(s, "bespin_streets") == 0
-		|| strcmp(s, "bespin_platform") == 0
-		|| strcmp(s, "cairn_bay") == 0
-		|| strcmp(s, "cairn_assembly") == 0
-		|| strcmp(s, "cairn_reactor") == 0
-		|| strcmp(s, "cairn_dock1") == 0
-		|| strcmp(s, "doom_comm") == 0
-		|| strcmp(s, "doom_detention") == 0
-		|| strcmp(s, "doom_shields") == 0
-		|| strcmp(s, "yavin_swamp") == 0
-		|| strcmp(s, "yavin_canyon") == 0
-		|| strcmp(s, "yavin_courtyard") == 0
-		|| strcmp(s, "yavin_final") == 0)
+	for (const char* const map : maps)
 	{
-		return qtrue;
+		if (!Q_stricmp(s, map))
+		{
+			return qtrue;
+		}
 	}
 	return qfalse;
 }

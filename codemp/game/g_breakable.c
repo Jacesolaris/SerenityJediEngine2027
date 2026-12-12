@@ -663,9 +663,13 @@ static void misc_model_breakable_init(gentity_t* ent)
 	ent->touch = misc_model_breakable_touch;
 }
 
+static gentity_t* TieBomber_NearestPlayer(const gentity_t* self, float* dist);
+
 void TieFighterThink(gentity_t* self)
 {
-	const gentity_t* player = &g_entities[0];
+	// (SP: the player. Here the nearest living player, as for the TIE bomber below)
+	float nearestDist = 0;
+	const gentity_t* player = TieBomber_NearestPlayer(self, &nearestDist);
 
 	if (self->health <= 0)
 	{

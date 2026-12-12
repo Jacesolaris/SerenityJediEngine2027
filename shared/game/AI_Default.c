@@ -974,7 +974,11 @@ void NPC_BSDefault(void)
 
 			if (NPCS.NPCInfo->scriptFlags & SCF_FORCED_MARCH)
 			{
+#ifdef SP_GAME
 				if (g_crosshairEntNum != NPCS.NPC->s.number)
+#else // MP: no cgame sets g_crosshairEntNum there - any player's crosshair counts
+				if (!G_PlayerAimsAt(NPCS.NPC->s.number))
+#endif
 				{
 					move = qfalse;
 				}

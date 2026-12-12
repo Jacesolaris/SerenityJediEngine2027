@@ -159,7 +159,7 @@ int G_FindConfigstringIndex(const char* name, const int start, const int max, co
 	{
 		// a new global weather effect: clients get it as a configstring change and run it in order, keep the
 		// gameplay weather state (acid rain / lava weather damage) in step with them
-		BG_WeatherCommand(name + 1);
+		G_WeatherEffectCreated(name); // g_weather.c (as MD9)
 	}
 
 	return i;
@@ -1457,6 +1457,8 @@ extern qboolean EjectAll(Vehicle_t* p_veh);
 
 extern void G_ForgetAlertOwner(const gentity_t* owner);
 
+extern void G_DropKey(gentity_t* self);
+
 void G_FreeEntity(gentity_t* ed)
 {
 	if (ed->isSaberEntity)
@@ -1471,6 +1473,13 @@ void G_FreeEntity(gentity_t* ed)
 	if (ed->client && ed->NPC && ed->client->NPC_class == CLASS_VEHICLE && ed->m_pVehicle && ed->m_pVehicle->m_pPilot)
 	{
 		EjectAll(ed->m_pVehicle);
+	}
+
+	// Missions: a dead key carrier whose body goes before a player took the key from it (disintegrated, cleared away)
+	// leaves the key where he was - without it the Mission could not go on.
+	if (ed->message && ed->client && ed->s.eType == ET_NPC && ed->health <= 0 && level.gametype == GT_SINGLE_PLAYER)
+	{
+		G_DropKey(ed);
 	}
 
 	trap->UnlinkEntity((sharedEntity_t*)ed); // unlink from world
@@ -1720,6 +1729,19 @@ void g_kill_box(gentity_t* ent)
 
 		if (ent->r.ownerNum == hit->s.number)
 			continue;
+
+		// As SP: an NPC that spawns or is moved kills nothing that is dead already and nothing that is not
+		// solid, and a player does not kill an NPC a script has hidden. Without this a spawning NPC killed
+		// the stand-in a cutscene script had just removed (ns_streets, cinematic 16).
+		if (ent->s.eType == ET_NPC)
+		{
+			if (hit->health <= 0 || !(hit->r.contents & CONTENTS_BODY))
+				continue;
+		}
+		else if (hit->s.number >= MAX_CLIENTS && !(hit->r.contents & ent->r.contents))
+		{
+			continue;
+		}
 
 		G_Damage(hit, ent, ent, NULL, NULL,
 			100000, DAMAGE_NO_PROTECTION, MOD_TELEFRAG);
@@ -2635,6 +2657,122 @@ tryJetPack:
 	}
 }
 
+// The use icon (the hand) as SP's CanUseInfrontOf / CanUseInfrontOfPartOfLevel / G_IsTriggerUsable (g_utils.cpp):
+// shown while the use key would do something - a use trigger he stands in, or what TryUse reaches in front of him. MP
+// had no such hint, so in missions a panel's narrow use field could not be found (artus_detention, DH 2026-12-10).
+// SP's use trigger test, with MP Touch_Multi's own rules (team, NPC-only, the NPC it waits for):
+static qboolean G_IsTriggerUsable(const gentity_t* self, const gentity_t* other)
+{
+	if (self->flags & FL_INACTIVE)
+	{
+		return qfalse; // set by target_deactivate
+	}
+	if (self->alliedTeam && other->client->sess.sessionTeam != self->alliedTeam)
+	{
+		return qfalse;
+	}
+	if (!(self->spawnflags & 4))
+	{
+		return qfalse; // not a USE_BUTTON trigger
+	}
+	if (!(self->spawnflags & 1) && ((self->spawnflags & 16) || (self->NPC_targetname && self->NPC_targetname[0])))
+	{
+		return qfalse; // for NPCs only / for one NPC
+	}
+	if (self->spawnflags & 2)
+	{
+		// FACING: within 45 degrees
+		vec3_t forward;
+
+		AngleVectors(other->client->ps.viewangles, forward, NULL, NULL);
+		if (DotProduct(self->movedir, forward) < 0.5f)
+		{
+			return qfalse;
+		}
+	}
+	const qboolean hasUseScript = self->behaviorSet[BSET_USE] && self->behaviorSet[BSET_USE][0]
+		&& Q_stricmp(self->behaviorSet[BSET_USE], "NULL") ? qtrue : qfalse;
+	if (!hasUseScript && !self->target
+		|| self->target && (!Q_stricmp(self->target, "n") || !Q_stricmp(self->target, "neveropen")
+			|| !Q_stricmp(self->target, "run_gran_drop") || !Q_stricmp(self->target, "speaker") || !Q_stricmp(self->target, "locked")))
+	{
+		return qfalse; // (SP's list of triggers that only look usable)
+	}
+	return qtrue;
+}
+
+static qboolean G_CanUseInfrontOfPartOfLevel(const gentity_t* ent)
+{
+	extern void Touch_Multi(gentity_t * self, gentity_t * other, trace_t * trace);
+	static int touch[MAX_GENTITIES];
+	const vec3_t range = { 40, 40, 52 };
+	vec3_t mins, maxs;
+
+	VectorSubtract(ent->client->ps.origin, range, mins);
+	VectorAdd(ent->client->ps.origin, range, maxs);
+	const int num = trap->EntitiesInBox(mins, maxs, touch, MAX_GENTITIES);
+	VectorAdd(ent->client->ps.origin, ent->r.mins, mins);
+	VectorAdd(ent->client->ps.origin, ent->r.maxs, maxs);
+	for (int i = 0; i < num; i++)
+	{
+		const gentity_t* hit = &g_entities[touch[i]];
+
+		if (hit->touch == Touch_Multi && (hit->r.contents & CONTENTS_TRIGGER)
+			&& trap->EntityContact(mins, maxs, (const sharedEntity_t*)hit, qfalse) && G_IsTriggerUsable(hit, ent))
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+static qboolean G_CanUseInfrontOf(const gentity_t* ent)
+{
+	trace_t tr;
+	vec3_t src, dest, vf;
+
+	if (ent->health < 1 || ent->client->sess.sessionTeam == TEAM_SPECTATOR || ent->client->ps.pm_flags & PMF_FOLLOW
+		|| ent->client->ps.emplacedIndex || ent->client->ps.m_iVehicleNum)
+	{
+		return qfalse;
+	}
+	// what TryUse reaches: from his eyes along his view
+	VectorCopy(ent->client->ps.origin, src);
+	src[2] += ent->client->ps.viewheight;
+	AngleVectors(ent->client->ps.viewangles, vf, NULL, NULL);
+	VectorMA(src, USE_DISTANCE, vf, dest);
+	trap->Trace(&tr, src, vec3_origin, vec3_origin, dest, ent->s.number,
+		MASK_OPAQUE | CONTENTS_SOLID | CONTENTS_BODY | CONTENTS_ITEM | CONTENTS_CORPSE, qfalse, 0, 0);
+	if (tr.fraction < 1.0f && tr.entityNum < ENTITYNUM_WORLD)
+	{
+		const gentity_t* target = &g_entities[tr.entityNum];
+
+		if (target->client && target->m_pVehicle && target->s.NPC_class == CLASS_VEHICLE)
+		{
+			return qtrue; // board it
+		}
+		// (items: the cgame shows its own hint for a gun to take, CG_DrawWeaponUseHint)
+		if (ValidUseTarget(target) && target->s.eType != ET_ITEM && !(target->NPC && target->health <= 0))
+		{
+			return qtrue;
+		}
+	}
+	return G_CanUseInfrontOfPartOfLevel(ent);
+}
+
+// g_active.c ClientThink_real, every move of a human player in a mission: FLAG_USEHINT for the cgame (CG_DrawTalkHint)
+void G_UseHint(gentity_t* ent)
+{
+	if (level.gametype == GT_SINGLE_PLAYER && !(ent->r.svFlags & SVF_BOT) && G_CanUseInfrontOf(ent))
+	{
+		ent->client->ps.userInt3 |= 1 << FLAG_USEHINT;
+	}
+	else
+	{
+		ent->client->ps.userInt3 &= ~(1 << FLAG_USEHINT);
+	}
+}
+
 qboolean G_PointInBounds(vec3_t point, vec3_t mins, vec3_t maxs)
 {
 	for (int i = 0; i < 3; i++)
@@ -2756,6 +2894,33 @@ qboolean G_CheckInSolid(gentity_t* self, const qboolean fix)
 	// First trace (your original logic)
 	trap->Trace(&tr, self->r.currentOrigin, mins, self->r.maxs, end,
 		self->s.number, self->clipmask, qfalse, 0, 0);
+
+	if (level.gametype == GT_SINGLE_PLAYER)
+	{
+		// A Mission: SP's check. Who starts in something solid stays where the map put him, and only one who hangs
+		// above the floor is set down on it. The nudging below takes whoever stands against his desk or a wall off
+		// his place: the jailer of doom_detention stood 15 units beside his controls, never got to them (his goal
+		// there is 4 units wide), and the cells stayed shut after the mind trick.
+		if (tr.allsolid || tr.startsolid)
+		{
+			return qtrue;
+		}
+		if (tr.fraction < 1.0f)
+		{
+			if (fix)
+			{
+				vec3_t neworg = { 0 };
+
+				VectorCopy(tr.endpos, neworg);
+				neworg[2] -= self->r.mins[2];
+				G_SetOrigin(self, neworg);
+				trap->LinkEntity((sharedEntity_t*)self);
+				return G_CheckInSolid(self, qfalse);
+			}
+			return qtrue;
+		}
+		return qfalse;
+	}
 
 	if (!tr.allsolid && !tr.startsolid && tr.fraction == 1.0f)
 	{
@@ -3061,4 +3226,35 @@ gentity_t* ViewTarget(const gentity_t* ent, const int length, vec3_t* target, cp
 	if (tr.entityNum >= ENTITYNUM_MAX_NORMAL)
 		return NULL;
 	return &g_entities[tr.entityNum];
+}
+
+// As SP's crosshair (cg_draw.cpp CG_ScanForCrosshairEntity sets g_crosshairEntNum, which MP never set): is a player
+// looking at entity entNum - from his eyes along his view, up to 4096 units, through glass, onto bodies and items. SP
+// has one player; here any player in the game counts (not a spectator, the dead or a downed one). For the scripts'
+// "forced march": an NPC who walks only while he is aimed at (the warden on artus_detention, AI_Default.c NPC_BSDefault).
+qboolean G_PlayerAimsAt(const int entNum)
+{
+	for (int i = 0; i < level.maxclients && i < MAX_CLIENTS; i++)
+	{
+		const gentity_t* ent = &g_entities[i];
+		trace_t tr;
+		vec3_t start, fwd, end;
+
+		if (!ent->inuse || !ent->client || ent->client->pers.connected != CON_CONNECTED
+			|| ent->client->sess.sessionTeam == TEAM_SPECTATOR || ent->health <= 0 || G_MissionIsDowned(i))
+		{
+			continue;
+		}
+		VectorCopy(ent->client->ps.origin, start);
+		start[2] += ent->client->ps.viewheight;
+		AngleVectors(ent->client->ps.viewangles, fwd, NULL, NULL);
+		VectorMA(start, 4096.0f, fwd, end);
+		trap->Trace(&tr, start, vec3_origin, vec3_origin, end, i,
+			MASK_OPAQUE | CONTENTS_TERRAIN | CONTENTS_SHOTCLIP | CONTENTS_BODY | CONTENTS_ITEM, qfalse, 0, 0);
+		if (!tr.startsolid && !tr.allsolid && tr.entityNum == entNum)
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
 }

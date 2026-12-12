@@ -1466,7 +1466,10 @@ static qboolean CopyToBodyQue(gentity_t* ent)
 	body->s.g2radius = 100;
 
 	body->s.eType = ET_BODY;
-	body->s.eFlags = EF_DEAD; // clear EF_TALK, etc
+	body->s.eFlags = EF_DEAD;
+	body->s.userInt3 &= ~(1 << FLAG_RAGHELD); // DH 2026-12-04: a body copy is never held (it has no client). It took the
+	// mark of a body that was held when its player respawned, and nothing takes the mark off a body without a client
+	// (WP_RagHeldExpire): its clients hung it by the head for as long as it lay there
 	body->corpsePushUntil = ent->corpsePushUntil; // ragdoll: the push window goes on with the body
 	ent->corpsePushUntil = 0;
 
@@ -3172,6 +3175,7 @@ static void G_SaberSkinPartsFromUserinfo(const char* userinfo, const char* key, 
 
 // the last wrong admin password each client had in his userinfo (counted once, 2026-11-18)
 static char adminUserinfoTried[MAX_CLIENTS][64];
+extern void Admin_PrintHelp(const gentity_t* ent); // g_cmds.c
 
 qboolean client_userinfo_changed(const int clientNum)
 {
@@ -3226,7 +3230,6 @@ qboolean client_userinfo_changed(const int clientNum)
 		if (G_AdminLoginLocked(client->sess.IP) <= 0)
 		{
 			G_AdminLoginGood(client->sess.IP);
-			extern void Admin_PrintHelp(const gentity_t* ent); // g_cmds.c
 			ent->client->pers.iamanadmin = 1;
 			ent->r.svFlags |= SVF_ADMIN;
 			Admin_PrintHelp(ent); // the admin help and commands go to him only (2026-12-10)
@@ -3386,8 +3389,11 @@ qboolean client_userinfo_changed(const int clientNum)
 		const qboolean forceChanged = s_lastForcePowers[clientNum][0] && forcePowers[0] &&
 			Q_stricmp(forcePowers, s_lastForcePowers[clientNum]) ? qtrue : qfalse;
 		const qboolean saberChanged = s_lastSabers[clientNum][0] && Q_stricmp(sabers, s_lastSabers[clientNum]) ? qtrue : qfalse;
+		// Missions (g_missionCharForce): his force powers are his character's, his own setup changes nothing
+		int charLevels[NUM_FORCE_POWERS];
+		const qboolean charForce = G_MissionCharacterForceFor(ent, charLevels);
 
-		if ((forceChanged || saberChanged) &&
+		if (((forceChanged && !charForce) || saberChanged) &&
 			!(ent->r.svFlags & SVF_BOT) &&
 			level.gametype != GT_DUEL && level.gametype != GT_POWERDUEL && level.gametype != GT_SIEGE &&
 			!level.intermissiontime &&
@@ -3404,6 +3410,24 @@ qboolean client_userinfo_changed(const int clientNum)
 		}
 		Q_strncpyz(s_lastForcePowers[clientNum], forcePowers, sizeof s_lastForcePowers[clientNum]);
 		Q_strncpyz(s_lastSabers[clientNum], sabers, sizeof s_lastSabers[clientNum]);
+
+		// Missions (g_missionCharForce): another character picked while he is alive (with the same saber, so not
+		// respawned above) - his force powers go with him at once, not only at his next spawn
+		{
+			static char s_lastCharModel[MAX_CLIENTS][MAX_QPATH];
+			char charModel[MAX_QPATH] = { 0 };
+
+			Q_strncpyz(charModel, Info_ValueForKey(userinfo, "model"), sizeof charModel);
+			if (Q_stricmp(charModel, s_lastCharModel[clientNum]))
+			{
+				if (s_lastCharModel[clientNum][0] && charForce && ent->health > 0 && !level.intermissiontime
+					&& client->pers.connected == CON_CONNECTED && client->sess.sessionTeam != TEAM_SPECTATOR)
+				{
+					G_MissionCharacterForce(ent);
+				}
+				Q_strncpyz(s_lastCharModel[clientNum], charModel, sizeof s_lastCharModel[clientNum]);
+			}
+		}
 	}
 
 	// update our customRGBA for team colors.
@@ -4281,6 +4305,10 @@ void G_UpdateClientAnims(gentity_t* self, float animSpeedScale)
 	{
 		animSpeed = 50.0f / bgAllAnims[self->localAnimIndex].anims[legsAnim].frameLerp;
 		lAnimSpeedScale = animSpeed *= animSpeedScale;
+		if (self->client->ps.userFloat3 > 0.0f)
+		{// a script's anim speed for the legs (SET_ANIM_SPEED_LOWER_FORCED), as the cgame plays it
+			lAnimSpeedScale = animSpeed *= self->client->ps.userFloat3;
+		}
 
 		if (bgAllAnims[self->localAnimIndex].anims[legsAnim].loopFrames != -1)
 		{
@@ -4346,6 +4374,10 @@ tryTorso:
 
 		animSpeed = 50.0f / bgAllAnims[self->localAnimIndex].anims[f].frameLerp;
 		lAnimSpeedScale = animSpeed *= animSpeedScale;
+		if (self->client->ps.userFloat2 > 0.0f)
+		{// a script's anim speed for the torso (SET_ANIM_SPEED_UPPER_FORCED), as the cgame plays it
+			lAnimSpeedScale = animSpeed *= self->client->ps.userFloat2;
+		}
 
 		if (bgAllAnims[self->localAnimIndex].anims[f].loopFrames != -1)
 		{
@@ -4674,6 +4706,110 @@ static void G_DropUnusableForcePowers(gentity_t* ent)
 	}
 }
 
+/*
+Missions (DH 2026-12-10, g_missionCharForce 1): a player's force powers and their levels are those of the character
+he plays, as SP gives them to its player (G_ChangePlayerModel -> NPC_ParseParms: the FP_ lines of the character's
+NPC), not his own force setup - Anakin blocks by hand (Saber Defense 3) whatever his MP setup says.
+The character: SJE - the SP NPC named like his model (G_MissionCharacterNPCLevels). Its NPC: SP's definition in a
+mission (g_missionSPNPCs, NPC_ForceLevelsOf).
+A power the NPC has no line for is not known (his own setup does not mix in); levels above 3 (SP's NPCs may go to
+5) are 3: MP's tables (forcePowerNeeded, bgForcePowerCost, forceJumpHeight ...) end there. The class rules still come
+after it at spawn (a gunner class has no force).
+Not with g_missionStoryGear 1 (the scripts give the powers, as in SP's story) and not for bots; a model no character
+has, or a character whose NPC has no FP_ line (the gunners), keeps the player's own setup.
+*/
+extern qboolean G_MissionStoryGear(void);
+
+// SJE (2026-12-11): SJE has no character menu table (MD9's ui_mdchars.h). The character a player plays is the SP NPC
+// named like his model: "folder_skin" (luke_jedi), else "folder" (luke, kyle, tavion). None: his own setup stays
+static int G_MissionCharacterNPCLevels(const char* model, int levels[NUM_FORCE_POWERS])
+{
+	char folder[MAX_QPATH] = { 0 };
+	char npc[MAX_QPATH] = { 0 };
+	char* slash;
+
+	Q_strncpyz(folder, model, sizeof folder);
+	slash = strchr(folder, '/');
+	if (slash)
+	{
+		*slash = 0;
+		if (slash[1] && Q_stricmp(slash + 1, "default"))
+		{
+			Com_sprintf(npc, sizeof npc, "%s_%s", folder, slash + 1);
+			memset(levels, 0, sizeof(int) * NUM_FORCE_POWERS);
+			if (NPC_ForceLevelsOf(npc, levels))
+			{
+				return qtrue;
+			}
+		}
+	}
+	if (!folder[0])
+	{
+		return qfalse;
+	}
+	memset(levels, 0, sizeof(int) * NUM_FORCE_POWERS);
+	return NPC_ForceLevelsOf(folder, levels) ? qtrue : qfalse;
+}
+
+// levels[]: the force power levels (0..3) of the character a player plays in a mission; qfalse: his own setup stays
+qboolean G_MissionCharacterForceFor(const gentity_t* ent, int levels[NUM_FORCE_POWERS])
+{
+	char userinfo[MAX_INFO_STRING] = { 0 };
+	char model[MAX_QPATH] = { 0 };
+	char saber1[MAX_QPATH] = { 0 };
+
+	if (level.gametype != GT_SINGLE_PLAYER || !g_missionCharForce.integer || G_MissionStoryGear() || !ent
+		|| !ent->client || ent->NPC || ent->s.number < 0 || ent->s.number >= MAX_CLIENTS || ent->r.svFlags & SVF_BOT)
+	{
+		return qfalse;
+	}
+	trap->GetUserinfo(ent->s.number, userinfo, sizeof userinfo);
+	Q_strncpyz(model, Info_ValueForKey(userinfo, "model"), sizeof model);
+	Q_strncpyz(saber1, Info_ValueForKey(userinfo, "saber1"), sizeof saber1);
+
+	(void)saber1;
+	if (!G_MissionCharacterNPCLevels(model, levels))
+	{
+		return qfalse;
+	}
+	for (int fp = 0; fp < NUM_FORCE_POWERS; fp++)
+	{
+		if (levels[fp] > FORCE_LEVEL_3)
+		{
+			levels[fp] = FORCE_LEVEL_3;
+		}
+	}
+	return qtrue;
+}
+
+// a player's force powers become his character's (see above): at spawn (WP_InitForcePowers) and when he picks another
+// character; qfalse: his own setup stays
+qboolean G_MissionCharacterForce(gentity_t* ent)
+{
+	int levels[NUM_FORCE_POWERS] = { 0 };
+
+	if (!G_MissionCharacterForceFor(ent, levels))
+	{
+		return qfalse;
+	}
+	gclient_t* client = ent->client;
+	for (int fp = 0; fp < NUM_FORCE_POWERS; fp++)
+	{
+		client->ps.fd.forcePowerLevel[fp] = client->ps.fd.forcePowerBaseLevel[fp] = levels[fp];
+		if (levels[fp])
+		{
+			client->ps.fd.forcePowersKnown |= 1 << fp;
+		}
+		else
+		{
+			client->ps.fd.forcePowersKnown &= ~(1 << fp);
+		}
+	}
+	G_DropUnusableForcePowers(ent); // a power gone is stopped, the selected power is a known one
+	DetermineDodgeMax(ent);
+	return qtrue;
+}
+
 void ClientSpawn(gentity_t* ent)
 {
 	int i = 0, index = 0, savesaber_num = ENTITYNUM_NONE, wDisable = 0, savedSiegeIndex = 0, maxHealth = 100;
@@ -4693,6 +4829,11 @@ void ClientSpawn(gentity_t* ent)
 
 	index = ent - g_entities;
 	G_MissionClearDown(index); // (Missions: a (re)spawned player is up, g_target.c)
+	{
+		// (Missions, g_missionStoryGear 1: his gear as it is, given back below - before anything here changes it)
+		extern void G_MissionStoryGearSave(const gentity_t * ent);
+		G_MissionStoryGearSave(ent);
+	}
 	client = ent->client;
 	client->pers.botclass = client->pers.nextbotclass;
 	if (ent->r.svFlags & SVF_BOT)
@@ -4985,6 +5126,11 @@ void ClientSpawn(gentity_t* ent)
 			extern void G_MissionSpreadSpawn(const gentity_t * ent, const gentity_t * spot, vec3_t origin);
 			spawnPoint = SelectSPSpawnPoint(spawn_origin, spawn_angles);
 			G_MissionSpreadSpawn(ent, spawnPoint, spawn_origin);
+		}
+		{
+			// (who comes into a mission under way starts with the others, not at the map's start: g_ICARUScb.c)
+			extern qboolean G_MissionSpawnBesideTeam(const gentity_t * ent, vec3_t origin, vec3_t angles);
+			G_MissionSpawnBesideTeam(ent, spawn_origin, spawn_angles);
 		}
 		goto spawn_done;
 	}
@@ -7430,6 +7576,7 @@ spawn_done:
 	client->ps.pm_flags |= PMF_RESPAWNED;
 
 	trap->GetUsercmd(client - level.clients, &ent->client->pers.cmd);
+	BG_MDWheel_UserCmd(&ent->client->pers.cmd); // (the MD wheel's bits out of the weapon, g_active.c G_MDWheel_Move)
 	SetClientViewAngle(ent, spawn_angles);
 
 	// don't allow full run speed for a bit
@@ -7529,12 +7676,37 @@ spawn_done:
 		client->playerTeam = ent->s.teamowner = NPCTEAM_PLAYER;
 		client->enemyTeam = NPCTEAM_ENEMY;
 	}
+	{
+		// (Missions: on the dark side he is nobody's friend, as SP G_CheckPlayerDarkSide: g_ICARUScb.c)
+		extern void G_MissionDarkSidePlayer(gentity_t * ent);
+		G_MissionDarkSidePlayer(ent);
+	}
 
 	if (level.gametype == GT_SINGLE_PLAYER)
 	{
-		// Missions: the loadout he brought from the last map, on his first spawn here (g_target.c G_MissionApplyLoadout)
+		// g_missionStoryGear 1: SP's start weapons in place of his own, before what he brought is added (g_ICARUScb.c)
+		extern void G_MissionStoryGearStart(gentity_t * ent, const gentity_t * spot);
+		G_MissionStoryGearStart(ent, spawnPoint);
+		// Missions: the loadout he brought from the last map, on his first spawn here (g_target.c G_MissionApplyLoadout).
+		// Not if the map starts again for him (its first player came late): it waits for his spawn in that start.
 		extern void G_MissionApplyLoadout(gentity_t * ent);
-		G_MissionApplyLoadout(ent);
+		extern qboolean G_MissionLateStart(const gentity_t * ent);
+		if (!G_MissionLateStart(ent))
+		{
+			G_MissionApplyLoadout(ent);
+		}
+		else
+		{
+			// (the frame or two until that restart: nothing of the map as it is now hurts him - ns_hideout's start spot
+			// is over the crusher by then, he died in the client frame below)
+			ent->takedamage = qfalse;
+		}
+		// g_missionStoryGear 1: the story's gear (g_ICARUScb.c)
+		extern void G_MissionStoryGearSpawn(gentity_t * ent, const gentity_t * spot);
+		G_MissionStoryGearSpawn(ent, spawnPoint);
+		// and the mind trick this map's scripts gave (g_ICARUScb.c), also after a death
+		extern void G_MissionGiveMindTrick(gentity_t * ent);
+		G_MissionGiveMindTrick(ent);
 	}
 
 	// run a client frame to drop exactly to the floor,
@@ -7558,11 +7730,15 @@ spawn_done:
 	if (!level.intermissiontime)
 	{
 		//we want to use all the spawnpoint's triggers if we're not in intermission.
-		G_UseTargets(spawnPoint, ent);
-		if (level.gametype == GT_SINGLE_PLAYER && spawnPoint)
+		// (Missions: not before the map's NPCs are in - g_target.c G_MissionDeferSpawnTargets)
+		if (!G_MissionDeferSpawnTargets(spawnPoint, ent))
 		{
-			//remove the target of the spawnpoint to prevent multiple target firings
-			spawnPoint->target = NULL;
+			G_UseTargets(spawnPoint, ent);
+			if (level.gametype == GT_SINGLE_PLAYER && spawnPoint)
+			{
+				//remove the target of the spawnpoint to prevent multiple target firings
+				spawnPoint->target = NULL;
+			}
 		}
 	}
 
@@ -7651,7 +7827,21 @@ void ClientDisconnect(const int clientNum)
 		return;
 	}
 
+	G_ClearViewEntity(ent); // (a droid he steered goes on by itself)
 	G_ForgetAlertOwner(ent); // JA:R fix: drop this client's alerts before the slot is reused
+	{
+		// DH 2026-12-04: the cut-off parts that name him (their sight event, LimbThink) forget him - a new client in this
+		// slot did not make them
+		int k;
+		for (k = MAX_CLIENTS; k < level.num_entities; k++)
+		{
+			gentity_t* limb = &g_entities[k];
+			if (limb->inuse && limb->enemy == ent && limb->classname && !Q_stricmp(limb->classname, "playerlimb"))
+			{
+				limb->enemy = NULL;
+			}
+		}
+	}
 
 	int i = 0;
 

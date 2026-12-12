@@ -60,6 +60,8 @@ typedef enum
 	WP_BRYAR_OLD,
 	WP_EMPLACED_GUN,
 	WP_TURRET,
+	WP_ATST_MAIN, // SP's AT-ST cannons (2026-12-11): the AT-ST NPC's weapons, after the turret so nothing selectable moves
+	WP_ATST_SIDE, // SP's AT-ST side guns: the blaster cannon, alt fire the concussion rocket
 
 	WP_NUM_WEAPONS
 } weapon_t;

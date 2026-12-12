@@ -1277,6 +1277,13 @@ CollectNearestNodes
 constexpr auto NODE_COLLECT_MAX = 16;		//Maximum # of nodes collected at any time
 constexpr auto NODE_COLLECT_RADIUS = 512;		//Default radius to search for nodes in
 #define NODE_COLLECT_RADIUS_SQR		( NODE_COLLECT_RADIUS * NODE_COLLECT_RADIUS )
+// Missions (2026-12-10): SP's NAV::GetNearestNode looks for a waypoint up to VIEW_RANGE (550) away. At the top of
+// ns_starpad's start lift the first waypoint is 521 away: SP found it, here no node was found at all, so Lando
+// never left the lift for his navgoal. The 16 nearest are kept either way, so a node inside 512 still wins.
+static int NodeCollectRadius()
+{
+	return sv_gametype && sv_gametype->integer == GT_SINGLE_PLAYER ? 550 : NODE_COLLECT_RADIUS;
+}
 
 int CNavigator::CollectNearestNodes(vec3_t origin, const int radius, const int maxCollect, nodeChain_l& nodeChain)
 {
@@ -1361,8 +1368,8 @@ int CNavigator::GetBestPathBetweenEnts(sharedEntity_t* ent, sharedEntity_t* goal
 	nodeChain_l::iterator nci2;
 
 	//Collect all nodes within a certain radius
-	CollectNearestNodes(ent->r.currentOrigin, NODE_COLLECT_RADIUS, NODE_COLLECT_MAX, nodeChain);
-	CollectNearestNodes(goal->r.currentOrigin, NODE_COLLECT_RADIUS, NODE_COLLECT_MAX, nodeChain2);
+	CollectNearestNodes(ent->r.currentOrigin, NodeCollectRadius(), NODE_COLLECT_MAX, nodeChain);
+	CollectNearestNodes(goal->r.currentOrigin, NodeCollectRadius(), NODE_COLLECT_MAX, nodeChain2);
 
 	int radius = 0;
 	int pathCost = 0, bestCost = Q3_INFINITE;
@@ -1579,7 +1586,7 @@ int CNavigator::GetNearestNode(sharedEntity_t* ent, const int lastID, const int 
 	nodeChain_l::iterator nci;
 
 	//Collect all nodes within a certain radius
-	CollectNearestNodes(ent->r.currentOrigin, NODE_COLLECT_RADIUS, NODE_COLLECT_MAX, nodeChain);
+	CollectNearestNodes(ent->r.currentOrigin, NodeCollectRadius(), NODE_COLLECT_MAX, nodeChain);
 
 	int bestDist = Q3_INFINITE;
 

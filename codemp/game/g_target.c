@@ -967,12 +967,18 @@ void SP_target_scriptrunner(gentity_t* self)
 	self->use = target_scriptrunner_use;
 }
 
+extern void trigger_push_net(gentity_t* self);
+
 static void G_SetActiveState(const char* targetstring, const qboolean act_state)
 {
 	gentity_t* target = NULL;
 	while (NULL != (target = G_Find(target, FOFS(targetname), targetstring)))
 	{
 		target->flags = act_state ? target->flags & ~FL_INACTIVE : target->flags | FL_INACTIVE;
+		if (target->s.eType == ET_PUSH_TRIGGER)
+		{
+			trigger_push_net(target); // (the client predicts only a push trigger that is on, g_trigger.c)
+		}
 	}
 }
 
@@ -1129,14 +1135,17 @@ One save per campaign in the mod's home folder: missions/<campaign>.sav (ja, jo,
 Written at every checkpoint (target_autosave) and at every level change: the map, the checkpoint spot (none: the map
 start / the level change's spawn target), each player's loadout by client slot and the map's objectives. A checkpoint
 restarts its map fresh at that spot (doors / kills before it are not replayed), each player with the loadout he had
-there: when the mission fails (SET_MISSIONFAILED), when the whole team is down (g_missionWipeRestart 1, the default),
-or to continue a saved mission (g_missionContinue 1 / ja / jo, then start any mission map). ICARUS variables are not
-saved: the map starts fresh, its scripts set their own variables again.
+there: when the mission fails (SET_MISSIONFAILED), when the whole team is down (only with g_missionTeamDownRestart 1;
+by default, DH 2026-12-10, they respawn at the checkpoint and the world stays), or to continue a saved mission
+(g_missionContinue 1 / ja / jo, then start any mission map). ICARUS variables are not saved: the map starts fresh, its
+scripts set their own variables again.
 -------------------------
 */
 #define MISSION_SAVE_MAXSIZE	16384
 
 extern int G_MissionObjectivesString(char* buf, int bufSize);
+extern int G_MissionLightSide(void); // (the campaign's light side objective: g_ICARUScb.c)
+extern void G_MissionLightSideCarry(const char* nextMap);
 
 // the campaign a map belongs to: its save file's name
 const char* G_MissionCampaign(const char* map)
@@ -1214,6 +1223,10 @@ static void G_MissionWriteSave(const char* map, const qboolean hasSpot, const ve
 			Q_strcat(buf, sizeof buf, va("load %i %s\n", i, loadout));
 		}
 	}
+	if (G_MissionLightSide())
+	{
+		Q_strcat(buf, sizeof buf, va("lightside %i\n", G_MissionLightSide())); // (the campaign's, not this map's)
+	}
 	if (!Q_stricmp(map, mapname))
 	{
 		// (this map's first cutscene, which a restart does not play again: g_ICARUScb.c)
@@ -1252,6 +1265,7 @@ qboolean G_MissionLoadSave(const char* campaign)
 {
 	static char buf[MISSION_SAVE_MAXSIZE];
 	char map[MAX_QPATH] = { 0 }, target[MAX_QPATH] = { 0 }, spot[128] = { 0 }, cutscene[MAX_CVAR_VALUE_STRING] = { 0 };
+	int lightSide = 0;
 
 	if (!G_MissionSaveText(campaign, buf, sizeof buf))
 	{
@@ -1285,6 +1299,10 @@ qboolean G_MissionLoadSave(const char* campaign)
 			{
 				Q_strcat(cutscene, sizeof cutscene, cutscene[0] ? va(" %s", token) : token);
 			}
+		}
+		else if (!Q_stricmp(token, "lightside"))
+		{
+			lightSide = atoi(COM_ParseExt(&p, qfalse));
 		}
 		else if (!Q_stricmp(token, "spot"))
 		{
@@ -1322,6 +1340,7 @@ qboolean G_MissionLoadSave(const char* campaign)
 	trap->Cvar_Set("g_missionCheckpoint", spot);
 	trap->Cvar_Set("g_missionCheckpointMap", spot[0] ? map : "");
 	trap->Cvar_Set("g_missionRestoreMap", map); // (the objectives come back from the save: g_ICARUScb.c)
+	trap->Cvar_Set("g_missionLightSide", va("%s %i", map, lightSide)); // (as it was at the checkpoint: g_ICARUScb.c)
 	if (cutscene[0])
 	{
 		trap->Cvar_Set("g_missionCutsceneSeen", cutscene); // (its first cutscene does not play again: g_ICARUScb.c)
@@ -1372,6 +1391,139 @@ void G_MissionRestartThink(void)
 	trap->Cvar_Set("g_missionReplay", "1"); // (the map's first cutscene does not play again: g_ICARUScb.c)
 	trap->SendServerCommand(-1, "cp \"" S_COLOR_CYAN "Restarting the mission...\n\"");
 	trap->SendConsoleCommand(EXEC_APPEND, "map_restart 0\n");
+}
+
+/*
+-------------------------
+Missions: the mission starts with its first player (g_missionStartOnJoin 1, the default)
+
+In SP a map never runs without the player. In MP it runs from its load, also while nobody is in the game: a listen
+server's host is in about a second after the load at the earliest (later if he goes through the join menu), a client of
+a dedicated server when he has loaded the map. By then the map's opening can be over: on ns_hideout the garbage cart
+the players start on leaves within the first second - whoever came later dropped into the crusher below and died,
+at every start of that map.
+
+So when the first human player comes into the game later than MISSION_START_GRACE after the load, the map starts again
+at once (map_restart: quick, nobody loads anything; the players are back in it 0.3 s after its start), with him in it
+from its first frames. His loadout from the last map is not given out before that restart (ClientSpawn), it waits for
+his spawn in it. A map start that goes back to a checkpoint starts again as that (g_missionReplay and the objectives of
+the save, which the first start used up). Once per map start.
+-------------------------
+*/
+#define MISSION_START_GRACE	500
+
+extern qboolean G_MissionIsReplay(void);
+
+// run from ClientSpawn: qtrue if the map starts again because of this spawn (or is about to)
+qboolean G_MissionLateStart(const gentity_t* ent)
+{
+	static int firstLevel = -1, restartLevel = -1; // the map start whose first player has come in / that starts again
+	static char buf[MISSION_SAVE_MAXSIZE];
+	char mapname[MAX_QPATH] = { 0 };
+
+	if (level.gametype != GT_SINGLE_PLAYER || !ent->client || ent->r.svFlags & SVF_BOT
+		|| ent->client->sess.sessionTeam == TEAM_SPECTATOR)
+	{
+		return qfalse;
+	}
+	if (firstLevel == level.startTime)
+	{
+		return restartLevel == level.startTime ? qtrue : qfalse;
+	}
+	firstLevel = level.startTime;
+	if (!g_missionStartOnJoin.integer || level.time - level.startTime < MISSION_START_GRACE || level.intermissiontime)
+	{
+		return qfalse;
+	}
+	restartLevel = level.startTime;
+	if (G_MissionIsReplay())
+	{
+		// back at a checkpoint again: what that map start used up
+		trap->Cvar_Set("g_missionReplay", "1");
+		trap->Cvar_VariableStringBuffer("mapname", mapname, sizeof mapname);
+		if (G_MissionSaveText(G_MissionCampaign(mapname), buf, sizeof buf))
+		{
+			const char* p = buf;
+			const char* token = COM_ParseExt(&p, qtrue);
+			if (!Q_stricmp(token, "map") && !Q_stricmp(COM_ParseExt(&p, qfalse), mapname))
+			{
+				trap->Cvar_Set("g_missionRestoreMap", mapname); // (the objectives of the save: g_ICARUScb.c)
+			}
+		}
+	}
+	Com_Printf("Missions: the first player comes in %.1f s after the map start, the map starts again with him\n",
+		(level.time - level.startTime) / 1000.0f);
+	trap->SendServerCommand(-1, "cp \"" S_COLOR_CYAN "Starting the mission...\n\"");
+	trap->SendConsoleCommand(EXEC_APPEND, "map_restart 0\n");
+	return qtrue;
+}
+
+/*
+-------------------------
+Missions: a start spot's targets fire once the map's NPCs are in, as in SP
+
+In SP the player comes in when the map has loaded, in the frame in which the NPCs placed in it begin (spawn scripts):
+when his start spot's targets fire, those NPCs are there. kejim_post/kejim_start makes the two guards at the shuttle
+see and hear little and keep quiet, so they talk, walk to the shuttle and only then look out. In MP the first player of
+a mission is in 0.3 s after the map start (G_MissionLateStart) and an NPC placed in the map begins at 0.45 s
+(NPC_spawner: START_TIME_REMOVE_ENTS + 50, NPC_Begin a frame later): the start script's "affect" found none of them
+("invalid affect() target"), the guards saw the player at once from 1200 units and their anger script took the talk
+away. So in a mission the targets of a spot a player comes in at before MISSION_SPAWN_TARGETS_TIME fire at that time
+(G_MissionSpawnTargetsThink), with him as their activator.
+-------------------------
+*/
+#define MISSION_SPAWN_TARGETS_TIME	(START_TIME_REMOVE_ENTS + 50 + FRAMETIME * 2)
+
+static int mission_spawnTargetsLevel = -1;			  // the map start the spots below belong to
+static int mission_spawnTargetsSpot[MAX_CLIENTS];	  // per player: the spot whose targets wait, -1 none
+
+// from ClientSpawn: qtrue if the spot's targets wait for the map's NPCs
+qboolean G_MissionDeferSpawnTargets(const gentity_t* spot, const gentity_t* ent)
+{
+	if (level.gametype != GT_SINGLE_PLAYER || !spot || !spot->target || !ent->client || ent->s.number >= MAX_CLIENTS
+		|| level.time - level.startTime >= MISSION_SPAWN_TARGETS_TIME)
+	{
+		return qfalse;
+	}
+	if (mission_spawnTargetsLevel != level.startTime)
+	{
+		mission_spawnTargetsLevel = level.startTime;
+		for (int i = 0; i < MAX_CLIENTS; i++)
+		{
+			mission_spawnTargetsSpot[i] = -1;
+		}
+	}
+	mission_spawnTargetsSpot[ent->s.number] = spot->s.number;
+	return qtrue;
+}
+
+// every frame (G_RunFrame)
+void G_MissionSpawnTargetsThink(void)
+{
+	if (mission_spawnTargetsLevel != level.startTime || level.time - level.startTime < MISSION_SPAWN_TARGETS_TIME)
+	{
+		return;
+	}
+	mission_spawnTargetsLevel = -1;
+	for (int i = 0; i < MAX_CLIENTS; i++)
+	{
+		gentity_t* ent = &g_entities[i];
+		gentity_t* spot;
+
+		if (mission_spawnTargetsSpot[i] < 0)
+		{
+			continue;
+		}
+		spot = &g_entities[mission_spawnTargetsSpot[i]];
+		mission_spawnTargetsSpot[i] = -1;
+		if (!spot->inuse || !spot->target || level.intermissiontime || !ent->inuse || !ent->client
+			|| ent->client->pers.connected != CON_CONNECTED || ent->client->sess.sessionTeam == TEAM_SPECTATOR)
+		{
+			continue; // (he left: the spot fires for whoever comes in at it next, as before)
+		}
+		G_UseTargets(spot, ent);
+		spot->target = NULL; // (once, as ClientSpawn does in a mission)
+	}
 }
 
 // g_missionContinue (1 = this map's campaign, or ja / jo / a save name): at the first player of a mission map, that
@@ -1625,9 +1777,16 @@ void G_MissionApplyLoadout(gentity_t* ent)
 	{
 		v[i] = atoi(COM_ParseExt(&p, qfalse));
 	}
+	// (g_missionCharForce: his force powers are his character's, not the ones he had on the last map)
+	int charLevels[NUM_FORCE_POWERS];
+	const qboolean charForce = G_MissionCharacterForceFor(ent, charLevels);
+
 	ps->stats[STAT_WEAPONS] |= v[0];
 	ps->stats[STAT_WEAPONS2] |= v[1];
-	ps->fd.forcePowersKnown |= v[2];
+	if (!charForce)
+	{
+		ps->fd.forcePowersKnown |= v[2];
+	}
 	if (v[3] > 0)
 	{
 		ent->health = ps->stats[STAT_HEALTH] = v[3] > ps->stats[STAT_MAX_HEALTH] ? ps->stats[STAT_MAX_HEALTH] : v[3];
@@ -1649,7 +1808,7 @@ void G_MissionApplyLoadout(gentity_t* ent)
 	for (int fp = 0; fp < NUM_FORCE_POWERS; fp++)
 	{
 		const int n = atoi(COM_ParseExt(&p, qfalse));
-		if (n > ps->fd.forcePowerLevel[fp])
+		if (n > ps->fd.forcePowerLevel[fp] && !charForce)
 		{
 			ps->fd.forcePowerLevel[fp] = n;
 		}
@@ -1661,8 +1820,10 @@ void G_MissionApplyLoadout(gentity_t* ent)
 	}
 }
 
-// Missions: on to the next map of the campaign (see above); qfalse if there is none to go to
-static qboolean G_MissionLevelChange(const gentity_t* self)
+// Missions: on to the next map of the campaign (see above); qfalse if there is none to go to.
+// newCampaign: the campaign is over and the next map starts another one - fresh, as from the menu: no loadout goes
+// along, and that campaign's own save is left as it is.
+static qboolean G_MissionLevelChange(const gentity_t* self, const qboolean newCampaign)
 {
 	char mapname[MAX_QPATH] = { 0 }, next[MAX_QPATH] = { 0 }, spawnTarget[MAX_QPATH] = { 0 };
 
@@ -1682,8 +1843,12 @@ static qboolean G_MissionLevelChange(const gentity_t* self)
 	trap->Cvar_Set("g_missionSpawnMap", next);
 	trap->Cvar_Set("g_missionSpawnTarget", spawnTarget);
 	trap->Cvar_Set("g_missionCheckpointMap", "");
-	G_MissionSaveLoadouts(next);
-	G_MissionWriteSave(next, qfalse, vec3_origin, 0.0f, spawnTarget); // (a continue starts the next map)
+	G_MissionLightSideCarry(newCampaign ? "" : next);
+	if (!newCampaign)
+	{
+		G_MissionSaveLoadouts(next);
+		G_MissionWriteSave(next, qfalse, vec3_origin, 0.0f, spawnTarget); // (a continue starts the next map)
+	}
 	trap->Cvar_Set("nextmap", va("map %s", next));
 	ExitLevel();
 	return qtrue;
@@ -1702,7 +1867,7 @@ void target_level_change_use(gentity_t* self, gentity_t* other, gentity_t* activ
 	if (level.gametype == GT_SINGLE_PLAYER)
 	{
 		// (never a menu in a mission: with no next map, the server's map cycle)
-		if (!G_MissionLevelChange(self))
+		if (!G_MissionLevelChange(self, qfalse))
 		{
 			ExitLevel();
 		}
@@ -1732,6 +1897,71 @@ void target_level_change_use(gentity_t* self, gentity_t* other, gentity_t* activ
 		//otherwise, just go to the next map in the mapcycle
 		ExitLevel();
 	}
+}
+
+/*
+-------------------------
+Missions: the end of a campaign
+
+The last map of a campaign has no target_level_change: its last script ends with the closing credits
+(SET_CLOSINGCREDITS). As in SP they roll over the last shot (g_ICARUScb.c G_MissionCreditsCamera), and when they are
+over the game is back in the main menu (DH 2026-12-09): every client gets "mcredits", rolls them itself and leaves
+when they are over (cgame cg_credits.c) - the host's leaving ends a listen server.
+
+A server that goes on without its players (a dedicated one) would stay on that last shot for ever, the players' places
+locked by the script. When the last player has left - or after MISSION_CREDITS_MAX, should somebody stay - it loads the
+next map of the mission order file (kor2 and yavin_final each go on to the other campaign; no line: the server's map
+cycle). That campaign starts fresh, as from the menu: no loadouts come along and its save is not written until its
+first checkpoint.
+-------------------------
+*/
+#define MISSION_CAMPAIGN_END_CLASS	"mission_campaign_end"
+#define MISSION_CREDITS_MAX			900000 // (the credits run a few minutes)
+
+static void G_MissionCampaignEndThink(gentity_t* self)
+{
+	int humans = 0;
+
+	for (int i = 0; i < level.maxclients; i++)
+	{
+		if (level.clients[i].pers.connected != CON_DISCONNECTED && !(g_entities[i].r.svFlags & SVF_BOT))
+		{
+			humans++;
+		}
+	}
+	if (humans && level.time - self->genericValue1 < MISSION_CREDITS_MAX)
+	{
+		self->nextthink = level.time + 1000;
+		return;
+	}
+	self->think = NULL;
+	if (!G_MissionLevelChange(self, qtrue))
+	{
+		ExitLevel();
+	}
+}
+
+extern void G_MissionCreditsCamera(void);
+
+void G_MissionCampaignEnd(void)
+{
+	if (level.gametype != GT_SINGLE_PLAYER || G_Find(NULL, FOFS(classname), MISSION_CAMPAIGN_END_CLASS))
+	{
+		return; // (not a mission, or the end is already on its way)
+	}
+	gentity_t* timer = G_Spawn();
+	if (!timer)
+	{
+		return;
+	}
+	timer->classname = MISSION_CAMPAIGN_END_CLASS;
+	timer->r.svFlags |= SVF_NOCLIENT;
+	timer->genericValue1 = level.time;
+	timer->think = G_MissionCampaignEndThink;
+	timer->nextthink = level.time + 1000;
+	G_MissionCreditsCamera(); // (over the last shot of the last cutscene, g_ICARUScb.c)
+	trap->SendServerCommand(-1, va("mcredits %i", G_MissionLightSide() == 2)); // (the dark side has its own music, as SP)
+	Com_Printf("Missions: the campaign ends here: the closing credits, then the main menu\n");
 }
 
 /*QUAKED target_level_change (1 0 0) (-4 -4 -4) (4 4 4)
@@ -1808,22 +2038,33 @@ void SP_target_play_music(gentity_t* self)
 
 static void Use_Secret(gentity_t* ent, gentity_t* other, gentity_t* activator)
 {
-	if (!activator || !activator->client)
-	{
-		trap->Error(ERR_DROP, "Error: Non-Player activated target_secret\n.");
-		return;
-	}
+	// (This ended the game with an error when something that is not a player fired it - a script, a breakable
+	// broken by an explosion. An SP map fires it from anything; the secret is then found without a name.)
+	const qboolean byClient = activator && activator->client ? qtrue : qfalse;
 
 	ent->count--;
 
-	trap->SendServerCommand(-1, va("cp \"%s^7 discovered a secret area.\n\"", activator->client->pers.netname));
-	G_Sound(activator, CHAN_AUTO, G_SoundIndex("sound/interface/secret_area"));
+	if (byClient)
+	{
+		trap->SendServerCommand(-1, va("cp \"%s^7 discovered a secret area.\n\"", activator->client->pers.netname));
+	}
+	else
+	{
+		trap->SendServerCommand(-1, "cp \"A secret area has been discovered.\n\"");
+	}
+	G_Sound(byClient ? activator : ent, CHAN_AUTO, G_SoundIndex("sound/interface/secret_area"));
+
+	if (ent->genericValue1 <= 0)
+	{
+		// the map does not say how many there are
+		return;
+	}
 
 	if (ent->count == 1)
 	{
 		trap->SendServerCommand(-1, "cp \"^1One secret remains.\n\"");
 	}
-	else if (!ent->count)
+	else if (ent->count <= 0)
 	{
 		trap->SendServerCommand(-1, "cp \"^1All secrets have been found!\n\"");
 		ent->use = 0;
@@ -1861,50 +2102,102 @@ qboolean CheckforGoodSpawnPoint(vec3_t location, const qboolean playersolidcheck
 	locend[2] -= 900;
 	location[2] += 9;
 
-	if (playersolidcheck)
+	//use a playersolid check, otherwise just check solid
+	const int mask = playersolidcheck ? MASK_PLAYERSOLID : MASK_SOLID;
+
+	trap->Trace(&tr, location, playerMins, playerMaxs, locend, -1, mask, qfalse, 0, 0);
+
+	// DH 2026-12-09: under a low ceiling the lift of 9 (and the 9 more of a neighbouring spot) put his head into it,
+	// and a free point counted as taken. ns_hideout: the player start on the garbage cart has less than 9 of air over
+	// a player's head, so he began the mission 60 further along the cart - and it tipped him into the press, where
+	// SP's player is set down on the ledge. Come back down: the point is free if he fits at the height it has.
+	const float lifted = location[2];
+
+	for (int lowered = 0; tr.startsolid && lowered < 18; lowered++)
 	{
-		//use a playersolid check
-		trap->Trace(&tr, location, playerMins, playerMaxs, locend, -1, MASK_PLAYERSOLID, qfalse, 0, 0);
+		location[2] -= 1.0f;
+		trap->Trace(&tr, location, playerMins, playerMaxs, locend, -1, mask, qfalse, 0, 0);
 	}
-	else
-	{
-		//otherwise just check solid
-		trap->Trace(&tr, location, playerMins, playerMaxs, locend, -1, MASK_SOLID, qfalse, 0, 0);
-	}
+
+	const float free_height = location[2]; // the highest he fits at
 
 	if (tr.startsolid || tr.fraction == 1)
 	{
 		//either inside a solid or over a cliff
+		location[2] = lifted; // (what a caller got back before)
 		return qfalse;
 	}
 
 	VectorCopy(tr.endpos, location);
 
 	location[2] += 9;
+	if (free_height < lifted && location[2] > free_height - 9.0f)
+	{
+		// under that ceiling: also with the 9 more a caller puts on top he stays below it
+		location[2] = free_height - 9.0f > tr.endpos[2] ? free_height - 9.0f : tr.endpos[2];
+	}
 	return qtrue;
 }
 
 #define FLAG_TELETOSAVE		1
 extern qboolean SPSpawnpointCheck(vec3_t spawnloc);
+static qboolean G_MissionPlayerUp(const gentity_t* ent);
 
 void Use_Autosave(gentity_t* ent, gentity_t* other, const gentity_t* activator)
 {
-	// (no activator - a script or a relay fired it: the checkpoint is where the target_autosave stands)
+	// (no activator - a script or a relay fired it: the checkpoint is where the target_autosave stands; in Missions where
+	// the players are, below)
 
 	gentity_t* oldspawn = NULL;
 	vec3_t spawnloc = { 0 };
 	vec3_t spawnang = { 0 };
+	vec3_t nearTo = { 0 };
+	const gentity_t* spotOwner = NULL; // whose place the checkpoint is
 
+	VectorCopy(ent->s.origin, nearTo);
 	if (activator && activator->client && activator->NPC)
 	{
-		// NPCs should not trigger autosaves
-		return;
+		if (level.gametype != GT_SINGLE_PLAYER)
+		{
+			// NPCs should not trigger autosaves
+			return;
+		}
+		// Missions (2026-12-10): SP saves wherever its autosave is used from - a script's "use" inside an "affect <NPC>"
+		// block (kejim_post enter_lift: Jan, on his way into the lift) or an NPC's death target (doom_shields: Galak's
+		// mech). Turned away here, those two maps never saved their checkpoint: a death went back to the map start.
+		VectorCopy(activator->r.currentOrigin, nearTo);
+		activator = NULL;
 	}
 
 	if (activator && activator->client && activator->health > 0)
 	{
-		VectorCopy(activator->client->ps.origin, spawnloc);
-		VectorSet(spawnang, 0, activator->client->ps.viewangles[YAW], 0);
+		spotOwner = activator;
+	}
+	else if (level.gametype == GT_SINGLE_PLAYER)
+	{
+		// Missions (DH 2026-12-10): SP's save keeps the player where he stands, not at the target_autosave - kejim_post's
+		// stands at the shuttle, the map start, so a death there sent everyone back to the beginning. Fired by a script
+		// or an NPC, the checkpoint is the place of the player who is up nearest to that NPC (else to the target_autosave)
+		float best = 0.0f;
+		for (int i = 0; i < level.maxclients; i++)
+		{
+			const gentity_t* player = &g_entities[i];
+			if (G_MissionPlayerUp(player))
+			{
+				const float dist = DistanceSquared(player->client->ps.origin, nearTo);
+				if (!spotOwner || dist < best)
+				{
+					spotOwner = player;
+					best = dist;
+				}
+			}
+		}
+	}
+
+	if (spotOwner)
+	{
+		VectorCopy(spotOwner->client->ps.origin, spawnloc);
+		VectorSet(spawnang, 0, spotOwner->client->ps.viewangles[YAW], 0);
 	}
 	else
 	{
@@ -1922,7 +2215,7 @@ void Use_Autosave(gentity_t* ent, gentity_t* other, const gentity_t* activator)
 		up[2] += 8.0f;
 		VectorCopy(spawnloc, down);
 		down[2] -= 512.0f;
-		trap->Trace(&tr, up, box_mins, box_maxs, down, activator ? activator->s.number : ENTITYNUM_NONE,
+		trap->Trace(&tr, up, box_mins, box_maxs, down, spotOwner ? spotOwner->s.number : ENTITYNUM_NONE,
 			MASK_PLAYERSOLID, qfalse, 0, 0);
 		if (!tr.startsolid && !tr.allsolid && tr.fraction < 1.0f && tr.plane.normal[2] >= 0.7f)
 		{
@@ -2061,8 +2354,8 @@ A lethal hit puts a player down instead of killing him, while another player in 
 ground at 1 health, damage can't finish him, enemies leave him, he can't move or fight. A teammate who stands next to
 him and holds USE for 3 s brings him back with 40 % of his max health. Unhelped for 60 s (or holding JUMP for 2 s to
 give up) he really dies and respawns at the checkpoint as before. Falls, crushers, drowning, lava, trigger_hurt and
-suicide still kill at once. When nobody is up any more, everyone down really dies, so G_MissionWipeCheck (whole team
-down) takes the mission back to the last checkpoint as before.
+suicide still kill at once. When nobody is up any more, everyone down really dies and respawns at the checkpoint (with
+g_missionTeamDownRestart 1, G_MissionWipeCheck takes the mission back to the last checkpoint, the map fresh).
 ============================================================================
 */
 #define MISSION_DOWN_BLEED		60000	// ms down before he dies

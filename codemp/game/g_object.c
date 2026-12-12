@@ -245,8 +245,11 @@ void G_RunObject(gentity_t* ent)
 		VectorCopy(ent->r.currentAngles, ent->s.apos.trBase);
 	}
 
-	//call touch func
-	ent->touch(ent, &g_entities[tr.entityNum], &tr);
+	//call touch func (as SP's GEntity_TouchFunc: an object may have none)
+	if (ent->touch)
+	{
+		ent->touch(ent, &g_entities[tr.entityNum], &tr);
+	}
 }
 
 void G_StopObjectMoving(gentity_t* object)

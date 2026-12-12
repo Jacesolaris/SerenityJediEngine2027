@@ -386,6 +386,10 @@ void RE_RenderScene(const refdef_t* fd) {
 
 	tr.refdef.time = fd->time;
 	tr.refdef.frametime = fd->time - lastTime;
+	if (!(fd->rdflags & RDF_NOWORLDMODEL))
+	{
+		R_WorldEffectsSceneTime(fd->time);	// the changing winds follow the server time (not a menu model's)
+	}
 
 	if (fd->rdflags & RDF_SKYBOXPORTAL)
 	{

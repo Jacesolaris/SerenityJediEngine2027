@@ -39,6 +39,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "g_dynmusic.h"
 #include "bg_public.h"
 #include "rd-common/tr_types.h" // saber slice helpers (SaberSlice_*)
+#include "bg_sliceowned.h" // a saber cut's owners (BG_SliceOwnersDecide)
 
 extern int G_ShipSurfaceForSurfName(const char* surfaceName);
 extern qboolean G_FlyVehicleDestroySurface(gentity_t* veh, int surface);
@@ -78,20 +79,42 @@ extern void G_LetGoOfLedge(const gentity_t* ent);
 
 extern void SP_item_security_key(gentity_t* self);
 
-static void G_DropKey(gentity_t* self)
+// A key carrier's key as a thing to pick up, lying where he was (Missions). SP drops it when he is killed with the
+// sniper shot (player_die): his body may be gone then, and the key would go with it. Here it is also what is left
+// when a dead carrier's body goes any other way before a player has taken the key from it (G_FreeEntity). (This
+// stood here unused, and made the dead man himself into the key instead of the new entity.)
+void G_DropKey(gentity_t* self)
 {
-	//drop whatever security key I was holding
+	trace_t tr;
+	vec3_t org, down;
+
+	if (!self->message || !self->message[0])
+	{
+		return;
+	}
+
+	VectorCopy(self->client ? self->client->ps.origin : self->r.currentOrigin, org);
+	VectorCopy(org, down);
+	down[2] -= 4096.0f;
+	trap->Trace(&tr, org, NULL, NULL, down, self->s.number, MASK_SOLID, qfalse, 0, 0);
+	if (!tr.startsolid && !tr.allsolid && tr.fraction < 1.0f)
+	{
+		VectorCopy(tr.endpos, org);
+		org[2] += 16.0f;
+	}
+
+	//drop whatever security key I was holding ("goodie" = a supply key, key_touch)
 	gentity_t* dropped = G_Spawn();
 
-	G_SetOrigin(dropped, self->client->ps.origin);
-
-	//set up the ent
-	SP_item_security_key(self);
-
-	//Don't throw the key
-	VectorClear(dropped->s.pos.trDelta);
+	dropped->classname = "item_security_key";
 	dropped->message = self->message;
 	self->message = NULL;
+	VectorCopy(org, dropped->s.origin);
+
+	//set up the ent
+	SP_item_security_key(dropped);
+	G_SetOrigin(dropped, org);
+	trap->LinkEntity((sharedEntity_t*)dropped);
 }
 
 void ObjectDie(gentity_t* self, gentity_t* attacker)
@@ -2953,7 +2976,8 @@ static void G_BroadcastObit(gentity_t* self, const gentity_t* inflictor, const g
 	const int was_in_vehicle, const qboolean was_jedi_master)
 {
 	// broadcast the death event to everyone
-	if (self->s.eType != ET_NPC && !g_noPDuelCheck)
+	// (only for a player: an NPC a script has removed is ET_INVISIBLE, not ET_NPC, until it is freed)
+	if (self->s.number < MAX_CLIENTS && self->s.eType != ET_NPC && !g_noPDuelCheck)
 	{
 		gentity_t* ent = G_TempEntity(self->r.currentOrigin, EV_OBITUARY);
 		ent->s.eventParm = means_of_death;
@@ -3239,6 +3263,8 @@ static void G_AwardStreaks(gentity_t* self, gentity_t* attacker)
 extern void G_Shop_Died(gentity_t* victim, gentity_t* attacker);
 
 extern void G_DynDiffDeath(const gentity_t* self, const gentity_t* attacker); // w_saberblocking.c
+qboolean G_SaberSliceHitPending(const gentity_t* victim);
+
 void player_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker, const int damage, const int means_of_death)
 {
 	G_DynDiffDeath(self, attacker); // g_dynamicDifficulty (2026-11-22)
@@ -3775,7 +3801,9 @@ void player_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker
 	}
 
 	// broadcast the death event to everyone
-	if (self->s.eType != ET_NPC && !g_noPDuelCheck)
+	// (only for a player: an NPC a script has removed is ET_INVISIBLE, not ET_NPC, until it is freed -
+	// its obituary made every client leave with "CG_Obituary: target out of range")
+	if (self->s.number < MAX_CLIENTS && self->s.eType != ET_NPC && !g_noPDuelCheck)
 	{
 		gentity_t* ent = G_TempEntity(self->r.currentOrigin, EV_OBITUARY);
 		ent->s.eventParm = means_of_death;
@@ -4001,6 +4029,12 @@ void player_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker
 	{
 		TossClientItems(self);
 	}
+
+	if (means_of_death == MOD_DISRUPTOR_SNIPER && self->s.eType == ET_NPC && self->message
+		&& level.gametype == GT_SINGLE_PLAYER)
+	{
+		G_DropKey(self); // SP: a key carrier killed with the sniper shot drops his key
+	}
 	else
 	{
 		if (self->client->ps.powerups[PW_NEUTRALFLAG])
@@ -4218,7 +4252,12 @@ void player_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker
 				|| means_of_death == MOD_MELEE && G_HeavyMelee(attacker)) //saber or heavy melee (claws)
 			{
 				//update the anim on the actual skeleton (so bolt point will reflect the correct position) and then check for dismem
-				G_UpdateClientAnims(self, 1.0f);
+				// - but not for a saber cut (g_saberSlice): it is kept in its bone's frame, so it is taken in the pose the
+				// players still see (the cgame starts the death animation later, with its own blend), as SP takes it
+				if (!G_SaberSliceHitPending(self))
+				{
+					G_UpdateClientAnims(self, 1.0f);
+				}
 				G_CheckForDismemberment(self, attacker, self->pos1, damage);
 			}
 			else if (means_of_death == MOD_ROCKET
@@ -4487,6 +4526,16 @@ void PlayerPain(gentity_t* self, const int damage)
 	}
 }
 
+// g_missionSPShield (DH 2026-12-10): in this game shields stop damage as in SP - at half shield or less 40 % of a hit
+// (SP's ARMOR_PROTECTION, code/game/bg_public.h) in place of MP's half. A mission (GT_SINGLE_PLAYER) with 1, any game
+// with 2, never with 0. For every character, as SP's CheckArmor.
+#define SP_ARMOR_PROTECTION 0.40
+
+static qboolean G_SPShieldRule(void)
+{
+	return g_missionSPShield.integer > 0 && (g_missionSPShield.integer >= 2 || level.gametype == GT_SINGLE_PLAYER);
+}
+
 /*
 ================
 CheckArmor
@@ -4622,7 +4671,7 @@ static int CheckArmor(const gentity_t* ent, const int damage, const int dflags, 
 		}
 		else
 		{
-			save = ceil((float)damage * ARMOR_PROTECTION);
+			save = ceil((float)damage * (G_SPShieldRule() ? SP_ARMOR_PROTECTION : ARMOR_PROTECTION));
 		}
 	}
 
@@ -5301,6 +5350,12 @@ static void G_LimbRestMP(gentity_t* ent, const int ground)
 	G_LimbLayFlatMP(ent);
 }
 
+// g_limbbody.c (g_limbBody): a part that moves as a body with its real shape
+extern void G_LimbBodyStart(gentity_t* part, gentity_t* body, const char* anchor_bone, int slot, const float* bone_plane);
+extern qboolean G_LimbBodyThink(gentity_t* ent, float* hardest_out, vec3_t hit_at, vec3_t hit_normal);
+extern qboolean G_LimbBodyGoing(gentity_t* ent);
+extern qboolean G_LimbBodyHas(const gentity_t* ent);
+
 // a part has been set going (pushed, pulled, kicked, let go): its tumble starts over, "gets nowhere" is looked at anew
 static void G_LimbSetGoingMP(gentity_t* ent)
 {
@@ -5311,6 +5366,10 @@ static void G_LimbSetGoingMP(gentity_t* ent)
 	ent->genericValue9 = 0;
 	ent->genericValue10 = level.time;
 	ent->s.groundEntityNum = ENTITYNUM_NONE;
+	if (G_LimbBodyGoing(ent))
+	{
+		return; // a body: it takes the speed at its next think, and tumbles by its own shape
+	}
 	G_LimbSpinMP(ent, 0.0f, speed > 120.0f ? speed : 120.0f);
 }
 
@@ -5917,7 +5976,7 @@ void G_LimbForceMP(const gentity_t* self, gentity_t* limb, const qboolean pull)
 	limb->epVelocity[2] = speed * lift;
 	limb->epGravFactor = 0;
 	G_LimbSetGoingMP(limb);
-	if (limb->s.modelGhoul2 == G2_MODELPART_SLICE)
+	if (limb->s.modelGhoul2 == G2_MODELPART_SLICE && !G_LimbBodyHas(limb)) // (a body goes over by its own launch: g_limbbody.c)
 	{
 		// over the way it is thrown (a piece that stands: pitch is its turn about its own left, roll about its front)
 		const float turn = DEG2RAD(vectoyaw(dir) - limb->r.currentAngles[1]);
@@ -6009,8 +6068,29 @@ void LimbThink(gentity_t* ent)
 	if (ent->genericValue5 <= level.time && ent->genericValue2 <= level.time) // (not while it is held in a grip: G_LimbHoldMP)
 	{
 		const float gravity = 3.0f;
+		float hardest = 0.0f;
+		vec3_t was = { 0 }, hit_at = { 0 }, hit_normal = { 0 };
+		VectorCopy(ent->r.currentOrigin, was);
 		//this will be every frame by standard, but we want to compensate in case sv_fps is not 20.
-		if (g_limbPhysics.integer)
+		if (G_LimbBodyThink(ent, &hardest, hit_at, hit_normal))
+		{
+			// DH 2026-12-04: a body with its real shape (g_limbbody.c, g_limbBody)
+			if (ent->think != LimbThink)
+			{
+				return; // (it fell out of the world)
+			}
+			G_LimbWaterMP(ent, was);
+			if (hardest >= 150.0f)
+			{
+				trace_t thud;
+				memset(&thud, 0, sizeof thud);
+				VectorCopy(hit_at, thud.endpos);
+				VectorCopy(hit_normal, thud.plane.normal);
+				thud.entityNum = ENTITYNUM_WORLD;
+				G_LimbThudMP(ent, &thud, hardest);
+			}
+		}
+		else if (g_limbPhysics.integer)
 		{
 			G_LimbPhysMP(ent); // DH 2026-11-30: like a thing, not a hop
 		}
@@ -6055,9 +6135,11 @@ static void G_HeldBodyGripToPieceMP(const gentity_t* ent, const gentity_t* piece
 	for (i = 0; i < level.num_entities && i < ENTITYNUM_WORLD; i++)
 	{
 		gentity_t* holder = &g_entities[i];
-		if (!holder->inuse || !holder->client || holder == ent)
+		if (!holder->inuse || !holder->client || holder == ent
+			|| holder->s.number >= MAX_CLIENTS || holder->r.svFlags & SVF_BOT)
 		{
-			continue;
+			continue; // (DH 2026-12-04: players only, as 8e07421 takes parts and bodies: an NPC or bot that holds him keeps
+			// the body - dead now, its grip ends -; s.heldByClient has room for client numbers only)
 		}
 		if (holder->client->ps.fd.forcePowersActive & 1 << FP_GRIP && holder->client->ps.fd.forceGripentity_num == ent->s.number)
 		{
@@ -6346,6 +6428,7 @@ void G_Dismember(const gentity_t* ent, const gentity_t* enemy, vec3_t point, con
 		limb->s.customRGBA[3] = ent->s.customRGBA[3];
 	}
 
+	G_LimbBodyStart(limb, (gentity_t*)ent, NULL, -1, NULL); // (DH 2026-12-04: its points, from the body's skeleton as it is now)
 	trap->LinkEntity((sharedEntity_t*)limb);
 	if (limb_type == G2_MODELPART_WAIST)
 	{
@@ -6982,8 +7065,10 @@ A killing saber hit cuts the body along the plane the blade swept through,
 exactly where it touched. The cut is tied to the nearest bone (anchor) and
 sent to the clients on the flying piece: an ET_GENERAL G2_MODEL_PART entity
 with modelGhoul2 G2_MODELPART_SLICE, modelIndex = the body, generic1 = the
-anchor bone and origin2 + angles2[0] = the plane in that bone's space. The
-cgame copies the body for the piece and cuts both (cg_ents.c, cg_players.c).
+anchor bone, origin2 + angles2[0] = the plane in that bone's space,
+angles2[1] + [2] = who goes with the cut-away side (G_SaberSliceOwners) and
+frame = which of the body's cuts it is (+1). The cgame copies the body for
+the piece and cuts both (cg_ents.c, cg_players.c).
 
 g_saberSlice 0 brings back the old limb dismemberment. Guns never use this.
 ==============================================================================
@@ -7009,6 +7094,14 @@ void G_SaberSliceSetHit(const gentity_t* victim, const vec3_t point, const vec3_
 	VectorCopy(point, s_saberSliceHit.point);
 	VectorCopy(swing_dir, s_saberSliceHit.swing);
 	VectorCopy(blade_dir, s_saberSliceHit.blade);
+}
+
+// player_die: this victim was just hit by a saber that will cut it (G_SaberSlice), so its skeleton is not moved into
+// the death animation before the cut is taken
+qboolean G_SaberSliceHitPending(const gentity_t* victim)
+{
+	return g_saberSlice.integer && victim && s_saberSliceHit.victim == victim->s.number
+		&& level.time - s_saberSliceHit.time <= 150 ? qtrue : qfalse;
 }
 
 // bone matrix the way the server traces the body (G_GetDismemberBolt, saber collision)
@@ -7113,12 +7206,14 @@ What a cut body still has (DH 2026-12-03, as SP g_combat.cpp G_SaberSliceFleshAt
 
 His report: "ich kann nicht vorhandene Teile danach ein Lichtschwert schnitt verpassen visuell. Obwohl da nichts mehr
 ist". The body is its WHOLE model and the clients leave out what its cuts took; what they leave out was still there for
-the saber's trace (w_saber.c G_G2TraceCollide): the cut effect in the air, damage to the body. MP keeps no owners, so
-each cut's slot and plane decide (saberSliceGoneSlot / saberSliceGonePlane, as for the next cut in G_SaberSlice), close
-to the way the renderers cut (tr_saberslice.h): the cut's own segment by the side of its plane, a limb's (or the neck's)
-later segments went with its piece, and after a trunk cut the spine goes by the plane and every limb with the side its
-first joint is on. The cgame judges a cut's face the same way (cg_players.c CG_SaberSliceFaces). g_saberSliceGone 0:
-as before.
+the saber's trace (w_saber.c G_G2TraceCollide): the cut effect in the air, damage to the body. A body whose cuts have
+their owners (G_SaberSliceOwners, kept in saberSliceGoneOwned) is judged by them, as single player does: what each cut
+does to a segment's bone is what the clients draw (BG_SliceOwnedModes). Without owners (g_saberSliceOwned 0) each cut's
+slot and plane decide (saberSliceGoneSlot / saberSliceGonePlane, as for the next cut in G_SaberSlice), close to the way
+the renderers cut (tr_saberslice.h): the cut's own segment by the side of its plane, a limb's (or the neck's) later
+segments went with its piece, and after a trunk cut the spine goes by the plane and every limb with the side its first
+joint is on. The cgame judges a cut's face the same way (cg_players.c CG_SaberSliceFaces). g_saberSliceGone 0: as
+before.
 ==============================================================================
 */
 #define SLICEHAS_KEEP	0	// the cut leaves the segment to the body
@@ -7192,6 +7287,8 @@ static int G_SaberSliceRel(const gentity_t* ent, const saberSliceSeg_t* const* s
 	return G_SaberSliceLater(seg, cut_slot, slot) ? SLICEHAS_GONE : SLICEHAS_KEEP;
 }
 
+static qboolean G_SaberSliceOwnedModes(const gentity_t* ent, const char* const* bones, int count, signed char* modes);
+
 // the body's cuts and segments as they stand this server frame (the saber traces several times a frame)
 typedef struct
 {
@@ -7213,6 +7310,9 @@ static const sliceHas_t* G_SaberSliceHas(gentity_t* ent)
 	static sliceHas_t s_has[4];
 	static int s_has_next = 0;
 	const saberSliceSeg_t* seg[SABERSLICE_SLOT_COUNT] = { NULL };
+	const char* seg_bone[SABERSLICE_SLOT_COUNT] = { NULL };
+	signed char owned[4][SABERSLICE_SLOT_COUNT] = { { 0 } };
+	qboolean by_owners = qfalse;
 	int cut_slot[4] = { 0 };
 	sliceHas_t* h = NULL;
 	const float scale = ent->modelScale[2] > 0.0f ? ent->modelScale[2] : 1.0f;
@@ -7236,7 +7336,10 @@ static const sliceHas_t* G_SaberSliceHas(gentity_t* ent)
 	for (int b = 0; b < SABERSLICE_SLOT_COUNT; b++)
 	{
 		seg[b] = SaberSlice_FindSeg(b, G_SaberSliceHasBone, ent);
+		seg_bone[b] = seg[b] ? seg[b]->bone : NULL;
 	}
+	// what each cut does to each segment's bone, by the cuts' owners (as single player LimbBody_Owned: all or none)
+	by_owners = G_SaberSliceOwnedModes(ent, seg_bone, SABERSLICE_SLOT_COUNT, owned[0]);
 	// each cut's plane; one that cannot be placed leaves the body unjudged
 	for (int k = 0; k < ent->saberSliceCount && k < 4; k++)
 	{
@@ -7262,6 +7365,11 @@ static const sliceHas_t* G_SaberSliceHas(gentity_t* ent)
 		h->radius[i] = seg[b]->radius * scale;
 		for (int k = 0; k < h->cuts; k++)
 		{
+			if (by_owners)
+			{
+				h->rel[i][k] = owned[k][b] == BG_SLICEOWNED_GONE ? SLICEHAS_GONE : owned[k][b] == BG_SLICEOWNED_PLANE ? SLICEHAS_PLANE : SLICEHAS_KEEP;
+				continue;
+			}
 			h->rel[i][k] = (unsigned char)G_SaberSliceRel(ent, seg, cut_slot[k], b, h->plane[k]);
 		}
 		h->segs++;
@@ -7316,6 +7424,70 @@ qboolean G_SaberSliceFleshAt(gentity_t* ent, const int model_index, const vec3_t
 }
 
 /*
+A cut's owners (as single player 689b78e, g_limbbody.h LimbBody_CutOwners; rd-common/tr_types.h "A cut's OWNERS"): who
+goes with the cut-away side of a cut is decided here, once, as it cuts, from the pose the server traces the body in -
+with the renderers' own rules (bg_sliceowned.cpp). The two floats go to the clients on the cut's piece (angles2[1] and
+[2]); the body and every piece draw by them, whatever pose they are in when a client first draws the cut.
+g_saberSliceOwned 0: 0 0 (not decided) - each client's renderer decides as before.
+*/
+static int G_SaberSliceReadFile(const char* path, void* buffer, const int max_len)
+{
+	fileHandle_t file = 0;
+	int len = trap->FS_Open(path, &file, FS_READ);
+	if (!file)
+	{
+		return -1;
+	}
+	len = len > max_len ? max_len : len;
+	if (len > 0)
+	{
+		trap->FS_Read(buffer, len, file);
+	}
+	trap->FS_Close(file);
+	return len;
+}
+
+static qboolean G_SaberSliceJointPos(void* ctx, const char* bone, vec3_t out)
+{
+	return G_SaberSliceBonePos((const gentity_t*)ctx, bone, out);
+}
+
+static void G_SaberSliceOwners(const gentity_t* ent, const int slot, const float* world_plane, float* two)
+{
+	char gla[MAX_QPATH] = { 0 };
+	two[0] = two[1] = 0.0f;
+	if (!g_saberSliceOwned.integer)
+	{
+		return;
+	}
+	trap->G2API_GetGLAName(ent->ghoul2, 0, gla);
+	BG_SliceOwnersDecide(gla, G_SaberSliceReadFile, slot, world_plane, ent->client->ps.origin,
+		ent->modelScale[2] > 0.0f ? ent->modelScale[2] : 1.0f, G_SaberSliceJointPos, (void*)ent, two);
+}
+
+// by the body's cuts' owners (as single player LimbBody_Owned + G_SaberSliceBoneModes): what each of its cuts does to
+// each of 'bones' (modes[cut * count + i], BG_SLICEOWNED_*, -1 no such bone). qfalse: a cut without owners (g_saberSliceOwned
+// 0 when it was made) - the body is judged by the cuts' slots, as before
+static qboolean G_SaberSliceOwnedModes(const gentity_t* ent, const char* const* bones, const int count, signed char* modes)
+{
+	char gla[MAX_QPATH] = { 0 };
+	const int cuts = ent->saberSliceCount < 4 ? ent->saberSliceCount : 4;
+	if (cuts <= 0 || !ent->ghoul2)
+	{
+		return qfalse;
+	}
+	trap->G2API_GetGLAName(ent->ghoul2, 0, gla);
+	for (int k = 0; k < cuts; k++)
+	{
+		if (!BG_SliceOwnedModes(gla, G_SaberSliceReadFile, ent->saberSliceGoneSlot[k], ent->saberSliceGoneOwned[k], bones, count, modes + k * count))
+		{
+			return qfalse;
+		}
+	}
+	return qtrue;
+}
+
+/*
 G_SaberSlice: cut ent at the last saber hit on it. Returns qfalse when it can't
 (then the caller may use the old limb dismemberment).
 */
@@ -7349,12 +7521,15 @@ static qboolean G_SaberSlice(gentity_t* ent, const gentity_t* enemy)
 
 	// DH 2026-12-03 (as SP): a segment an earlier cut took away is not cut again - the saber's trace hits the body's whole
 	// model, the cut-away side too, and a second cut through a stump made a piece of the thin slab between the two cuts.
-	// MP keeps no owners: an earlier cut's plane decides for its own limb's next segment, and for everything after a trunk
-	// or neck cut.
+	// Without owners an earlier cut's plane decides for its own limb's next segment, and for everything after a trunk or
+	// neck cut; with them (all of its cuts: as single player) the cuts' owners decide - what the clients draw the body with.
 	float gone_plane[4][4] = { { 0 } };
 	const saberSliceSeg_t* gone_seg[4] = { NULL };
 	int gone_slot[4] = { 0 };
 	int gone_count = 0;
+	const char* gone_bone[SABERSLICE_SLOT_COUNT] = { NULL };
+	signed char gone_owned[4][SABERSLICE_SLOT_COUNT] = { { 0 } };
+	qboolean gone_by_owners = qfalse;
 	if (g_saberSliceGone.integer)
 	{
 		for (int k = 0; k < ent->saberSliceCount && k < 4; k++)
@@ -7368,6 +7543,15 @@ static qboolean G_SaberSlice(gentity_t* ent, const gentity_t* enemy)
 				gone_slot[gone_count] = ent->saberSliceGoneSlot[k];
 				gone_count++;
 			}
+		}
+		if (gone_count > 0 && gone_count == (ent->saberSliceCount < 4 ? ent->saberSliceCount : 4))
+		{
+			for (int b = 0; b < SABERSLICE_SLOT_COUNT; b++)
+			{
+				const saberSliceSeg_t* seg_b = SaberSlice_FindSeg(b, G_SaberSliceHasBone, ent);
+				gone_bone[b] = seg_b ? seg_b->bone : NULL;
+			}
+			gone_by_owners = G_SaberSliceOwnedModes(ent, gone_bone, SABERSLICE_SLOT_COUNT, gone_owned[0]);
 		}
 	}
 
@@ -7392,6 +7576,13 @@ static qboolean G_SaberSlice(gentity_t* ent, const gentity_t* enemy)
 		qboolean gone = qfalse;
 		for (int k = 0; k < gone_count && !gone; k++)
 		{
+			if (gone_by_owners)
+			{
+				// (as single player LimbBody_OwnedJoint: the body is the negative side of each of its cuts)
+				gone = gone_owned[k][b] == BG_SLICEOWNED_GONE
+					|| (gone_owned[k][b] == BG_SLICEOWNED_PLANE && DotProduct(gone_plane[k], joint) - gone_plane[k][3] > 1.0f) ? qtrue : qfalse;
+				continue;
+			}
 			if ((SaberSlice_IsTorso(gone_slot[k]) || SaberSlice_IsNeck(gone_slot[k]) || !Q_stricmp(seg->bone, gone_seg[k]->child))
 				&& DotProduct(gone_plane[k], joint) - gone_plane[k][3] > 1.0f)
 			{
@@ -7503,6 +7694,9 @@ static qboolean G_SaberSlice(gentity_t* ent, const gentity_t* enemy)
 	const float world_plane[4] = { normal[0], normal[1], normal[2], dist };
 	float bone_plane[4] = { 0 };
 	SaberSlice_PlaneToBone((const float(*)[4])bone_matrix.matrix, world_plane, bone_plane);
+	// who goes with the cut-away side: decided now, once, and sent with the cut (G_SaberSliceOwners)
+	float cut_owners[2] = { 0 };
+	G_SaberSliceOwners(ent, best_bone, world_plane, cut_owners);
 
 	// the piece: the clients copy the body and cut both
 	gentity_t* piece = G_Spawn();
@@ -7533,8 +7727,12 @@ static qboolean G_SaberSlice(gentity_t* ent, const gentity_t* enemy)
 	piece->enemy = ent->enemy; // its sight event (LimbThink)
 	piece->genericValue1 = ent->saberSliceSpawn; // the life of the body it was cut from (G_LimbBodyStaysMP)
 	piece->s.generic1 = best_bone;
+	piece->s.frame = ent->saberSliceCount + 1; // which of the body's cuts this is (+1; a client that sees the pieces only later takes them in this order)
+	piece->startFrame = piece->endFrame = piece->s.frame; // (so G_Animate keeps it)
 	VectorCopy(bone_plane, piece->s.origin2);
 	piece->s.angles2[0] = bone_plane[3];
+	piece->s.angles2[1] = cut_owners[0];
+	piece->s.angles2[2] = cut_owners[1];
 	piece->s.iModelScale = ent->s.iModelScale;
 	piece->s.customRGBA[0] = ent->s.customRGBA[0];
 	piece->s.customRGBA[1] = ent->s.customRGBA[1];
@@ -7565,6 +7763,7 @@ static qboolean G_SaberSlice(gentity_t* ent, const gentity_t* enemy)
 			VectorSet(piece->r.maxs, 2, 2, 2);
 		}
 	}
+	G_LimbBodyStart(piece, ent, best_seg->bone, best_bone, bone_plane); // (DH 2026-12-04: its points, before this cut counts as the body's)
 	trap->LinkEntity((sharedEntity_t*)piece);
 	if (SaberSlice_IsTorso(best_bone))
 	{
@@ -7575,6 +7774,8 @@ static qboolean G_SaberSlice(gentity_t* ent, const gentity_t* enemy)
 	{
 		ent->saberSliceGoneSlot[ent->saberSliceCount] = best_bone;
 		memcpy(ent->saberSliceGonePlane[ent->saberSliceCount], bone_plane, sizeof(bone_plane));
+		ent->saberSliceGoneOwned[ent->saberSliceCount][0] = cut_owners[0];
+		ent->saberSliceGoneOwned[ent->saberSliceCount][1] = cut_owners[1];
 	}
 	ent->saberSliceCount++;
 	ent->saberSliceBones |= 1 << best_bone;
@@ -8905,7 +9106,9 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 		}
 	}
 
-	if (targ->flags & FL_BBRUSH)
+	// (Missions, 2026-12-10: not there - SP has no such rule. kejim_post's computer columns are breakables whose
+	//  "paintarget" switches their shield on when they are hit; with the pistol of the mission's start nothing happened.)
+	if (targ->flags & FL_BBRUSH && level.gametype != GT_SINGLE_PLAYER)
 	{
 		if (mod == MOD_DEMP2 ||
 			mod == MOD_DEMP2_ALT ||
@@ -9021,6 +9224,14 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 		}
 	}
 
+	// SP's AT-ST (an NPC of SP's class CLASS_ATST, e.g. "atst"; MP's own walkers are vehicles): the disruptor, also its
+	// sniper shot, and the concussion rifle's alt fire do not hurt it (SP g_combat.cpp G_Damage)
+	if (targ->client && targ->client->NPC_class == CLASS_ATST
+		&& (mod == MOD_DISRUPTOR || mod == MOD_DISRUPTOR_SNIPER || mod == MOD_CONC_ALT))
+	{
+		return;
+	}
+
 	if (targ->client
 		&& targ->client->NPC_class == CLASS_RANCOR
 		&& (!attacker || !attacker->client || attacker->client->NPC_class != CLASS_RANCOR))
@@ -9034,6 +9245,15 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 		else if (damage >= 10)
 		{
 			damage = 10;
+		}
+	}
+	else if (mod == MOD_SABER && targ->client
+		&& (targ->client->NPC_class == CLASS_ATST || targ->client->NPC_class == CLASS_MARK1))
+	{
+		// as SP: a saber does at most 5 points of damage to an AT-ST or a Mark I droid
+		if (damage > 5)
+		{
+			damage = 5;
 		}
 	}
 
@@ -9263,6 +9483,13 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 		damage *= 0.5;
 	}
 
+	if (targ->s.eType == ET_NPC && targ->flags & FL_GODMODE)
+	{
+		// an NPC a script has made invincible (SET_INVINCIBLE): as in SP nothing gets through, not even damage that
+		// asks for no protection (SP: "have god or undying on, so ignore no protection flag")
+		dflags &= ~DAMAGE_NO_PROTECTION;
+	}
+
 	// check for completely getting out of the damage
 	if ((targ->flags & FL_GODMODE || targ->client && targ->client->ps.powerups[PW_INVINCIBLE] > level.time)
 		&& !(dflags & DAMAGE_NO_PROTECTION))
@@ -9327,8 +9554,9 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 			}
 		}
 
-		// check for godmode
-		if (targ->flags & FL_GODMODE && targ->s.eType != ET_NPC)
+		// check for godmode (NPCs too, as in SP: only scripts and the AI give it to them. It used to leave NPCs out, so
+		// a script's SET_INVINCIBLE never protected one)
+		if (targ->flags & FL_GODMODE)
 		{
 			return;
 		}
@@ -9763,60 +9991,14 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 	if ((mod == MOD_SLIME || mod == MOD_LAVA) && targ->client)
 	{
 		// Hazard Troopers Don't Mind Acid Rain
-		if (targ->client && targ->client->NPC_class == CLASS_HAZARD_TROOPER && !(dflags & DAMAGE_NO_PROTECTION)) // SJE: slime/lava can hit non-clients
+		if (targ->client->NPC_class == CLASS_HAZARD_TROOPER && !(dflags & DAMAGE_NO_PROTECTION))
 		{
 			take = 0;
 		}
 
-		if (mod == MOD_SLIME)
-		{
-			trace_t		testTrace = { 0 };
-			vec3_t		testDirection = { 0, 0, 0 };
-			vec3_t		testStartPos = { 0 };
-			vec3_t		testEndPos = { 0 };
-
-			testDirection[0] = (Q_flrand(0.0f, 1.0f) * 0.5f) - 0.25f;
-			testDirection[1] = (Q_flrand(0.0f, 1.0f) * 0.5f) - 0.25f;
-			testDirection[2] = 1.0f;
-			VectorMA(targ->r.currentOrigin, 60.0f, testDirection, testStartPos);
-			VectorCopy(targ->r.currentOrigin, testEndPos);
-			testEndPos[0] += (Q_flrand(0.0f, 1.0f) * 8.0f) - 4.0f;
-			testEndPos[1] += (Q_flrand(0.0f, 1.0f) * 8.0f) - 4.0f;
-			testEndPos[2] += (Q_flrand(0.0f, 1.0f) * 8.0f);
-
-			// as SP: a ghoul2 trace at the body, the fizz plays where it hits the model
-			trap->Trace(&testTrace, testStartPos, NULL, NULL, testEndPos, ENTITYNUM_NONE, MASK_SHOT, qfalse,
-				G2TRFLAG_DOGHOULTRACE | G2TRFLAG_GETSURFINDEX | G2TRFLAG_HITCORPSES, 0);
-
-			// game-side value as in MD MP: the renderer import is only set by rend2 (NULL in vanilla and on dedicated servers -
-			// slime damage crashed there) and read the host's own renderer settings on a listen server.
-			// Under acid rain use the game's own weather state (bg_weather.c, 0.1 like SP), so the acid pain
-			// debounce below is SP's 0.2-1.2 s; otherwise (slime) keep the random value.
-			float chanceOfFizz = BG_WeatherOutsidePain() ? BG_WeatherFizzChance() : 0.0f;
-			if (chanceOfFizz <= 0.0f)
-			{
-				chanceOfFizz = flrand(0.0f, 1.0f);
-			}
-
-			if (!testTrace.startsolid &&
-				!testTrace.allsolid &&
-				testTrace.entityNum == targ->s.number &&
-				testTrace.G2CollisionMap[0].mEntityNum == targ->s.number)
-			{
-				vec3_t ang = { 0, 0, 0 };
-				ang[0] = flrand(0, 360);
-				ang[1] = flrand(0, 360);
-				ang[2] = flrand(0, 360);
-
-				// was played at saber 0's blade (the world origin for anyone without a saber)
-				G_PlayEffectID(G_EffectIndex("world/acid_fizz"), testTrace.G2CollisionMap[0].mCollisionPosition, ang);
-
-				targ->client->poisonDamage = 18;
-				targ->client->poisonTime = level.time + 1000;
-			}
-			TIMER_Set(targ, "AcidPainDebounce", 200 + (10000.0f * Q_flrand(0.0f, 1.0f) * chanceOfFizz));
-			gPainHitLoc = HL_CHEST;
-		}
+		// acid rain (MOD_SLIME while standing outside): the SP fizz effect and the acid pain timer are done by
+		// G_WeatherDamageCheck in g_weather.c, which deals the damage (as MD9, 2026-12-11). Doing them here would also fizz
+		// liquid slime damage.
 	}
 
 	if (g_debugDamage.integer)
@@ -10093,6 +10275,7 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 			G_WeaponVariantHitFreeze(targ, inflictor);
 		}
 
+		const qboolean alive_before = targ->health > 0 ? qtrue : qfalse;	// (the death script below)
 		targ->health = targ->health - take;
 
 		if (targ->flags & FL_UNDYING)
@@ -10133,6 +10316,40 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 		{
 			targ->health = 1;
 			targ->client->ps.stats[STAT_HEALTH] = 1;
+		}
+
+		// as SP (G_Damage "player look at enemy"): a player hit by an NPC, or hitting one, has it as his enemy - keeping a
+		// saber user over a shooter, never one of his own team. NPCs read it: a civilian or a beaten trooper surrenders
+		// when the one he fears is after HIM (NPC_CheckSurrender: enemy->enemy == NPC). MP set it only when a player's
+		// saber deflected a shot. Players among themselves: no.
+		if (targ->client && attacker && attacker->client && targ != attacker)
+		{
+			if (targ->s.number < MAX_CLIENTS && attacker->NPC)
+			{
+				if (!targ->enemy || targ->enemy->s.weapon != WP_SABER || attacker->s.weapon == WP_SABER)
+				{
+					if (attacker->enemy == targ || attacker->client->playerTeam != targ->client->playerTeam)
+					{
+						targ->enemy = attacker;
+					}
+				}
+			}
+			else if (attacker->s.number < MAX_CLIENTS && targ->NPC && !targ->NPC->timeOfDeath
+				&& (mod == MOD_SABER || attacker->s.weapon != WP_SABER || !attacker->enemy || attacker->enemy->s.weapon != WP_SABER)
+				&& targ->client->playerTeam != attacker->client->playerTeam)
+			{
+				attacker->enemy = targ;
+			}
+		}
+
+		// as SP: an NPC who is surrendering (NPC_Surrender) goes down with one hit - not Boba Fett or Jango (SP also
+		// leaves out its Mandalorian class, which MP does not have)
+		if (targ->health > 0 && targ->NPC && targ->NPC->surrenderTime > level.time && targ->client
+			&& targ->client->NPC_class != CLASS_BOBAFETT && targ->client->NPC_class != CLASS_JANGO
+			&& targ->client->NPC_class != CLASS_JANGODUAL)
+		{
+			targ->health = 0;
+			targ->client->ps.stats[STAT_HEALTH] = 0;
 		}
 
 		//We want to go ahead and set gPainHitLoc regardless of if we have a pain func,
@@ -10286,15 +10503,24 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 			}
 			s_die_gun_shot = gun_shot;
 			{
+				extern int g_deathScriptEnt;	// (shared/game/NPC_utils.c G_ActivateBehavior)
 				const qboolean killed_now = targ->client && targ->client->ps.pm_type != PM_DEAD ? qtrue : qfalse;
+				g_deathScriptEnt = -1;
 				targ->die(targ, inflictor, attacker, take, mod);
 				if (killed_now)
 				{
 					G_DeathImpulse(targ, inflictor, dir, take, dflags, mod); // impact-driven death (2026-11-04)
 				}
+				s_die_gun_shot = GUN_SHOT_NONE;
+				// the death script once, as SP (which runs it only from the die functions): not again when the die
+				// function ran it already (player_die - an NPC's death script ran twice: lando_death said "mission
+				// failed" twice), and not for a hit on a corpse or wreck (every shot at dead Lando ran it once more; a
+				// death script that counts counted on). 2026-12-10
+				if (alive_before && targ->inuse && g_deathScriptEnt != targ->s.number)
+				{
+					G_ActivateBehavior(targ, BSET_DEATH);
+				}
 			}
-			s_die_gun_shot = GUN_SHOT_NONE;
-			G_ActivateBehavior(targ, BSET_DEATH);
 			return;
 		}
 		if (targ->pain)

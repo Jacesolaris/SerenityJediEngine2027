@@ -100,3 +100,11 @@ void FX_RocketProjectileThink(centity_t* cent, const struct weaponInfo_s* weapon
 void FX_RocketAltProjectileThink(centity_t* cent, const struct weaponInfo_s* weapon);
 void FX_RocketHitWall(vec3_t origin, vec3_t normal);
 void FX_RocketHitPlayer(vec3_t origin, vec3_t normal, qboolean humanoid);
+
+// SP's AT-ST weapons (fx_atst.c, 2026-12-11)
+void FX_ATSTRegister(int weapon);
+void FX_ATSTMainProjectileThink(centity_t* cent, const struct weaponInfo_s* weapon);
+void FX_ATSTSideMainProjectileThink(centity_t* cent, const struct weaponInfo_s* weapon);
+void FX_ATSTSideAltProjectileThink(centity_t* cent, const struct weaponInfo_s* weapon);
+void FX_ATSTHitWall(int weapon, vec3_t origin, vec3_t normal, qboolean alt_fire);
+void FX_ATSTHitPlayer(int weapon, vec3_t origin, vec3_t normal, qboolean humanoid, qboolean alt_fire);

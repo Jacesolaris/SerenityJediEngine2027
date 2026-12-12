@@ -8518,6 +8518,25 @@ void PM_TorsoAnimation()
 		weaponBusy = qtrue;
 	}
 
+	// The pistol walk (Jace 2026-12-12, the same in SP and MP): the legs walk with BOTH_WALK_PISTOL, the upper body plays
+	// BOTH_WALK8 over it - not the whole aimed pistol clip. One pistol (two have their own walk), not while aiming (walk +
+	// block), shooting, a held torso anim or a grip / lightning; anyone who walks with it (player and NPCs)
+	if (pm->ps->legsAnim == BOTH_WALK_PISTOL
+		&& (pm->ps->weapon == WP_BLASTER_PISTOL || pm->ps->weapon == WP_BRYAR_PISTOL)
+		&& !(pm->gent && pm->gent->weaponModel[1] > 0)
+		&& !is_walking_and_blocking
+		&& !(pm->ps->forcePowersActive & (1 << FP_GRIP | 1 << FP_LIGHTNING | 1 << FP_GRASP))
+		&& pm->ps->weaponTime <= 0 && pm->ps->torsoAnimTimer <= 0 && !(pm->cmd.buttons & (BUTTON_ATTACK | BUTTON_ALT_ATTACK))
+		&& PM_HasAnimation(pm->gent, BOTH_WALK8))
+	{
+		PM_SetAnim(pm, SETANIM_TORSO, BOTH_WALK8, SETANIM_FLAG_NORMAL);
+		if (pm->ps->communicatingflags & (1u << CF_AIMINGGUN))
+		{
+			PM_RemoveGunnerAimFlag(qtrue);
+		}
+		return;
+	}
+
 	// the player in one of his aimed weapon gaits (the gun held on target): the upper body plays the whole clip in every
 	// weapon state, also while and after shooting - no aim pose, no fixed walking pose over it (DH 2026-11-29). A held
 	// anim (reload, weapon change, pain) still runs out first (SETANIM_FLAG_NORMAL); aim mode and force powers as before
@@ -9499,7 +9518,7 @@ void PM_TorsoAnimation()
 					}
 					break;
 
-				// (DH 2026-12-10) the stun baton is aimed and held like the bowcaster (MD9 SP): its own case is gone
+					// (DH 2026-12-10) the stun baton is aimed and held like the bowcaster (MD9 SP): its own case is gone
 				case WP_STUN_BATON:
 				case WP_BLASTER:
 				case WP_BOWCASTER:

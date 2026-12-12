@@ -802,6 +802,12 @@ static qboolean turretG2_find_enemies(gentity_t* self)
 			}
 		}
 
+		// SP's side: never the NPCs (or players) of the turret's own NPC team (SP turret_find_enemies, noDamageTeam)
+		if (self->turretNPCTeam && target->client && (int)target->client->playerTeam == self->turretNPCTeam - 1)
+		{
+			continue;
+		}
+
 		if (!trap->InPVS(org2, target->r.currentOrigin))
 		{
 			continue;
@@ -1168,6 +1174,25 @@ void finish_spawning_turretG2(gentity_t* base)
 
 	base->s.eType = ET_GENERAL;
 
+	// SP's misc_turret is on a side (2026-12-12, Jace: the wall turrets shot the enemy NPCs): the enemy's unless its "team"
+	// key names another (SP: noDamageTeam, TEAM_ENEMY by default), and it never shoots that side's NPCs - only the
+	// players and their allies. Not in Siege, whose turrets go by the MP teams (teamnodmg / alliedteam) as before
+	base->turretNPCTeam = 0;
+	if (level.gametype != GT_SIEGE)
+	{
+		int npcTeam = NPCTEAM_ENEMY;
+
+		if (base->team && base->team[0])
+		{
+			const int named = G_NPCTeamForName(base->team);
+
+			if (named >= 0)
+			{
+				npcTeam = named;
+			}
+		}
+		base->turretNPCTeam = npcTeam + 1;
+	}
 	if (base->team && base->team[0] && //level.gametype == GT_SIEGE &&
 		!base->teamnodmg)
 	{

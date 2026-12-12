@@ -400,6 +400,41 @@ static inline int SaberSlice_PlaneFromBone(const float m[3][4], const float* bon
 	return 1;
 }
 
+// A cut's OWNERS (as single player, code/rd-common/tr_types.h). Which of the bones that hang on the cut region go WHOLE
+// with the cut-away side was decided by the renderer: for every entity by itself, the first time it drew the cut, from
+// the pose of that moment. A piece decided its body's earlier cuts once more, in the pose the body had fallen into by
+// then, and a client that first saw the body after the cut decided from the pose it lay in: an arm could be drawn on
+// the body and on a piece, or on neither.
+// Now the SERVER decides at the cut (g_combat.c G_SaberSliceOwners, bg_sliceowned.cpp BG_SliceOwnersDecide), from
+// the pose of the cut, with the renderer's own rules (tr_saberslice.h R_SliceDecide), and sends the decision on the
+// cut's piece next to the cut's plane: entityState_t::angles2[1] and [2] (the plane is origin2 + angles2[0]). Every
+// client keeps it with the cut (centity_t::saberSliceOwned, inherited by the body's later pieces) and gives it to the
+// renderer in refEntity_t::sliceOwned.
+// The bits: bit k = the k-th "decision bone" of that cut on that skeleton goes with the cut-away side
+// (tr_saberslice.h R_SliceCutSetup: the bones the old rule asked "which side is its joint on", in bone order).
+// A float holds 24 bits as a whole number exactly: [0] = 0x800000 (decided) + bits 0..22, [1] = bits 23..46.
+// Both floats 0: not decided (an older server, g_saberSliceOwned 0) - the renderer decides as before.
+#define SABERSLICE_OWNED		1
+#define SABERSLICE_OWNED_BITS	47
+
+static inline void SaberSlice_OwnedToFloats(const unsigned long long bits, float* two)
+{
+	two[0] = (float)(0x800000 | (int)(bits & 0x7fffff));
+	two[1] = (float)(int)(bits >> 23 & 0xffffff);
+}
+
+// 1: the cut has its owners in 'bits'. 0: not decided
+static inline int SaberSlice_OwnedFromFloats(const float* two, unsigned long long* bits)
+{
+	const int low = (int)two[0];
+	if (two[0] < 8388608.0f || two[0] > 16777215.0f || two[1] < 0.0f || two[1] > 16777215.0f)
+	{
+		return 0;
+	}
+	*bits = (unsigned long long)(low & 0x7fffff) | (unsigned long long)((int)two[1] & 0xffffff) << 23;
+	return 1;
+}
+
 // refdef flags
 #define RDF_NOWORLDMODEL	1		// used for player configuration screen
 #define RDF_HYPERSPACE		4		// teleportation effect
@@ -622,6 +657,7 @@ typedef struct refEntity_s
 	float slicePlane[MAX_SABER_SLICES][4]; // world space normal + dist, the positive side is cut away
 	int sliceInvert; // bit i set: show ONLY the cut-away side of slice i (the flying piece)
 	float sliceHeat; // 1 = fresh glowing cut, 0 = cooled down
+	float sliceOwned[MAX_SABER_SLICES][2]; // per cut: who goes with the cut-away side, decided by the server at the cut (SaberSlice_OwnedFromFloats); 0 0 = not decided
 } refEntity_t;
 
 /*

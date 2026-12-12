@@ -37,37 +37,37 @@ POSSIBILITY OF SUCH DAMAGE.
 /* test if LPC coefficients are stable (all poles within unit circle)   */
 /* this code is based on silk_a2k_FLP()                                 */
 silk_float silk_LPC_inverse_pred_gain_FLP(  /* O    return inverse prediction gain, energy domain               */
-    const silk_float    *A,                 /* I    prediction coefficients [order]                             */
-    opus_int32          order               /* I    prediction order                                            */
+	const silk_float* A,                 /* I    prediction coefficients [order]                             */
+	opus_int32          order               /* I    prediction order                                            */
 )
 {
-    opus_int   k, n;
-    double     invGain, rc, rc_mult1, rc_mult2, tmp1, tmp2;
-    silk_float Atmp[ SILK_MAX_ORDER_LPC ];
+	opus_int   k, n;
+	double     invGain, rc, rc_mult1, rc_mult2, tmp1, tmp2;
+	silk_float Atmp[SILK_MAX_ORDER_LPC];
 
-    silk_memcpy( Atmp, A, order * sizeof(silk_float) );
+	silk_memcpy(Atmp, A, order * sizeof(silk_float));
 
-    invGain = 1.0;
-    for( k = order - 1; k > 0; k-- ) {
-        rc = -Atmp[ k ];
-        rc_mult1 = 1.0f - rc * rc;
-        invGain *= rc_mult1;
-        if( invGain * MAX_PREDICTION_POWER_GAIN < 1.0f ) {
-            return 0.0f;
-        }
-        rc_mult2 = 1.0f / rc_mult1;
-        for( n = 0; n < (k + 1) >> 1; n++ ) {
-            tmp1 = Atmp[ n ];
-            tmp2 = Atmp[ k - n - 1 ];
-            Atmp[ n ]         = (silk_float)( ( tmp1 - tmp2 * rc ) * rc_mult2 );
-            Atmp[ k - n - 1 ] = (silk_float)( ( tmp2 - tmp1 * rc ) * rc_mult2 );
-        }
-    }
-    rc = -Atmp[ 0 ];
-    rc_mult1 = 1.0f - rc * rc;
-    invGain *= rc_mult1;
-    if( invGain * MAX_PREDICTION_POWER_GAIN < 1.0f ) {
-        return 0.0f;
-    }
-    return (silk_float)invGain;
+	invGain = 1.0;
+	for (k = order - 1; k > 0; k--) {
+		rc = -Atmp[k];
+		rc_mult1 = 1.0f - rc * rc;
+		invGain *= rc_mult1;
+		if (invGain * MAX_PREDICTION_POWER_GAIN < 1.0f) {
+			return 0.0f;
+		}
+		rc_mult2 = 1.0f / rc_mult1;
+		for (n = 0; n < (k + 1) >> 1; n++) {
+			tmp1 = Atmp[n];
+			tmp2 = Atmp[k - n - 1];
+			Atmp[n] = (silk_float)((tmp1 - tmp2 * rc) * rc_mult2);
+			Atmp[k - n - 1] = (silk_float)((tmp2 - tmp1 * rc) * rc_mult2);
+		}
+	}
+	rc = -Atmp[0];
+	rc_mult1 = 1.0f - rc * rc;
+	invGain *= rc_mult1;
+	if (invGain * MAX_PREDICTION_POWER_GAIN < 1.0f) {
+		return 0.0f;
+	}
+	return (silk_float)invGain;
 }

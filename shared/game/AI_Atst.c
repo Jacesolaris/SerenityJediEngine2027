@@ -43,9 +43,8 @@ void NPC_ATST_Precache(void)
 	G_SoundIndex("sound/chars/atst/atst_damaged1");
 	G_SoundIndex("sound/chars/atst/atst_damaged2");
 
-#ifdef SP_GAME
-	RegisterItem(SHR_FindItemForWeapon(WP_ATST_MAIN)); //precache the weapon
-#endif
+	RegisterItem(SHR_FindItemForWeapon(WP_ATST_MAIN)); //precache the weapon (MP too since 2026-12-11)
+	RegisterItem(SHR_FindItemForWeapon(WP_ATST_SIDE));
 	RegisterItem(SHR_FindItemForWeapon(WP_BOWCASTER)); //precache the weapon
 	RegisterItem(SHR_FindItemForWeapon(WP_ROCKET_LAUNCHER)); //precache the weapon
 
@@ -227,16 +226,12 @@ static void ATST_Attack(void)
 	switch (distRate)
 	{
 	case DIST_MELEE:
-#ifdef SP_GAME
-		NPC_ChangeWeapon(WP_ATST_MAIN);
-#endif
+		NPC_ChangeWeapon(WP_ATST_MAIN); // (MP has SP's AT-ST weapons since 2026-12-11)
 		break;
 
 	case DIST_LONG:
 
-#ifdef SP_GAME
 		NPC_ChangeWeapon(WP_ATST_SIDE);
-#endif
 
 		// See if the side weapons are there
 		blasterTest = SHR_GetSurfaceRenderStatus(NPCS.NPC, "head_light_blaster_cann");

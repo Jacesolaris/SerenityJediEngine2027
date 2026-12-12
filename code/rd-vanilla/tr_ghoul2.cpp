@@ -4533,6 +4533,40 @@ bool R_MeshClothVisible(const float from[3], const float to[3])
 	return trc.startsolid || trc.fraction >= 0.99f;
 }
 
+// R_IsOutside on a map without inside / outside weather brushes (tr_WorldEffects.cpp): open sky straight above the
+// point - nothing solid up to the sky, or the sky surface itself. The same test as MP's game (bg_weather.c
+// BG_WeatherPointOutside), with the server's world and its solid entities (a roof can be a func_static).
+// A map without any sky surface (hoth3, t3_stamp): all of it outside, as before (MC_SkyAboveCached).
+bool R_WeatherSkyAbove(const vec3_t pos)
+{
+	if (!tr.world)
+	{
+		return false;
+	}
+	return MC_SkyAboveCached(pos, tr.world, ri.Milliseconds(), [](const float* p)
+		{
+			const vec3_t start = { p[0], p[1], p[2] };
+			const vec3_t end = { p[0], p[1], p[2] + 16384.0f };
+			trace_t trc;
+			ri.SV_Trace(&trc, start, nullptr, nullptr, end, ENTITYNUM_NONE, CONTENTS_SOLID, G2_NOCOLLIDE, 0);
+			if (trc.startsolid || trc.allsolid)
+			{
+				return false;
+			}
+			return trc.fraction >= 1.0f || (trc.surfaceFlags & SURF_SKY) != 0;
+		}, []()
+			{
+				for (int i = 0; i < tr.world->numShaders; i++)
+				{
+					if (tr.world->shaders[i].surfaceFlags & SURF_SKY)
+					{
+						return true;
+					}
+				}
+				return false;
+			});
+}
+
 // r_meshClothWeatherWind: the map's weather wind (wind zones, constant wind - weather files, r_we) blows
 // the cloth too, outside only. 1 = as the weather says, other values scale it, 0 = off.
 bool R_GetWindVector(vec3_t windVector, vec3_t atpoint);
@@ -4920,7 +4954,7 @@ static void MC_BreezeInside(const trRefEntity_t* ent, mcParams_t& prm)
 // with or without wind. The radii are scaled with the model where it is drawn more than MC_SHAPE_SCALE_OFF off its
 // size; the main characters (Vader 113 %, Dooku 107 %, Kylo 105 %, Sidious 96 %) keep their shapes as tuned.
 static const float MC_SHAPE_SCALE_OFF = 0.2f;
-static cvar_t* s_mcShapeScaleCv = nullptr;	// r_meshClothShapeScale (made by MC_ShapeScale, read by the nearby-characters list)
+static cvar_t* s_mcShapeScaleCv = nullptr;	// r_meshClothShapeScale (made by MC_ShapeScaleCvar, read by MC_ShapeScale and the nearby-characters list)
 // the factor itself: the size the entity is drawn at where it is more than MC_SHAPE_SCALE_OFF off, else 1
 static float MC_ShapeScaleOf(const trRefEntity_t* ent)
 {
@@ -4929,13 +4963,20 @@ static float MC_ShapeScaleOf(const trRefEntity_t* ent)
 	if (ent->e.modelScale[2] > s) s = ent->e.modelScale[2];
 	return s <= 0.0f || fabsf(s - 1.0f) <= MC_SHAPE_SCALE_OFF ? 1.0f : s;
 }
+// made on the main thread (RB_MeshClothPrepare): MC_ShapeScale runs on the job workers, and two of them making the
+// cvar at once (the first frame with two caped characters) took the same free cvar slot twice - the cvar list then
+// ran in a circle: the game hung, and the next config write (Cvar_Sort) crashed. 2026-12-10
+static void MC_ShapeScaleCvar()
+{
+	if (!s_mcShapeScaleCv)
+	{
+		s_mcShapeScaleCv = ri.Cvar_Get("r_meshClothShapeScale", "1", CVAR_ARCHIVE_ND);
+	}
+}
+
 static void MC_ShapeScale(const trRefEntity_t* ent, mcCapsule_t* c, const int n)
 {
-	cvar_t*& ss = s_mcShapeScaleCv;
-	if (!ss)
-	{
-		ss = ri.Cvar_Get("r_meshClothShapeScale", "1", CVAR_ARCHIVE_ND);
-	}
+	const cvar_t* ss = s_mcShapeScaleCv;	// (made by MC_ShapeScaleCvar: this runs on the job workers)
 	if (!ss || ss->value <= 0.0f || n <= 0)
 	{
 		return;
@@ -5843,6 +5884,7 @@ static bool RB_MeshClothPrepare(CBoneCache* bones, const mdxmSurface_t* surface,
 	vec3_t hips;
 	const bool hipsOk = MC_HipsWorld(bones, ent, cp.lk, hips);
 	MC_FloorUnder(ent, timeMs, prm, hipsOk ? hips : nullptr);	// DH r_meshClothFloorBody: where the body is drawn
+	MC_ShapeScaleCvar();	// here, on the main thread: RB_MeshClothRun's MC_ShapeScale only reads it
 	cp.numOthers = MC_OthersNear(ent, cp.others);
 	cp.numBlades = MC_BladesNear(ent, cp.blades);
 	MC_AirAround(ent, bones, timeMs, prm, cp.blades, cp.numBlades);	// SJE r_meshClothTurbulence / BladeAir / Lee

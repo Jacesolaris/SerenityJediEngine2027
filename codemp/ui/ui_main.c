@@ -1601,7 +1601,7 @@ void UI_LoadMenus(const char* menuFile, const qboolean reset)
 	Com_Printf("--------------------- Client Initialization ---------------------\n");
 	Com_Printf("-----------------------------------------------------------------\n");
 	Com_Printf("---------- genuine SerenityJediEngine-(Solaris Edition)MP--------\n");
-	Com_Printf("---------------------Build date 09/12/2026-----------------------\n"); // build date
+	Com_Printf("---------------------Build date 12/12/2026-----------------------\n"); // build date
 	Com_Printf("---------------------------Build 02------------------------------\n");
 	Com_Printf("-----------------------------------------------------------------\n");
 	Com_Printf("------------------------LightSaber-------------------------------\n");
@@ -8337,6 +8337,54 @@ static void UI_RunMenuScript(char** args)
 				}
 			}
 		}
+		else if (Q_stricmp(name, "adminSyncGametype") == 0)
+		{
+			// The admin menu's change map panel (2026-12-11): its game type selector (UI_NETGAMETYPE) starts at the game
+			// being played, the map list shows that game type's maps and the map being played is picked. Changing the game
+			// type there lists that type's maps (UI_NetGameType_HandleKey); "Adminchangemap" sends the type with the map.
+			char info[MAX_INFO_STRING] = { 0 };
+			const char* mapName;
+			int gametype, gt = 0, sel = 0, shown = 0;
+
+			trap->GetConfigString(CS_SERVERINFO, info, sizeof info);
+			gametype = atoi(Info_ValueForKey(info, "g_gametype"));
+			mapName = Info_ValueForKey(info, "mapname");
+			for (gt = 0; gt < uiInfo.numGameTypes; gt++)
+			{
+				if (uiInfo.gameTypes[gt].gtEnum == gametype)
+				{
+					trap->Cvar_Set("ui_netGametype", va("%d", gt));
+					trap->Cvar_Update(&ui_netGametype);
+					trap->Cvar_Set("ui_actualNetGametype", va("%d", gametype));
+					trap->Cvar_Update(&ui_actualNetGametype);
+					break;
+				}
+			}
+			UI_MapCountByGameType(qfalse);
+			for (int i = 0; i < uiInfo.mapCount; i++)
+			{
+				if (!uiInfo.mapList[i].active)
+				{
+					continue;
+				}
+				if (mapName[0] && !Q_stricmp(uiInfo.mapList[i].mapLoadName, mapName))
+				{
+					sel = shown;
+					break;
+				}
+				shown++;
+			}
+			Menu_SetFeederSelection(NULL, FEEDER_ALLMAPS, sel, "ingame_admin");
+			// the new map's NPCs and bots start as they are now (2026-12-12): g_allowNPC and bot_minplayers from the
+			// server info (as the launcher's Allow NPCs / Bots rows)
+			{
+				const char* npc = Info_ValueForKey(info, "g_allowNPC");
+				const char* bots = Info_ValueForKey(info, "bot_minplayers");
+
+				trap->Cvar_Set("ui_adminAllowNPC", npc[0] ? (atoi(npc) ? "1" : "0") : "1");
+				trap->Cvar_Set("ui_adminBots", bots[0] ? va("%d", atoi(bots)) : "0");
+			}
+		}
 		else if (Q_stricmp(name, "resetmaplist") == 0)
 		{
 			menuDef_t* menu = NULL;
@@ -8383,7 +8431,10 @@ static void UI_RunMenuScript(char** args)
 		{
 			if (ui_netGametype.integer >= 0 && ui_netGametype.integer < uiInfo.numGameTypes && ui_currentNetMap.integer >= 0 && ui_currentNetMap.integer < uiInfo.mapCount)
 			{
-				trap->Cmd_ExecuteText(EXEC_APPEND, va("Adminchangemap %i %s\n", uiInfo.gameTypes[ui_netGametype.integer].gtEnum, uiInfo.mapList[ui_currentNetMap.integer].mapLoadName));
+				// with the panel's Allow NPCs and Bots (2026-12-12, as the launcher)
+				trap->Cmd_ExecuteText(EXEC_APPEND, va("Adminchangemap %i %s %i %i\n", uiInfo.gameTypes[ui_netGametype.integer].gtEnum,
+					uiInfo.mapList[ui_currentNetMap.integer].mapLoadName, trap->Cvar_VariableValue("ui_adminAllowNPC") ? 1 : 0,
+					(int)trap->Cvar_VariableValue("ui_adminBots")));
 			}
 		}
 		else if (Q_stricmp(name, "AdminMenuPunish") == 0)

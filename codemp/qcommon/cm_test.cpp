@@ -412,7 +412,11 @@ void CM_AdjustAreaPortalState(const int area1, const int area2, const qboolean o
 		cmg.areaPortals[area2 * cmg.numAreas + area1]--;
 		if (cmg.areaPortals[area2 * cmg.numAreas + area1] < 0)
 		{
-			Com_Error(ERR_DROP, "CM_AdjustAreaPortalState: negative reference count");
+			// A portal closed once more than it was opened stays closed; it is not a reason to end the game
+			// for every player on the server. The line stays red so the cause still gets found.
+			cmg.areaPortals[area1 * cmg.numAreas + area2] = 0;
+			cmg.areaPortals[area2 * cmg.numAreas + area1] = 0;
+			Com_Printf(S_COLOR_RED"ERROR: CM_AdjustAreaPortalState: negative reference count (areas %d %d)\n", area1, area2);
 		}
 	}
 

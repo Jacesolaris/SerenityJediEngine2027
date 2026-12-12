@@ -1,10 +1,8 @@
-
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
 
 #include "rnnoise_data.h"
-
 
 #ifndef USE_WEIGHTS_FILE
 
@@ -3133,7 +3131,6 @@ static const float conv1_weights_float[24960] = {
 0.010056824423372746,-0.013193126767873764,-0.0019260201370343566,-0.028429299592971802,-0.041973624378442764,-0.00408563669770956,0.018596958369016647,0.00334305502474308
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -3158,7 +3155,6 @@ static const float conv1_bias[128] = {
 0.16941644251346588,-0.43376046419143677,-0.10243357717990875,0.07745698094367981,-0.43685561418533325,0.1849045604467392,-0.3470224440097809,0.0679205134510994,
 0.048307865858078,0.3506048023700714,0.42989781498908997,-0.11881612241268158,-0.3236740827560425,-0.03669966384768486,-0.04257078468799591,-0.16305109858512878
 };
-
 
 #endif /* USE_WEIGHTS_FILE */
 
@@ -21601,7 +21597,6 @@ static const opus_int8 conv2_weights_int8[147456] = {
 12,-27,-15,-10,17,-71,1,23
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -21663,7 +21658,6 @@ static const float conv2_subias[384] = {
 -0.876691922545433,-1.4351377915591002,-2.183006042614579,0.2035339022986591,1.8951488565653563,0.4500512311933562,0.7475766893476248,-0.5573420652654022
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -21721,7 +21715,6 @@ static const float conv2_scale[384] = {
 2.2053043721825816e-05,2.212279287050478e-05,3.239469151594676e-05,2.4922708689700812e-05,2.608077193144709e-05,1.4807609659328591e-05,2.8827251298935153e-05,2.03460604097927e-05
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -21778,7 +21771,6 @@ static const float conv2_bias[384] = {
 0.12099697440862656,0.07403961569070816,-0.01470168586820364,-0.16425389051437378,-0.02218206413090229,-0.14348377287387848,0.02464013174176216,0.07311496883630753,
 -0.10368862748146057,-0.10900913178920746,-0.13417136669158936,-0.0844978466629982,-0.025960812345147133,0.13223549723625183,0.07394147664308548,0.07572558522224426
 };
-
 
 #endif /* USE_WEIGHTS_FILE */
 
@@ -40221,7 +40213,6 @@ static const opus_int8 gru1_input_weights_int8[147456] = {
 -123,6,45,6,-47,-32,-54,10
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -40829,7 +40820,6 @@ static const int gru1_input_weights_idx[4752] = {
 316,324,332,340,352,356,372,380
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -40982,7 +40972,6 @@ static const float gru1_input_subias[1152] = {
 0.2268245832528919,0.1313031984027475,0.7087185129057616,-0.06401809817180037,0.6437333081848919,-1.3601791863329709,-0.8241057135164738,-0.27384652150794864,
 -0.017570102587342262,-1.3010686964262277,0.3527780785225332,0.29799426486715674,-0.4432524988660589,2.0044737302232534,1.3502263957634568,-0.1780489447992295
 };
-
 
 #endif /* USE_WEIGHTS_FILE */
 
@@ -41137,7 +41126,6 @@ static const float gru1_input_scale[1152] = {
 1.3824801499140449e-05,1.4430158444156405e-05,2.032278098340612e-05,1.377874559693737e-05,1.3987219062983058e-05,1.8249946151627228e-05,1.5385896404040977e-05,1.126238566939719e-05
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -41291,7 +41279,6 @@ static const float gru1_input_bias[1152] = {
 0.019300643354654312,0.051412343978881836,-0.1582585573196411,0.04425867274403572,-0.09330625832080841,-0.060635410249233246,-0.12895828485488892,-0.0664837509393692
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -41444,7 +41431,6 @@ static const float gru1_recurrent_weights_diag[1152] = {
 0.5160872340202332,-0.28130802512168884,-0.3136031925678253,0.3902844786643982,-0.11022263020277023,-0.10587707906961441,-0.030908633023500443,-0.18807287514209747,
 -0.3339727818965912,-0.39244675636291504,-0.8380229473114014,-0.29945215582847595,-0.31018882989883423,-0.15062962472438812,-0.2620232403278351,0.42518630623817444
 };
-
 
 #endif /* USE_WEIGHTS_FILE */
 
@@ -59887,7 +59873,6 @@ static const opus_int8 gru1_recurrent_weights_int8[147456] = {
 28,-73,0,-54,6,24,44,0
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -60495,7 +60480,6 @@ static const int gru1_recurrent_weights_idx[4752] = {
 328,332,344,348,352,364,372,380
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -60648,7 +60632,6 @@ static const float gru1_recurrent_subias[1152] = {
 -0.3085029795765877,-0.28107342263683677,-0.05093675199896097,-0.7640271503478289,-0.8395052216947079,-0.4955183560959995,1.5856024511158466,1.808431797195226,
 0.25591485598124564,0.8621385954320431,0.2020324133336544,1.8093500519171357,1.3582943342626095,1.301597653888166,0.3338915756903589,-2.218981714453548
 };
-
 
 #endif /* USE_WEIGHTS_FILE */
 
@@ -60803,7 +60786,6 @@ static const float gru1_recurrent_scale[1152] = {
 2.0706353097921237e-05,2.433174813631922e-05,5.1957526011392474e-05,2.785509241221007e-05,3.287762956460938e-05,3.378949986654334e-05,2.7629357646219432e-05,3.9288126572500914e-05
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -60956,7 +60938,6 @@ static const float gru1_recurrent_bias[1152] = {
 0.09625907987356186,-0.04628089442849159,-0.03193921968340874,0.0848008468747139,0.32726237177848816,-0.03117128275334835,0.015528272837400436,-0.10740619897842407,
 0.06394625455141068,0.08651545643806458,0.01727145165205002,0.09007807075977325,-0.06136173754930496,-0.028695013374090195,-0.02401912771165371,-0.058488424867391586
 };
-
 
 #endif /* USE_WEIGHTS_FILE */
 
@@ -79399,7 +79380,6 @@ static const opus_int8 gru2_input_weights_int8[147456] = {
 26,-3,52,24,33,16,-19,4
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -80007,7 +79987,6 @@ static const int gru2_input_weights_idx[4752] = {
 324,328,332,348,364,372,376,380
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -80160,7 +80139,6 @@ static const float gru2_input_subias[1152] = {
 0.3170633551198989,-0.3523639030754566,-0.042690533213317394,-0.7651042086072266,1.0054531281348318,1.271471990563441,-0.9406490624533035,1.5528591936454177,
 -1.6191519857384264,-0.6045608636923134,-1.000832776306197,-1.1058679507113993,0.7640090596396476,-0.551358803641051,0.3369030663743615,-1.5323120807297528
 };
-
 
 #endif /* USE_WEIGHTS_FILE */
 
@@ -80315,7 +80293,6 @@ static const float gru2_input_scale[1152] = {
 1.9240373148932122e-05,2.075660268019419e-05,2.2260110199567862e-05,1.9124858226859942e-05,2.609387411212083e-05,2.2601987438974902e-05,1.7356021999148652e-05,1.7418557035853155e-05
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -80469,7 +80446,6 @@ static const float gru2_input_bias[1152] = {
 0.05955129489302635,0.041280824691057205,-0.02550601214170456,-0.01288234069943428,0.01174874510616064,-0.06338190287351608,-0.011362854391336441,-0.014772533439099789
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -80622,7 +80598,6 @@ static const float gru2_recurrent_weights_diag[1152] = {
 -0.4773745536804199,-0.1313380002975464,-0.061090853065252304,-0.47335299849510193,0.2131015509366989,-0.2217330038547516,-0.11774041503667831,0.11905794590711594,
 -0.4847154915332794,0.18942710757255554,-0.0308183953166008,0.410123348236084,-0.3343299627304077,-0.23947638273239136,0.125,0.07907097041606903
 };
-
 
 #endif /* USE_WEIGHTS_FILE */
 
@@ -99065,7 +99040,6 @@ static const opus_int8 gru2_recurrent_weights_int8[147456] = {
 3,-7,-4,10,19,0,21,-50
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -99673,7 +99647,6 @@ static const int gru2_recurrent_weights_idx[4752] = {
 336,344,348,352,356,360,368,372
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -99826,7 +99799,6 @@ static const float gru2_recurrent_subias[1152] = {
 0.8575416947714984,0.6969271721318364,3.256300185341388,-1.9448152121622115,1.745517484843731,-1.0584216751158237,-1.645635236054659,2.315421872306615,
 1.3575498086865991,-1.7739022742025554,-1.4442023180890828,2.6469778399914503,-1.2103089755401015,0.10686416178941727,1.1604298371821642,0.5362166129052639
 };
-
 
 #endif /* USE_WEIGHTS_FILE */
 
@@ -99981,7 +99953,6 @@ static const float gru2_recurrent_scale[1152] = {
 3.0715302273165435e-05,3.500235470710322e-05,3.399089109734632e-05,3.065686178160831e-05,3.731048491317779e-05,3.851998917525634e-05,3.2867788831936195e-05,4.570122473523952e-05
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -100134,7 +100105,6 @@ static const float gru2_recurrent_bias[1152] = {
 0.014212273992598057,0.11712541431188583,0.023744171485304832,-0.04022161662578583,0.02203529328107834,0.04249420017004013,0.023810934275388718,0.08092126995325089,
 0.12098243832588196,0.07978742569684982,0.0019401253666728735,0.07731965184211731,-0.011485825292766094,-0.04968107491731644,0.03339335322380066,0.008047574199736118
 };
-
 
 #endif /* USE_WEIGHTS_FILE */
 
@@ -118577,7 +118547,6 @@ static const opus_int8 gru3_input_weights_int8[147456] = {
 18,8,-9,10,33,-1,-28,8
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -119185,7 +119154,6 @@ static const int gru3_input_weights_idx[4752] = {
 320,332,348,352,356,364,368,380
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -119338,7 +119306,6 @@ static const float gru3_input_subias[1152] = {
 -0.37119239172898233,-0.20472328178584576,0.40317124366993085,-0.14342661970295012,1.053120088763535,-0.7846286701969802,1.5772129553370178,-0.7328230605926365,
 -0.8513266472145915,-2.1015276852995157,-2.053292708005756,-1.8205902148038149,-1.4552691243588924,-0.6656267452053726,0.7563388221897185,-1.1142219647299498
 };
-
 
 #endif /* USE_WEIGHTS_FILE */
 
@@ -119493,7 +119460,6 @@ static const float gru3_input_scale[1152] = {
 3.1003295589471236e-05,2.6240724764647894e-05,2.0394685634528287e-05,5.809060894534923e-05,2.162064629374072e-05,1.9653056369861588e-05,2.604573091957718e-05,2.284043875988573e-05
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -119647,7 +119613,6 @@ static const float gru3_input_bias[1152] = {
 -0.012656491249799728,0.1546235978603363,-0.030405113473534584,0.023786576464772224,0.01649150624871254,0.008276572450995445,-0.10038337856531143,0.06637746840715408
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -119800,7 +119765,6 @@ static const float gru3_recurrent_weights_diag[1152] = {
 -0.09514843672513962,-0.3942125141620636,0.09118887037038803,0.06251532584428787,-0.14251893758773804,-0.08969377726316452,-0.3057858645915985,-0.29409167170524597,
 -0.23690566420555115,-0.4355430006980896,0.7477240562438965,-0.15334446728229523,-0.1410885453224182,0.026631182059645653,0.27157631516456604,-0.12085511535406113
 };
-
 
 #endif /* USE_WEIGHTS_FILE */
 
@@ -138243,7 +138207,6 @@ static const opus_int8 gru3_recurrent_weights_int8[147456] = {
 -1,-5,0,0,38,-53,-44,0
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -138851,7 +138814,6 @@ static const int gru3_recurrent_weights_idx[4752] = {
 300,308,316,320,328,336,344,380
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -139004,7 +138966,6 @@ static const float gru3_recurrent_subias[1152] = {
 -1.7368836216628551,0.5730814132839441,-0.38214923767372966,-1.3457714579999447,-1.4207874261774123,-0.26847736770287156,0.35709404945373535,0.46105027198791504,
 -1.2785100946202874,-0.929355975240469,-2.087973632849753,-0.6819565929472446,0.14861504267901182,0.1637885281816125,-2.828461531084031,-0.5079330252483487
 };
-
 
 #endif /* USE_WEIGHTS_FILE */
 
@@ -139159,7 +139120,6 @@ static const float gru3_recurrent_scale[1152] = {
 3.584274236345664e-05,4.150549284531735e-05,4.6358982217498124e-05,3.411752913962118e-05,3.976003426942043e-05,2.310530180693604e-05,4.523878305917606e-05,3.2685620681149885e-05
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -139312,7 +139272,6 @@ static const float gru3_recurrent_bias[1152] = {
 -0.035218000411987305,0.06854550540447235,0.00783171784132719,-0.03929620608687401,0.044630639255046844,-0.053186263889074326,0.020123528316617012,-0.13252204656600952,
 -0.0813266932964325,-0.04379475116729736,-0.05086721107363701,0.1456322968006134,-0.10386117547750473,-0.08269882202148438,0.003983811009675264,0.08151944726705551
 };
-
 
 #endif /* USE_WEIGHTS_FILE */
 
@@ -140859,7 +140818,6 @@ static const float dense_out_weights_float[12288] = {
 0.002999582327902317,0.02323131449520588,0.044954344630241394,0.015106767416000366,0.02393576316535473,-0.02764061465859413,0.015787901356816292,-0.007662732154130936
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -140872,7 +140830,6 @@ static const float dense_out_bias[32] = {
 -0.0245542973279953,0.07779137790203094,0.007236835081130266,0.032473769038915634,-0.01678004302084446,-0.040415648370981216,0.010957341641187668,-0.04663924127817154,
 -0.11306728422641754,-0.04293854907155037,-0.10044430196285248,-0.1271638423204422,-0.06862614303827286,-0.04081406071782112,-0.04869069159030914,-0.08995281159877777
 };
-
 
 #endif /* USE_WEIGHTS_FILE */
 
@@ -140931,7 +140888,6 @@ static const float vad_dense_weights_float[384] = {
 0.024128690361976624,0.007684212177991867,0.02416795678436756,0.09971079230308533,-0.056113120168447495,0.0674835667014122,-0.028241196647286415,0.007657004054635763
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
@@ -140942,177 +140898,176 @@ static const float vad_dense_bias[1] = {
 0.16132013499736786
 };
 
-
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef USE_WEIGHTS_FILE
 const WeightArray rnnoise_arrays[] = {
 #ifdef WEIGHTS_conv1_weights_float_DEFINED
-{"conv1_weights_float", WEIGHTS_conv1_weights_float_TYPE,sizeof(conv1_weights_float),conv1_weights_float},
+{ "conv1_weights_float", WEIGHTS_conv1_weights_float_TYPE,sizeof(conv1_weights_float),conv1_weights_float },
 #endif
 #ifdef WEIGHTS_conv1_bias_DEFINED
-{"conv1_bias", WEIGHTS_conv1_bias_TYPE,sizeof(conv1_bias),conv1_bias},
+{ "conv1_bias", WEIGHTS_conv1_bias_TYPE,sizeof(conv1_bias),conv1_bias },
 #endif
 #ifdef WEIGHTS_conv2_weights_int8_DEFINED
-{"conv2_weights_int8", WEIGHTS_conv2_weights_int8_TYPE,sizeof(conv2_weights_int8),conv2_weights_int8},
+{ "conv2_weights_int8", WEIGHTS_conv2_weights_int8_TYPE,sizeof(conv2_weights_int8),conv2_weights_int8 },
 #endif
 #ifdef WEIGHTS_conv2_weights_float_DEFINED
-{"conv2_weights_float", WEIGHTS_conv2_weights_float_TYPE,sizeof(conv2_weights_float),conv2_weights_float},
+{ "conv2_weights_float", WEIGHTS_conv2_weights_float_TYPE,sizeof(conv2_weights_float),conv2_weights_float },
 #endif
 #ifdef WEIGHTS_conv2_subias_DEFINED
-{"conv2_subias", WEIGHTS_conv2_subias_TYPE,sizeof(conv2_subias),conv2_subias},
+{ "conv2_subias", WEIGHTS_conv2_subias_TYPE,sizeof(conv2_subias),conv2_subias },
 #endif
 #ifdef WEIGHTS_conv2_scale_DEFINED
-{"conv2_scale", WEIGHTS_conv2_scale_TYPE,sizeof(conv2_scale),conv2_scale},
+{ "conv2_scale", WEIGHTS_conv2_scale_TYPE,sizeof(conv2_scale),conv2_scale },
 #endif
 #ifdef WEIGHTS_conv2_bias_DEFINED
-{"conv2_bias", WEIGHTS_conv2_bias_TYPE,sizeof(conv2_bias),conv2_bias},
+{ "conv2_bias", WEIGHTS_conv2_bias_TYPE,sizeof(conv2_bias),conv2_bias },
 #endif
 #ifdef WEIGHTS_gru1_input_weights_int8_DEFINED
-{"gru1_input_weights_int8", WEIGHTS_gru1_input_weights_int8_TYPE,sizeof(gru1_input_weights_int8),gru1_input_weights_int8},
+{ "gru1_input_weights_int8", WEIGHTS_gru1_input_weights_int8_TYPE,sizeof(gru1_input_weights_int8),gru1_input_weights_int8 },
 #endif
 #ifdef WEIGHTS_gru1_input_weights_float_DEFINED
-{"gru1_input_weights_float", WEIGHTS_gru1_input_weights_float_TYPE,sizeof(gru1_input_weights_float),gru1_input_weights_float},
+{ "gru1_input_weights_float", WEIGHTS_gru1_input_weights_float_TYPE,sizeof(gru1_input_weights_float),gru1_input_weights_float },
 #endif
 #ifdef WEIGHTS_gru1_input_weights_idx_DEFINED
-{"gru1_input_weights_idx", WEIGHTS_gru1_input_weights_idx_TYPE,sizeof(gru1_input_weights_idx),gru1_input_weights_idx},
+{ "gru1_input_weights_idx", WEIGHTS_gru1_input_weights_idx_TYPE,sizeof(gru1_input_weights_idx),gru1_input_weights_idx },
 #endif
 #ifdef WEIGHTS_gru1_input_subias_DEFINED
-{"gru1_input_subias", WEIGHTS_gru1_input_subias_TYPE,sizeof(gru1_input_subias),gru1_input_subias},
+{ "gru1_input_subias", WEIGHTS_gru1_input_subias_TYPE,sizeof(gru1_input_subias),gru1_input_subias },
 #endif
 #ifdef WEIGHTS_gru1_input_scale_DEFINED
-{"gru1_input_scale", WEIGHTS_gru1_input_scale_TYPE,sizeof(gru1_input_scale),gru1_input_scale},
+{ "gru1_input_scale", WEIGHTS_gru1_input_scale_TYPE,sizeof(gru1_input_scale),gru1_input_scale },
 #endif
 #ifdef WEIGHTS_gru1_input_bias_DEFINED
-{"gru1_input_bias", WEIGHTS_gru1_input_bias_TYPE,sizeof(gru1_input_bias),gru1_input_bias},
+{ "gru1_input_bias", WEIGHTS_gru1_input_bias_TYPE,sizeof(gru1_input_bias),gru1_input_bias },
 #endif
 #ifdef WEIGHTS_gru1_recurrent_weights_diag_DEFINED
-{"gru1_recurrent_weights_diag", WEIGHTS_gru1_recurrent_weights_diag_TYPE,sizeof(gru1_recurrent_weights_diag),gru1_recurrent_weights_diag},
+{ "gru1_recurrent_weights_diag", WEIGHTS_gru1_recurrent_weights_diag_TYPE,sizeof(gru1_recurrent_weights_diag),gru1_recurrent_weights_diag },
 #endif
 #ifdef WEIGHTS_gru1_recurrent_weights_int8_DEFINED
-{"gru1_recurrent_weights_int8", WEIGHTS_gru1_recurrent_weights_int8_TYPE,sizeof(gru1_recurrent_weights_int8),gru1_recurrent_weights_int8},
+{ "gru1_recurrent_weights_int8", WEIGHTS_gru1_recurrent_weights_int8_TYPE,sizeof(gru1_recurrent_weights_int8),gru1_recurrent_weights_int8 },
 #endif
 #ifdef WEIGHTS_gru1_recurrent_weights_float_DEFINED
-{"gru1_recurrent_weights_float", WEIGHTS_gru1_recurrent_weights_float_TYPE,sizeof(gru1_recurrent_weights_float),gru1_recurrent_weights_float},
+{ "gru1_recurrent_weights_float", WEIGHTS_gru1_recurrent_weights_float_TYPE,sizeof(gru1_recurrent_weights_float),gru1_recurrent_weights_float },
 #endif
 #ifdef WEIGHTS_gru1_recurrent_weights_idx_DEFINED
-{"gru1_recurrent_weights_idx", WEIGHTS_gru1_recurrent_weights_idx_TYPE,sizeof(gru1_recurrent_weights_idx),gru1_recurrent_weights_idx},
+{ "gru1_recurrent_weights_idx", WEIGHTS_gru1_recurrent_weights_idx_TYPE,sizeof(gru1_recurrent_weights_idx),gru1_recurrent_weights_idx },
 #endif
 #ifdef WEIGHTS_gru1_recurrent_subias_DEFINED
-{"gru1_recurrent_subias", WEIGHTS_gru1_recurrent_subias_TYPE,sizeof(gru1_recurrent_subias),gru1_recurrent_subias},
+{ "gru1_recurrent_subias", WEIGHTS_gru1_recurrent_subias_TYPE,sizeof(gru1_recurrent_subias),gru1_recurrent_subias },
 #endif
 #ifdef WEIGHTS_gru1_recurrent_scale_DEFINED
-{"gru1_recurrent_scale", WEIGHTS_gru1_recurrent_scale_TYPE,sizeof(gru1_recurrent_scale),gru1_recurrent_scale},
+{ "gru1_recurrent_scale", WEIGHTS_gru1_recurrent_scale_TYPE,sizeof(gru1_recurrent_scale),gru1_recurrent_scale },
 #endif
 #ifdef WEIGHTS_gru1_recurrent_bias_DEFINED
-{"gru1_recurrent_bias", WEIGHTS_gru1_recurrent_bias_TYPE,sizeof(gru1_recurrent_bias),gru1_recurrent_bias},
+{ "gru1_recurrent_bias", WEIGHTS_gru1_recurrent_bias_TYPE,sizeof(gru1_recurrent_bias),gru1_recurrent_bias },
 #endif
 #ifdef WEIGHTS_gru2_input_weights_int8_DEFINED
-{"gru2_input_weights_int8", WEIGHTS_gru2_input_weights_int8_TYPE,sizeof(gru2_input_weights_int8),gru2_input_weights_int8},
+{ "gru2_input_weights_int8", WEIGHTS_gru2_input_weights_int8_TYPE,sizeof(gru2_input_weights_int8),gru2_input_weights_int8 },
 #endif
 #ifdef WEIGHTS_gru2_input_weights_float_DEFINED
-{"gru2_input_weights_float", WEIGHTS_gru2_input_weights_float_TYPE,sizeof(gru2_input_weights_float),gru2_input_weights_float},
+{ "gru2_input_weights_float", WEIGHTS_gru2_input_weights_float_TYPE,sizeof(gru2_input_weights_float),gru2_input_weights_float },
 #endif
 #ifdef WEIGHTS_gru2_input_weights_idx_DEFINED
-{"gru2_input_weights_idx", WEIGHTS_gru2_input_weights_idx_TYPE,sizeof(gru2_input_weights_idx),gru2_input_weights_idx},
+{ "gru2_input_weights_idx", WEIGHTS_gru2_input_weights_idx_TYPE,sizeof(gru2_input_weights_idx),gru2_input_weights_idx },
 #endif
 #ifdef WEIGHTS_gru2_input_subias_DEFINED
-{"gru2_input_subias", WEIGHTS_gru2_input_subias_TYPE,sizeof(gru2_input_subias),gru2_input_subias},
+{ "gru2_input_subias", WEIGHTS_gru2_input_subias_TYPE,sizeof(gru2_input_subias),gru2_input_subias },
 #endif
 #ifdef WEIGHTS_gru2_input_scale_DEFINED
-{"gru2_input_scale", WEIGHTS_gru2_input_scale_TYPE,sizeof(gru2_input_scale),gru2_input_scale},
+{ "gru2_input_scale", WEIGHTS_gru2_input_scale_TYPE,sizeof(gru2_input_scale),gru2_input_scale },
 #endif
 #ifdef WEIGHTS_gru2_input_bias_DEFINED
-{"gru2_input_bias", WEIGHTS_gru2_input_bias_TYPE,sizeof(gru2_input_bias),gru2_input_bias},
+{ "gru2_input_bias", WEIGHTS_gru2_input_bias_TYPE,sizeof(gru2_input_bias),gru2_input_bias },
 #endif
 #ifdef WEIGHTS_gru2_recurrent_weights_diag_DEFINED
-{"gru2_recurrent_weights_diag", WEIGHTS_gru2_recurrent_weights_diag_TYPE,sizeof(gru2_recurrent_weights_diag),gru2_recurrent_weights_diag},
+{ "gru2_recurrent_weights_diag", WEIGHTS_gru2_recurrent_weights_diag_TYPE,sizeof(gru2_recurrent_weights_diag),gru2_recurrent_weights_diag },
 #endif
 #ifdef WEIGHTS_gru2_recurrent_weights_int8_DEFINED
-{"gru2_recurrent_weights_int8", WEIGHTS_gru2_recurrent_weights_int8_TYPE,sizeof(gru2_recurrent_weights_int8),gru2_recurrent_weights_int8},
+{ "gru2_recurrent_weights_int8", WEIGHTS_gru2_recurrent_weights_int8_TYPE,sizeof(gru2_recurrent_weights_int8),gru2_recurrent_weights_int8 },
 #endif
 #ifdef WEIGHTS_gru2_recurrent_weights_float_DEFINED
-{"gru2_recurrent_weights_float", WEIGHTS_gru2_recurrent_weights_float_TYPE,sizeof(gru2_recurrent_weights_float),gru2_recurrent_weights_float},
+{ "gru2_recurrent_weights_float", WEIGHTS_gru2_recurrent_weights_float_TYPE,sizeof(gru2_recurrent_weights_float),gru2_recurrent_weights_float },
 #endif
 #ifdef WEIGHTS_gru2_recurrent_weights_idx_DEFINED
-{"gru2_recurrent_weights_idx", WEIGHTS_gru2_recurrent_weights_idx_TYPE,sizeof(gru2_recurrent_weights_idx),gru2_recurrent_weights_idx},
+{ "gru2_recurrent_weights_idx", WEIGHTS_gru2_recurrent_weights_idx_TYPE,sizeof(gru2_recurrent_weights_idx),gru2_recurrent_weights_idx },
 #endif
 #ifdef WEIGHTS_gru2_recurrent_subias_DEFINED
-{"gru2_recurrent_subias", WEIGHTS_gru2_recurrent_subias_TYPE,sizeof(gru2_recurrent_subias),gru2_recurrent_subias},
+{ "gru2_recurrent_subias", WEIGHTS_gru2_recurrent_subias_TYPE,sizeof(gru2_recurrent_subias),gru2_recurrent_subias },
 #endif
 #ifdef WEIGHTS_gru2_recurrent_scale_DEFINED
-{"gru2_recurrent_scale", WEIGHTS_gru2_recurrent_scale_TYPE,sizeof(gru2_recurrent_scale),gru2_recurrent_scale},
+{ "gru2_recurrent_scale", WEIGHTS_gru2_recurrent_scale_TYPE,sizeof(gru2_recurrent_scale),gru2_recurrent_scale },
 #endif
 #ifdef WEIGHTS_gru2_recurrent_bias_DEFINED
-{"gru2_recurrent_bias", WEIGHTS_gru2_recurrent_bias_TYPE,sizeof(gru2_recurrent_bias),gru2_recurrent_bias},
+{ "gru2_recurrent_bias", WEIGHTS_gru2_recurrent_bias_TYPE,sizeof(gru2_recurrent_bias),gru2_recurrent_bias },
 #endif
 #ifdef WEIGHTS_gru3_input_weights_int8_DEFINED
-{"gru3_input_weights_int8", WEIGHTS_gru3_input_weights_int8_TYPE,sizeof(gru3_input_weights_int8),gru3_input_weights_int8},
+{ "gru3_input_weights_int8", WEIGHTS_gru3_input_weights_int8_TYPE,sizeof(gru3_input_weights_int8),gru3_input_weights_int8 },
 #endif
 #ifdef WEIGHTS_gru3_input_weights_float_DEFINED
-{"gru3_input_weights_float", WEIGHTS_gru3_input_weights_float_TYPE,sizeof(gru3_input_weights_float),gru3_input_weights_float},
+{ "gru3_input_weights_float", WEIGHTS_gru3_input_weights_float_TYPE,sizeof(gru3_input_weights_float),gru3_input_weights_float },
 #endif
 #ifdef WEIGHTS_gru3_input_weights_idx_DEFINED
-{"gru3_input_weights_idx", WEIGHTS_gru3_input_weights_idx_TYPE,sizeof(gru3_input_weights_idx),gru3_input_weights_idx},
+{ "gru3_input_weights_idx", WEIGHTS_gru3_input_weights_idx_TYPE,sizeof(gru3_input_weights_idx),gru3_input_weights_idx },
 #endif
 #ifdef WEIGHTS_gru3_input_subias_DEFINED
-{"gru3_input_subias", WEIGHTS_gru3_input_subias_TYPE,sizeof(gru3_input_subias),gru3_input_subias},
+{ "gru3_input_subias", WEIGHTS_gru3_input_subias_TYPE,sizeof(gru3_input_subias),gru3_input_subias },
 #endif
 #ifdef WEIGHTS_gru3_input_scale_DEFINED
-{"gru3_input_scale", WEIGHTS_gru3_input_scale_TYPE,sizeof(gru3_input_scale),gru3_input_scale},
+{ "gru3_input_scale", WEIGHTS_gru3_input_scale_TYPE,sizeof(gru3_input_scale),gru3_input_scale },
 #endif
 #ifdef WEIGHTS_gru3_input_bias_DEFINED
-{"gru3_input_bias", WEIGHTS_gru3_input_bias_TYPE,sizeof(gru3_input_bias),gru3_input_bias},
+{ "gru3_input_bias", WEIGHTS_gru3_input_bias_TYPE,sizeof(gru3_input_bias),gru3_input_bias },
 #endif
 #ifdef WEIGHTS_gru3_recurrent_weights_diag_DEFINED
-{"gru3_recurrent_weights_diag", WEIGHTS_gru3_recurrent_weights_diag_TYPE,sizeof(gru3_recurrent_weights_diag),gru3_recurrent_weights_diag},
+{ "gru3_recurrent_weights_diag", WEIGHTS_gru3_recurrent_weights_diag_TYPE,sizeof(gru3_recurrent_weights_diag),gru3_recurrent_weights_diag },
 #endif
 #ifdef WEIGHTS_gru3_recurrent_weights_int8_DEFINED
-{"gru3_recurrent_weights_int8", WEIGHTS_gru3_recurrent_weights_int8_TYPE,sizeof(gru3_recurrent_weights_int8),gru3_recurrent_weights_int8},
+{ "gru3_recurrent_weights_int8", WEIGHTS_gru3_recurrent_weights_int8_TYPE,sizeof(gru3_recurrent_weights_int8),gru3_recurrent_weights_int8 },
 #endif
 #ifdef WEIGHTS_gru3_recurrent_weights_float_DEFINED
-{"gru3_recurrent_weights_float", WEIGHTS_gru3_recurrent_weights_float_TYPE,sizeof(gru3_recurrent_weights_float),gru3_recurrent_weights_float},
+{ "gru3_recurrent_weights_float", WEIGHTS_gru3_recurrent_weights_float_TYPE,sizeof(gru3_recurrent_weights_float),gru3_recurrent_weights_float },
 #endif
 #ifdef WEIGHTS_gru3_recurrent_weights_idx_DEFINED
-{"gru3_recurrent_weights_idx", WEIGHTS_gru3_recurrent_weights_idx_TYPE,sizeof(gru3_recurrent_weights_idx),gru3_recurrent_weights_idx},
+{ "gru3_recurrent_weights_idx", WEIGHTS_gru3_recurrent_weights_idx_TYPE,sizeof(gru3_recurrent_weights_idx),gru3_recurrent_weights_idx },
 #endif
 #ifdef WEIGHTS_gru3_recurrent_subias_DEFINED
-{"gru3_recurrent_subias", WEIGHTS_gru3_recurrent_subias_TYPE,sizeof(gru3_recurrent_subias),gru3_recurrent_subias},
+{ "gru3_recurrent_subias", WEIGHTS_gru3_recurrent_subias_TYPE,sizeof(gru3_recurrent_subias),gru3_recurrent_subias },
 #endif
 #ifdef WEIGHTS_gru3_recurrent_scale_DEFINED
-{"gru3_recurrent_scale", WEIGHTS_gru3_recurrent_scale_TYPE,sizeof(gru3_recurrent_scale),gru3_recurrent_scale},
+{ "gru3_recurrent_scale", WEIGHTS_gru3_recurrent_scale_TYPE,sizeof(gru3_recurrent_scale),gru3_recurrent_scale },
 #endif
 #ifdef WEIGHTS_gru3_recurrent_bias_DEFINED
-{"gru3_recurrent_bias", WEIGHTS_gru3_recurrent_bias_TYPE,sizeof(gru3_recurrent_bias),gru3_recurrent_bias},
+{ "gru3_recurrent_bias", WEIGHTS_gru3_recurrent_bias_TYPE,sizeof(gru3_recurrent_bias),gru3_recurrent_bias },
 #endif
 #ifdef WEIGHTS_dense_out_weights_float_DEFINED
-{"dense_out_weights_float", WEIGHTS_dense_out_weights_float_TYPE,sizeof(dense_out_weights_float),dense_out_weights_float},
+{ "dense_out_weights_float", WEIGHTS_dense_out_weights_float_TYPE,sizeof(dense_out_weights_float),dense_out_weights_float },
 #endif
 #ifdef WEIGHTS_dense_out_bias_DEFINED
-{"dense_out_bias", WEIGHTS_dense_out_bias_TYPE,sizeof(dense_out_bias),dense_out_bias},
+{ "dense_out_bias", WEIGHTS_dense_out_bias_TYPE,sizeof(dense_out_bias),dense_out_bias },
 #endif
 #ifdef WEIGHTS_vad_dense_weights_float_DEFINED
-{"vad_dense_weights_float", WEIGHTS_vad_dense_weights_float_TYPE,sizeof(vad_dense_weights_float),vad_dense_weights_float},
+{ "vad_dense_weights_float", WEIGHTS_vad_dense_weights_float_TYPE,sizeof(vad_dense_weights_float),vad_dense_weights_float },
 #endif
 #ifdef WEIGHTS_vad_dense_bias_DEFINED
-{"vad_dense_bias", WEIGHTS_vad_dense_bias_TYPE,sizeof(vad_dense_bias),vad_dense_bias},
+{ "vad_dense_bias", WEIGHTS_vad_dense_bias_TYPE,sizeof(vad_dense_bias),vad_dense_bias },
 #endif
-{NULL,0,0,NULL}
+{ NULL,0,0,NULL }
 };
 #endif /* USE_WEIGHTS_FILE */
 
 #ifndef DUMP_BINARY_WEIGHTS
-int init_rnnoise(RNNoise *model,const WeightArray *arrays) {
-if (linear_init(&model->conv1,arrays,"conv1_bias",NULL,NULL,"conv1_weights_float",NULL,NULL,NULL,195,128)) return 1;
-if (linear_init(&model->conv2,arrays,"conv2_bias","conv2_subias","conv2_weights_int8","conv2_weights_float",NULL,NULL,"conv2_scale",384,384)) return 1;
-if (linear_init(&model->gru1_input,arrays,"gru1_input_bias","gru1_input_subias","gru1_input_weights_int8","gru1_input_weights_float","gru1_input_weights_idx",NULL,"gru1_input_scale",384,1152)) return 1;
-if (linear_init(&model->gru1_recurrent,arrays,"gru1_recurrent_bias","gru1_recurrent_subias","gru1_recurrent_weights_int8","gru1_recurrent_weights_float","gru1_recurrent_weights_idx","gru1_recurrent_weights_diag","gru1_recurrent_scale",384,1152)) return 1;
-if (linear_init(&model->gru2_input,arrays,"gru2_input_bias","gru2_input_subias","gru2_input_weights_int8","gru2_input_weights_float","gru2_input_weights_idx",NULL,"gru2_input_scale",384,1152)) return 1;
-if (linear_init(&model->gru2_recurrent,arrays,"gru2_recurrent_bias","gru2_recurrent_subias","gru2_recurrent_weights_int8","gru2_recurrent_weights_float","gru2_recurrent_weights_idx","gru2_recurrent_weights_diag","gru2_recurrent_scale",384,1152)) return 1;
-if (linear_init(&model->gru3_input,arrays,"gru3_input_bias","gru3_input_subias","gru3_input_weights_int8","gru3_input_weights_float","gru3_input_weights_idx",NULL,"gru3_input_scale",384,1152)) return 1;
-if (linear_init(&model->gru3_recurrent,arrays,"gru3_recurrent_bias","gru3_recurrent_subias","gru3_recurrent_weights_int8","gru3_recurrent_weights_float","gru3_recurrent_weights_idx","gru3_recurrent_weights_diag","gru3_recurrent_scale",384,1152)) return 1;
-if (linear_init(&model->dense_out,arrays,"dense_out_bias",NULL,NULL,"dense_out_weights_float",NULL,NULL,NULL,384,32)) return 1;
-if (linear_init(&model->vad_dense,arrays,"vad_dense_bias",NULL,NULL,"vad_dense_weights_float",NULL,NULL,NULL,384,1)) return 1;
-return 0;
+int init_rnnoise(RNNoise* model, const WeightArray* arrays) {
+	if (linear_init(&model->conv1, arrays, "conv1_bias", NULL, NULL, "conv1_weights_float", NULL, NULL, NULL, 195, 128)) return 1;
+	if (linear_init(&model->conv2, arrays, "conv2_bias", "conv2_subias", "conv2_weights_int8", "conv2_weights_float", NULL, NULL, "conv2_scale", 384, 384)) return 1;
+	if (linear_init(&model->gru1_input, arrays, "gru1_input_bias", "gru1_input_subias", "gru1_input_weights_int8", "gru1_input_weights_float", "gru1_input_weights_idx", NULL, "gru1_input_scale", 384, 1152)) return 1;
+	if (linear_init(&model->gru1_recurrent, arrays, "gru1_recurrent_bias", "gru1_recurrent_subias", "gru1_recurrent_weights_int8", "gru1_recurrent_weights_float", "gru1_recurrent_weights_idx", "gru1_recurrent_weights_diag", "gru1_recurrent_scale", 384, 1152)) return 1;
+	if (linear_init(&model->gru2_input, arrays, "gru2_input_bias", "gru2_input_subias", "gru2_input_weights_int8", "gru2_input_weights_float", "gru2_input_weights_idx", NULL, "gru2_input_scale", 384, 1152)) return 1;
+	if (linear_init(&model->gru2_recurrent, arrays, "gru2_recurrent_bias", "gru2_recurrent_subias", "gru2_recurrent_weights_int8", "gru2_recurrent_weights_float", "gru2_recurrent_weights_idx", "gru2_recurrent_weights_diag", "gru2_recurrent_scale", 384, 1152)) return 1;
+	if (linear_init(&model->gru3_input, arrays, "gru3_input_bias", "gru3_input_subias", "gru3_input_weights_int8", "gru3_input_weights_float", "gru3_input_weights_idx", NULL, "gru3_input_scale", 384, 1152)) return 1;
+	if (linear_init(&model->gru3_recurrent, arrays, "gru3_recurrent_bias", "gru3_recurrent_subias", "gru3_recurrent_weights_int8", "gru3_recurrent_weights_float", "gru3_recurrent_weights_idx", "gru3_recurrent_weights_diag", "gru3_recurrent_scale", 384, 1152)) return 1;
+	if (linear_init(&model->dense_out, arrays, "dense_out_bias", NULL, NULL, "dense_out_weights_float", NULL, NULL, NULL, 384, 32)) return 1;
+	if (linear_init(&model->vad_dense, arrays, "vad_dense_bias", NULL, NULL, "vad_dense_weights_float", NULL, NULL, NULL, 384, 1)) return 1;
+	return 0;
 }
 #endif /* DUMP_BINARY_WEIGHTS */

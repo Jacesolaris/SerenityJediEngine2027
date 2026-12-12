@@ -2384,6 +2384,10 @@ void CG_NextWeapon_f(void)
 	int i = 0;
 	const int original = cg.weaponSelect;
 
+	if (CG_MDWheel_SwitchRing())
+	{
+		return; // the mouse wheel switches the wheel's rings while it is open (MD9 2026-12-10)
+	}
 	if (!cg.snap)
 	{
 		return;
@@ -2474,6 +2478,10 @@ void CG_PrevWeapon_f(void)
 	int i = 0;
 	const int original = cg.weaponSelect;
 
+	if (CG_MDWheel_SwitchRing())
+	{
+		return; // the mouse wheel switches the wheel's rings while it is open (MD9 2026-12-10)
+	}
 	if (!cg.snap)
 	{
 		return;
@@ -2607,6 +2615,8 @@ void CG_Weapon_f(void)
 	{
 		if (cg.snap->ps.weaponTime < 1)
 		{
+			// SP: while any blade is on, the saber key takes the fists - also with only one of two sabers lit, or one of
+			// a staff's blades (saberHolstered 1; here that turned the other blade off as well). All off: both on.
 			if (cg.snap->ps.saberHolstered != 2 && CG_WeaponSelectable(WP_MELEE))
 			{
 				num = WP_MELEE;
@@ -3369,6 +3379,11 @@ void cg_missile_hit_wall(const int weapon, vec3_t origin, vec3_t dir, const qboo
 	case WP_EMPLACED_GUN:
 		FX_EwebWeaponHitWall(origin, dir);
 		break;
+
+	case WP_ATST_MAIN:
+	case WP_ATST_SIDE:
+		FX_ATSTHitWall(weapon, origin, dir, alt_fire); // SP's AT-ST weapons (fx_atst.c, 2026-12-11)
+		break;
 	default:;
 	}
 }
@@ -3486,6 +3501,11 @@ void cg_missile_hit_player(const int weapon, vec3_t origin, vec3_t dir, const qb
 		break;
 	case WP_EMPLACED_GUN:
 		FX_EwebWeaponHitPlayer(origin, dir, humanoid);
+		break;
+
+	case WP_ATST_MAIN:
+	case WP_ATST_SIDE:
+		FX_ATSTHitPlayer(weapon, origin, dir, humanoid, alt_fire);
 		break;
 
 	default:
@@ -4558,11 +4578,17 @@ void CG_CheckPlayerG2Weapons(const playerState_t* ps, centity_t* cent)
 
 /*
 ===============================================================================
-Weapon / force wheel (ported from MovieDuels 9 MP, Jace 2026-10-29)
+MovieDuels weapon / force wheel (MD team request)
 
-Press the "Weapon Wheel" key (+md_wheel) or the "Force Wheel" key (+md_forcewheel): a radial overlay of the weapons the
-player can carry, or (mouse wheel / middle click) the force powers. Point with the mouse (the view stays put); the key
-again or a click takes it, escape cancels. No slowdown in MP. SJE MP weapons and force powers, same layout as MD.
+Press the "Weapon Wheel" key (or "Force Wheel"): a radial overlay of the weapons the player carries, or (weapnext /
+weapprev, the mouse wheel) the force powers he knows. As MD SP (cg_main.cpp) it does not take the keys: he keeps
+moving, jumping, using the force. The mouse turn moves its pointer (the view turns only a little and is given back on
+close); the key again or attack takes the pointed one, alt attack toggles a gun's "On Person" (cg_holsterHide). His
+attack / alt attack are the wheel's while it is open and until let go after it closed. The server learns that from
+his moves themselves (the top bits of the usercmd's weapon byte, CG_MDWheel_CmdFlags; bg_misc.c BG_MDWheel_UserCmd
+takes them out of the move there and in the prediction), not from a client command: a dedicated server ignores a
+client's second command within a second (sv_floodProtect). No slowdown in MP (the server's time is everyone's). The
+key's old bind ("ui_openmenu ingameWeaponWheelMenu") opens this wheel too (CG_IncomingConsoleCommand).
 ===============================================================================
 */
 #define MDW_MAX_ITEMS	40
@@ -4580,6 +4606,11 @@ again or a click takes it, escape cancels. No slowdown in MP. SJE MP weapons and
 #define MDW_DEADZONE	30.0f	// pointer this close to the centre = nothing picked
 #define MDW_POINTER_MAX	175.0f
 #define MDW_SCENE_DIST	100.0f	// the slice polygons: a small 3D scene in front of a 90 degree camera
+#define MDW_SENSITIVITY		0.15f	// the mouse sensitivity while the wheel is open (as SP)
+#define MDW_POINTER_SCALE	20.0f	// pointer units per degree of that (reduced) turn (as SP)
+
+// the wheel's bits sit above every weapon number in the usercmd's weapon byte
+typedef char mdWheelWeaponsFit[WP_NUM_WEAPONS <= MDWHEEL_CMD_OPEN ? 1 : -1];
 
 extern char* showPowersName[];
 
@@ -4587,16 +4618,51 @@ static struct
 {
 	qboolean open;
 	int ring;		// 0 weapons, 1 force powers
-	int holdKey;	// the key that opened the wheel (-1 none): pressed again it takes the pick, as MD SP
+	int holdKey;	// the key that opened the wheel (-1 none): a toggle key pressed again takes the pick, as MD SP
 	qboolean keyLetGo;	// that key was let go since the wheel opened (its auto-repeat must not count as the second press)
 	float px, py;	// the pointer, relative to the centre
 	int hover;		// index in items[], -1 none
 	int items[MDW_MAX_ITEMS];
 	qboolean avail[MDW_MAX_ITEMS];	// carried / known (the others are shown faded and can't be picked)
 	int numItems;
+	qboolean fresh;		// opened since the last frame: the angles below not read yet
+	int openAngles[3];	// the usercmd angles of the last move before it opened: the view is given back on close
+	int lastAngles[3];
+	int lastButtons;
+	qboolean blockButtons;	// attack / alt attack belong to the wheel (also the press that closed it, until let go)
 	qhandle_t panelShader, sliceShader;
 	sfxHandle_t clickSound;
+	qboolean forceLevelsKnown;	// the server told his force levels (CG_MDWheel_ForceLevels_f)
+	int forceLevels[NUM_FORCE_POWERS];
+	int forceLevelsAsked;		// cg.time when they may be asked for again (CG_MDWheel_Open)
 } mdWheel;
+
+// the server command "mdfplv <one digit per force power>" (g_active.c G_MDWheel_SendForceLevels): his force levels, for
+// "Level: N" - the snapshots carry only levitation's, sight's and speed's
+void CG_MDWheel_ForceLevels_f(void)
+{
+	const char* levels = CG_Argv(1);
+
+	for (int i = 0; i < NUM_FORCE_POWERS; i++)
+	{
+		mdWheel.forceLevels[i] = levels[0] >= '0' && levels[0] <= '9' ? levels[0] - '0' : 0;
+		if (levels[0])
+		{
+			levels++;
+		}
+	}
+	mdWheel.forceLevelsKnown = qtrue;
+}
+
+// a force power's level: the server's (above), else the snapshot's
+static int CG_MDWheel_ForceLevel(const int fp)
+{
+	if (fp < 0 || fp >= NUM_FORCE_POWERS)
+	{
+		return 0;
+	}
+	return mdWheel.forceLevelsKnown ? mdWheel.forceLevels[fp] : cg.predictedPlayerState.fd.forcePowerLevel[fp];
+}
 
 // a force power with a slot on the wheel: the passive ones are never selected (as ForcePower_Valid, cg_draw.c)
 static qboolean CG_MDWheel_ForceSlot(const int fp)
@@ -4645,6 +4711,17 @@ static int CG_MDWheel_WeaponGroup(const int weapon)
 		return 3; // repeater, DEMP2, flechette, rocket launcher, concussion, Z-6, droideka
 	}
 }
+
+// in a type the weapons follow MD SP's weapon numbers (the saber, the classic guns, melee before the stun baton, the
+// tusken rifle after the bowcaster, then the new guns), as MD9's wheel (2026-12-10); SJE MP's weapons
+static const int mdWheelWeaponOrder[] =
+{
+	WP_SABER, WP_BRYAR_PISTOL, WP_BLASTER, WP_DISRUPTOR, WP_BOWCASTER, WP_REPEATER, WP_DEMP2, WP_FLECHETTE,
+	WP_ROCKET_LAUNCHER, WP_THERMAL, WP_TRIP_MINE, WP_DET_PACK, WP_CONCUSSION, WP_MELEE, WP_STUN_BATON, WP_BRYAR_OLD,
+	WP_DROIDEKA, WP_TUSKEN_RIFLE, WP_TUSKEN_STAFF, WP_NOGHRI_STICK, WP_Z6_ROTARY_CANNON
+};
+// every wheel weapon once (a new one must go in there too)
+typedef char mdWheelWeaponOrderComplete[ARRAY_LEN(mdWheelWeaponOrder) == MDW_LAST_WEAPON - MDW_FIRST_WEAPON + 1 ? 1 : -1];
 
 // the force ring (as MD): neutral powers across the top, light side down the right, dark side down the left; SJE MP
 // force powers
@@ -4717,15 +4794,14 @@ static void CG_MDWheel_BuildItems(void)
 	mdWheel.numItems = 0;
 	if (mdWheel.ring == 0)
 	{
-		// by type; in a type in weapon order, the saber first (straight up)
-		CG_MDWheel_AddWeapon(WP_SABER);
+		// by type; in a type in SP's weapon order (the saber first: straight up)
 		for (int group = 0; group <= 4; group++)
 		{
-			for (int i = MDW_FIRST_WEAPON; i <= MDW_LAST_WEAPON; i++)
+			for (int i = 0; i < (int)ARRAY_LEN(mdWheelWeaponOrder); i++)
 			{
-				if (i != WP_SABER && CG_MDWheel_WeaponGroup(i) == group)
+				if (CG_MDWheel_WeaponGroup(mdWheelWeaponOrder[i]) == group)
 				{
-					CG_MDWheel_AddWeapon(i);
+					CG_MDWheel_AddWeapon(mdWheelWeaponOrder[i]);
 				}
 			}
 		}
@@ -4782,16 +4858,37 @@ static void CG_MDWheel_UpdateHover(void)
 	mdWheel.hover = (int)((a + step * 0.5f) / step) % mdWheel.numItems;
 }
 
+// (a menu or the console over it doesn't close it, as SP: it is there again when they go)
+// Not in a cutscene or through another entity's eyes (a droid he steers, a security camera), as SP (in_camera,
+// ps.viewEntity): CG_Draw2D draws neither the HUD nor the wheel then, so it was open unseen and took the attack presses.
+// The move types as SP's "pm_type != PM_NORMAL": MP's jetpack (PM_JETPACK) and a gripped player (PM_FLOAT) are
+// PM_NORMAL in SP, so only noclip, freeze, spectator and the intermissions keep it shut
+extern qboolean CG_InServerCamera(void);
 static qboolean CG_MDWheel_CanOpen(void)
 {
+	const int pmType = cg.predictedPlayerState.pm_type;
+
 	if (!cg.snap || cg.demoPlayback || cg.snap->ps.pm_flags & PMF_FOLLOW || cg.snap->ps.emplacedIndex
-		|| cg.predictedPlayerState.pm_type == PM_SPECTATOR || cg.predictedPlayerState.pm_type == PM_INTERMISSION
-		|| cg.predictedPlayerState.stats[STAT_HEALTH] <= 0)
+		|| (pmType != PM_NORMAL && pmType != PM_JETPACK && pmType != PM_FLOAT)
+		|| cg.predictedPlayerState.stats[STAT_HEALTH] <= 0 || CG_InServerCamera() || CG_ViewEntityNum())
 	{
 		return qfalse;
 	}
-	// not over the console, a menu or the chat line
-	return trap->Key_GetCatcher() & ~KEYCATCH_CGAME ? qfalse : qtrue;
+	return qtrue;
+}
+
+static void CG_MDWheel_GetCmd(usercmd_t* cmd)
+{
+	memset(cmd, 0, sizeof * cmd);
+	trap->GetUserCmd(trap->GetCurrentCmdNumber(), cmd);
+}
+
+// the wheel's state for the server, in every move from the next one on (cg_view.c, the weapon of SetUserCmdValue):
+// open, and whether attack / alt attack are the wheel's. The server and the prediction take it out of the move again
+// (bg_misc.c BG_MDWheel_UserCmd), so both drop the same presses; the server gives the view's pitch back when it closes
+int CG_MDWheel_CmdFlags(void)
+{
+	return (mdWheel.open ? MDWHEEL_CMD_OPEN : 0) | (mdWheel.blockButtons ? MDWHEEL_CMD_BUTTONS : 0);
 }
 
 static void CG_MDWheel_PickWeapon(const int num)
@@ -4833,7 +4930,19 @@ static void CG_MDWheel_Close(const qboolean pick)
 			cg.forceSelectTime = cg.time;
 		}
 	}
-	trap->Key_SetCatcher(trap->Key_GetCatcher() & ~KEYCATCH_CGAME);
+
+	// the view where it was when the wheel opened (as SP): the yaw here (the engine's forced view angle; it takes the
+	// world yaw), the pitch by the server (the client has no way to set it; g_active.c G_MDWheel_Move). Not when he
+	// died or became a spectator: the spawn / the camera sets his view
+	if (!mdWheel.fresh && cg.snap && cg.predictedPlayerState.stats[STAT_HEALTH] > 0
+		&& cg.predictedPlayerState.pm_type != PM_SPECTATOR && cg.predictedPlayerState.pm_type != PM_INTERMISSION)
+	{
+		vec3_t angles;
+
+		VectorCopy(cg.predictedPlayerState.viewangles, angles);
+		angles[YAW] = AngleNormalize360(SHORT2ANGLE(mdWheel.openAngles[YAW]) + SHORT2ANGLE(cg.snap->ps.delta_angles[YAW]));
+		trap->SetClientForceAngle(cg.time + 1000, angles);
+	}
 }
 
 static void CG_MDWheel_Open(const int holdKey, const int ring)
@@ -4844,55 +4953,28 @@ static void CG_MDWheel_Open(const int holdKey, const int ring)
 	}
 	if (!mdWheel.panelShader)
 	{
-		// the MD team's panel art and the slice shader (shaders/sje_weaponwheel.shader, SJE Claude_Edits pk3)
+		// the MD team's panel art and the slice shader (shaders/md_weaponwheel.shader, MD Claude pk3)
 		mdWheel.panelShader = trap->R_RegisterShaderNoMip("gfx/menus/weaponwheel/WeaponWheelPanelRound");
 		mdWheel.sliceShader = trap->R_RegisterShaderNoMip("gfx/menus/weaponwheel/slice");
 		mdWheel.clickSound = trap->S_RegisterSound("sound/interface/button1.wav");
 	}
+	// his force levels: the server sends them when they change; a cgame started again (vid_restart) has missed them, so it
+	// asks (not more often: a dedicated server ignores a second client command within a second, sv_floodProtect)
+	if (!mdWheel.forceLevelsKnown && cg.time >= mdWheel.forceLevelsAsked)
+	{
+		trap->SendClientCommand("mdfplv");
+		mdWheel.forceLevelsAsked = cg.time + 3000;
+	}
+	// its angles / buttons from the move made this frame (CG_MDWheel_Frame): the last one without the wheel's bits, the
+	// server takes the pitch from the same move
+	mdWheel.fresh = qtrue;
 	mdWheel.open = qtrue;
 	mdWheel.ring = ring;
 	mdWheel.holdKey = holdKey;
 	mdWheel.keyLetGo = qfalse;
 	mdWheel.px = mdWheel.py = 0.0f;
 	mdWheel.hover = -1;
-	trap->Key_SetCatcher(trap->Key_GetCatcher() | KEYCATCH_CGAME);
-}
-
-// "+md_wheel" / "+md_forcewheel" (the Controls rows "Weapon Wheel" / "Force Wheel"; a key's +command passes its key
-// number) and their "-" commands. As MD: a press opens it, the key again, attack or escape closes it (attack / key take
-// the pick)
-void CG_MDWheel_Down_f(void)
-{
-	if (mdWheel.open)
-	{
-		CG_MDWheel_Close(qtrue);
-		return;
-	}
-	CG_MDWheel_Open(trap->Cmd_Argc() > 1 ? atoi(CG_Argv(1)) : -1, 0);
-}
-
-// the same wheel opening on the force powers
-void CG_MDWheel_ForceDown_f(void)
-{
-	if (mdWheel.open)
-	{
-		CG_MDWheel_Close(qtrue);
-		return;
-	}
-	CG_MDWheel_Open(trap->Cmd_Argc() > 1 ? atoi(CG_Argv(1)) : -1, 1);
-}
-
-void CG_MDWheel_Up_f(void)
-{
-	// the wheel stays open when the key is let go (as MD); the second
-	// press (CG_MDWheel_KeyEvent: the open wheel takes the keys, so the bind doesn't run), attack or escape close it
-	// (the engine's made-up release when the wheel takes the keys - Key_SetCatcher / Key_ClearStates - is ignored too)
-}
-
-// escape (CG_EventHandling) closes it without a pick
-void CG_MDWheel_Cancel(void)
-{
-	CG_MDWheel_Close(qfalse);
+	mdWheel.blockButtons = qtrue;
 }
 
 // the same key (letters in either case: a bind names the capital, the key sends the small letter)
@@ -4905,12 +4987,93 @@ static qboolean CG_MDWheel_SameKey(const int a, const int b)
 	return a == b || (a < 128 && b < 128 && tolower(a) == tolower(b)) ? qtrue : qfalse;
 }
 
-// right click on a carried gun: drawn on the body (holstered) or not (cg_holsterHide, sent to the others as "hh"),
-// at once (as MD 9)
+// a wheel key pressed: as MD SP's wheel keys (the "uimenu ingame...wheelMenu" binds) a press opens it and the next
+// press of a wheel key takes the pick. Held down, the key's auto-repeat comes as more presses: they don't count until
+// it was let go once
+static void CG_MDWheel_KeyPress(const int key, const int ring)
+{
+	if (!mdWheel.open)
+	{
+		CG_MDWheel_Open(key, ring);
+	}
+	else if (mdWheel.keyLetGo || !CG_MDWheel_SameKey(key, mdWheel.holdKey))
+	{
+		CG_MDWheel_Close(qtrue);
+	}
+}
+
+// "+md_wheel" / "-md_wheel" (the Controls row "Weapon Wheel"; a key's +command passes its key number), as SP's: held
+// open, the pick on letting go (DH 2026-12-10). Pressed while the wheel is open already (another key opened it) it does
+// nothing, and letting it go takes the pick, as SP
+void CG_MDWheel_Down_f(void)
+{
+	if (!mdWheel.open)
+	{
+		CG_MDWheel_Open(trap->Cmd_Argc() > 1 ? atoi(CG_Argv(1)) : -1, 0);
+	}
+}
+
+void CG_MDWheel_Up_f(void)
+{
+	CG_MDWheel_Close(qtrue);
+}
+
+// "+md_forcewheel" / "-md_forcewheel" (the Controls row "Force Wheel", MP's own) and "md_wheel_open" (what an old
+// "ui_openmenu ingameWeaponWheelMenu" bind is turned into, CG_IncomingConsoleCommand) stay toggles, as SP's wheel menu
+// binds: the wheel stays open when the key is let go (DH 2026-10-13: "the same as the sp system")
+void CG_MDWheel_ForceDown_f(void)
+{
+	CG_MDWheel_KeyPress(trap->Cmd_Argc() > 1 ? atoi(CG_Argv(1)) : -1, 1);
+}
+
+void CG_MDWheel_ForceUp_f(void)
+{
+	if (mdWheel.open && trap->Cmd_Argc() > 1 && CG_MDWheel_SameKey(atoi(CG_Argv(1)), mdWheel.holdKey))
+	{
+		mdWheel.keyLetGo = qtrue;
+	}
+}
+
+void CG_MDWheel_Open_f(void)
+{
+	CG_MDWheel_KeyPress(trap->Key_GetKey("ui_openmenu ingameWeaponWheelMenu"), 0);
+}
+
+// weapnext / weapprev (the mouse wheel) switch the rings while the wheel is open (as SP)
+qboolean CG_MDWheel_SwitchRing(void)
+{
+	if (!mdWheel.open)
+	{
+		return qfalse;
+	}
+	mdWheel.ring ^= 1;
+	mdWheel.hover = -1;
+	trap->S_StartLocalSound(mdWheel.clickSound, CHAN_LOCAL_SOUND);
+	return qtrue;
+}
+
+// the mouse sensitivity scale while the wheel is open (cg_view.c, SetUserCmdValue)
+float CG_MDWheel_SensitivityScale(void)
+{
+	return mdWheel.open ? MDW_SENSITIVITY : 1.0f;
+}
+
+// a new map / the cgame closing (vid_restart too): the wheel is gone
+void CG_MDWheel_Reset(void)
+{
+	mdWheel.open = qfalse;
+	mdWheel.fresh = qfalse;
+	mdWheel.blockButtons = qfalse;
+	mdWheel.forceLevelsKnown = qfalse;
+	mdWheel.forceLevelsAsked = 0;
+	mdWheel.panelShader = 0; // registered again (a vid_restart can change the renderer's handles)
+}
+
 static void CG_MDWheel_ToggleOnPerson(const int weapon)
 {
-	// grenades / mines / det packs are never drawn on the body
-	if (weapon <= WP_NONE || weapon >= 32 || weapon == WP_THERMAL || weapon == WP_TRIP_MINE || weapon == WP_DET_PACK)
+	// grenades / mines / det packs are never drawn on the body (as the old wheel)
+	if (weapon <= WP_NONE || weapon == WP_MELEE || weapon == WP_SABER || weapon >= 32 ||
+		weapon == WP_THERMAL || weapon == WP_TRIP_MINE || weapon == WP_DET_PACK)
 	{
 		return;
 	}
@@ -4920,93 +5083,111 @@ static void CG_MDWheel_ToggleOnPerson(const int weapon)
 	trap->S_StartLocalSound(mdWheel.clickSound, CHAN_LOCAL_SOUND);
 }
 
-qboolean CG_MDWheel_KeyEvent(const int key, const qboolean down)
+// every frame, before the usercmd values are sent (cg_view.c): the turn moves the pointer, the attack buttons pick /
+// toggle On Person (as SP's CG_MDWheel_Frame)
+void CG_MDWheel_Frame(void)
 {
-	if (!mdWheel.open)
-	{
-		return qfalse;
-	}
-	if (key & K_CHAR_FLAG)
-	{
-		return qtrue;
-	}
-	// a key that opens a wheel (the one that opened it, or the other wheel's) pressed again takes the pick;
-	// the opening press's auto-repeat doesn't count until that key has been let go once
-	const qboolean wheelKey = CG_MDWheel_SameKey(key, mdWheel.holdKey) || CG_MDWheel_SameKey(key, trap->Key_GetKey("+md_wheel"))
-		|| CG_MDWheel_SameKey(key, trap->Key_GetKey("+md_forcewheel")) ? qtrue : qfalse;
-	if (!down)
-	{
-		if (wheelKey)
-		{
-			mdWheel.keyLetGo = qtrue;
-		}
-		return qtrue;
-	}
-	if (wheelKey)
-	{
-		if (mdWheel.keyLetGo || !CG_MDWheel_SameKey(key, mdWheel.holdKey))
-		{
-			CG_MDWheel_Close(qtrue);
-		}
-		return qtrue;
-	}
-	switch (key)
-	{
-	case A_MOUSE1:
-		CG_MDWheel_Close(qtrue);
-		break;
-	case A_MOUSE2:
-		if (mdWheel.ring == 0 && mdWheel.hover >= 0 && mdWheel.hover < mdWheel.numItems && mdWheel.avail[mdWheel.hover])
-		{
-			CG_MDWheel_ToggleOnPerson(mdWheel.items[mdWheel.hover]);
-		}
-		break;
-	case A_MOUSE3:
-	case A_MWHEELUP:
-	case A_MWHEELDOWN:
-		mdWheel.ring ^= 1;
-		mdWheel.hover = -1;
-		trap->S_StartLocalSound(mdWheel.clickSound, CHAN_LOCAL_SOUND);
-		break;
-	default:
-		break;
-	}
-	return qtrue;
-}
+	usercmd_t cmd;
 
-qboolean CG_MDWheel_MouseEvent(const int x, const int y)
-{
 	if (!mdWheel.open)
 	{
-		return qfalse;
+		if (mdWheel.blockButtons)
+		{
+			// the attack press that closed the wheel doesn't fire: the buttons stay the wheel's until let go
+			CG_MDWheel_GetCmd(&cmd);
+			if (!(cmd.buttons & (BUTTON_ATTACK | BUTTON_ALT_ATTACK)))
+			{
+				mdWheel.blockButtons = qfalse;
+			}
+		}
+		return;
 	}
-	mdWheel.px += (float)x * 0.5f;
-	mdWheel.py += (float)y * 0.5f;
+	if (!CG_MDWheel_CanOpen())
+	{
+		CG_MDWheel_Close(qfalse);
+		return;
+	}
+
+	CG_MDWheel_GetCmd(&cmd);
+	if (mdWheel.fresh)
+	{
+		mdWheel.fresh = qfalse;
+		for (int i = 0; i < 3; i++)
+		{
+			mdWheel.openAngles[i] = mdWheel.lastAngles[i] = cmd.angles[i];
+		}
+		mdWheel.lastButtons = cmd.buttons;
+	}
+
+	// the wheel key let go (the "-" command doesn't come when a menu took the key)
+	if (mdWheel.holdKey > 0 && !trap->Key_IsDown(mdWheel.holdKey))
+	{
+		mdWheel.keyLetGo = qtrue;
+	}
+
+	mdWheel.px -= AngleSubtract(SHORT2ANGLE(cmd.angles[YAW]), SHORT2ANGLE(mdWheel.lastAngles[YAW])) * MDW_POINTER_SCALE;
+	mdWheel.py += AngleSubtract(SHORT2ANGLE(cmd.angles[PITCH]), SHORT2ANGLE(mdWheel.lastAngles[PITCH])) * MDW_POINTER_SCALE;
+	for (int i = 0; i < 3; i++)
+	{
+		mdWheel.lastAngles[i] = cmd.angles[i];
+	}
 	const float d = sqrtf(mdWheel.px * mdWheel.px + mdWheel.py * mdWheel.py);
 	if (d > MDW_POINTER_MAX)
 	{
 		mdWheel.px *= MDW_POINTER_MAX / d;
 		mdWheel.py *= MDW_POINTER_MAX / d;
 	}
-	return qtrue;
+
+	CG_MDWheel_BuildItems();
+	CG_MDWheel_UpdateHover();
+
+	const int pressed = cmd.buttons & ~mdWheel.lastButtons;
+	mdWheel.lastButtons = cmd.buttons;
+	if (pressed & BUTTON_ATTACK)
+	{
+		CG_MDWheel_Close(qtrue);
+	}
+	else if (pressed & BUTTON_ALT_ATTACK && mdWheel.ring == 0 && mdWheel.hover >= 0 && mdWheel.hover < mdWheel.numItems
+		&& mdWheel.avail[mdWheel.hover])
+	{
+		CG_MDWheel_ToggleOnPerson(mdWheel.items[mdWheel.hover]);
+	}
 }
 
+// the weapon's name as SP's wheel shows it: SP's string (sp_ingame.str, loaded in MP too) of SP's item for that weapon.
+// MP's own names (MD_MP_GAME) only where SP has none; the new guns' MP item names ("battledroid", "Westar_if") have no
+// string at all
 static const char* CG_MDWheel_WeaponName(const int weapon)
 {
+	static const char* spName[WP_NUM_WEAPONS] =
+	{
+		NULL, "WEAPON_STUN_BATON", "WEAPON_MELEE", "WEAPON_SABER", "WEAPON_BLASTER_PISTOL", "WEAPON_BLASTER",
+		"WEAPON_DISRUPTOR", "WEAPON_BOWCASTER", "WEAPON_REPEATER", "WEAPON_DEMP2", "WEAPON_FLECHETTE",
+		"WEAPON_ROCKET_LAUNCHER", "WEAPON_THERMAL", "WEAPON_TRIP_MINE", "WEAPON_DET_PACK", "WEAPON_CONCUSSION_RIFLE",
+		NULL /* droideka */, "WEAPON_Z6ROTARYCANNON", "WEAPON_NOGHRI_STICK", "WEAPON_TUSKEN_RIFLE", "WEAPON_TUSKEN_STAFF",
+		"WEAPON_BRYAR_PISTOL" /* the old bryar: SP's bryar pistol */, NULL, NULL, NULL /* AT-ST main */, NULL /* AT-ST side */
+	};
 	static char text[256];
 	char key[256] = { 0 };
 
-	if (!cg_weapons[weapon].item)
+	if (weapon <= WP_NONE || weapon >= WP_NUM_WEAPONS || !cg_weapons[weapon].item)
 	{
 		return "";
 	}
+	if (spName[weapon] && (trap->SE_GetStringTextString(va("SP_INGAME_%s", spName[weapon]), text, sizeof text)
+		|| trap->SE_GetStringTextString(va("MD_MP_GAME_%s", spName[weapon]), text, sizeof text)))
+	{
+		return text;
+	}
 	Q_strncpyz(key, cg_weapons[weapon].item->classname, sizeof key);
-	if (trap->SE_GetStringTextString(va("SP_INGAME_%s", Q_strupr(key)), text, sizeof text))
+	if (trap->SE_GetStringTextString(va("MD_MP_GAME_%s", Q_strupr(key)), text, sizeof text))
 	{
 		return text;
 	}
 	return cg_weapons[weapon].item->classname;
 }
+// one name (or none) for every weapon
+typedef char mdWheelWeaponNamesComplete[WP_NUM_WEAPONS == 26 ? 1 : -1]; // SJE MP's 26 weapon numbers
 
 static const char* CG_MDWheel_ForceName(const int fp)
 {
@@ -5016,7 +5197,8 @@ static const char* CG_MDWheel_ForceName(const int fp)
 	{
 		return "";
 	}
-	if (trap->SE_GetStringTextString(va("SP_INGAME_%s", showPowersName[fp]), text, sizeof text)
+	if (trap->SE_GetStringTextString(va("MD_MP_GAME_%s", showPowersName[fp]), text, sizeof text)
+		|| trap->SE_GetStringTextString(va("SP_INGAME_%s", showPowersName[fp]), text, sizeof text)
 		|| trap->SE_GetStringTextString(showPowersName[fp], text, sizeof text)) // DARKSTASIS_NAME
 	{
 		return text;
@@ -5024,19 +5206,36 @@ static const char* CG_MDWheel_ForceName(const int fp)
 	return showPowersName[fp];
 }
 
+int MenuFontToHandle(int i_menu_font); // cg_draw.c
+
 static void CG_MDWheel_CenterText(const float y, float scale, vec4_t color, const char* text, const float ax)
 {
 	if (text && text[0])
 	{
-		// long names are scaled down to stay inside the inner ring
-		const float maxWidth = 230.0f * ax;
-		float width = (float)CG_Text_Width(text, scale, FONT_SMALL);
+		// long names are scaled down to stay inside the inner ring (menu font, as MD8 / SP, 2026-11-05)
+		const qhandle_t font = cgs.media.qhFontMenu ? cgs.media.qhFontMenu : MenuFontToHandle(FONT_SMALL);
+		const float maxWidth = 190.0f * ax;
+		const float originalScale = scale;
+		float width = 0;
+
+		if (!cgs.media.qhFontMenu)
+		{// no albertus_bold: the small font at about the old size
+			scale *= 4.0f;
+		}
+		width = (float)trap->R_Font_StrLenPixels(text, font, scale);
 		if (width > maxWidth)
 		{
 			scale *= maxWidth / width;
-			width = (float)CG_Text_Width(text, scale, FONT_SMALL);
+			width = (float)trap->R_Font_StrLenPixels(text, font, scale);
 		}
-		CG_Text_Paint(320.0f - width * 0.5f, y, scale, color, text, 0, 0, ITEM_TEXTSTYLE_SHADOWED, FONT_SMALL);
+		{
+			// Move scaled-down text slightly lower to maintain visual centring.
+			const float scaleDifference = cgs.media.qhFontMenu ? originalScale - scale : 0.0f;
+			const float adjustedY = y + scaleDifference * 70.0f;
+
+			trap->R_Font_DrawString((int)(320.0f - width * 0.5f), (int)adjustedY, text, color, font, -1,
+				scale);
+		}
 	}
 }
 
@@ -5172,7 +5371,7 @@ static void CG_MDWheel_Slice(const int n, const vec3_t rgb, const float alphaIn,
 // the dividers and the slices, drawn as polygons in a small scene over the panel (square in pixels: round anywhere)
 static void CG_MDWheel_DrawSlices(const int current)
 {
-	// the panel's gold rim, #ab7e2e
+	// the panel's gold rim, #ab7e2e (MD team 2026-10-29)
 	static const vec3_t rim = { 171.0f / 255.0f, 126.0f / 255.0f, 46.0f / 255.0f };
 	static const vec3_t greyRgb = { 0.62f, 0.62f, 0.62f };
 	static const vec4_t divider = { 171.0f / 255.0f, 126.0f / 255.0f, 46.0f / 255.0f, 0.5f };
@@ -5249,10 +5448,11 @@ static void CG_MDWheel_DarkDisc(const float x, const float y, const float r, con
 	}
 }
 
-// a force power not known is drawn with its dimmed copy (gfx/menus/weaponwheel/off/<icon>, shaders/md_wheelicons.shader
-// in the Claude pk3: the same picture, but it takes the draw colour). Only when that shader is missing does the dark disc
+extern qhandle_t cg_forceIconsOff[NUM_FORCE_POWERS]; // cg_main.c
+
+// a force power not known is drawn with its dimmed copy (gfx/menus/weaponwheel/off/<icon>, shaders/md_wheelicons.shader:
+// the same picture, but it takes the draw colour), as SP's wheel. Only when that shader is missing does the dark disc
 // below go over it: the disc is round and the icons' corners stuck out of it (white dots, Jace 2026-11-05)
-extern qhandle_t cg_forceIconsOff[NUM_FORCE_POWERS];
 static qboolean CG_MDWheel_OffIcon(const int n)
 {
 	const int power = mdWheel.ring == 1 && n >= 0 && n < mdWheel.numItems ? mdWheel.items[n] : -1;
@@ -5303,18 +5503,10 @@ void CG_DrawMDWheel(void)
 	static vec4_t white = { 1.0f, 1.0f, 1.0f, 1.0f };
 	static vec4_t grey = { 0.7f, 0.7f, 0.7f, 0.9f };
 	static vec4_t greyed = { 0.5f, 0.5f, 0.5f, 0.85f };
-	static vec4_t red = { 1.0f, 0.4f, 0.4f, 1.0f };
-	const unsigned int hidden = (unsigned int)strtoul(cg_holsterHide.string, NULL, 16);
 
-	if (!mdWheel.open)
+	// (CG_MDWheel_Frame closes it when he dies; a menu or the console over it doesn't, as SP)
+	if (!mdWheel.open || mdWheel.fresh)
 	{
-		return;
-	}
-	// escape / a menu took the keys, or he died (letting go of the wheel key: CG_MDWheel_Up_f / CG_MDWheel_KeyEvent -
-	// not Key_IsDown, the engine cleared the key states when the wheel took the keys)
-	if (!(trap->Key_GetCatcher() & KEYCATCH_CGAME) || !CG_MDWheel_CanOpen())
-	{
-		CG_MDWheel_Close(qfalse);
 		return;
 	}
 
@@ -5325,6 +5517,7 @@ void CG_DrawMDWheel(void)
 	const float ax = cgs.glconfig.vidWidth > 0 && cgs.glconfig.vidHeight > 0
 		? (float)cgs.glconfig.vidHeight * 640.0f / ((float)cgs.glconfig.vidWidth * 480.0f) : 1.0f;
 	const float mx = 320.0f, my = 240.0f;
+	const unsigned int hidden = (unsigned int)strtoul(cg_holsterHide.string, NULL, 16);
 	const int current = mdWheel.ring == 0 ? cg.weaponSelect : cg.forceSelect;
 	// the icons get smaller when many share the ring
 	const float slotArc = mdWheel.numItems > 0 ? 2.0f * (float)M_PI * MDW_RADIUS / (float)mdWheel.numItems : MDW_ICON;
@@ -5357,10 +5550,7 @@ void CG_DrawMDWheel(void)
 			{
 				color[3] = 0.5f;
 			}
-			if (item < 32 && hidden & 1u << item)
-			{
-				color[1] = color[2] = 0.4f; // holster disabled
-			}
+			// MD 2026-11-06: no red tint on a weapon whose holster is off (the Holster text says it)
 		}
 		else
 		{
@@ -5368,7 +5558,7 @@ void CG_DrawMDWheel(void)
 			if (!mdWheel.avail[n])
 			{
 				// not known: faded as a weapon not carried, with the icon's dimmed copy (it takes the colour; the
-				// normal icon's shader ignores it)
+				// normal icon's shader ignores it), as SP
 				if (CG_MDWheel_OffIcon(n))
 				{
 					icon = cg_forceIconsOff[item];
@@ -5392,11 +5582,11 @@ void CG_DrawMDWheel(void)
 	trap->R_SetColor(NULL);
 	CG_MDWheel_GreyUnknownForce(iconSize);
 
-	// the centre: ring name, the pointed item, its ammo (or why it can't be picked), the controls
-	CG_MDWheel_CenterText(my - 78.0f, 0.6f, gold, mdWheel.ring == 0 ? "WEAPONS" : "FORCE POWERS", ax);
+	// the centre: ring name, the pointed item, its ammo / On Person (or why it can't be picked), the controls
+	CG_MDWheel_CenterText(my - 86.0f, 0.15f, gold, mdWheel.ring == 0 ? "WEAPONS" : "FORCE POWERS", ax);
 	if (mdWheel.numItems == 0)
 	{
-		CG_MDWheel_CenterText(my - 12.0f, 0.7f, grey, mdWheel.ring == 0 ? "No weapons" : "No force powers", ax);
+		CG_MDWheel_CenterText(my - 26.0f, 0.15f, grey, mdWheel.ring == 0 ? "No Weapons" : "No Force Powers", ax);
 	}
 	else if (mdWheel.hover >= 0)
 	{
@@ -5404,38 +5594,44 @@ void CG_DrawMDWheel(void)
 		const qboolean avail = mdWheel.avail[mdWheel.hover];
 		if (mdWheel.ring == 0)
 		{
-			CG_MDWheel_CenterText(my - 30.0f, 0.75f, avail ? white : greyed, CG_MDWheel_WeaponName(item), ax);
+			CG_MDWheel_CenterText(my - 26.0f, 0.15f, avail ? white : greyed, CG_MDWheel_WeaponName(item), ax);
 			if (!avail)
 			{
-				CG_MDWheel_CenterText(my - 4.0f, 0.6f, greyed, "Not carried", ax);
+				CG_MDWheel_CenterText(my - 2.0f, 0.13f, greyed, "Not Carried", ax);
 			}
 			else
 			{
 				if (weaponData[item].ammoIndex != AMMO_NONE)
 				{
-					CG_MDWheel_CenterText(my - 4.0f, 0.6f, grey,
+					CG_MDWheel_CenterText(my - 2.0f, 0.13f, grey,
 						va("Ammo: %d", cg.predictedPlayerState.ammo[weaponData[item].ammoIndex]), ax);
 				}
-				if (item != WP_THERMAL && item != WP_TRIP_MINE && item != WP_DET_PACK && item < 32)
+				// (the holster mask has 32 bits: the SBD's arm, weapon 32, has no On Person - CG_MDWheel_ToggleOnPerson)
+				if (item != WP_MELEE && item != WP_SABER && item != WP_THERMAL && item != WP_TRIP_MINE && item != WP_DET_PACK
+					&& item < 32)
 				{
-					CG_MDWheel_CenterText(my + 18.0f, 0.55f, hidden & 1u << item ? red : grey,
+					CG_MDWheel_CenterText(my + 20.0f, 0.13f, grey,
 						hidden & 1u << item ? "Holster: Disabled" : "Holster: Enabled", ax);
 				}
 			}
 		}
 		else
 		{
-			CG_MDWheel_CenterText(my - 18.0f, 0.75f, avail ? white : greyed, CG_MDWheel_ForceName(item), ax);
+			CG_MDWheel_CenterText(my - 26.0f, 0.15f, avail ? white : greyed, CG_MDWheel_ForceName(item), ax);
 			if (!avail)
 			{
-				CG_MDWheel_CenterText(my + 6.0f, 0.6f, greyed, "Not known", ax);
+				CG_MDWheel_CenterText(my - 2.0f, 0.13f, greyed, "Not Known", ax);
+			}
+			else
+			{
+				CG_MDWheel_CenterText(my - 2.0f, 0.13f, grey, va("Level: %d", CG_MDWheel_ForceLevel(item)), ax);
 			}
 		}
 	}
-	CG_MDWheel_CenterText(my + 52.0f, 0.45f, grey, mdWheel.ring == 0 ? "Mouse wheel: force powers" : "Mouse wheel: weapons", ax);
+	CG_MDWheel_CenterText(my + 56.0f, 0.11f, grey, mdWheel.ring == 0 ? "Mouse Wheel: Force Powers" : "Mouse Wheel: Weapons", ax);
 	if (mdWheel.ring == 0)
 	{
-		CG_MDWheel_CenterText(my + 68.0f, 0.45f, grey, "Right click: holster", ax);
+		CG_MDWheel_CenterText(my + 70.0f, 0.11f, grey, "Alt Attack: Holster", ax);
 	}
 
 	// the pointer

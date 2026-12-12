@@ -75,6 +75,12 @@ struct windObject_t
 	float chanceOfDeadTime;
 	vec2_t deadTimeMinMax;
 	int targetVelocityTimeRemaining;
+#ifndef REND2_SP
+	// MP: "wind" / "gustingwind" are a function of the server time (qcommon/q_windgust.h), the same on every client and
+	// in the game's copy of the weather (R_UpdateWeatherWind), instead of random targets counted in frames
+	int gustKind;
+	unsigned int gustSeed;
+#endif
 };
 
 struct weatherBrushes_t
@@ -117,6 +123,9 @@ struct weatherSystem_t
 	float		swirlSpeed;
 	float		swirlAngle;
 	int			swirlTime;
+#ifndef REND2_SP
+	unsigned int swirlSeed;	// MP: the swirl's angle from this seed and the server time (q_windgust.h)
+#endif
 
 	float		weatherMVP[16];
 };
@@ -130,8 +139,12 @@ void R_LoadWeatherImages();
 void R_ShutdownWeatherSystem();
 void RB_SurfaceWeather(srfWeather_t* surf);
 void R_UpdateWeatherWind();	// RE_BeginFrame: the global wind, once a frame
+#ifndef REND2_SP
+void R_WeatherSceneTime(int time);	// RE_RenderScene: the server time of a view of the world (MP changing winds)
+#endif
 bool R_IsOutside(vec3_t pos);
 bool R_IsInsideMarked(vec3_t pos);
+bool R_WeatherSkyAbove(const vec3_t pos);	// tr_ghoul2.cpp: open sky straight above (R_IsOutside on a map without weather brushes)
 bool R_IsShaking(vec3_t pos);
 float R_IsOutsideCausingPain(vec3_t pos);
 float R_GetChanceOfSaberFizz();

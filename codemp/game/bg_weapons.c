@@ -531,6 +531,26 @@ weaponData_t weaponData[WP_NUM_WEAPONS] =
 		0, //int		altChargeSub;		// above for secondary
 		0, //	int		maxCharge;			// stop subtracting once charged for this many ms
 		0 //	int		altMaxCharge;		// above for secondary
+	},
+	{
+		// WP_ATST_MAIN - SP's AT-ST main cannons (ext_data/weapons.dat): NPC only, no ammo
+		0, 0, 0, //	ammoIndex, ammoLow, energyPerShot
+		200, //	fireTime
+		8192, //	range
+		0, //	altEnergyPerShot
+		150, //	altFireTime
+		8192, //	altRange
+		0, 0, 0, 0, 0, 0 //	charge fields
+	},
+	{
+		// WP_ATST_SIDE - SP's AT-ST side guns: the blaster cannon, alt fire the concussion rocket; NPC only, no ammo
+		0, 0, 0, //	ammoIndex, ammoLow, energyPerShot
+		400, //	fireTime
+		8192, //	range
+		0, //	altEnergyPerShot
+		1000, //	altFireTime
+		8192, //	altRange
+		0, 0, 0, 0, 0, 0 //	charge fields
 	}
 };
 

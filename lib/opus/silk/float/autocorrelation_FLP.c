@@ -34,20 +34,20 @@ POSSIBILITY OF SUCH DAMAGE.
 
 /* compute autocorrelation */
 void silk_autocorrelation_FLP(
-    silk_float          *results,           /* O    result (length correlationCount)                            */
-    const silk_float    *inputData,         /* I    input data to correlate                                     */
-    opus_int            inputDataSize,      /* I    length of input                                             */
-    opus_int            correlationCount,    /* I    number of correlation taps to compute                       */
-    int                 arch
+	silk_float* results,           /* O    result (length correlationCount)                            */
+	const silk_float* inputData,         /* I    input data to correlate                                     */
+	opus_int            inputDataSize,      /* I    length of input                                             */
+	opus_int            correlationCount,    /* I    number of correlation taps to compute                       */
+	int                 arch
 )
 {
-    opus_int i;
+	opus_int i;
 
-    if( correlationCount > inputDataSize ) {
-        correlationCount = inputDataSize;
-    }
+	if (correlationCount > inputDataSize) {
+		correlationCount = inputDataSize;
+	}
 
-    for( i = 0; i < correlationCount; i++ ) {
-        results[ i ] =  (silk_float)silk_inner_product_FLP( inputData, inputData + i, inputDataSize - i, arch );
-    }
+	for (i = 0; i < correlationCount; i++) {
+		results[i] = (silk_float)silk_inner_product_FLP(inputData, inputData + i, inputDataSize - i, arch);
+	}
 }

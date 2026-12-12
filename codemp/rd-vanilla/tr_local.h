@@ -572,6 +572,7 @@ typedef struct viewParms_s {
 	vec3_t		pvsOrigin;			// may be different than or.origin for portals
 	qboolean	isPortal;			// true if this view is through a portal
 	qboolean	isMirror;			// the portal is a mirror, invert the face culling
+	qboolean	hadPortal;			// a mirror / portal view was drawn for this view: its picture has to stay (r_voidFog)
 	int			frameSceneNum;		// copied from tr.frameSceneNum
 	int			frameCount;			// copied from tr.frameCount
 	cplane_t	portalPlane;		// clip anything behind this if mirroring
@@ -1150,6 +1151,7 @@ extern cvar_t* r_primitives;			// "0" = based on compiled vertex array existance
 extern cvar_t* r_inGameVideo;				// controls whether in game video should be draw
 extern cvar_t* r_fastsky;				// controls whether sky should be cleared or drawn
 extern cvar_t* r_distanceCull;
+extern cvar_t* r_voidFog;
 extern cvar_t* r_drawSun;				// controls drawing of sun quad
 extern cvar_t* r_dynamiclight;		// dynamic lights enabled/disabled
 extern cvar_t* r_Turn_Off_dynamiclight; // dynamic lights enabled/disabled
@@ -1526,6 +1528,11 @@ struct shaderCommands_s
 
 	//rww - doing a fade, don't compute shader color/alpha overrides
 	bool		fading;
+
+	// SJE r_meshClothFolds: mesh cloth darkens the valleys of its folds. clothShade[i] (255 = as lit) holds for the first
+	// clothShadeNum vertices of the batch; 0 = none (RB_BeginSurface). Set by RB_SurfaceGhoul, used by ComputeColors.
+	int			clothShadeNum;
+	byte		clothShade[SHADER_MAX_VERTEXES];
 };
 
 #ifdef _MSC_VER
@@ -1934,6 +1941,7 @@ void R_SmpWantCinematic(int handle);				// render thread: a video map was drawn,
 void R_SmpRunCinematics();						// RE_BeginFrame: decode + upload the video maps the back end asked for
 void R_WorldEffectsSmpCache();					// tr_WorldEffects.cpp, RE_BeginFrame: the weather's outside cache
 void R_WorldEffectsWind();						// tr_WorldEffects.cpp, RE_BeginFrame: the wind zones, once a frame
+void R_WorldEffectsSceneTime(int time);			// tr_WorldEffects.cpp, RE_RenderScene: the server time of a view of the world
 backEndData_t* R_SmpAllocBackEndData();			// tr_init.cpp: a second backEndData like the first
 void R_SmpCaptureFrameState(smpFrameState_t* fs);	// tr_init.cpp: front end state the back end reads
 

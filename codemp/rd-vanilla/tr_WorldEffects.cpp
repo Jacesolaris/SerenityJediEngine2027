@@ -38,6 +38,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "Ravl/CVec.h"
 #include "Ratl/vector_vs.h"
 #include "Ratl/bits_vs.h"
+#include "qcommon/q_windgust.h"
 #include <mutex>
 
 // r_smp: the render thread simulates and draws the weather (RB_RenderWorldEffects) while the game
@@ -291,11 +292,14 @@ public:
 	CVec3 mTargetVelocity = { 0, 0, 0 };
 	int mTargetVelocityTimeRemaining = 0;
 
-	// SJE r_weatherSwirlingWind: fx_wind's "swirlingwind" - a wind that slowly turns round (and breathes a little):
-	// mCurrentVelocity is set from the angle, which turns with the game time (SwirlUpdate), not per update
+	// SJE r_weatherSwirlingWind: fx_wind's "swirlingwind" - a wind that slowly turns round (and breathes a little)
 	bool mSwirl = false;
-	float mSwirlAngle = 0.0f;	// radians, about up
-	int mSwirlTime = -1;	// game time of the last turn (ms); -1 = not yet
+
+	// MP: "wind", "gustingwind" and "swirlingwind" are a function of the server time (q_windgust.h), the same on every
+	// client and in the game's copy of the weather: R_WorldEffectsWind sets mCurrentVelocity from it once a frame. They
+	// were random targets counted in frames (Update) and a swirl from a random angle
+	int mGustKind = WINDGUST_NONE;
+	unsigned int mGustSeed = 0;
 
 public:
 	////////////////////////////////////////////////////////////////////////////////////
@@ -304,8 +308,8 @@ public:
 	void Initialize()
 	{
 		mSwirl = false;
-		mSwirlAngle = 0.0f;
-		mSwirlTime = -1;
+		mGustKind = WINDGUST_NONE;
+		mGustSeed = 0;
 		mRBounds.Clear();
 		mGlobal = true;
 
@@ -329,38 +333,13 @@ public:
 	}
 
 	////////////////////////////////////////////////////////////////////////////////////
-	// SwirlUpdate - SJE "swirlingwind": the wind turns round about once in 25 s (faster and slower in turn) at
-	// SWIRL_SPEED units/s, give or take a fifth. timeMs: game time; the first call only takes the time.
-	////////////////////////////////////////////////////////////////////////////////////
-	static constexpr float SWIRL_SPEED = 500.0f;
-	void SwirlUpdate(const int timeMs)
-	{
-		float dt = mSwirlTime < 0 ? 0.0f : (timeMs - mSwirlTime) * 0.001f;
-		if (dt < 0.0f || dt > 0.25f)
-		{
-			dt = 0.0f;	// a reload, a pause, a jump in time: carry on from where it was
-		}
-		mSwirlTime = timeMs;
-		const float t = timeMs * 0.001f;
-		mSwirlAngle += dt * 0.25f * (1.0f + 0.5f * sinf(t * 0.13f));
-		if (mSwirlAngle > 6.2831853f)
-		{
-			mSwirlAngle -= 6.2831853f;
-		}
-		const float speed = SWIRL_SPEED * (1.0f + 0.2f * sinf(t * 0.21f + 1.0f));
-		mCurrentVelocity[0] = cosf(mSwirlAngle) * speed;
-		mCurrentVelocity[1] = sinf(mSwirlAngle) * speed;
-		mCurrentVelocity[2] = 0.0f;
-	}
-
-	////////////////////////////////////////////////////////////////////////////////////
 	// Update - Changes wind when current target velocity expires
 	////////////////////////////////////////////////////////////////////////////////////
 	void Update()
 	{
 		if (mSwirl)
 		{
-			return;	// turned by SwirlUpdate
+			return;	// MP: set from the server time (R_WorldEffectsWind)
 		}
 		if (mTargetVelocityTimeRemaining == 0)
 		{
@@ -392,31 +371,93 @@ public:
 };
 
 ratl::vector_vs<CWindZone, MAX_WIND_ZONES> mWindZones;
+// the local wind zones ("windzone ( mins ) ( maxs ) ( velocity )", the map's fx_wind_zone): wind in their box only, on top of
+// the global wind (as SP; they point into mWindZones, cleared with it)
+// (a plain array, not ratl::vector_vs: its pointer version left members uninitialised for the code analysis, C26495)
+struct localWindZones_t
+{
+	CWindZone* zones[MAX_WIND_ZONES] = {};
+	int count = 0;
+	int size() const { return count; }
+	void clear() { count = 0; }
+	void push_back(CWindZone* zone) { if (count < MAX_WIND_ZONES) { zones[count++] = zone; } }
+	CWindZone* operator[](const int i) const { return zones[i]; }
+};
+static localWindZones_t mLocalWindZones;
 
-bool R_GetWindVector(vec3_t windVector)
+// a new changing wind (q_windgust.h): its kind and its seed - how many winds of its kind came before it since the last
+// "clear", as the game's copy of the weather counts them (bg_weather.c)
+static void WE_SetGustKind(CWindZone& wind, const int kind)
+{
+	int before = 0;
+	for (int wz = 0; wz < mWindZones.size(); wz++)
+	{
+		if (&mWindZones[wz] != &wind && mWindZones[wz].mGustKind == kind)
+		{
+			before++;
+		}
+	}
+	wind.mGustKind = kind;
+	wind.mGustSeed = WindGust_Seed(kind, before);
+}
+
+// the server time of the last scene with the world (the cgame's view: cg.time), for the changing winds. Menu scenes
+// (a model drawn in the UI, RDF_NOWORLDMODEL) have a time of their own
+static int mWorldSceneTime = 0;
+
+void R_WorldEffectsSceneTime(const int time)
+{
+	mWorldSceneTime = time;
+}
+
+// the wind at a point: the global wind and the local zones the point is in (as SP); atpoint nullptr: the global wind
+bool R_GetWindVector(vec3_t windVector, vec3_t atpoint)
 {
 	WE_LOCK();
 	VectorCopy(mGlobalWindDirection.v, windVector);
+	if (atpoint && mLocalWindZones.size())
+	{
+		for (int curLocalWindZone = 0; curLocalWindZone < mLocalWindZones.size(); curLocalWindZone++)
+		{
+			if (mLocalWindZones[curLocalWindZone]->mRBounds.In(atpoint))
+			{
+				VectorAdd(windVector, mLocalWindZones[curLocalWindZone]->mCurrentVelocity.v, windVector);
+			}
+		}
+		VectorNormalize(windVector);
+	}
 	return true;
 }
 
-bool R_GetWindSpeed(float& windSpeed)
+bool R_GetWindSpeed(float& windSpeed, vec3_t atpoint)
 {
 	WE_LOCK();
 	windSpeed = mGlobalWindSpeed;
+	if (atpoint && mLocalWindZones.size())
+	{
+		for (int curLocalWindZone = 0; curLocalWindZone < mLocalWindZones.size(); curLocalWindZone++)
+		{
+			if (mLocalWindZones[curLocalWindZone]->mRBounds.In(atpoint))
+			{
+				windSpeed += VectorLength(mLocalWindZones[curLocalWindZone]->mCurrentVelocity.v);
+			}
+		}
+	}
 	return true;
 }
 
-// refexport GetWindVector / GetWindGusting (the MP game and cgame ask through the engine for BOTH_WIND, as SP does)
+// refexport GetWindVector / GetWindGusting (the MP game and cgame ask through the engine for BOTH_WIND at the figure's
+// origin, as SP does)
 bool R_GetWindVectorAt(vec3_t windVector, vec3_t atpoint)
 {
-	return R_GetWindVector(windVector);
+	return R_GetWindVector(windVector, atpoint);
 }
 
 bool R_GetWindGusting(vec3_t atpoint)
 {
-	WE_LOCK();
-	return mGlobalWindSpeed > 1000.0f;
+	float windSpeed = 0.0f;
+	R_GetWindSpeed(windSpeed, atpoint);
+	return windSpeed > 1000.0f;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////
@@ -436,6 +477,7 @@ private:
 	// The Outside Cache
 	////////////////////////////////////////////////////////////////////////////////////
 	bool mCacheInit; // Has It Been Cached?
+	bool mNoMarks = false; // no inside / outside weather brush in this map: PointOutside looks for open sky instead
 
 	struct SWeatherZone
 	{
@@ -520,6 +562,7 @@ public:
 		mOutsideShake = false;
 		mOutsidePain = 0.0;
 		mCacheInit = false;
+		mNoMarks = false;
 		SWeatherZone::mMarkedOutside = false;
 		for (int wz = 0; wz < mWeatherZones.size(); wz++)
 		{
@@ -610,6 +653,7 @@ public:
 			if (!anyInsideOutside)
 			{
 				mCacheInit = true;
+				mNoMarks = true;
 				SWeatherZone::mMarkedOutside = false;		// Assume All Is Outside, Except Solid
 				return;
 			}
@@ -678,6 +722,7 @@ public:
 		if (!mCacheInit)
 		{
 			mCacheInit = true;
+			mNoMarks = true;
 			SWeatherZone::mMarkedOutside = false; // Assume All Is Outside, Except Solid
 		}
 	}
@@ -690,7 +735,7 @@ public:
 	// (there PointOutside counts all of the map as inside or as outside, which says nothing about a room)
 	bool InsideMarked(const CVec3& pos)
 	{
-		return mCacheInit && !PointOutside(pos);
+		return mCacheInit && !mNoMarks && !PointOutside(pos);
 	}
 
 	bool PointOutside(const CVec3& pos)
@@ -698,6 +743,17 @@ public:
 		if (!mCacheInit)
 		{
 			return ContentsOutside(ri.CM_PointContents(pos.v, 0));
+		}
+		// A map without inside / outside weather brushes says nothing about its rooms: all of it counted as outside,
+		// and the weather wind blew capes in every room. There: open sky straight above the point (the game's test,
+		// bg_weather.c BG_WeatherPointOutside); in a wall or in water never. The particles keep the old rule.
+		if (mNoMarks)
+		{
+			if (ri.CM_PointContents(pos.v, 0) & (CONTENTS_SOLID | CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA))
+			{
+				return false;
+			}
+			return R_WeatherSkyAbove(pos.v);
 		}
 		for (int zone = 0; zone < mWeatherZones.size(); zone++)
 		{
@@ -988,12 +1044,7 @@ public:
 	void Update()
 	{
 		const float particleFade = mFade * mSecondsElapsed;
-
-		/* TODO: Non Global Wind Zones
-				CWindZone*	wind=0;
-				int			windNum;
-				int			windCount = mWindZones.size();
-		*/
+		const int numLocalWindZones = mLocalWindZones.size();
 
 		// Compute Camera
 		//----------------
@@ -1121,6 +1172,15 @@ public:
 			// Grab The Force And Apply Non Global Wind
 			//------------------------------------------
 			CVec3 partForce = force;
+
+			for (int curLocalWindZone = 0; curLocalWindZone < numLocalWindZones; curLocalWindZone++)
+			{
+				if (mLocalWindZones[curLocalWindZone]->mRBounds.In(part->mPosition))
+				{
+					partForce += mLocalWindZones[curLocalWindZone]->mCurrentVelocity;
+				}
+			}
+
 			partForce /= part->mMass;
 
 			// Apply The Force
@@ -1359,6 +1419,7 @@ void R_InitWorldEffects()
 	}
 	mParticleClouds.clear();
 	mWindZones.clear();
+	mLocalWindZones.clear();
 	mOutside.Reset();
 }
 
@@ -1539,6 +1600,7 @@ void RE_WorldEffectCommand(const char* command)
 		}
 		mParticleClouds.clear();
 		mWindZones.clear();
+		mLocalWindZones.clear();
 	}
 
 	// Freeze / UnFreeze - Stops All Particle Motion Updates
@@ -1579,6 +1641,8 @@ void RE_WorldEffectCommand(const char* command)
 		}
 		CWindZone& nWind = mWindZones.push_back();
 		nWind.Initialize();
+		WE_SetGustKind(nWind, WINDGUST_WIND);
+		WindGust_At(nWind.mGustKind, nWind.mGustSeed, mWorldSceneTime, nWind.mCurrentVelocity.v);
 	}
 
 	// Constant Wind
@@ -1622,6 +1686,8 @@ void RE_WorldEffectCommand(const char* command)
 		nWind.mChanceOfDeadTime = 0.5f;
 		nWind.mRDeadTime.mMin = 2000;
 		nWind.mRDeadTime.mMax = 4000;
+		WE_SetGustKind(nWind, WINDGUST_GUSTING);	// (these values, as times: WindGust_Parms)
+		WindGust_At(nWind.mGustKind, nWind.mGustSeed, mWorldSceneTime, nWind.mCurrentVelocity.v);
 	}
 
 	// Swirling Wind (SJE: fx_wind spawnflag 8 sends it; it used to be ignored): a wind that slowly turns round.
@@ -1639,12 +1705,48 @@ void RE_WorldEffectCommand(const char* command)
 			CWindZone& nWind = mWindZones.push_back();
 			nWind.Initialize();
 			nWind.mSwirl = true;
-			nWind.mSwirlAngle = Q_flrand(0.0f, 6.2831853f);
 			nWind.mTargetVelocityTimeRemaining = -1;
-			nWind.mCurrentVelocity[0] = cosf(nWind.mSwirlAngle) * CWindZone::SWIRL_SPEED;
-			nWind.mCurrentVelocity[1] = sinf(nWind.mSwirlAngle) * CWindZone::SWIRL_SPEED;
-			nWind.mCurrentVelocity[2] = 0.0f;
+			WE_SetGustKind(nWind, WINDGUST_SWIRL);	// MP: the angle from the seed and the server time, not Q_flrand
+			WindGust_Swirl(nWind.mGustSeed, mWorldSceneTime, nWind.mCurrentVelocity.v);
 		}
+	}
+
+	// Local Wind Zone (as SP): a constant wind in a box only - the map's fx_wind_zone, or typed
+	//-----------------
+	else if (Q_stricmp(token, "windzone") == 0)
+	{
+		if (mWindZones.full())
+		{
+			return;
+		}
+		CWindZone& nWind = mWindZones.push_back();
+		nWind.Initialize();
+
+		nWind.mGlobal = false;
+
+		// Read Mins
+		if (!WE_ParseVector(&command, 3, nWind.mRBounds.mMins.v))
+		{
+			mWindZones.pop_back();
+			return;
+		}
+
+		// Read Maxs
+		if (!WE_ParseVector(&command, 3, nWind.mRBounds.mMaxs.v))
+		{
+			mWindZones.pop_back();
+			return;
+		}
+
+		// Read Velocity
+		if (!WE_ParseVector(&command, 3, nWind.mCurrentVelocity.v))
+		{
+			nWind.mCurrentVelocity.Clear();
+			nWind.mCurrentVelocity[1] = 800.0f;
+		}
+		nWind.mTargetVelocityTimeRemaining = -1;
+
+		mLocalWindZones.push_back(&nWind);
 	}
 
 	// Create A Rain Storm
@@ -2112,6 +2214,7 @@ void RE_WorldEffectCommand(const char* command)
 		ri.Printf(PRINT_ALL, "	wind\n");
 		ri.Printf(PRINT_ALL, "	constantwind (velocity)\n");
 		ri.Printf(PRINT_ALL, "	gustingwind\n");
+		ri.Printf(PRINT_ALL, "	windzone (mins) (maxs) (velocity)\n");
 		ri.Printf(PRINT_ALL, "	lightrain\n");
 		ri.Printf(PRINT_ALL, "	rain\n");
 		ri.Printf(PRINT_ALL, "	acidrain\n");
@@ -2214,11 +2317,19 @@ void R_WorldEffectsWind()
 	mGlobalWindVelocity.Clear();
 	for (int wz = 0; wz < mWindZones.size(); wz++)
 	{
-		if (mWindZones[wz].mSwirl)
+		if (mWindZones[wz].mGustKind == WINDGUST_SWIRL)
 		{
-			mWindZones[wz].SwirlUpdate(tr.refdef.time);	// SJE "swirlingwind": turns with the game time
+			WindGust_Swirl(mWindZones[wz].mGustSeed, mWorldSceneTime, mWindZones[wz].mCurrentVelocity.v);
 		}
-		mWindZones[wz].Update();
+		else if (mWindZones[wz].mGustKind != WINDGUST_NONE)
+		{
+			// the gusts at this server time, the same on every client (was: Update, random targets counted in frames)
+			WindGust_At(mWindZones[wz].mGustKind, mWindZones[wz].mGustSeed, mWorldSceneTime, mWindZones[wz].mCurrentVelocity.v);
+		}
+		else
+		{
+			mWindZones[wz].Update();	// constant winds and wind zones (nothing changes)
+		}
 		if (mWindZones[wz].mGlobal)
 		{
 			mGlobalWindVelocity += mWindZones[wz].mCurrentVelocity;

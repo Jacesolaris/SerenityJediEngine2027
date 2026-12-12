@@ -218,6 +218,11 @@ int bgForcePowerCost[NUM_FORCE_POWERS][NUM_FORCE_POWER_LEVELS] = //0 == neutral
 	//NUM_FORCE_POWERS
 };
 
+#if defined(_GAME) || defined(_CGAME)
+int bg_shotClip = 0; // CONTENTS_SHOTCLIP on a Mission: part of MASK_SHOT there, as in SP (bg_public.h)
+int bg_opaqueMask = MASK_OPAQUE_BASE; // MASK_OPAQUE: SP's on a Mission (what cannot be seen through), bg_public.h
+#endif
+
 int forcePowerSorted[NUM_FORCE_POWERS] =
 {
 	//rww - always use this order when drawing force powers for any reason
@@ -317,7 +322,9 @@ int WeaponIdleAnim[WP_NUM_WEAPONS] =
 
 	//NOT VALID (e.g. should never really be used):
 	BOTH_STAND1, //WP_EMPLACED_GUN,
-	TORSO_WEAPONREADY1 //WP_TURRET,
+	TORSO_WEAPONREADY1, //WP_TURRET,
+	TORSO_WEAPONREADY1, //WP_ATST_MAIN (SP's AT-ST weapons, 2026-12-12: as the turret)
+	TORSO_WEAPONREADY1 //WP_ATST_SIDE
 };
 
 int WeaponReadyAnim[WP_NUM_WEAPONS] =
@@ -348,7 +355,9 @@ int WeaponReadyAnim[WP_NUM_WEAPONS] =
 
 	//NOT VALID (e.g. should never really be used):
 	BOTH_STAND1, //WP_EMPLACED_GUN,
-	TORSO_WEAPONREADY1 //WP_TURRET,
+	TORSO_WEAPONREADY1, //WP_TURRET,
+	TORSO_WEAPONREADY1, //WP_ATST_MAIN (SP's AT-ST weapons, 2026-12-12: as the turret)
+	TORSO_WEAPONREADY1 //WP_ATST_SIDE
 };
 
 int WeaponReadyAnim2[WP_NUM_WEAPONS] =
@@ -379,7 +388,9 @@ int WeaponReadyAnim2[WP_NUM_WEAPONS] =
 
 	//NOT VALID (e.g. should never really be used):
 	BOTH_STAND1, //WP_EMPLACED_GUN,
-	TORSO_WEAPONREADY1 //WP_TURRET,
+	TORSO_WEAPONREADY1, //WP_TURRET,
+	TORSO_WEAPONREADY1, //WP_ATST_MAIN (SP's AT-ST weapons, 2026-12-12: as the turret)
+	TORSO_WEAPONREADY1 //WP_ATST_SIDE
 };
 
 int WeaponReadyLegsAnim[WP_NUM_WEAPONS] =
@@ -410,7 +421,9 @@ int WeaponReadyLegsAnim[WP_NUM_WEAPONS] =
 
 	//NOT VALID (e.g. should never really be used):
 	BOTH_STAND1, //WP_EMPLACED_GUN,
-	BOTH_STAND1  //WP_TURRET,
+	BOTH_STAND1,  //WP_TURRET,
+	BOTH_STAND1, //WP_ATST_MAIN (SP's AT-ST weapons, 2026-12-12: as the turret)
+	BOTH_STAND1 //WP_ATST_SIDE
 };
 
 int WeaponAttackAnim[WP_NUM_WEAPONS] =
@@ -441,7 +454,9 @@ int WeaponAttackAnim[WP_NUM_WEAPONS] =
 
 	//NOT VALID (e.g. should never really be used):
 	BOTH_STAND1, //WP_EMPLACED_GUN,
-	BOTH_ATTACK1 //WP_TURRET,
+	BOTH_ATTACK1, //WP_TURRET,
+	BOTH_ATTACK1, //WP_ATST_MAIN (SP's AT-ST weapons, 2026-12-12: as the turret)
+	BOTH_ATTACK1 //WP_ATST_SIDE
 };
 
 int WeaponAttackAnim2[WP_NUM_WEAPONS] =
@@ -472,7 +487,9 @@ int WeaponAttackAnim2[WP_NUM_WEAPONS] =
 
 	//NOT VALID (e.g. should never really be used):
 	BOTH_STAND1, //WP_EMPLACED_GUN,
-	BOTH_ATTACK1 //WP_TURRET,
+	BOTH_ATTACK1, //WP_TURRET,
+	BOTH_ATTACK1, //WP_ATST_MAIN (SP's AT-ST weapons, 2026-12-12: as the turret)
+	BOTH_ATTACK1 //WP_ATST_SIDE
 };
 
 int WeaponAltAttackAnim[WP_NUM_WEAPONS] =
@@ -503,7 +520,9 @@ int WeaponAltAttackAnim[WP_NUM_WEAPONS] =
 
 	//NOT VALID (e.g. should never really be used):
 	BOTH_STAND1, //WP_EMPLACED_GUN,
-	BOTH_ATTACK1 //WP_TURRET,
+	BOTH_ATTACK1, //WP_TURRET,
+	BOTH_ATTACK1, //WP_ATST_MAIN (SP's AT-ST weapons, 2026-12-12: as the turret)
+	BOTH_ATTACK1 //WP_ATST_SIDE
 };
 
 int WeaponAltAttackAnim2[WP_NUM_WEAPONS] =
@@ -534,7 +553,9 @@ int WeaponAltAttackAnim2[WP_NUM_WEAPONS] =
 
 	//NOT VALID (e.g. should never really be used):
 	BOTH_STAND1, //WP_EMPLACED_GUN,
-	BOTH_ATTACK1 //WP_TURRET,
+	BOTH_ATTACK1, //WP_TURRET,
+	BOTH_ATTACK1, //WP_ATST_MAIN (SP's AT-ST weapons, 2026-12-12: as the turret)
+	BOTH_ATTACK1 //WP_ATST_SIDE
 };
 
 int WeaponAimAnim[WP_NUM_WEAPONS] =
@@ -565,7 +586,9 @@ int WeaponAimAnim[WP_NUM_WEAPONS] =
 
 	//NOT VALID (e.g. should never really be used):
 	BOTH_STAND1, //WP_EMPLACED_GUN,
-	BOTH_ATTACK1 //WP_TURRET,
+	BOTH_ATTACK1, //WP_TURRET,
+	BOTH_ATTACK1, //WP_ATST_MAIN (SP's AT-ST weapons, 2026-12-12: as the turret)
+	BOTH_ATTACK1 //WP_ATST_SIDE
 };
 
 int WeaponAimAnim2[WP_NUM_WEAPONS] =
@@ -596,7 +619,9 @@ int WeaponAimAnim2[WP_NUM_WEAPONS] =
 
 	//NOT VALID (e.g. should never really be used):
 	BOTH_STAND1, //WP_EMPLACED_GUN,
-	BOTH_ATTACK1 //WP_TURRET,
+	BOTH_ATTACK1, //WP_TURRET,
+	BOTH_ATTACK1, //WP_ATST_MAIN (SP's AT-ST weapons, 2026-12-12: as the turret)
+	BOTH_ATTACK1 //WP_ATST_SIDE
 };
 
 int WeaponAltAimAnim[WP_NUM_WEAPONS] =
@@ -627,7 +652,9 @@ int WeaponAltAimAnim[WP_NUM_WEAPONS] =
 
 	//NOT VALID (e.g. should never really be used):
 	BOTH_STAND1, //WP_EMPLACED_GUN,
-	BOTH_ATTACK1 //WP_TURRET,
+	BOTH_ATTACK1, //WP_TURRET,
+	BOTH_ATTACK1, //WP_ATST_MAIN (SP's AT-ST weapons, 2026-12-12: as the turret)
+	BOTH_ATTACK1 //WP_ATST_SIDE
 };
 
 int WeaponAltAimAnim2[WP_NUM_WEAPONS] =
@@ -658,7 +685,9 @@ int WeaponAltAimAnim2[WP_NUM_WEAPONS] =
 
 	//NOT VALID (e.g. should never really be used):
 	BOTH_STAND1, //WP_EMPLACED_GUN,
-	BOTH_ATTACK1 //WP_TURRET,
+	BOTH_ATTACK1, //WP_TURRET,
+	BOTH_ATTACK1, //WP_ATST_MAIN (SP's AT-ST weapons, 2026-12-12: as the turret)
+	BOTH_ATTACK1 //WP_ATST_SIDE
 };
 
 int WeaponAimingAnim[WP_NUM_WEAPONS] =
@@ -689,7 +718,9 @@ int WeaponAimingAnim[WP_NUM_WEAPONS] =
 
 	//NOT VALID (e.g. should never really be used):
 	BOTH_STAND1, //WP_EMPLACED_GUN,
-	BOTH_ATTACK1 //WP_TURRET,
+	BOTH_ATTACK1, //WP_TURRET,
+	BOTH_ATTACK1, //WP_ATST_MAIN (SP's AT-ST weapons, 2026-12-12: as the turret)
+	BOTH_ATTACK1 //WP_ATST_SIDE
 };
 
 int WeaponAimingAnim2[WP_NUM_WEAPONS] =
@@ -720,7 +751,9 @@ int WeaponAimingAnim2[WP_NUM_WEAPONS] =
 
 	//NOT VALID (e.g. should never really be used):
 	BOTH_STAND1, //WP_EMPLACED_GUN,
-	BOTH_ATTACK1 //WP_TURRET,
+	BOTH_ATTACK1, //WP_TURRET,
+	BOTH_ATTACK1, //WP_ATST_MAIN (SP's AT-ST weapons, 2026-12-12: as the turret)
+	BOTH_ATTACK1 //WP_ATST_SIDE
 };
 
 static qboolean BG_FileExists(const char* fileName)
@@ -2463,6 +2496,44 @@ SP maps' battery (2026-11-16, DH: "item_battery doesn't have a spawn function" o
 	"" // description
 },
 
+/*QUAKED weapon_atst_main / weapon_atst_side (2026-12-11): SP's AT-ST weapons (ext_data/items.dat), not placed in
+maps - the AT-ST NPC's. Kept last with item_battery's rule: the other items keep their index.
+*/
+{
+	"weapon_atst_main",
+	"sound/weapons/w_pkup.wav",
+	{
+		"models/weapons2/noweap/noweap.md3",
+		0, 0, 0
+	},
+	/* view */ "models/weapons2/noweap/noweap.md3",
+	/* icon */ "gfx/hud/w_icon_atst",
+	/* pickup */ //	"AT-ST Main Cannons",
+	0,
+	IT_WEAPON,
+	WP_ATST_MAIN,
+	/* precache */ "",
+	/* sounds */ "",
+	"" // description
+},
+{
+	"weapon_atst_side",
+	"sound/weapons/w_pkup.wav",
+	{
+		"models/weapons2/noweap/noweap.md3",
+		0, 0, 0
+	},
+	/* view */ "models/weapons2/noweap/noweap.md3",
+	/* icon */ "gfx/hud/w_icon_atstside",
+	/* pickup */ //	"AT-ST Side Guns",
+	0,
+	IT_WEAPON,
+	WP_ATST_SIDE,
+	/* precache */ "",
+	/* sounds */ "",
+	"" // description
+},
+
 // end of list marker
 { NULL }
 };
@@ -3629,6 +3700,28 @@ qboolean BG_ClothBlastSize(const int weapon, const qboolean altFire, float* radi
 
 /*
 =================
+BG_MDWheel_UserCmd
+
+The MD weapon / force wheel's state rides in every move of the player (the top bits of the usercmd's weapon byte, set
+by the cgame, cg_weapons.c CG_MDWheel_CmdFlags): taken out of the move before anything uses it, by the server
+(g_active.c) and the prediction (cg_predict.c) alike. While the wheel has the attack buttons, attack / alt attack are
+taken out too: the press that picks doesn't fire (as SP's wheel, g_active.cpp ClientThink). Returns the bits.
+=================
+*/
+int BG_MDWheel_UserCmd(usercmd_t* cmd)
+{
+	const int flags = cmd->weapon & MDWHEEL_CMD_FLAGS;
+
+	cmd->weapon = (byte)(cmd->weapon & ~MDWHEEL_CMD_FLAGS);
+	if (flags & MDWHEEL_CMD_BUTTONS)
+	{
+		cmd->buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK);
+	}
+	return flags;
+}
+
+/*
+=================
 BG_EmplacedView
 
 Shared code for emplaced angle gun constriction
@@ -3994,6 +4087,8 @@ void BG_PlayerStateToEntityState(playerState_t* ps, entityState_t* s, const qboo
 	s->generic1 = ps->generic1;
 
 	s->userInt3 = ps->userInt3;
+	s->userFloat2 = ps->userFloat2; // script anim speeds (SET_ANIM_SPEED_*_FORCED): torso
+	s->userFloat3 = ps->userFloat3; // ... and legs
 
 	// the bars over the heads (cgame cg_debugHealthBars / cg_drawblockpointbar): the clients only get the other
 	// players' and NPCs' health, block points and saber fatigue from here
@@ -4225,6 +4320,8 @@ void BG_PlayerStateToEntityStateExtraPolate(playerState_t* ps, entityState_t* s,
 	s->generic1 = ps->generic1;
 
 	s->userInt3 = ps->userInt3;
+	s->userFloat2 = ps->userFloat2; // script anim speeds (SET_ANIM_SPEED_*_FORCED): torso
+	s->userFloat3 = ps->userFloat3; // ... and legs
 
 	// the bars over the heads (cgame cg_debugHealthBars / cg_drawblockpointbar): the clients only get the other
 	// players' and NPCs' health, block points and saber fatigue from here

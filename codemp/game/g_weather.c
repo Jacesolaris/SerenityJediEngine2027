@@ -363,7 +363,7 @@ void G_WeatherLoadMapDefault(void)
 	static const char* const rend2NoWeatherMaps[] = {
 		// as SP g_itemLoad.cpp: no file weather on these with rend2
 		"yavin1", "demo", "01nar", "md2_bd_ch", "md_sn_intro_jedi", "md_ch_battledroids", "md_ep4_intro", "secbase",
-		"level0", "JKG_ImperialBase", "kejim_post"
+		"level0", "SJE_ImperialBase", "kejim_post"
 	};
 
 	if (g_AllowWeather.integer != 1)
@@ -679,7 +679,7 @@ void G_WeatherDamageCheck(gentity_t* ent)
 				G_WeatherAcidFizz(ent);
 			}
 
-			G_Damage(ent, NULL, NULL, NULL, NULL, 1, 0, MOD_SLIME);
+			G_Damage(ent, NULL, NULL, NULL, NULL, 5, 0, MOD_SLIME); // SJE SP g_active.cpp: 5 (MD SP: 1)
 		}
 	}
 
@@ -688,5 +688,20 @@ void G_WeatherDamageCheck(gentity_t* ent)
 		we->nextLavaTime = level.time + Q_irand(WEATHER_LAVA_DELAY_MIN, WEATHER_LAVA_DELAY_MAX);
 
 		G_Damage(ent, NULL, NULL, NULL, NULL, Q_irand(1, 2), DAMAGE_NO_ARMOR | DAMAGE_NO_KNOCKBACK, MOD_LAVA);
+	}
+}
+
+// SJE (2026-12-11): once per server frame (g_main.c G_RunFrame), every client and NPC - the same as MD9's calls from
+// P_WorldEffects and the NPCs' frame
+void G_RunWeatherDamage(void)
+{
+	for (int i = 0; i < level.num_entities; i++)
+	{
+		gentity_t* ent = &g_entities[i];
+
+		if (ent->inuse && ent->client)
+		{
+			G_WeatherDamageCheck(ent);
+		}
 	}
 }

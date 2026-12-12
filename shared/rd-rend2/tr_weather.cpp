@@ -19,6 +19,9 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "tr_weather.h"
+#ifndef REND2_SP
+#include "qcommon/q_windgust.h"
+#endif
 #include <utility>
 #include <vector>
 #include <cmath>
@@ -27,6 +30,33 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 int CurrentWeatherBrushIndex;
 
 extern	cvar_t* g_Weather;
+
+#ifndef REND2_SP
+// MP: the server time of the last scene with the world (the cgame's view: cg.time) for the changing winds; menu scenes
+// (a model drawn in the UI, RDF_NOWORLDMODEL) have a time of their own
+static int weatherWorldSceneTime = 0;
+
+void R_WeatherSceneTime(const int time)
+{
+	weatherWorldSceneTime = time;
+}
+
+// a new "wind" / "gustingwind" (q_windgust.h): its kind and its seed - how many winds of its kind came before it since
+// the last "clear", as the vanilla renderer and the game's copy of the weather count them
+static void R_WeatherSetGustKind(windObject_t* wo, const int kind)
+{
+	int before = 0;
+	for (int i = 0; i < tr.weatherSystem->activeWindObjects; i++)
+	{
+		if (&tr.weatherSystem->windSlots[i] != wo && tr.weatherSystem->windSlots[i].gustKind == kind)
+		{
+			before++;
+		}
+	}
+	wo->gustKind = kind;
+	wo->gustSeed = WindGust_Seed(kind, before);
+}
+#endif
 
 namespace
 {
@@ -764,6 +794,9 @@ void RE_WorldEffectCommand(const char* command)
 		currentWindObject->minVelocity[1] = -1.5f;
 		currentWindObject->minVelocity[2] = -0.01f;
 		currentWindObject->targetVelocityTimeRemaining = 0;
+#ifndef REND2_SP
+		R_WeatherSetGustKind(currentWindObject, WINDGUST_WIND);
+#endif
 		tr.weatherSystem->activeWindObjects++;
 	}
 	else if (WE_PRESET(8))
@@ -779,6 +812,9 @@ void RE_WorldEffectCommand(const char* command)
 		currentWindObject->minVelocity[1] = -1.5f;
 		currentWindObject->minVelocity[2] = -0.01f;
 		currentWindObject->targetVelocityTimeRemaining = 0;
+#ifndef REND2_SP
+		R_WeatherSetGustKind(currentWindObject, WINDGUST_WIND);
+#endif
 		tr.weatherSystem->activeWindObjects++;
 	}
 
@@ -816,6 +852,10 @@ void RE_WorldEffectCommand(const char* command)
 		currentWindObject->minVelocity[1] = -3.0f;
 		currentWindObject->minVelocity[2] = -0.1f;
 		currentWindObject->targetVelocityTimeRemaining = 0;
+#ifndef REND2_SP
+		// MP: the vanilla renderer's gusting wind (WindGust_Parms), the same on every client whichever renderer it has
+		R_WeatherSetGustKind(currentWindObject, WINDGUST_GUSTING);
+#endif
 		tr.weatherSystem->activeWindObjects++;
 	}
 
@@ -838,6 +878,9 @@ void RE_WorldEffectCommand(const char* command)
 			tr.weatherSystem->swirlSpeed = 0.5f;	// 500 units/s
 			tr.weatherSystem->swirlAngle = Q_flrand(0.0f, 6.2831853f);
 			tr.weatherSystem->swirlTime = -1;
+#ifndef REND2_SP
+			tr.weatherSystem->swirlSeed = WindGust_Seed(WINDGUST_SWIRL, 0);	// one swirl here (a second one starts it again)
+#endif
 		}
 	}
 
@@ -1550,30 +1593,52 @@ void R_UpdateWeatherWind()
 	for (int i = 0; i < tr.weatherSystem->activeWindObjects; i++)
 	{
 		windObject_t* windObject = &tr.weatherSystem->windSlots[i];
-		RB_UpdateWindObject(windObject);
+#ifndef REND2_SP
+		if (windObject->gustKind != WINDGUST_NONE)
+		{
+			// the gusts at this server time, the same on every client (q_windgust.h), in thousandths as the rest here
+			if (!tr.weatherSystem->frozen)
+			{
+				WindGust_At(windObject->gustKind, windObject->gustSeed, weatherWorldSceneTime, windObject->currentVelocity);
+				VectorScale(windObject->currentVelocity, 0.001f, windObject->currentVelocity);
+			}
+		}
+		else
+#endif
+			RB_UpdateWindObject(windObject);
 		VectorAdd(windObject->currentVelocity, tr.weatherSystem->windDirection, tr.weatherSystem->windDirection);
 	}
-	// SJE "swirlingwind": turns round about once in 25 s (faster and slower in turn), give or take a fifth of its speed
 	weatherSystem_t* ws = tr.weatherSystem;
+#ifndef REND2_SP
+	// MP: the swirl at this server time from its seed (q_windgust.h), the same on every client
 	if (ws->swirlSpeed > 0.0f && !ws->frozen)
 	{
-		const int timeMs = tr.refdef.time;
-		float dt = ws->swirlTime < 0 ? 0.0f : (timeMs - ws->swirlTime) * 0.001f;
-		if (dt < 0.0f || dt > 0.25f)
-		{
-			dt = 0.0f;	// a reload, a pause, a jump in time: carry on from where it was
-		}
-		ws->swirlTime = timeMs;
-		const float t = timeMs * 0.001f;
-		ws->swirlAngle += dt * 0.25f * (1.0f + 0.5f * sinf(t * 0.13f));
-		if (ws->swirlAngle > 6.2831853f)
-		{
-			ws->swirlAngle -= 6.2831853f;
-		}
-		const float speed = ws->swirlSpeed * (1.0f + 0.2f * sinf(t * 0.21f + 1.0f));
-		ws->windDirection[0] += cosf(ws->swirlAngle) * speed;
-		ws->windDirection[1] += sinf(ws->swirlAngle) * speed;
+		vec3_t swirl;
+		WindGust_Swirl(ws->swirlSeed, weatherWorldSceneTime, swirl);
+		VectorMA(ws->windDirection, 0.001f, swirl, ws->windDirection);
 	}
+	else
+#endif
+		// SJE "swirlingwind": turns round about once in 25 s (faster and slower in turn), give or take a fifth of its speed
+		if (ws->swirlSpeed > 0.0f && !ws->frozen)
+		{
+			const int timeMs = tr.refdef.time;
+			float dt = ws->swirlTime < 0 ? 0.0f : (timeMs - ws->swirlTime) * 0.001f;
+			if (dt < 0.0f || dt > 0.25f)
+			{
+				dt = 0.0f;	// a reload, a pause, a jump in time: carry on from where it was
+			}
+			ws->swirlTime = timeMs;
+			const float t = timeMs * 0.001f;
+			ws->swirlAngle += dt * 0.25f * (1.0f + 0.5f * sinf(t * 0.13f));
+			if (ws->swirlAngle > 6.2831853f)
+			{
+				ws->swirlAngle -= 6.2831853f;
+			}
+			const float speed = ws->swirlSpeed * (1.0f + 0.2f * sinf(t * 0.21f + 1.0f));
+			ws->windDirection[0] += cosf(ws->swirlAngle) * speed;
+			ws->windDirection[1] += sinf(ws->swirlAngle) * speed;
+		}
 }
 
 // SJE mesh cloth (r_meshClothBreezeInside): inside a volume the map marks as inside - false on a map without weather
@@ -1588,6 +1653,18 @@ bool R_IsOutside(vec3_t pos)
 	if (!tr.weatherSystem)
 	{
 		return false;
+	}
+
+	// A map without weather brushes says nothing about its rooms: all of it counted as outside, and the weather wind
+	// blew capes (and in SP braced characters) in every room. There: open sky straight above the point (as MP's game,
+	// bg_weather.c BG_WeatherPointOutside); in a wall or in water never. The weather particles keep the old rule.
+	if (tr.weatherSystem->numWeatherBrushes <= 0)
+	{
+		if (ri.CM_PointContents(pos, 0) & (CONTENTS_SOLID | CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA))
+		{
+			return false;
+		}
+		return R_WeatherSkyAbove(pos);
 	}
 
 	// check cashed brush first

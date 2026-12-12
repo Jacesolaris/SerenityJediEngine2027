@@ -687,7 +687,7 @@ void Rancor_DropVictim(gentity_t* self)
 	// ----------------------------------------------------------------------
 	// Player-specific cooldown
 	// ----------------------------------------------------------------------
-	if (act->s.number == 0)
+	if (act->s.number < MAX_CLIENTS) // (a player; with client 0 only, the others got no pause - MP co-op)
 	{
 		TIMER_Set(self,
 			"attackDebounce",
@@ -1847,7 +1847,7 @@ void Rancor_Attack(const float distance, const qboolean do_charge, const qboolea
 				NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, BOTH_ATTACK5, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 				TIMER_Set(NPCS.NPC, "attack_dmg", 1250);
 
-				if (NPCS.NPC->enemy && NPCS.NPC->enemy->s.number == 0)
+				if (NPCS.NPC->enemy && NPCS.NPC->enemy->s.number < MAX_CLIENTS)
 				{
 					//don't attack the player again for a bit
 					TIMER_Set(NPCS.NPC, "attackDebounce", NPCS.NPC->client->ps.legsTimer + Q_irand(2000, 4000 + (2 - g_npcspskill.integer) * 2000));
@@ -1897,7 +1897,7 @@ void Rancor_Attack(const float distance, const qboolean do_charge, const qboolea
 				G_SoundOnEnt(NPCS.NPC, CHAN_WEAPON, "sound/chars/rancor/breath_start.wav");
 				NPCS.NPC->s.loopSound = G_SoundIndex("sound/chars/rancor/breath_loop.wav");
 
-				if (NPCS.NPC->enemy && NPCS.NPC->enemy->s.number == 0)
+				if (NPCS.NPC->enemy && NPCS.NPC->enemy->s.number < MAX_CLIENTS)
 				{
 					//don't attack the player again for a bit
 					TIMER_Set(NPCS.NPC, "attackDebounce", NPCS.NPC->client->ps.legsTimer + Q_irand(2000, 4000 + (2 - g_npcspskill.integer) * 2000));
@@ -1916,7 +1916,7 @@ void Rancor_Attack(const float distance, const qboolean do_charge, const qboolea
 				NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, BOTH_MELEE2, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 				TIMER_Set(NPCS.NPC, "attack_dmg", 1250);
 
-				if (NPCS.NPC->enemy && NPCS.NPC->enemy->s.number == 0)
+				if (NPCS.NPC->enemy && NPCS.NPC->enemy->s.number < MAX_CLIENTS)
 				{
 					//don't attack the player again for a bit
 					TIMER_Set(NPCS.NPC, "attackDebounce", NPCS.NPC->client->ps.legsTimer + Q_irand(2000, 4000 + (2 - g_npcspskill.integer) * 2000));
@@ -1971,7 +1971,7 @@ void Rancor_Attack(const float distance, const qboolean do_charge, const qboolea
 			}
 			NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, grabAnim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 			TIMER_Set(NPCS.NPC, "attack_dmg", 800);
-			if (NPCS.NPC->enemy && NPCS.NPC->enemy->s.number == 0)
+			if (NPCS.NPC->enemy && NPCS.NPC->enemy->s.number < MAX_CLIENTS)
 			{
 				//don't attack the player again for a bit
 				TIMER_Set(NPCS.NPC, "attackDebounce", NPCS.NPC->client->ps.legsTimer + Q_irand(2000, 4000 + (2 - g_npcspskill.integer) * 2000));
@@ -2388,8 +2388,8 @@ void NPC_Rancor_Pain(SHR_PAIN_PARAMS)
 	{
 		if (!self->count)
 		{
-			// Conditions for switching enemy
-			if ((!other->s.number && !Q_irand(0, 3)) ||
+			// Conditions for switching enemy (attacked by any player, not only client 0)
+			if ((other->s.number < MAX_CLIENTS && !Q_irand(0, 3)) ||
 				!self->enemy ||
 				(self->enemy && self->enemy->health == 0) ||
 				(self->enemy && self->enemy->client &&

@@ -575,6 +575,11 @@ qboolean PM_InSaberStandAnim(const int anim)
 	case BOTH_SABERDESANN_STANCE_JKA_CAL: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 	case BOTH_SABERDESANN_STANCE_JKA_DF2: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 	case BOTH_SABERDESANN_STANCE_JKA_MACE: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
+	case BOTH_SABERFAST_STANCE_JKA: // SP's JKA-table stances (SP lists them next to the plain ones; their style
+	case BOTH_SABERSLOW_STANCE_JKA: // versions count as these through BG_UnstyleAnim)
+	case BOTH_SABERSTAFF_STANCE_JKA:
+	case BOTH_SABERDUAL_STANCE_JKA:
+	case BOTH_SABERDESANN_STANCE_JKA:
 	case BOTH_SABERSTANCE_STANCE: //similar to stand2
 	case BOTH_SABERYODA_STANCE: //YODA saber style
 	case BOTH_SABERBACKHAND_STANCE: //BACKHAND saber style
@@ -3060,6 +3065,11 @@ qboolean PM_StandingAnim(const int anim)
 	case BOTH_SABERDESANN_STANCE_JKA_CAL: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 	case BOTH_SABERDESANN_STANCE_JKA_DF2: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 	case BOTH_SABERDESANN_STANCE_JKA_MACE: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
+	case BOTH_SABERFAST_STANCE_JKA: // SP's JKA-table stances (SP lists them next to the plain ones; their style
+	case BOTH_SABERSLOW_STANCE_JKA: // versions count as these through BG_UnstyleAnim)
+	case BOTH_SABERSTAFF_STANCE_JKA:
+	case BOTH_SABERDUAL_STANCE_JKA:
+	case BOTH_SABERDESANN_STANCE_JKA:
 	case BOTH_SABERSTANCE_STANCE: //similar to stand2
 	case BOTH_SABERYODA_STANCE: //YODA saber style
 	case BOTH_SABERBACKHAND_STANCE: //BACKHAND saber style
@@ -7060,7 +7070,6 @@ int bg_parse_animation_file(const char* filename, animation_t* anim_set, const q
 	return used_index;
 }
 
-
 static qboolean BG_AnimHasFrames(const animation_t* animations, const int anim)
 {
 	return anim >= 0 && anim < MAX_ANIMATIONS && animations[anim].numFrames > 0 ? qtrue : qfalse;
@@ -7188,6 +7197,15 @@ qboolean BG_AnimSetIsHumanoidLike(const int animIndex)
 qboolean BG_AnimSetIsRocketTrooper(const int animIndex)
 {
 	return animIndex == 1 && bgAllAnims[1].anims ? qtrue : qfalse;
+}
+
+// The gonk's own set (models/players/gonk/animation.cfg). In SP every gonk has CLASS_GONK, also the player (the gonk's NPC
+// file); in MP a player or bot drawn as the gonk has no NPC class and the class of the class menu, so its set tells it
+qboolean BG_AnimSetIsGonk(const int animIndex)
+{
+	static const char gonkSet[] = "models/players/gonk/";
+	return animIndex > 0 && animIndex < MAX_ANIM_FILES && !Q_stricmpn(bgAllAnims[animIndex].filename, gonkSet,
+		(int)strlen(gonkSet)) ? qtrue : qfalse;
 }
 
 // The NPC class whose (odd) bone layout this skeleton has, for the class-keyed bone code (BG_ClassHasBadBones and
@@ -7652,10 +7670,25 @@ static void BG_StartTorsoAnim(playerState_t* ps, int anim)
 	ps->torsoAnim = anim;
 }
 
+// SP's PM_TorsoAnimation does nothing for an NPC a script makes march with his hands up (SET_FORCED_MARCH, the warden
+// on artus_detention): his torso keeps TORSO_SURRENDER_START, which his AI sets (AI_Default.c NPC_BSDefault). MP has no
+// PM_TorsoAnimation - pmove's torso anims come through PM_StartTorsoAnim / PM_SetAnim - so these leave his torso alone;
+// the game's NPC_SetAnim (BG_SetAnim) still plays a script's anims on it, as in SP.
+static qboolean PM_ForcedMarchTorso(void)
+{
+#ifdef _GAME
+	const gentity_t* self = pm->ps->clientNum >= MAX_CLIENTS && pm->ps->clientNum < ENTITYNUM_WORLD
+		? &g_entities[pm->ps->clientNum] : NULL;
+	return self && self->NPC && (self->NPC->scriptFlags & SCF_FORCED_MARCH) ? qtrue : qfalse;
+#else
+	return qfalse;
+#endif
+}
+
 extern qboolean pm_gunStanceLock;
 void PM_StartTorsoAnim(int anim)
 {
-	if (pm_gunStanceLock)
+	if (pm_gunStanceLock || PM_ForcedMarchTorso())
 	{
 		return;
 	}
@@ -7789,9 +7822,12 @@ void PM_SaberStartTransAnim(const int clientNum, const int saberAnimLevel, const
 	}
 	char buf[128] = { 0 };
 
-	// Read global saber animation speed multiplier
+	// Read global saber animation speed multiplier: the server's cvar, which reaches the clients as systeminfo. Where a
+	// client lacks it (it used to be server-only) the empty string read as 0 froze every medium-style swing on that
+	// client's screen - its own and everybody else's - and gave its predicted swings endless timers. Missing or not
+	// above 0: 1, the default.
 	trap->Cvar_VariableStringBuffer("g_saberAnimSpeed", buf, sizeof buf);
-	const float saberanimscale = atof(buf);
+	const float saberanimscale = buf[0] && atof(buf) > 0.0f ? atof(buf) : 1.0f;
 
 	// Only sabers use this system
 	if (weapon != WP_SABER)
@@ -8303,6 +8339,10 @@ void PM_SetAnim(const int setAnimParts, const int anim, const int setAnimFlags)
 	{
 		return;
 	}
+	if ((setAnimParts & SETANIM_TORSO) && !(setAnimParts & SETANIM_LEGS) && PM_ForcedMarchTorso())
+	{// forced to march: his torso keeps its surrender pose (above)
+		return;
+	}
 	if ((setAnimParts & SETANIM_TORSO) && !(setAnimParts & SETANIM_LEGS) && PM_DekaRolling())
 	{// rolling droideka: the torso stays on the legs anim
 		PM_DekaSyncTorso();
@@ -8685,6 +8725,11 @@ qboolean manual_saberreadyanim(const int anim)
 	case BOTH_SABERDESANN_STANCE_JKA_CAL: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 	case BOTH_SABERDESANN_STANCE_JKA_DF2: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
 	case BOTH_SABERDESANN_STANCE_JKA_MACE: // SJE 2026-12-03: model anim (game/bg_modelanims.h)
+	case BOTH_SABERFAST_STANCE_JKA: // SP's JKA-table stances (SP lists them next to the plain ones; their style
+	case BOTH_SABERSLOW_STANCE_JKA: // versions count as these through BG_UnstyleAnim)
+	case BOTH_SABERSTAFF_STANCE_JKA:
+	case BOTH_SABERDUAL_STANCE_JKA:
+	case BOTH_SABERDESANN_STANCE_JKA:
 	case BOTH_SABERSTANCE_STANCE: //similar to stand2
 	case BOTH_SABERYODA_STANCE: //YODA saber style
 	case BOTH_SABERBACKHAND_STANCE: //BACKHAND saber style

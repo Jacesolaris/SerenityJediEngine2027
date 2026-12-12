@@ -313,6 +313,10 @@ void NORETURN QDECL Com_Error(int level, const char* fmt, ...)
 	{
 		throw level;
 	}
+	// (2026-12-09) The reason goes into the log first. On a listen server the shutdown below does not get to the error
+	// dialog: the client goes down first, and the game module then frees its Ghoul2 models through a renderer that is
+	// gone - the program crashes there, and the reason was neither shown nor written anywhere.
+	Com_Printf("********************\nFATAL ERROR: %s\n********************\n", com_errorMessage);
 	CL_Shutdown();
 	SV_Shutdown(va("Server fatal crashed: %s\n", com_errorMessage));
 

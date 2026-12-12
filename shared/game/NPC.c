@@ -2076,7 +2076,8 @@ static void NPC_ApplyScriptFlags(void)
 	// npcs with thermals must calculate distance to enemy and hold fire properly
 	if (NPCS.NPC->client->ps.weapon == WP_THERMAL && NPCS.NPC->enemy)
 	{
-		NPCS.NPCInfo->attackHold = (int)Distance(NPCS.client->ps.origin, NPCS.NPC->enemy->client->ps.origin) * 2;
+		// the enemy can be a thing without a client (a turret, a breakable): its place is in r.currentOrigin
+		NPCS.NPCInfo->attackHold = (int)Distance(NPCS.NPC->r.currentOrigin, NPCS.NPC->enemy->r.currentOrigin) * 2;
 	}
 }
 
@@ -5562,7 +5563,6 @@ extern void G_ScriptHeldAnimThink(gentity_t* ent);
 void NPC_Think(gentity_t* self)
 {
 	vec3_t oldMoveDir = { 0 };
-	const int i = 0;
 	static qboolean spreadRegistered = qfalse;
 
 	self->nextthink = level.time + FRAMETIME / 2;
@@ -5603,7 +5603,7 @@ void NPC_Think(gentity_t* self)
 	}
 
 	// (DH 2026-12-10) a SOLO game's intro is on the screen: an NPC that is not in it holds still until it ends
-	extern qboolean G_MissionIntroHoldsEnt(const gentity_t* ent);
+	extern qboolean G_MissionIntroHoldsEnt(const gentity_t * ent);
 	if (d_npcfreeze.value || NPCS.NPC->r.svFlags & SVF_ICARUS_FREEZE || G_MissionIntroHoldsEnt(self))
 	{
 		//our AI is frozen.
@@ -5660,9 +5660,7 @@ void NPC_Think(gentity_t* self)
 			}
 		}
 	}
-	const gentity_t* player = &g_entities[i];
-
-	if (player->client->ps.viewEntity == self->s.number)
+	if (G_ViewEntityController(self)) // (SP: the one player; here whichever player looks through it, g_active.c)
 	{
 		//being controlled by player
 		if (self->client)

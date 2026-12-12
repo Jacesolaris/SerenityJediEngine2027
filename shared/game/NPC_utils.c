@@ -2486,6 +2486,10 @@ void SetTeamNumbers(void)
 extern stringID_table_t BSTable[];
 extern stringID_table_t BSETTable[];
 
+// the entity whose death script was asked for last (g_combat.c G_Damage: a die function that runs it itself - player_die,
+// a breakable's, the E-Web's - is not followed by a second run)
+int g_deathScriptEnt = -1;
+
 qboolean G_ActivateBehavior(gentity_t* self, const int bset)
 {
 	bState_t b_sid = -1;
@@ -2493,6 +2497,10 @@ qboolean G_ActivateBehavior(gentity_t* self, const int bset)
 	if (!self)
 	{
 		return qfalse;
+	}
+	if (bset == BSET_DEATH)
+	{
+		g_deathScriptEnt = self->s.number;
 	}
 
 	char* bs_name = self->behaviorSet[bset];

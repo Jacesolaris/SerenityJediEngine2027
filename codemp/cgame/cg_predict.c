@@ -986,7 +986,9 @@ void CG_PredictPlayerState(void)
 
 	// demo playback just copies the moves
 	// (also in a cutscene: the server holds the players on its camera, 2026-11-16)
-	if (cg.demoPlayback || cg.snap->ps.pm_flags & PMF_FOLLOW || CG_InServerCamera())
+	// (and while he looks through another entity and steers it, ps.viewEntity: the server holds him still, g_active.c)
+	if (cg.demoPlayback || cg.snap->ps.pm_flags & PMF_FOLLOW || CG_InServerCamera()
+		|| cg.snap->ps.viewEntity > 0 && cg.snap->ps.viewEntity < ENTITYNUM_WORLD)
 	{
 		CG_InterpolatePlayerState(qfalse);
 		if (CG_Piloting(cg.predictedPlayerState.m_iVehicleNum))
@@ -1156,8 +1158,9 @@ void CG_PredictPlayerState(void)
 	qboolean moved = qfalse;
 	for (cmd_num = current - CMD_BACKUP + 1; cmd_num <= current; cmd_num++)
 	{
-		// get the command
+		// get the command (the MD wheel's state out of it, as the server: bg_misc.c)
 		trap->GetUserCmd(cmd_num, &cg_pmove.cmd);
+		BG_MDWheel_UserCmd(&cg_pmove.cmd);
 
 		if (cg_pmove.pmove_fixed)
 		{
@@ -1385,6 +1388,7 @@ void CG_PredictPlayerState(void)
 				veh->m_pVehicle->m_iRemovedSurfaces = cg.predictedVehicleState.vehSurfaces;
 
 				trap->GetUserCmd(cmd_num, &veh->m_pVehicle->m_ucmd);
+				BG_MDWheel_UserCmd(&veh->m_pVehicle->m_ucmd);
 
 				if (veh->m_pVehicle->m_ucmd.buttons & BUTTON_TALK)
 				{
