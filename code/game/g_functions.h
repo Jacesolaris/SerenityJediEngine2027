@@ -709,7 +709,7 @@ extern void funcBBrushDie(gentity_t* self, gentity_t* inflictor, gentity_t* atta
 extern void misc_model_breakable_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker, int damage,
 	int meansOfDeath,
 	int dflags = 0, int hit_loc = HL_NONE);
-extern void misc_model_cargo_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker, int damage, int mod,
+extern void misc_model_cargo_die(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, int damage, int mod,
 	int dflags = 0, int hit_loc = HL_NONE);
 extern void func_train_die(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, int damage, int mod,
 	int dflags = 0, int hit_loc = HL_NONE);

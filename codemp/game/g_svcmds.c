@@ -515,7 +515,7 @@ Svcmd_ForceTeam_f
 forceteam <player> <team>
 ===================
 */
-void Svcmd_ForceTeam_f(void)
+static void Svcmd_ForceTeam_f(void)
 {
 	char str[MAX_TOKEN_CHARS] = { 0 };
 
@@ -1569,10 +1569,10 @@ static void MissionEnts_Line(const gentity_t* ent)
 		ent->r.svFlags & SVF_NOCLIENT ? "  notsent" : "", ent->s.model_index2 ? (ent->s.modelGhoul2 ? "  model2(g2)" : "  model2") : "");
 }
 
+extern void INV_KeysPrint(void);
+extern stringID_table_t animTable[MAX_ANIMATIONS + 1];
 static void Svcmd_MissionEnts_f(void)
 {
-	extern void INV_KeysPrint(void);
-	extern stringID_table_t animTable[MAX_ANIMATIONS + 1];
 	char arg[MAX_TOKEN_CHARS] = { 0 };
 
 	if (trap->Argc() > 1)

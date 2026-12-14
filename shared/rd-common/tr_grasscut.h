@@ -33,6 +33,7 @@ before including it.
 #define GRASSCUT_FALL_TIME	0.45f	// seconds a clipping takes to fall over
 #define GRASSCUT_MAX_PLANTS	4096	// plant models on a map (R_GrassCutLoadPlants)
 #define GRASSCUT_MAX_NEAR	32		// plants near the cuts handed to the plant cut each frame (u_PlantCenters[32] in rend2)
+#define GRASSCUT_PLANT_HIT_SHRINK	0.6f	// a cut counts in a plant inside this part of its bounds across (1 = all of it)
 #define GRASSCUT_MAX_GRASS	32768	// world surfaces with surface-sprite grass (R_GrassCutAddGrassSurface)
 
 struct grassCutCell_t
@@ -63,12 +64,19 @@ static float grassCutLastPos[2] = { 0.0f, 0.0f };		// x/y of the newest cut
 struct grassCutPlant_t
 {
 	float x, y, z, radius;
+	// where a cut counts as "in this plant" for the fizz (R_GrassCutOnGrass, 2026-12-12): hit 1 = the model's own bounds
+	// (box: x0 y0 z0 x1 y1 z1, model space, scaled) turned by its yaw (cosine, sine); 0 = a plant joined from baked
+	// surfaces, whose own surface boxes are tested (grassCutPlantHit); 2 = the model could not be read: the circle
+	int hit;
+	float box[6], yawCos, yawSin;
 };
 static grassCutPlant_t grassCutPlants[GRASSCUT_MAX_PLANTS];
 static int grassCutNumPlants = 0;
 static float grassCutPlantBoxes[GRASSCUT_MAX_PLANTS][6];	// world surfaces with a plant shader (R_GrassCutAddPlantSurface)
 static int grassCutPlantBoxShader[GRASSCUT_MAX_PLANTS];	// and that shader's index
 static int grassCutNumPlantBoxes = 0;
+static float grassCutPlantHit[GRASSCUT_MAX_PLANTS][6];	// the surface boxes of the plants joined from baked surfaces
+static int grassCutNumPlantHit = 0;
 static float grassCutGrass[GRASSCUT_MAX_GRASS][6];	// boxes of the world's surfaces with surface-sprite grass
 static int grassCutNumGrass = 0;
 static float grassCutHitTime = -1.0e9f;		// seconds of the last r_grassCutHit
@@ -220,11 +228,37 @@ static bool R_GrassCutOnGrass(const float* p)
 			return true;
 		}
 	}
+	// plants (2026-12-12, MD team: "swinging close to vegetation, not touching it, cuts invisible plants"): a plant model
+	// is hit inside its own bounds turned by its yaw, a plant joined from baked surfaces inside one of its surface boxes
+	// (4 units out). Before, every plant was a circle as wide as its farthest reach, and a row of baked bushes joined
+	// into one plant got one circle over its whole row, far out over the bare ground beside it.
 	for (int i = 0; i < grassCutNumPlants; i++)
 	{
 		const grassCutPlant_t* pl = &grassCutPlants[i];
 		const float dx = p[0] - pl->x, dy = p[1] - pl->y;
-		if (dx * dx + dy * dy <= pl->radius * pl->radius && p[2] >= pl->z - 16.0f && p[2] <= pl->z + 160.0f)
+		if (pl->hit == 1)
+		{	// the inner GRASSCUT_PLANT_HIT_SHRINK of its bounds across (md3 bounds reach the leaf tips; 2026-12-12, Jace:
+			// "still cuts at a distance")
+			const float lx = dx * pl->yawCos + dy * pl->yawSin, ly = -dx * pl->yawSin + dy * pl->yawCos, lz = p[2] - pl->z;
+			const float cx = (pl->box[0] + pl->box[3]) * 0.5f, cy = (pl->box[1] + pl->box[4]) * 0.5f;
+			const float hx = (pl->box[3] - pl->box[0]) * 0.5f * GRASSCUT_PLANT_HIT_SHRINK;
+			const float hy = (pl->box[4] - pl->box[1]) * 0.5f * GRASSCUT_PLANT_HIT_SHRINK;
+			if (fabsf(lx - cx) <= hx && fabsf(ly - cy) <= hy && lz >= pl->box[2] - 16.0f && lz <= pl->box[5])
+			{
+				return true;
+			}
+		}
+		else if (pl->hit == 2 && dx * dx + dy * dy <= pl->radius * pl->radius && p[2] >= pl->z - 16.0f && p[2] <= pl->z + 160.0f)
+		{
+			return true;
+		}
+	}
+	for (int i = 0; i < grassCutNumPlantHit; i++)
+	{
+		const float* b = grassCutPlantHit[i];	// its inner GRASSCUT_PLANT_HIT_SHRINK across too
+		const float hx = (b[3] - b[0]) * 0.5f * GRASSCUT_PLANT_HIT_SHRINK, hy = (b[4] - b[1]) * 0.5f * GRASSCUT_PLANT_HIT_SHRINK;
+		if (fabsf(p[0] - (b[0] + b[3]) * 0.5f) <= hx && fabsf(p[1] - (b[1] + b[4]) * 0.5f) <= hy && p[2] >= b[2] - 16.0f
+			&& p[2] <= b[5])
 		{
 			return true;
 		}
@@ -411,20 +445,33 @@ static bool R_GrassCutClipping(const float* base, const float* tip, const float*
 	return *alpha > 0.0f;
 }
 
-// How far an md3 model reaches out from its origin (the first frame's bounds, flat); 96 when it cannot be read
-static float R_GrassCutModelRadius(const char* model)
+// How far an md3 model reaches out from its origin (the first frame's bounds, flat); 96 when it cannot be read.
+// bounds (when not null): the first frame's mins and maxs, qfalse when the model could not be read
+static float R_GrassCutModelRadius(const char* model, float* bounds = nullptr, bool* haveBounds = nullptr)
 {
 	static char names[64][MAX_QPATH];
 	static float radii[64];
+	static float boxes[64][6];
+	static bool boxOk[64];
 	static int numNames = 0;
 	for (int i = 0; i < numNames; i++)
 	{
 		if (!Q_stricmp(names[i], model))
 		{
+			if (bounds)
+			{
+				memcpy(bounds, boxes[i], sizeof(boxes[i]));
+			}
+			if (haveBounds)
+			{
+				*haveBounds = boxOk[i];
+			}
 			return radii[i];
 		}
 	}
 	float radius = 96.0f;
+	float box[6] = { -88.0f, -88.0f, 0.0f, 88.0f, 88.0f, 160.0f };
+	bool ok = false;
 	void* buffer = nullptr;
 	const int length = GRASSCUT_RI FS_ReadFile(model, &buffer);
 	if (buffer && length >= 108 && !strncmp(static_cast<const char*>(buffer), "IDP3", 4))
@@ -434,14 +481,14 @@ static float R_GrassCutModelRadius(const char* model)
 		memcpy(&ofsFrames, b + 92, sizeof(ofsFrames));
 		if (ofsFrames > 0 && ofsFrames + 24 <= length)
 		{
-			float bounds[6];
-			memcpy(bounds, b + ofsFrames, sizeof(bounds));
+			memcpy(box, b + ofsFrames, sizeof(box));
 			radius = 0.0f;
 			for (const int k : { 0, 1, 3, 4 })
 			{
-				radius = fabsf(bounds[k]) > radius ? fabsf(bounds[k]) : radius;
+				radius = fabsf(box[k]) > radius ? fabsf(box[k]) : radius;
 			}
 			radius = radius < 16.0f ? 16.0f : radius > 512.0f ? 512.0f : radius;
+			ok = box[0] <= box[3] && box[1] <= box[4] && box[2] <= box[5] && radius < 512.0f;
 		}
 	}
 	if (buffer)
@@ -451,7 +498,17 @@ static float R_GrassCutModelRadius(const char* model)
 	if (numNames < 64)
 	{
 		Q_strncpyz(names[numNames], model, sizeof(names[numNames]));
+		memcpy(boxes[numNames], box, sizeof(box));
+		boxOk[numNames] = ok;
 		radii[numNames++] = radius;
+	}
+	if (bounds)
+	{
+		memcpy(bounds, box, sizeof(box));
+	}
+	if (haveBounds)
+	{
+		*haveBounds = ok;
 	}
 	return radius;
 }
@@ -463,9 +520,11 @@ static void R_GrassCutLoadPlants(const char* text, const int length)
 {
 	grassCutNumPlants = 0;
 	grassCutNumPlantBoxes = 0;
+	grassCutNumPlantHit = 0;
 	grassCutNumGrass = 0;
 	char key[64] = "", classname[64] = "", model[128] = "";
-	float origin[3] = { 0.0f, 0.0f, 0.0f }, scale = 1.0f;
+	float origin[3] = { 0.0f, 0.0f, 0.0f }, scale = 1.0f, scaleVec[3] = { 1.0f, 1.0f, 1.0f }, yaw = 0.0f;
+	bool haveScaleVec = false;
 	bool inEntity = false, haveKey = false;
 	for (int i = 0; i < length && text[i]; i++)
 	{
@@ -476,6 +535,9 @@ static void R_GrassCutLoadPlants(const char* text, const int length)
 			classname[0] = model[0] = '\0';
 			origin[0] = origin[1] = origin[2] = 0.0f;
 			scale = 1.0f;
+			scaleVec[0] = scaleVec[1] = scaleVec[2] = 1.0f;
+			yaw = 0.0f;
+			haveScaleVec = false;
 		}
 		else if (text[i] == '}' && inEntity)
 		{
@@ -494,7 +556,18 @@ static void R_GrassCutLoadPlants(const char* text, const int length)
 				p->x = origin[0];
 				p->y = origin[1];
 				p->z = origin[2];
-				p->radius = R_GrassCutModelRadius(model) * (scale > 0.05f ? scale : 1.0f) + 8.0f;
+				float bounds[6];
+				bool ok = false;
+				p->radius = R_GrassCutModelRadius(model, bounds, &ok) * (scale > 0.05f ? scale : 1.0f) + 8.0f;
+				p->hit = ok ? 1 : 2;
+				for (int k = 0; k < 3; k++)
+				{	// modelscale_vec per axis, modelscale on all
+					const float s = haveScaleVec && scaleVec[k] > 0.05f ? scaleVec[k] : scale > 0.05f ? scale : 1.0f;
+					p->box[k] = bounds[k] * s;
+					p->box[k + 3] = bounds[k + 3] * s;
+				}
+				p->yawCos = cosf(yaw * (3.14159265f / 180.0f));
+				p->yawSin = sinf(yaw * (3.14159265f / 180.0f));
 			}
 		}
 		else if (text[i] == '"' && inEntity)
@@ -535,6 +608,18 @@ static void R_GrassCutLoadPlants(const char* text, const int length)
 			{
 				scale = static_cast<float>(atof(token));
 			}
+			else if (!Q_stricmp(key, "angle"))
+			{
+				yaw = static_cast<float>(atof(token));
+			}
+			else if (!Q_stricmp(key, "angles"))
+			{
+				float a[3] = { 0.0f, 0.0f, 0.0f };
+				if (sscanf(token, "%f %f %f", &a[0], &a[1], &a[2]) == 3)
+				{
+					yaw = a[1];
+				}
+			}
 			else if (!Q_stricmp(key, "modelscale_vec"))
 			{
 				float v[3] = { 1.0f, 1.0f, 1.0f };
@@ -544,6 +629,10 @@ static void R_GrassCutLoadPlants(const char* text, const int length)
 				}
 				scale = v[0] > v[1] ? v[0] : v[1];
 				scale = scale > v[2] ? scale : v[2];
+				scaleVec[0] = v[0];
+				scaleVec[1] = v[1];
+				scaleVec[2] = v[2];
+				haveScaleVec = true;
 			}
 		}
 	}
@@ -645,6 +734,14 @@ static void R_GrassCutFinishPlantSurfaces()
 		p->z = box[2];
 		const float rx = (box[3] - box[0]) * 0.5f, ry = (box[4] - box[1]) * 0.5f;
 		p->radius = (rx > ry ? rx : ry) + 8.0f;
+		p->hit = 0; // the fizz tests its own surface boxes, not this circle round the whole group
+		for (int i = 0; i < n && grassCutNumPlantHit < GRASSCUT_MAX_PLANTS; i++)
+		{
+			if (group[i] == g)
+			{
+				memcpy(grassCutPlantHit[grassCutNumPlantHit++], grassCutPlantBoxes[i], sizeof(grassCutPlantBoxes[i]));
+			}
+		}
 	}
 	grassCutNumPlantBoxes = 0;
 }

@@ -1636,6 +1636,7 @@ static float Bot_SaberAIEnemyDist(const bot_state_t* bs)
 // instead of swinging back into his attack. Always against a swing spammer (fatigue at the HUD flash level); otherwise by
 // skill, 50/65/80/90%, re-rolled every 400 ms. A riposte window (perfect parry) or a saber lock still attacks.
 extern qboolean WP_SaberAISpamming(const gentity_t* enemy); // w_saberblocking.c (saber read pack, 2026-11-22)
+extern qboolean WP_SaberClashParryHold(gentity_t* self, const gentity_t* enemy); // w_saberblocking.c (g_saberClashParry, 2026-12-12)
 static qboolean Bot_SaberDefendFirst(const bot_state_t* bs)
 {
 	static const int hold_chance[4] = { 50, 65, 80, 90 };
@@ -2351,6 +2352,12 @@ static void bot_update_input(bot_state_t* bs, const int time, const int elapsed_
 	// saber bots (2026-11-09): recover (g_saberAIRecover) and defend first (g_saberAIDefend), as the saber NPCs
 	if (!Bot_SaberRecover(bs, &bi) && bi.actionflags & (ACTION_ATTACK | ACTION_ALT_ATTACK) && Bot_SaberDefendFirst(bs))
 	{// guard against his swing, don't attack into it
+		bi.actionflags &= ~(ACTION_ATTACK | ACTION_ALT_ATTACK);
+	}
+	// g_saberClashParry (2026-12-12): a run of clashes: hold the swing and guard for his next one
+	if (bi.actionflags & (ACTION_ATTACK | ACTION_ALT_ATTACK) && bs->cur_ps.weapon == WP_SABER
+		&& WP_SaberClashParryHold(&g_entities[bs->client], bs->currentEnemy))
+	{
 		bi.actionflags &= ~(ACTION_ATTACK | ACTION_ALT_ATTACK);
 	}
 

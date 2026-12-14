@@ -3035,6 +3035,7 @@ extern stringID_table_t animTable[MAX_ANIMATIONS + 1];
 extern void AI_DeleteSelfFromGroup(const gentity_t* self);
 extern void AI_GroupMemberKilled(const gentity_t* self);
 extern void Boba_FlyStop(gentity_t* self);
+extern void RT_FlyStop(gentity_t* self);
 extern qboolean Jedi_WaitingAmbush(const gentity_t* self);
 void CheckExitRules(void);
 extern void Rancor_DropVictim(gentity_t* self);
@@ -3588,6 +3589,10 @@ void player_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker
 		if (self->client->NPC_class == CLASS_BOBAFETT && self->client->ps.eFlags2 & EF2_FLYING)
 		{
 			Boba_FlyStop(self);
+		}
+		else if (self->client->NPC_class == CLASS_ROCKETTROOPER && self->client->ps.eFlags2 & EF2_FLYING)
+		{
+			RT_FlyStop(self); // as SP (jet_fly_stop): shot down, he falls instead of hanging in the air
 		}
 
 		if (self->s.NPC_class == CLASS_RANCOR ||
@@ -4160,9 +4165,14 @@ void player_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker
 
 	// ragdoll (as SJE SP): the body can be pushed for a while (G_PushCorpse sets EF_RAG when it is pushed).
 	// EF_RAG is not set here: a ragdoll started from the standing pose sinks into the floor, so the death anim
-	// plays first and the normal ragdoll check (CG_RagDoll) takes over once the body has dropped
+	// plays first and the normal ragdoll check (CG_RagDoll) takes over once the body has dropped (as SJE MP)
 	self->corpsePushUntil = level.time + CORPSE_PUSH_TIME;
-	ScalePlayer(self, self->client->pers.botmodelscale);
+	if (self->s.eType != ET_NPC)
+	{
+		// (a player's or bot's own scale, as ClientSpawn sets it. An NPC keeps its npc file "scale": this set it to
+		// 100 % when it died - the wampa's corpse shrank, Yoda's grew; 2026-12-12, DH)
+		ScalePlayer(self, self->client->pers.botmodelscale);
+	}
 
 	// remove powerups
 	memset(self->client->ps.powerups, 0, sizeof self->client->ps.powerups);
@@ -4400,7 +4410,13 @@ qboolean G_CheckForStrongAttackMomentum(const gentity_t* self)
 			//our saberMove was not already interupted by some other anim (like pain)
 			if (PM_SaberInStart(self->client->ps.saberMove))
 			{
-				const float anim_length = PM_AnimLength((animNumber_t)self->client->ps.torsoAnim);
+				// the length out of the anim table this entity plays - not PM_AnimLength: that reads pm, and here (pain from
+				// a hit, outside Pmove) pm still points at the stack copy of the last Pmove, long overwritten: the dedicated
+				// server crashed on it (vjun1 12.12.2026, access violation reading pm->animations = 5)
+				const animation_t* anims = G_EntAnims(self);
+				const int torso_anim = self->client->ps.torsoAnim;
+				const float anim_length = anims && torso_anim >= 0 && torso_anim < MAX_ANIMATIONS
+					? (int)(anims[torso_anim].numFrames * fabs((float)anims[torso_anim].frameLerp)) : 0;
 				if (anim_length - self->client->ps.torsoTimer > 750)
 				{
 					//start anim is already 3/4 of a second into it, can't interrupt it now
@@ -8991,9 +9007,10 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 
 			tent = G_TempEntity(targ->r.currentOrigin, EV_STUNNED);
 			tent->owner = targ;
+			tent->s.owner = targ->s.number; // the cgame starts the stunned view for this client only (it reads s.owner)
 		}
-		// (Jace 2026-11-04) the stun hit still does its damage (the 5 - 25 above): it returned here, so the DEMP2 (and
-		// every DEMP2-based SJE gun: the ion / pulse guns), the charged pistol and the seeker did no damage at all
+		// (Jace 2026-11-04) the stun hit still does its damage (the 5 - 25 above): it returned here, so the DEMP2,
+		// the charged pistol and the seeker did no damage at all to a character
 		if (damage <= 0)
 		{
 			return;

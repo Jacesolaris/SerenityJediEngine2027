@@ -205,8 +205,8 @@ extern int PM_AnimLength(int index, animNumber_t anim);
 #endif
 #define SHR_CalcMuzzlePoint(ent, fwd, right, muzzle, lead)	calcmuzzlePoint((ent), (fwd), (right), (muzzle))
 #define SHR_NAVINFO_INIT	= { 0 }	// MP: navInfo_t is a plain C struct, zero it
-extern qboolean PM_InOnGroundAnims(const playerState_t* ps);
-#define SHR_InOnGroundAnims(ent)	PM_InOnGroundAnims(&(ent)->client->ps)	// MP bg_panimate.c takes the playerState
+extern qboolean PM_InOnGroundAnims(const playerState_t* ps, const animation_t* anims);
+#define SHR_InOnGroundAnims(ent)	PM_InOnGroundAnims(&(ent)->client->ps, G_EntAnims(ent))	// MP bg_panimate.c takes the playerState + the entity's anim table (AI runs outside Pmove: no pm)
 #define SHR_SABERSTYLE(ps)	((ps)->fd.saberAnimLevel)	// MP: the saber stance
 
 #define SHR_ReachedEnt(actor, target, radius, flying) \

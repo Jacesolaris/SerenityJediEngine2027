@@ -294,6 +294,25 @@ static void G_ViewEntityThink(gentity_t* ent, usercmd_t* ucmd)
 			return;
 		}
 	}
+	else if (!controlled->client && !Q_stricmp(controlled->classname, "misc_panel_turret"))
+	{
+		// a panel's gun (2026-12-12): his mouse aims it, attack fires it, a move key, block or use gives him his own
+		// view back
+		G_PanelTurretPlayerCmd(controlled, ent, ucmd);
+		if (!client->ps.viewEntity)
+		{
+			// he is out of it. Jump, block and use do nothing until he lets go of them (SP: nothing for half a second
+			// after a jump)
+			client->viewEntityKeysHeld = (ucmd->upmove > 0 ? 1 : 0) | (ucmd->buttons & BUTTON_BLOCK ? 2 : 0)
+				| (ucmd->buttons & BUTTON_USE ? 4 : 0);
+			if (ucmd->upmove > 0)
+			{
+				ucmd->upmove = 0;
+			}
+			ucmd->buttons = 0;
+			return;
+		}
+	}
 	else if (controlled->client && G_ViewEntityCantJump(controlled) && !(controlled->client->ps.eFlags2 & EF2_FLYING))
 	{
 		//jumping gets you out of it

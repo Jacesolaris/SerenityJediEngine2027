@@ -678,7 +678,7 @@ void Wampa_Slash(const int boltIndex, const qboolean backhand)
 
 //------------------------------
 #ifdef SP_GAME
-void Wampa_Attack(const float distance, const qboolean do_charge)
+static void Wampa_Attack(const float distance, const qboolean do_charge)
 {
 	if (!TIMER_Exists(NPCS.NPC, "attacking"))
 	{
@@ -767,11 +767,14 @@ void Wampa_Attack(const float distance, const qboolean do_charge)
 	}
 }
 #else // MP keeps its own version of this function
-void Wampa_Attack(const float distance, const qboolean do_charge)
+static void Wampa_Attack(const float distance, const qboolean do_charge)
 {
 	if (!TIMER_Exists(NPCS.NPC, "attacking"))
 	{
-		if (Q_irand(0, 2) && !do_charge)
+		// with the grab on, SP's odds: a double slash one time in four, so up close it mostly grabs. MP's 2 in 3 (Raven's MP
+		// wampa, which had no grab) left the grab only 1 in 3 up close: "wampas can't pick up player 1 or 2"
+		// (2026-12-12, DH). g_monsterGrab 0 keeps the old MP attacks
+		if ((g_monsterGrab.integer ? !Q_irand(0, 3) : Q_irand(0, 2)) && !do_charge)
 		{
 			//double slash
 			NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, BOTH_ATTACK1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);

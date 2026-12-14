@@ -5551,6 +5551,7 @@ static qboolean CG_SaberBlasterAiming()
 }
 
 static void CG_DrawSaberTargetLock(float cx, float cy, float cw, float ch);
+static void CG_DrawVehicleTargetLock(float cx, float cy, float cw, float ch);
 static void CG_DrawCrosshair(vec3_t world_point)
 {
 	float w = 0.0f, h = 0.0f;
@@ -5723,9 +5724,10 @@ static void CG_DrawCrosshair(vec3_t world_point)
 		ecolor[0] = ecolor[1] = ecolor[2] = 1.0f;
 	}
 
-	if (g_saberTargetLockEnt >= 0 && g_saberTargetLockEnt < ENTITYNUM_WORLD)
+	if (g_saberTargetLockEnt >= 0 && g_saberTargetLockEnt < ENTITYNUM_WORLD
+		|| g_vehicleTargetLockEnt >= 0 && g_vehicleTargetLockEnt < ENTITYNUM_WORLD)
 	{
-		//the saber block target lock holds an enemy (g_saberTargetLock)
+		//the saber block or vehicle target lock holds an enemy (g_saberTargetLock)
 		ecolor[0] = 1.0f;
 		ecolor[1] = ecolor[2] = 0.0f;
 	}
@@ -5943,6 +5945,7 @@ static void CG_DrawCrosshair(vec3_t world_point)
 	chX = x + cg.refdef.x + 0.5 * (640 - w);
 	chY = y + cg.refdef.y + 0.5 * (480 - h);
 	CG_DrawSaberTargetLock(chX, chY, w, h); // saber block target lock brackets
+	CG_DrawVehicleTargetLock(chX, chY, w, h); // vehicle target lock brackets
 
 	if (cg.forceCrosshairStartTime && cg_crosshairForceHint.integer) // drawing extra bits
 	{
@@ -8441,6 +8444,42 @@ qboolean CG_TargetLockEntOrigin(const int num, vec3_t out)
 
 /*
 =====================
+Vehicle target lock marker (g_vehicleTargetLock, g_active.cpp G_VehicleTargetLock)
+
+A small box of corner brackets around the crosshair while the vehicle target lock holds an enemy.
+=====================
+*/
+static void CG_DrawVehicleTargetLock(const float cx, const float cy, const float cw, const float ch)
+{
+	if (g_vehicleTargetLockEnt < 0 || g_vehicleTargetLockEnt >= ENTITYNUM_WORLD || in_camera)
+	{
+		return;
+	}
+
+	const gentity_t* target = &g_entities[g_vehicleTargetLockEnt];
+
+	if (!target->inuse || !target->client || target->health <= 0)
+	{
+		return;
+	}
+
+	const float line_length = Q_max(2.0f, cw * 0.2f);
+	const vec4_t grey = { 0.8f, 0.8f, 0.8f, 0.6f }; // as the saber lock's brackets, a little stronger for the speed
+
+	cgi_R_SetColor(grey);
+	CG_DrawPic(cx, cy, line_length, 1, cgs.media.whiteShader);
+	CG_DrawPic(cx, cy, 1, line_length, cgs.media.whiteShader);
+	CG_DrawPic(cx + cw - line_length, cy, line_length, 1, cgs.media.whiteShader);
+	CG_DrawPic(cx + cw - 1, cy, 1, line_length, cgs.media.whiteShader);
+	CG_DrawPic(cx, cy + ch - 1, line_length, 1, cgs.media.whiteShader);
+	CG_DrawPic(cx, cy + ch - line_length, 1, line_length, cgs.media.whiteShader);
+	CG_DrawPic(cx + cw - line_length, cy + ch - 1, line_length, 1, cgs.media.whiteShader);
+	CG_DrawPic(cx + cw - 1, cy + ch - line_length, 1, line_length, cgs.media.whiteShader);
+	cgi_R_SetColor(nullptr);
+}
+
+/*
+=====================
 Saber block target lock marker (g_saberTargetLock, g_active.cpp G_SaberTargetLock)
 
 Faint grey corner brackets around the crosshair while the lock holds an enemy, fading out like the crosshair names.
@@ -8787,6 +8826,15 @@ static float CG_DynamicHudAlpha()
 	if (CG_DynamicHudWake())
 	{
 		dynamicHud.wakeTime = cg.time;
+	}
+	// (2026-12-12, Jace / DH) in any vehicle (pilot or passenger, an animal too) the HUD stays fully shown; after
+	// getting off it fades as before (cg_dynamicHudTime after the ride)
+	if (cg.predictedPlayerState.m_iVehicleNum)
+	{
+		dynamicHud.wakeTime = cg.time;
+		dynamicHud.lastTime = cg.time;
+		dynamicHud.alpha = 1.0f;
+		return 1.0f;
 	}
 
 	int frame_ms = cg.time - dynamicHud.lastTime;

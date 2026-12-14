@@ -4,7 +4,8 @@
 #define DMS_DEATH_MUSIC		"music/death_music.mp3"	//death music for the DMS
 #define DMS_DEATH_MUSIC_TIME 5000	//length of death music
 #define MAX_DMS_TRANSITIONS	8	//maximum possible number of DMS transitions
-#define MAX_DMS_EXITPOINTS	8	//maximum number of exit points per transition
+#define MAX_DMS_EXITPOINTS	32	//maximum number of exit points per transition (was 8: the JKA songs have up to 20 -
+//hoth2_action, rancor_action, tomb_action...; SP keeps every exit point, see DMS_LoadExitPoints)
 //music
 //filename for DMS music length filename
 #define DMS_MUSICLENGTH_FILENAME "ext_data/musiclength.dat"

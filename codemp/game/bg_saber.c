@@ -6291,6 +6291,7 @@ void PM_WeaponLightsaber(void)
 		}
 		else if (pm->ps->weaponTime < 1 &&
 			pm->ps->saberCanThrow &&
+			!pm->ps->m_iVehicleNum && // (2026-12-12, Jace / DH) no saber throw from a vehicle (swoop, animal, ...)
 			!BG_HasYsalamiri(pm->gametype, pm->ps) &&
 			BG_CanUseFPNow(pm->gametype, pm->ps, pm->cmd.serverTime, FP_SABERTHROW) &&
 			pm->ps->fd.forcePowerLevel[FP_SABERTHROW] > 0 &&

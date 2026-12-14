@@ -372,6 +372,12 @@ typedef struct
 	qboolean shouldJetOn;
 	int counterFlags; // SP Jedi AI counterattack AIFLAG_* bits; own field, SP's bits clash with NPCAI_WALKING/KNEEL (DH 2026-10-24 SP NPC port)
 	qboolean teamownerIsTeam; // s.teamowner is kept as client->playerTeam, for the client (NPC_spawn.c, 2026-11-18)
+	// MP missions, a clearly closer enemy (NPC_MissionCloserEnemy, NPC_utils.c, 2026-12-12):
+	int missionEnemy; // his enemy (entity number + 1) ...
+	int missionEnemyTime; // ... since this time
+	int missionEnemyCheck; // the next look for a closer one
+	int scriptEnemy; // the enemy a script's SET_ENEMY gave him (entity number + 1) ...
+	qboolean scriptEnemyAnyPlayer; // ... as "player" / "kyle": SP's one player, MP takes the first one there is
 } gNPC_t;
 
 void NPC_InitGame(void);

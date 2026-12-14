@@ -8205,6 +8205,8 @@ static void Jedi_CombatIdle(const int enemy_dist)
 // swinging back into his attack (an NPC that is attacking can't parry). Always defend against a swing spammer
 // (fatigue at the HUD flash level); otherwise hold the guard by skill, 50/65/80/90%, re-rolled every 400 ms.
 // A riposte window (perfect parry) still attacks.
+extern qboolean WP_SaberClashParryHold(gentity_t* self, const gentity_t* enemy); // wp_saberblocking.cpp / w_saberblocking.c (g_saberClashParry)
+
 static qboolean Jedi_DefendFirst(const int enemy_dist)
 {
 	if (!g_saberAIDefend || !g_saberAIDefend->integer)
@@ -8460,6 +8462,10 @@ static qboolean Jedi_AttackDecide(const int enemy_dist)
 
 	if (Jedi_DefendFirst(enemy_dist))
 	{// g_saberAIDefend: guard against his swing, don't attack into it
+		return qfalse;
+	}
+	if (NPC->enemy && WP_SaberClashParryHold(NPC, NPC->enemy))
+	{// g_saberClashParry (2026-12-12): a run of clashes: guard for his next swing instead of swinging into it
 		return qfalse;
 	}
 	// g_saberAIFinisher (2026-11-22): the enemy is worn down (30 or fewer block points, or fatigue at the HUD flash level):
@@ -22028,6 +22034,8 @@ static void Jedi_CombatIdle(const int enemy_dist)
 // defend first instead of swinging back into his attack (an NPC that is attacking can't parry). Always defend against a
 // swing spammer (fatigue at the HUD flash level); otherwise hold the guard by skill, 50/65/80/90%, re-rolled every
 // 400 ms. A riposte window (perfect parry) still attacks.
+extern qboolean WP_SaberClashParryHold(gentity_t* self, const gentity_t* enemy); // wp_saberblocking.cpp / w_saberblocking.c (g_saberClashParry)
+
 static qboolean Jedi_DefendFirst(const int enemy_dist)
 {
 	static const int hold_chance[4] = { 50, 65, 80, 90 };
@@ -22288,6 +22296,10 @@ static qboolean Jedi_AttackDecide(const int enemy_dist)
 
 	if (Jedi_DefendFirst(enemy_dist))
 	{// g_saberAIDefend: guard against his swing, don't attack into it
+		return qfalse;
+	}
+	if (NPCS.NPC->enemy && WP_SaberClashParryHold(NPCS.NPC, NPCS.NPC->enemy))
+	{// g_saberClashParry (2026-12-12): a run of clashes: guard for his next swing instead of swinging into it
 		return qfalse;
 	}
 	// g_saberAIFinisher (2026-11-22): the enemy is worn down (30 or fewer block points, or fatigue at the HUD flash level):

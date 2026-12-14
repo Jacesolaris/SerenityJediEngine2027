@@ -6705,7 +6705,7 @@ static void PM_GroundTrace()
 int LastMatrixJumpTime = 0;
 constexpr auto DEBUGMATRIXJUMP = 0;
 
-static void PM_HoverTrace()
+static void PM_HoverTrace(void)
 {
 	if (!pm->gent || !pm->gent->client || pm->gent->client->NPC_class != CLASS_VEHICLE)
 	{

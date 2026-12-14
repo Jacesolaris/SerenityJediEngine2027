@@ -364,6 +364,11 @@ static void Interrogator_Melee(const qboolean visible, const qboolean advance)
 			// Drug our enemy up and do the wonky vision thing
 			gentity_t* tent = G_TempEntity(NPCS.NPC->enemy->SHR_currentOrigin, EV_DRUGGED);
 			tent->owner = NPCS.NPC->enemy;
+#ifndef SP_GAME
+			// MP's cgame takes the drugged player from the event's s.owner (tent->owner is not sent): unset it was 0,
+			// so the first client got the wonky view for every injection and the injected player never
+			tent->s.owner = NPCS.NPC->enemy->s.number;
+#endif
 
 			SHR_Sound(NPCS.NPC, G_SoundIndex("sound/chars/interrogator/misc/torture_droid_inject.mp3"));
 		}

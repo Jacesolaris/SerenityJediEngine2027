@@ -370,6 +370,9 @@ static void Howler_Howl(void)
 							if (tent != NULL)
 							{
 								tent->owner = ent;
+#ifndef SP_GAME
+								tent->s.owner = ent->s.number; // MP's cgame reads s.owner (tent->owner is not sent)
+#endif
 							}
 						}
 						else
@@ -382,6 +385,9 @@ static void Howler_Howl(void)
 							if (tent != NULL)
 							{
 								tent->owner = ent;
+#ifndef SP_GAME
+								tent->s.owner = ent->s.number; // MP's cgame reads s.owner (tent->owner is not sent)
+#endif
 							}
 						}
 					}

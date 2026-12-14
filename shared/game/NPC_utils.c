@@ -2910,6 +2910,11 @@ static qboolean NPC_CheckPlayerDistance(void)
 	if (NPCS.NPC->enemy == NULL)
 		return qfalse;
 
+	// (missions: NPC_MissionCloserEnemy does it, for every kind of NPC and with a margin - this one switched every think
+	// for a player a few units closer, back and forth between two at about the same distance)
+	if (level.gametype == GT_SINGLE_PLAYER)
+		return qfalse;
+
 	float ClosestDistance = DistanceSquared(NPCS.NPC->r.currentOrigin, NPCS.NPC->enemy->r.currentOrigin);
 
 	//must be set up to get mad at player
@@ -2956,6 +2961,140 @@ static qboolean NPC_CheckPlayerDistance(void)
 	}
 
 	return qfalse;
+}
+
+/*
+-------------------------
+NPC_MissionCloserEnemy
+
+MP missions (2026-12-12, DH/Jace: "in mp GT_SINGLE_PLAYER the enemy npc,s should attack the closest enemy to them not
+the first enemy they see and track im"). An NPC keeps the enemy he has until it dies, gets too far or out of sight
+(NPC_CheckEnemy - SP's code, for one player; only the NPC_CheckEnemyExt kinds looked for a closer player, every think
+and without a margin). Now an enemy NPC looks again every 1.5 s (spread over the NPCs) and takes a clearly closer enemy
+he can see - a player or an NPC on the players' side: 25 % and 64 units closer, once he has had his enemy 3 s.
+Not for: a locked enemy (SET_LOCKED_ENEMY, NPCAI2_LOCKEDENEMY), an enemy a script named (SET_ENEMY - "player" only
+for a boss: SP's one player, MP gave the first one there is), monsters that hold and eat (rancor, wampa, sand creature:
+they go by their own rules), vehicles and their riders, a saber lock or duel, a cinematic, an NPC guarding someone
+(defendEnt: he takes that one's enemy), confused / charmed ones.
+-------------------------
+*/
+#define MISSION_ENEMY_CHECK		1500	// ms between looks
+#define MISSION_ENEMY_HOLD		3000	// ms he keeps a new enemy at least
+#define MISSION_ENEMY_RATIO		0.75f	// the other one at most this far, of the distance to his enemy ...
+#define MISSION_ENEMY_MARGIN	64.0f	// ... and at least this much closer
+
+static qboolean NPC_MissionBoss(const gentity_t* ent)
+{
+	switch (ent->client->NPC_class)
+	{
+	case CLASS_DESANN:
+	case CLASS_TAVION:
+	case CLASS_ALORA:
+	case CLASS_LUKE:
+	case CLASS_KYLE:
+	case CLASS_VADER:
+	case CLASS_YODA:
+	case CLASS_SITHLORD:
+	case CLASS_BOBAFETT:
+	case CLASS_GALAKMECH:
+		return qtrue;
+	default:
+		return qfalse;
+	}
+}
+
+void NPC_MissionCloserEnemy(void)
+{
+	gentity_t* self = NPCS.NPC;
+	gNPC_t* npc = NPCS.NPCInfo;
+
+	if (level.gametype != GT_SINGLE_PLAYER || !self || !self->client || !npc)
+	{
+		return;
+	}
+
+	// when he got the enemy he has (by any way)
+	const int enemyNum = self->enemy ? self->enemy->s.number + 1 : 0;
+	if (npc->missionEnemy != enemyNum || npc->missionEnemyTime > level.time)
+	{
+		npc->missionEnemy = enemyNum;
+		npc->missionEnemyTime = level.time;
+	}
+	if (!self->enemy || !self->enemy->inuse || self->enemy->health <= 0
+		|| level.time - npc->missionEnemyTime < MISSION_ENEMY_HOLD)
+	{
+		return;
+	}
+	if (npc->missionEnemyCheck > level.time + MISSION_ENEMY_CHECK)
+	{
+		npc->missionEnemyCheck = 0; // (an older level's time)
+	}
+	if (npc->missionEnemyCheck > level.time)
+	{
+		return;
+	}
+	npc->missionEnemyCheck = level.time + MISSION_ENEMY_CHECK - 250 + self->s.number * 37 % 500; // (spread)
+
+	if (self->client->playerTeam == NPCTEAM_PLAYER || self->client->enemyTeam != NPCTEAM_PLAYER
+		|| self->client->NPC_class == CLASS_RANCOR || self->client->NPC_class == CLASS_WAMPA
+		|| self->client->NPC_class == CLASS_SAND_CREATURE || self->client->NPC_class == CLASS_VEHICLE
+		|| self->client->ps.m_iVehicleNum
+		|| npc->aiFlags2 & NPCAI2_LOCKEDENEMY || self->r.svFlags & SVF_LOCKEDENEMY
+		|| npc->scriptEnemy == enemyNum && (!npc->scriptEnemyAnyPlayer || NPC_MissionBoss(self))
+		|| npc->scriptFlags & SCF_IGNORE_ENEMIES
+		|| npc->behaviorState == BS_CINEMATIC || npc->tempBehavior == BS_CINEMATIC
+		|| npc->defendEnt || npc->confusionTime > level.time || npc->charmedTime > level.time
+		|| self->client->ps.saberLockTime > level.time || self->client->ps.duelInProgress)
+	{
+		return;
+	}
+
+	// what may be picked, as NPC_PickEnemy picks the closest: valid, in his PVS, in range for his weapon, seen (in
+	// his field of view - not in a battle state - and his sight range)
+	int visChecks = CHECK_360 | CHECK_FOV | CHECK_VISRANGE;
+	int minVis = VIS_FOV;
+	if (npc->behaviorState == BS_STAND_AND_SHOOT || npc->behaviorState == BS_HUNT_AND_KILL)
+	{
+		visChecks &= ~CHECK_FOV;
+		minVis = VIS_360;
+	}
+	const float enemyDist = Distance(self->r.currentOrigin, self->enemy->r.currentOrigin);
+	float bestDist = enemyDist * MISSION_ENEMY_RATIO;
+	if (bestDist > enemyDist - MISSION_ENEMY_MARGIN)
+	{
+		bestDist = enemyDist - MISSION_ENEMY_MARGIN;
+	}
+	gentity_t* best = NULL;
+	for (int i = 0; i < level.num_entities; i++)
+	{
+		gentity_t* other = &g_entities[i];
+
+		if (other == self || other == self->enemy || !other->inuse || !other->client || other->health <= 0
+			|| other->flags & FL_NOTARGET || other->s.eFlags & EF_NODRAW
+			|| i < MAX_CLIENTS && (other->client->pers.connected != CON_CONNECTED
+				|| other->client->sess.sessionTeam == TEAM_SPECTATOR))
+		{
+			continue;
+		}
+		const float dist = Distance(self->r.currentOrigin, other->r.currentOrigin);
+		if (dist >= bestDist || !NPC_ValidEnemy(other) || NPC_EnemyTooFar(other, dist * dist, qfalse)
+			|| !trap->InPVS(self->r.currentOrigin, other->r.currentOrigin) || NPC_CheckVisibility(other, visChecks) != minVis)
+		{
+			continue;
+		}
+		best = other;
+		bestDist = dist;
+	}
+	if (!best)
+	{
+		return;
+	}
+	G_SetEnemy(self, best);
+	if (self->enemy == best)
+	{
+		VectorCopy(best->r.currentOrigin, npc->enemyLastSeenLocation);
+		npc->enemyLastSeenTime = level.time;
+	}
 }
 
 /*
@@ -3373,6 +3512,7 @@ int NPC_GetEntsNearBolt(int* radius_ents, const float radius, const int boltInde
 extern qboolean Boba_Flying(const gentity_t* self);
 extern void Boba_FlyStart(gentity_t* self);
 extern void Boba_FlyStop(gentity_t* self);
+extern void RT_FlyStart(gentity_t* self);
 
 qboolean JET_Flying(const gentity_t* self)
 {
@@ -3412,7 +3552,7 @@ void JET_FlyStart(gentity_t* self)
 	}
 	else if (self->client->NPC_class == CLASS_ROCKETTROOPER)
 	{
-		Boba_FlyStart(self);
+		RT_FlyStart(self); // as SP: the rocket trooper's own jets (his sounds, no time limit)
 	}
 }
 

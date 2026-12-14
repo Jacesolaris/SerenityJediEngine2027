@@ -4158,8 +4158,7 @@ static qboolean saber_block_lightning(const gentity_t* attacker, const gentity_t
 	return qtrue;
 }
 
-static void force_lightning_damage(gentity_t* self, gentity_t* traceEnt, vec3_t dir, const float dist, const float dot,
-	vec3_t impact_point)
+static void force_lightning_damage(gentity_t* self, gentity_t* traceEnt, vec3_t dir, const float dist, const float dot,	vec3_t impact_point)
 {
 	self->client->dangerTime = level.time;
 	self->client->ps.eFlags &= ~EF_INVULNERABLE;
@@ -4173,6 +4172,67 @@ static void force_lightning_damage(gentity_t* self, gentity_t* traceEnt, vec3_t 
 			{
 				traceEnt->s.genericenemyindex = level.time + 2000;
 			}
+		}
+		// the damage as SP's ForceLightningDamage(_MD): at level 3 more if closer and more in front, twice that with both
+		// hands; at levels 1 and 2 a flat 1..3. Here the level test was missing and every one-handed hit was rolled 1..3
+		// again, also at level 3 (DH 2026-12-12: like SP in all MP modes)
+		int dmg;
+		if (self->client->ps.fd.forcePowerLevel[FP_LIGHTNING] > FORCE_LEVEL_2)
+		{
+			//more damage if closer and more in front
+			dmg = 1;
+
+			if (self->client->NPC_class == CLASS_REBORN && self->client->ps.weapon == WP_NONE)
+			{
+				//Cultist: looks fancy, but does less damage
+			}
+			else
+			{
+				if (dist < 100)
+				{
+					dmg += 2;
+				}
+				else if (dist < 200)
+				{
+					dmg += 1;
+				}
+				if (dot > 0.9f)
+				{
+					dmg += 2;
+				}
+				else if (dot > 0.7f)
+				{
+					dmg += 1;
+				}
+			}
+
+			if (BG_UnstyleAnim(self->client->ps.torsoAnim) == BOTH_FORCE_2HANDEDLIGHTNING
+				|| self->client->ps.torsoAnim == BOTH_FORCE_2HANDEDLIGHTNING_OLD
+				|| self->client->ps.torsoAnim == BOTH_FORCE_2HANDEDLIGHTNING_NEW
+				|| BG_UnstyleAnim(self->client->ps.torsoAnim) == BOTH_FORCE_2HANDEDLIGHTNING_START
+				|| BG_UnstyleAnim(self->client->ps.torsoAnim) == BOTH_FORCE_2HANDEDLIGHTNING_HOLD
+				|| BG_UnstyleAnim(self->client->ps.torsoAnim) == BOTH_FORCE_2HANDEDLIGHTNING_RELEASE)
+			{
+				//jackin' 'em up, Palpatine-style
+				dmg *= 2;
+			}
+		}
+		else
+		{
+			dmg = Q_irand(1, 3);
+		}
+		if (self->client->pers.botclass == BCLASS_FORCE_DARK_NO_SABER)
+		{
+			// MP only (no SP counterpart): this bot class's lightning stays at 1..2
+			dmg = Q_irand(1, 2);
+		}
+
+		if (!traceEnt->client)
+		{
+			// as SP's ForceLightningDamage, the lightning hurts "an enemy or object" - a breakable, a force field's post, a
+			// map's trip mine. Only clients were hurt here: t2_dpred's field posts and mines took no damage (DH 2026-12-12)
+			G_Damage(traceEnt, self, self, dir, impact_point, dmg, DAMAGE_NO_KNOCKBACK, MOD_FORCE_LIGHTNING);
+			return;
 		}
 		if (traceEnt->client)
 		{
@@ -4188,59 +4248,25 @@ static void force_lightning_damage(gentity_t* self, gentity_t* traceEnt, vec3_t 
 			}
 			if (ForcePowerUsableOn(self, traceEnt, FP_LIGHTNING))
 			{
-				int dmg = 1;
+				// absorb dampens the lightning as in SP's ForceLightningDamage: a quarter or half of it, none at a level
+				// as high as the lightning's. Lightning was missing from what absorb takes here (DH 2026-12-12)
+				const int mod_power_level = wp_absorb_conversion(traceEnt,
+					traceEnt->client->ps.fd.forcePowerLevel[FP_ABSORB], FP_LIGHTNING,
+					self->client->ps.fd.forcePowerLevel[FP_LIGHTNING], 1);
 
-				if (self->client->NPC_class == CLASS_REBORN && self->client->ps.weapon == WP_NONE)
+				if (mod_power_level != -1)
 				{
-					//Cultist: looks fancy, but does less damage
-				}
-				else
-				{
-					if (dist < 100)
+					if (!mod_power_level)
 					{
-						dmg += 2;
+						dmg = 0;
 					}
-					else if (dist < 200)
+					else if (mod_power_level == 1)
 					{
-						dmg += 1;
+						dmg = (int)floor((float)dmg / 4.0f);
 					}
-					if (dot > 0.9f)
+					else if (mod_power_level == 2)
 					{
-						dmg += 2;
-					}
-					else if (dot > 0.7f)
-					{
-						dmg += 1;
-					}
-				}
-
-				if (self->client->ps.torsoAnim == BOTH_FORCE_2HANDEDLIGHTNING
-					|| self->client->ps.torsoAnim == BOTH_FORCE_2HANDEDLIGHTNING_OLD
-					|| self->client->ps.torsoAnim == BOTH_FORCE_2HANDEDLIGHTNING_NEW
-					|| self->client->ps.torsoAnim == BOTH_FORCE_2HANDEDLIGHTNING_START
-					|| self->client->ps.torsoAnim == BOTH_FORCE_2HANDEDLIGHTNING_HOLD
-					|| self->client->ps.torsoAnim == BOTH_FORCE_2HANDEDLIGHTNING_RELEASE)
-				{
-					if (self->client->pers.botclass == BCLASS_FORCE_DARK_NO_SABER
-						|| self->client->pers.botclass == BCLASS_FORCE_LIGHT_NO_SABER)
-					{
-						dmg = Q_irand(1, 2);
-					}
-					else
-					{
-						dmg *= 2;
-					}
-				}
-				else
-				{
-					if (self->client->pers.botclass == BCLASS_FORCE_DARK_NO_SABER
-						|| self->client->pers.botclass == BCLASS_FORCE_LIGHT_NO_SABER)
-					{
-						dmg = Q_irand(1, 2);
-					}
-					else
-					{
-						dmg = Q_irand(1, 3);
+						dmg = (int)floor((float)dmg / 2.0f);
 					}
 				}
 				const qboolean saber_lightning_blocked = saber_block_lightning(self, traceEnt);
@@ -4248,6 +4274,11 @@ static void force_lightning_damage(gentity_t* self, gentity_t* traceEnt, vec3_t 
 
 				if (dmg && !saber_lightning_blocked && !hand_lightning_blocked)
 				{
+					if (traceEnt->s.weapon != WP_EMPLACED_GUN && class_is_gunner(traceEnt))
+					{
+						G_Damage(traceEnt, self, self, dir, impact_point, dmg, DAMAGE_LIGHNING_KNOCKBACK,
+							MOD_FORCE_LIGHTNING);
+					}
 					if (traceEnt->s.weapon == WP_SABER)
 					{
 						G_Damage(traceEnt, self, self, dir, impact_point, dmg, DAMAGE_LIGHNING_KNOCKBACK,

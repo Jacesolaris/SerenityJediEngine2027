@@ -65,6 +65,7 @@ extern void NPC_Wampa_Precache(void);
 extern void npc_rosh_dark_precache(void);
 gentity_t* NPC_SpawnType(const gentity_t* ent, const char* npc_type, const char* targetname, qboolean isVehicle);
 extern void Howler_ClearTimers(const gentity_t* self);
+extern void RT_FlyStart(gentity_t* self);
 
 extern void Rancor_SetBolts(const gentity_t* self);
 extern void Wampa_SetBolts(gentity_t* self);
@@ -393,6 +394,22 @@ static void NPC_SetMiscDefaultData(gentity_t* ent)
 		ent->client->ps.fd.forcePowerLevel[FP_LEVITATION] = FORCE_LEVEL_3;
 		ent->client->ps.fd.forcePower = 100;
 		ent->NPC->scriptFlags |= SCF_ALT_FIRE | SCF_NO_GROUPS;
+	}
+	else if (ent->client->NPC_class == CLASS_ROCKETTROOPER)
+	{
+		// as SP: the jetpack jump (NPC_TryJump -> NPC_JumpSound -> JET_FlyStart) takes them off, and the officers
+		// start in the air (MP's SCF_FLY_WITH_JET bit is SCF_IGNORE_ENEMIES, so that SP flag is left out)
+		ent->client->ps.fd.forcePowersKnown |= 1 << FP_LEVITATION;
+		ent->client->ps.fd.forcePowerLevel[FP_LEVITATION] = FORCE_LEVEL_3;
+		ent->client->ps.fd.forcePower = 100;
+		ent->NPC->scriptFlags |= SCF_NAV_CAN_FLY | SCF_NAV_CAN_JUMP;
+		if (!Q_stricmp("rockettrooper2Officer", ent->NPC_type))
+		{
+			//start in the air
+			RT_FlyStart(ent);
+			NPC_SetMoveGoal(ent, ent->client->ps.origin, 16, qfalse, -1, NULL);
+			VectorCopy(ent->client->ps.origin, ent->pos1);
+		}
 	}
 	if (ent->s.NPC_class == CLASS_VEHICLE && ent->m_pVehicle)
 	{
@@ -2683,11 +2700,10 @@ void SP_NPC_spawner(gentity_t* self)
 			self->wait *= 1000; //1 = 1 msec, 1000 = 1 sec
 		}
 	}
-
-	if (!(self->spawnflags & 65536)) // dont multiply if has this flag
-	{
-		self->wait *= 1000; //1 = 1 msec, 1000 = 1 sec
-	}
+	// As SP: the seconds become milliseconds once (2026-12-12). A second "wait *= 1000" here made the half second an
+	// NPC waits when his spot is taken (NPC_Begin) 500 s, and a map's own wait a thousand times its seconds: an NPC
+	// that spawned onto one of his squad came only after eight minutes (ns_starpad: the hangar squads 2 and 3, 8 units
+	// apart - Lando's path counters never got their deaths, he never went into the ship, the fuel panels stayed off)
 
 	self->spawnflags |= 65536;
 

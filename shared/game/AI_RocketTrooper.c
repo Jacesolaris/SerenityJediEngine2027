@@ -700,7 +700,11 @@ void RT_FireDecide(void)
 //=====================================================================================
 qboolean RT_Flying(const gentity_t* self)
 {
+#ifdef SP_GAME
 	return (qboolean)(self->client->moveType == MT_FLYSWIM);
+#else // MP flies by EF2_FLYING (RT_FlyStart below, MP's Boba_Flying, PM_FlyMove in bg_pmove.c), never MT_FLYSWIM
+	return self->client->ps.eFlags2 & EF2_FLYING ? qtrue : qfalse;
+#endif
 }
 
 #ifdef SP_GAME

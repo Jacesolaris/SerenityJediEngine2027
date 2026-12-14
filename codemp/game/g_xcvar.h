@@ -38,6 +38,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 XCVAR_DEF(bg_fighterAltControl, "0", NULL, CVAR_SYSTEMINFO, qtrue)
 XCVAR_DEF(g_fighterArcade, "1", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // (2026-10-13) fighters: 1 = responsive flight (rate steering, quick throttle, stick roll), 0 = the old flight exactly; sent to the clients for the prediction
 XCVAR_DEF(g_fighterTurnScale, "1.6", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // (2026-10-13) fighters with g_fighterArcade 1: top turn rate = turningSpeed x this x 12 deg/s (the old flight's hard-coded factor is 0.8)
+XCVAR_DEF(g_vehicleModernControls, "1", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // (2026-12-12) swoops / speeders: 1 = modern handling (the bike steers toward the view at a speed-dependent rate, A/D strafe, boost ramps, banks into turns, chase camera with speed FOV), 0 = the old handling exactly; sent to the clients for the prediction (SpeederNPC.c)
+XCVAR_DEF(g_speederTurnScale, "1", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // (2026-12-12) swoops / speeders with g_vehicleModernControls 1: x the turn rate (higher = tighter turns)
 XCVAR_DEF(capturelimit, "8", NULL, CVAR_SERVERINFO | CVAR_ARCHIVE | CVAR_NORESTART, qtrue)
 XCVAR_DEF(com_optvehtrace, "0", NULL, CVAR_NONE, qtrue)
 XCVAR_DEF(d_altRoutes, "0", NULL, CVAR_CHEAT, qfalse)
@@ -327,6 +329,9 @@ XCVAR_DEF(g_saberAIRecover, "1", NULL, CVAR_ARCHIVE, qtrue) // saber NPCs back o
 XCVAR_DEF(g_saberAITactics, "1", NULL, CVAR_ARCHIVE, qtrue) // saber NPCs kick/slap at the right moments, feint and taunt now and then (2026-11-09)
 XCVAR_DEF(g_saberNPCBlockBox, "1", NULL, CVAR_ARCHIVE, qtrue) // NPCs / bots block a swing only when they can show a parry (2026-11-09)
 XCVAR_DEF(g_saberAIDefend, "1", NULL, CVAR_ARCHIVE, qtrue) // saber NPCs defend first: quick parry re-think, no attack into a swing (2026-11-09)
+XCVAR_DEF(g_saberClashParry, "1", NULL, CVAR_ARCHIVE, qtrue) // w_saberblocking.c: a run of saber clashes makes NPCs / bots guard for the next swing (2026-12-12)
+XCVAR_DEF(g_saberClashParryStep, "5", NULL, CVAR_ARCHIVE, qtrue) // % parry chance per clash in the run
+XCVAR_DEF(g_saberClashParryMax, "75", NULL, CVAR_ARCHIVE, qtrue) // % cap
 XCVAR_DEF(g_saberAIStabDown, "1", NULL, CVAR_ARCHIVE, qtrue) // saber NPCs go in for the ground stab on a knocked-down enemy (2026-11-15, item 367)
 XCVAR_DEF(g_saberAIDFA, "1", NULL, CVAR_ARCHIVE, qtrue) // saber NPCs and bots use the DFA jump attacks at good moments, not at random (2026-11-15, item 369)
 XCVAR_DEF(g_saberAIBlaster, "1", NULL, CVAR_ARCHIVE, qtrue) // Kyle bots / NPCs fight in SS_BLASTER: pistol out of saber reach, saber close up (2026-11-15, item 371)

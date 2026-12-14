@@ -4069,6 +4069,20 @@ static void maglock_die(gentity_t* self, gentity_t* inflictor, gentity_t* attack
 	//	WP_Explode( self );
 }
 
+// A lock the saber breaks (2026-12-12, DH: on ns_hideout the lock could not be destroyed): as SP's (g_misc.cpp
+// maglock_die -> WP_Explode) it unlocks its door, explodes and is gone. maglock_die alone left it on the opened door.
+static void maglock_break(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, int damage, int mod)
+{
+	vec3_t dir = { 0 };
+
+	maglock_die(self, inflictor, attacker, damage, mod);
+	self->takedamage = qfalse;
+	AngleVectors(self->s.angles, dir, NULL, NULL);
+	G_PlayEffectID(self->genericValue1, self->r.currentOrigin, dir);
+	self->think = G_FreeEntity;
+	self->nextthink = level.time + 50;
+}
+
 void maglock_link(gentity_t* self);
 gentity_t* G_FindDoorTrigger(const gentity_t* ent);
 
@@ -4152,12 +4166,13 @@ void maglock_link(gentity_t* self)
 	self->flags |= FL_SHIELDED; //only damagable by lightsabers
 	self->takedamage = qtrue;
 	self->health = 10;
-	self->die = maglock_die;
+	self->die = maglock_break;
 	//self->fxID = G_EffectIndex( "maglock/explosion" );
 
 	trap->LinkEntity((sharedEntity_t*)self);
 
-	if (!G_SiegeMissionRules()) // SJE (2026-10-16): mission maglocks stay in siege missions in Team FFA
+	// SJE (2026-10-16): mission maglocks stay in siege missions in Team FFA; and in Missions (2026-12-12), as in SP
+	if (!G_SiegeMissionRules() && level.gametype != GT_SINGLE_PLAYER)
 	{// Screw maglocks in non-siege games. Trigger it on map load...
 		maglock_die(self, self, self, 10000, MOD_SABER);
 		trap->Print("Destroyed a siege/sp maglock.\n");
@@ -4947,6 +4962,17 @@ void SP_misc_trip_mine(gentity_t* ent)
 #define RACK_REPEATER	2
 #define RACK_ROCKET		4
 
+// A gun or ammo rack's body (2026-12-12, DH: on t2_dpred players walked into the wall racks). As SP's (g_misc_model.cpp)
+// it had none, only a point at its origin, which a player passes 15 units to the side of. Now the model's size
+// (weaponsrack / weaponsrung.md3: 32 wide, 47 high), square because that is all MP's client can predict (SV_LinkEntity),
+// and CONTENTS_BODY: the client predicts it (SOLID or BODY), and G_TryUseWeaponItem's clear-sight trace (MASK_SOLID)
+// still reaches the guns that sit in it.
+static void G_SetRackBody(gentity_t* ent)
+{
+	VectorSet(ent->r.mins, -16.0f, -16.0f, 0.0f);
+	VectorSet(ent->r.maxs, 16.0f, 16.0f, 47.0f);
+}
+
 static void GunRackAddItem(gitem_t* gun, vec3_t org, vec3_t angs, const float ffwd, const float fright, const float fup)
 {
 	vec3_t fwd = { 0 }, right = { 0 };
@@ -5028,6 +5054,9 @@ static void GunRackAddItem(gitem_t* gun, vec3_t org, vec3_t angs, const float ff
 		{
 			//count as dropped weapon to prevent the magical respawn effects
 			it_ent->s.eFlags |= EF_DROPPEDWEAPON;
+			// ...but it stays on the rack (2026-12-12): G_RunItem took a dropped weapon (FL_DROPPED_ITEM, below) away one
+			// second into the map with g_remove_unused_weapons, so every rack stood empty. SP never removes them.
+			it_ent->TimeOfWeaponDrop = INT_MAX;
 		}
 
 		it_ent->nextthink = 0;
@@ -5155,7 +5184,8 @@ void SP_misc_model_gun_rack(gentity_t* ent)
 	G_SetOrigin(ent, ent->s.origin);
 	G_SetAngles(ent, ent->s.angles);
 
-	ent->r.contents = CONTENTS_SOLID;
+	G_SetRackBody(ent);
+	ent->r.contents = CONTENTS_BODY; // (SP: SOLID)
 	ent->s.eFlags |= EF_RADAROBJECT;
 	ent->s.genericenemyindex = G_IconIndex("gfx/mp/siegeicons/desert/weapon_recharge");
 
@@ -5169,7 +5199,7 @@ void SP_misc_model_gun_rack(gentity_t* ent)
 #define RACK_PWR_CELL		32
 #define RACK_NO_FILL		64
 // AMMO RACK!!
-void spawn_rack_goods(gentity_t* ent)
+static void spawn_rack_goods(gentity_t* ent)
 {
 	gitem_t* blaster = NULL, * metal_bolts = NULL, * rockets = NULL, * it = NULL;
 	gitem_t* am_blaster = NULL, * am_metal_bolts = NULL, * am_rockets = NULL, * am_pwr_cell = NULL;
@@ -5384,7 +5414,8 @@ void SP_misc_model_ammo_rack(gentity_t* ent)
 	G_SetOrigin(ent, ent->s.origin);
 	G_SetAngles(ent, ent->s.angles);
 
-	ent->r.contents = CONTENTS_SHOTCLIP | CONTENTS_PLAYERCLIP | CONTENTS_MONSTERCLIP | CONTENTS_BOTCLIP;
+	G_SetRackBody(ent);
+	ent->r.contents = CONTENTS_SHOTCLIP | CONTENTS_PLAYERCLIP | CONTENTS_MONSTERCLIP | CONTENTS_BOTCLIP | CONTENTS_BODY;
 	//CONTENTS_SOLID;//so use traces can go through them
 	ent->s.eFlags |= EF_RADAROBJECT;
 	ent->s.genericenemyindex = G_IconIndex("gfx/mp/siegeicons/desert/weapon_recharge");
@@ -6649,7 +6680,7 @@ void SP_misc_model_beacon(gentity_t* ent)
 
 extern gentity_t* LaunchItem(gitem_t* item, vec3_t origin, vec3_t velocity);
 
-static void misc_model_cargo_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker, const int damage, const int mod, int dflags, int hit_loc)
+static void misc_model_cargo_die(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, int damage, int mod)
 {
 	vec3_t org = { 0 }, temp = { 0 };
 
@@ -6720,76 +6751,57 @@ static void misc_model_cargo_die(gentity_t* self, const gentity_t* inflictor, ge
 }
 
 //---------------------------------------------
+// As SP's (g_misc_model.cpp, 2026-12-12): kejim_base / kejim_post's small cargo crates were invisible, not solid and
+// could not be broken here - no model, never linked, and their spawnflags were thrown away (= 8) before the drop flags
+// were read, so each one dropped a battery by the map's origin at the start. Now SP's crate: its model, the map's box
+// (SP's "mins" / "maxs" keys), solid; broken by heavy weapons, it drops its items (misc_model_cargo_die).
 void SP_misc_model_cargo_small(gentity_t* ent)
 {
-	vec3_t org = { 0 }, temp = { 0 };
-
-	VectorCopy(ent->r.currentOrigin, org);
-
-	// we already had spawn flags, but we don't care what they were...we just need to set up the flags we want for misc_model_breakable_die
-	ent->spawnflags = 8; // NO_DMODEL
-
 	G_SpawnInt("splashRadius", "96", &ent->splashRadius);
 	G_SpawnInt("splashDamage", "1", &ent->splashDamage);
 
 	if (ent->spawnflags & DROP_MEDPACK)
 	{
-		const gitem_t* health = BG_FindItem("item_medpak_instant");
-		RegisterItem(health);
+		RegisterItem(BG_FindItem("item_medpak_instant"));
 	}
 
 	if (ent->spawnflags & DROP_SHIELDS)
 	{
-		gitem_t* shields = BG_FindItem("item_shield_sm_instant");
-
-		if (shields)
-		{
-			temp[0] = org[0] + Q_flrand(-1.0f, 1.0f) * 8 - 16;
-			temp[1] = org[1] + Q_flrand(-1.0f, 1.0f) * 8 + 16;
-
-			LaunchItem(shields, temp, vec3_origin);
-		}
+		RegisterItem(BG_FindItem("item_shield_sm_instant"));
 	}
 
-	if (ent->spawnflags & DROP_BACTA)
+	if (ent->spawnflags & DROP_BACTA && BG_FindItem("item_bacta"))
 	{
-		gitem_t* bacta = BG_FindItem("item_bacta");
-
-		if (bacta)
-		{
-			temp[0] = org[0] + Q_flrand(-1.0f, 1.0f) * 8 - 16;
-			temp[1] = org[1] + Q_flrand(-1.0f, 1.0f) * 8 - 16;
-
-			LaunchItem(bacta, temp, vec3_origin);
-		}
+		RegisterItem(BG_FindItem("item_bacta"));
 	}
 
-	if (ent->spawnflags & DROP_BATTERIES)
+	if (ent->spawnflags & DROP_BATTERIES && BG_FindItem("item_battery"))
 	{
-		gitem_t* batteries = BG_FindItem("item_battery");
-
-		if (batteries)
-		{
-			temp[0] = org[0] + Q_flrand(-1.0f, 1.0f) * 8 + 16;
-			temp[1] = org[1] + Q_flrand(-1.0f, 1.0f) * 8 - 16;
-
-			LaunchItem(batteries, temp, vec3_origin);
-		}
+		RegisterItem(BG_FindItem("item_battery"));
 	}
 
 	G_SpawnInt("health", "25", &ent->health);
 
+	// SP's SetMiscModelDefaults(ent, useF_NULL, "11", CONTENTS_SOLID | CONTENTS_OPAQUE | CONTENTS_BODY | CONTENTS_MONSTERCLIP | CONTENTS_BOTCLIP, 0, qtrue, qfalse);
+	ent->s.modelIndex = G_model_index(ent->model);
+	G_SpawnVector("mins", "-21 -21 0", ent->r.mins);
+	G_SpawnVector("maxs", "21 21 73", ent->r.maxs);
 	ent->r.contents = CONTENTS_SOLID | CONTENTS_OPAQUE | CONTENTS_BODY | CONTENTS_MONSTERCLIP | CONTENTS_BOTCLIP;
-	//CONTENTS_SOLID;
-	//SetMiscModelDefaults(ent, useF_NULL, "11", CONTENTS_SOLID | CONTENTS_OPAQUE | CONTENTS_BODY | CONTENTS_MONSTERCLIP | CONTENTS_BOTCLIP, 0, qtrue, qfalse);
+	ent->r.svFlags |= SVF_PLAYER_USABLE;
+	G_SetOrigin(ent, ent->s.origin);
+	G_SetAngles(ent, ent->s.angles);
+	G_SpawnInt("material", "11", (int*)&ent->material);
+	ent->maxHealth = ent->health;
+	ent->takedamage = qtrue;
+	ent->die = misc_model_cargo_die;
 	ent->s.model_index2 = G_model_index("/models/map_objects/kejim/cargo_small.md3"); // Precache model
 
 	// we only take damage from a heavy weapon class missile
 	ent->flags |= FL_DMG_BY_HEAVY_WEAP_ONLY;
 
-	//ent->use = misc_model_cargo_die;
-
 	ent->radius = 1.5f; // scale number of chunks spawned
+
+	trap->LinkEntity((sharedEntity_t*)ent);
 }
 /*
 ============================================================================

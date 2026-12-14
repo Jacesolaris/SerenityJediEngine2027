@@ -1048,6 +1048,8 @@ typedef struct cg_s {
 	int			itemPickup;
 	int			itemPickupTime;
 	int			itemPickupBlendTime;	// the pulse around the crosshair is timed seperately
+	int			forceCrosshairStartTime;	// the force hint round the crosshair fades in from here ...
+	int			forceCrosshairEndTime;		// ... and out from here (as SP's cg_draw.cpp, 2026-12-12)
 
 	int			weaponSelectTime;
 	int			weaponAnimation;
@@ -2204,6 +2206,7 @@ void CG_G2Trace(trace_t* result, const vec3_t start, const vec3_t mins, const ve
 	int skip_number, int mask);
 void CG_PredictPlayerState(void);
 void CG_SaberTargetLock(void); // cg_draw.c, saber block target lock (g_saberTargetLock)
+void CG_VehicleTargetLock(void); // cg_draw.c, vehicle target lock (g_vehicleTargetLock)
 void CG_LoadDeferredPlayers(void);
 
 //

@@ -3958,6 +3958,7 @@ extern bot_state_t* botstates[MAX_CLIENTS];
 extern void Bot_GiveStartingCredits(bot_state_t* bs);
 extern void G_MissionCheckContinue(void);
 extern void G_MissionSendObjectives(int clientNum);
+extern qboolean G_MissionFull(int clientNum);
 
 void ClientBegin(const int clientNum, const qboolean allowTeamReset)
 {
@@ -3970,7 +3971,6 @@ void ClientBegin(const int clientNum, const qboolean allowTeamReset)
 	if (level.gametype == GT_SINGLE_PLAYER && ent->client && ent->client->sess.sessionTeam != TEAM_SPECTATOR)
 	{
 		// Missions: no more than g_missionMaxPlayers players (humans + bots) in the game (g_target.c G_MissionFull)
-		extern qboolean G_MissionFull(int clientNum);
 		if (G_MissionFull(clientNum))
 		{
 			ent->client->sess.sessionTeam = TEAM_SPECTATOR;
@@ -4810,6 +4810,9 @@ qboolean G_MissionCharacterForce(gentity_t* ent)
 	return qtrue;
 }
 
+extern void G_MissionSpreadSpawn(const gentity_t* ent, const gentity_t* spot, vec3_t origin);
+extern void G_MissionPlayerVehicle(const gentity_t* ent, vec3_t origin, const vec3_t angles);
+extern qboolean G_MissionSpawnBesideTeam(const gentity_t* ent, vec3_t origin, vec3_t angles);
 void ClientSpawn(gentity_t* ent)
 {
 	int i = 0, index = 0, savesaber_num = ENTITYNUM_NONE, wDisable = 0, savedSiegeIndex = 0, maxHealth = 100;
@@ -5123,14 +5126,16 @@ void ClientSpawn(gentity_t* ent)
 		if (!spawnPoint)
 		{
 			// (several players at the one SP start: a free spot around it, g_target.c G_MissionSpreadSpawn)
-			extern void G_MissionSpreadSpawn(const gentity_t * ent, const gentity_t * spot, vec3_t origin);
 			spawnPoint = SelectSPSpawnPoint(spawn_origin, spawn_angles);
 			G_MissionSpreadSpawn(ent, spawnPoint, spawn_origin);
 		}
 		{
 			// (who comes into a mission under way starts with the others, not at the map's start: g_ICARUScb.c)
-			extern qboolean G_MissionSpawnBesideTeam(const gentity_t * ent, vec3_t origin, vec3_t angles);
 			G_MissionSpawnBesideTeam(ent, spawn_origin, spawn_angles);
+		}
+		{
+			// (a map that starts the player on a vehicle: each player gets his own under him, g_target.c)
+			G_MissionPlayerVehicle(ent, spawn_origin, spawn_angles);
 		}
 		goto spawn_done;
 	}
@@ -7956,6 +7961,10 @@ void ClientDisconnect(const int clientNum)
 	ent->client->sess.sessionTeam = TEAM_FREE;
 	ent->r.contents = 0;
 	ent->client->pers.plugindetect = qfalse;
+	// (2026-12-12) his admin status goes with him: SVF_ADMIN stayed on the entity, so whoever came into this client slot
+	// next was admin without a login, until the next map (a map_restart keeps the admins: no disconnect there)
+	ent->r.svFlags &= ~SVF_ADMIN;
+	ent->client->pers.iamanadmin = 0;
 	//============================grapplemod===================
 	if (ent->client->hook)
 	{

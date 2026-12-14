@@ -5318,6 +5318,7 @@ qboolean NPC_IsOversized(const gentity_t* self)
 
 extern void NPC_WPPatrol_Think(gentity_t* self); // codemp/game/NPC_AI_Path.c
 extern void NPC_WPAfterBehavior(gentity_t* self, usercmd_t* cmd); // codemp/game/NPC_AI_Path.c
+extern void NPC_MissionCloserEnemy(void); // NPC_utils.c
 
 static void NPC_ExecuteBState(const gentity_t* self) //, int msec )
 {
@@ -5362,6 +5363,9 @@ static void NPC_ExecuteBState(const gentity_t* self) //, int msec )
 	{
 		NPC_WPPatrol_Think(NPCS.NPC);
 	}
+
+	// missions: now and then a clearly closer enemy instead of the first one he saw (NPC_utils.c)
+	NPC_MissionCloserEnemy();
 
 	//Pick the proper bstate for us and run it
 	NPC_RunBehavior(self->client->playerTeam, b_state);

@@ -655,8 +655,182 @@ static void WP_SaberBlockerBlockPoints(gentity_t* blocker, const int cost)
 	PM_AddBlockFatigue(&blocker->client->ps, final_cost);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// g_saberClashParry (2026-12-12, after the KotOR:CE clash-run parry ramp): every saber clash (both blades attacking,
+// sab_beh_attack_vs_attack) adds to an unbroken clash run between the same two fighters. On its next swing decision
+// an AI fighter (saber NPC, MP bot) rolls once per clash to hold the swing and guard instead, so the enemy's next swing
+// meets a parry (and the riposte it opens): chance = clashes x g_saberClashParryStep (5), scaled by skill
+// (x0.5 / 0.75 / 1 / 1.25) and capped at g_saberClashParryMax (75). The run ends on a block or parry (not a clash),
+// another opponent, 2 s without a clash, damage, a Force power, a kick, a knockdown, a saber lock or death.
+// Player controls, block points and fatigue are not changed. g_DebugSaberCombat prints each roll.
+// ---------------------------------------------------------------------------------------------------------------
+extern qboolean PM_KickingAnim(int anim);
+extern qboolean PM_InKnockDown(const playerState_t* ps);
+static int WP_SaberAISkill(const gentity_t* ent);
+#define CLASHRUN_GAP	2000	// ms without a clash ends the run
+#define CLASHRUN_SAME	200		// ms: the blades still touching from the same clash
+#define CLASHRUN_AFTER	350		// ms: block contacts this soon after a clash are its own bounce, not a parry
+static int clashrun_opp[MAX_GENTITIES];		// opponent's entity number + 1 (0 = no run)
+static int clashrun_count[MAX_GENTITIES];
+static int clashrun_time[MAX_GENTITIES];
+static int clashrun_health[MAX_GENTITIES];
+static int clashrun_force[MAX_GENTITIES];
+static int clashrun_rolled[MAX_GENTITIES];
+static int clashrun_hold[MAX_GENTITIES];
+static int clashrun_serial;
+
+static qboolean WP_SaberClashRunEnt(const gentity_t* ent)
+{
+	return ent && ent->client && ent->s.number >= 0 && ent->s.number < MAX_GENTITIES ? qtrue : qfalse;
+}
+
+static void WP_SaberClashRunClear(const int n)
+{
+	clashrun_opp[n] = clashrun_count[n] = clashrun_rolled[n] = clashrun_hold[n] = 0;
+}
+
+static void WP_SaberClashRunNoteOne(const gentity_t* self, const gentity_t* other)
+{
+	const int n = self->s.number;
+
+	if (clashrun_opp[n] != other->s.number + 1 || clashrun_time[n] > level.time
+		|| level.time - clashrun_time[n] > CLASHRUN_GAP)
+	{//a new run
+		WP_SaberClashRunClear(n);
+		clashrun_opp[n] = other->s.number + 1;
+	}
+	else if (level.time - clashrun_time[n] < CLASHRUN_SAME)
+	{//still the same clash
+		return;
+	}
+	clashrun_count[n]++;
+	clashrun_time[n] = level.time;
+	clashrun_health[n] = self->health;
+	clashrun_force[n] = self->client->ps.fd.forcePowersActive;
+}
+
+static void WP_SaberClashRunNote(const gentity_t* a, const gentity_t* b)
+{
+	if (!WP_SaberClashRunEnt(a) || !WP_SaberClashRunEnt(b) || a == b)
+	{
+		return;
+	}
+	clashrun_serial++;
+	WP_SaberClashRunNoteOne(a, b);
+	WP_SaberClashRunNoteOne(b, a);
+}
+
+static void WP_SaberClashRunBreak(const gentity_t* ent)
+{
+	if (WP_SaberClashRunEnt(ent) && clashrun_count[ent->s.number]
+		&& level.time - clashrun_time[ent->s.number] >= CLASHRUN_AFTER)
+	{
+		WP_SaberClashRunClear(ent->s.number);
+	}
+}
+
+// the clashes in self's unbroken run against enemy (0 = none, or it just broke)
+static int WP_SaberClashRunCount(const gentity_t* self, const gentity_t* enemy)
+{
+	const int keep_force = ~(1 << FP_LEVITATION); //a Force jump doesn't break it
+	int n, e;
+	qboolean broken;
+
+	if (!WP_SaberClashRunEnt(self) || !WP_SaberClashRunEnt(enemy))
+	{
+		return 0;
+	}
+	n = self->s.number;
+	e = enemy->s.number;
+	if (!clashrun_count[n])
+	{
+		return 0;
+	}
+	broken = clashrun_opp[n] != e + 1 || clashrun_time[n] > level.time || level.time - clashrun_time[n] > CLASHRUN_GAP
+		|| self->health <= 0 || enemy->health <= 0 || self->health < clashrun_health[n]
+		|| self->client->ps.fd.forcePowersActive & ~clashrun_force[n] & keep_force
+		|| self->client->ps.saberLockTime > level.time || enemy->client->ps.saberLockTime > level.time
+		|| PM_InKnockDown(&self->client->ps) || PM_InKnockDown(&enemy->client->ps)
+		|| PM_KickingAnim(self->client->ps.legsAnim) || PM_KickingAnim(enemy->client->ps.legsAnim) ? qtrue : qfalse;
+	if (!broken && clashrun_opp[e] == n + 1)
+	{//his side of the same run: his damage or Force power breaks it too
+		broken = enemy->health < clashrun_health[e] || enemy->client->ps.fd.forcePowersActive & ~clashrun_force[e] & keep_force
+			? qtrue : qfalse;
+	}
+	if (broken)
+	{
+		if (clashrun_opp[e] == n + 1)
+		{
+			WP_SaberClashRunClear(e);
+		}
+		WP_SaberClashRunClear(n);
+		return 0;
+	}
+	return clashrun_count[n];
+}
+
+// AI swing decision (AI_Jedi.c Jedi_AttackDecide, ai_main.c bot saber combat): qtrue = hold the swing and guard for the enemy's next one
+qboolean WP_SaberClashParryHold(gentity_t* self, const gentity_t* enemy)
+{
+	static const float skill_scale[4] = { 0.5f, 0.75f, 1.0f, 1.25f };
+	int n, count, chance, cap;
+	qboolean hold;
+
+	if (!g_saberClashParry.integer || !WP_SaberClashRunEnt(self) || !WP_SaberClashRunEnt(enemy))
+	{
+		return qfalse;
+	}
+	n = self->s.number;
+	count = WP_SaberClashRunCount(self, enemy);
+	if (count <= 0 || self->client->ps.userInt3 & 1 << FLAG_RIPOSTEREADY)
+	{//no run, or a riposte window is open: take it
+		clashrun_hold[n] = 0;
+		return qfalse;
+	}
+	if (clashrun_hold[n] > level.time)
+	{
+		return qtrue;
+	}
+	if (clashrun_rolled[n] >= count)
+	{//one roll per clash
+		return qfalse;
+	}
+	clashrun_rolled[n] = count;
+	cap = g_saberClashParryMax.integer;
+	cap = cap < 0 ? 0 : cap > 100 ? 100 : cap;
+	chance = (int)(count * g_saberClashParryStep.integer * skill_scale[WP_SaberAISkill(self) & 3] + 0.5f);
+	chance = chance < 0 ? 0 : chance > cap ? cap : chance;
+	hold = Q_irand(1, 100) <= chance ? qtrue : qfalse;
+	if (hold)
+	{
+		clashrun_hold[n] = level.time + Q_irand(600, 900);
+	}
+	if (g_DebugSaberCombat.integer)
+	{
+		Com_Printf("(%d) CLASH x%d: %s parry %d%% -> %s\n", level.time, count, (self->r.svFlags & SVF_BOT) ? self->client->pers.netname : self->NPC_type ? self->NPC_type : "npc", chance, hold ? "PARRY" : "swing");
+	}
+	return hold;
+}
+
+static qboolean sab_beh_attack_vs_block_body(gentity_t* attacker, gentity_t* blocker, const int saberNum, const int bladeNum, vec3_t hit_loc);
+
+qboolean sab_beh_attack_vs_block(gentity_t* attacker, gentity_t* blocker, const int saberNum, const int bladeNum, vec3_t hit_loc)
+{
+	const int serial = clashrun_serial;
+	const qboolean result = sab_beh_attack_vs_block_body(attacker, blocker, saberNum, bladeNum, hit_loc);
+
+	if (serial == clashrun_serial)
+	{//g_saberClashParry: a block or parry, not a clash: both fighters' clash runs end
+		WP_SaberClashRunBreak(attacker);
+		WP_SaberClashRunBreak(blocker);
+	}
+	return result;
+}
+
 static qboolean sab_beh_attack_vs_attack(gentity_t* attacker, gentity_t* blocker)
 {
+	WP_SaberClashRunNote(attacker, blocker); // g_saberClashParry: one more clash in their run
+
 	//set the saber behavior for two attacking blades hitting each other
 	const qboolean atkfake = attacker->client->ps.userInt3 & 1 << FLAG_ATTACKFAKE ? qtrue : qfalse;
 	const qboolean otherfake = blocker->client->ps.userInt3 & 1 << FLAG_ATTACKFAKE ? qtrue : qfalse;
@@ -1338,7 +1512,7 @@ void G_SaberRiposteUpdate(gentity_t* ent)
 	}
 }
 
-qboolean sab_beh_attack_vs_block(gentity_t* attacker, gentity_t* blocker, const int saberNum, const int bladeNum, vec3_t hit_loc)
+static qboolean sab_beh_attack_vs_block_body(gentity_t* attacker, gentity_t* blocker, const int saberNum, const int bladeNum, vec3_t hit_loc)
 {
 	//if the attack is blocked -(Im the attacker)
 	const qboolean accurate_parry = g_accurate_blocking(blocker, attacker, hit_loc); // Perfect Normal Blocking

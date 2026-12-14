@@ -352,6 +352,7 @@ extern void CG_MissionObjectives_f(void); // (cg_servercmds.c: Missions, the obj
 
 static consoleCommand_t commands[] = {
 	{ "missionobjectives", CG_MissionObjectives_f },
+	{ "datapad", CG_MissionObjectives_f }, // SP's datapad key (TAB in the SP configs; controls menu "Datapad"): the objective list (2026-12-12)
 	{ "+md_forcewheel", CG_MDWheel_ForceDown_f }, // the weapon wheel on the force ring (the "Force Wheel" bind)
 	{ "+md_wheel", CG_MDWheel_Down_f }, // the radial weapon / force wheel (cg_weapons.c)
 	{ "+scores", CG_ScoresDown_f },

@@ -793,6 +793,126 @@ static qboolean CG_FighterCamTight(const centity_t* veh)
 		&& !cg.predictedPlayerState.generic1); //the pilot, not a passenger
 }
 
+// (2026-12-12) g_vehicleModernControls: the pilot of a swoop / speeder, an animal or (with g_fighterArcade) a fighter
+// gets a chase camera that pulls back a little and widens its view with speed, more in a boost - eased, so neither jumps
+// when the boost kicks in or ends. Walkers: none (slow, no boost). Per type, x cameraRange further back / degrees wider:
+//                    range at top speed, + at boost speed, fov at top speed, + at boost speed
+static const float speederChaseScales[4] = { 0.12f, 0.25f, 6.0f, 10.0f };
+static const float animalChaseScales[4] = { 0.08f, 0.15f, 4.0f, 8.0f };
+static const float fighterChaseScales[4] = { 0.0f, 0.12f, 3.0f, 8.0f };
+#define SPEEDER_CHASE_EASE			3.0f	// 1/s: how quickly the camera follows a change of speed
+static float speederChaseSpeed = 0.0f; // 0 .. 1: eased part of the top speed
+static float speederChaseBoost = 0.0f; // 0 .. 1: eased part of the way from top speed to boost speed
+static int speederChaseTime = 0;
+
+static const float* CG_ChaseScales(const vehicleInfo_t* info)
+{
+	switch (info->type)
+	{
+	case VH_SPEEDER:
+		return speederChaseScales;
+	case VH_ANIMAL:
+		return animalChaseScales;
+	case VH_FIGHTER:
+		return g_fighterArcade.integer ? fighterChaseScales : NULL;
+	default:
+		return NULL;
+	}
+}
+
+static const centity_t* CG_SpeederChaseVehicle(void)
+{
+	const centity_t* veh;
+
+	if (!g_vehicleModernControls.integer || !cg.snap || !cg.predictedPlayerState.m_iVehicleNum
+		|| cg.predictedPlayerState.generic1) //the pilot, not a passenger
+	{
+		return NULL;
+	}
+	veh = &cg_entities[cg.predictedPlayerState.m_iVehicleNum];
+	if (!veh->m_pVehicle || !veh->m_pVehicle->m_pVehicleInfo || !CG_ChaseScales(veh->m_pVehicle->m_pVehicleInfo))
+	{
+		return NULL;
+	}
+	return veh;
+}
+
+static void CG_SpeederChaseUpdate(void)
+{
+	const centity_t* veh = CG_SpeederChaseVehicle();
+	float speedFrac = 0.0f, boostFrac = 0.0f;
+	const float dt = speederChaseTime && cg.time > speederChaseTime ? (cg.time - speederChaseTime) * 0.001f : 0.0f;
+
+	if (cg.time == speederChaseTime)
+	{
+		return;
+	}
+	speederChaseTime = cg.time;
+	if (!veh)
+	{
+		speederChaseSpeed = speederChaseBoost = 0.0f;
+		return;
+	}
+	{
+		const vehicleInfo_t* info = veh->m_pVehicle->m_pVehicleInfo;
+		const float speed = cg.predictedVehicleState.speed;
+
+		if (info->speedMax > 0.0f)
+		{
+			speedFrac = speed / info->speedMax;
+			speedFrac = speedFrac < 0.0f ? 0.0f : speedFrac > 1.0f ? 1.0f : speedFrac;
+		}
+		if (info->turboSpeed > info->speedMax)
+		{
+			boostFrac = (speed - info->speedMax) / (info->turboSpeed - info->speedMax);
+			boostFrac = boostFrac < 0.0f ? 0.0f : boostFrac > 1.0f ? 1.0f : boostFrac;
+		}
+	}
+	if (dt > 0.0f && dt < 0.5f)
+	{
+		const float k = 1.0f - expf(-SPEEDER_CHASE_EASE * dt);
+		speederChaseSpeed += (speedFrac - speederChaseSpeed) * k;
+		speederChaseBoost += (boostFrac - speederChaseBoost) * k;
+	}
+	else
+	{
+		speederChaseSpeed = speedFrac;
+		speederChaseBoost = boostFrac;
+	}
+}
+
+// the chase camera's range scale for the pilot of a modern swoop / speeder, animal, fighter (1 when none)
+static float CG_SpeederChaseRangeScale(void)
+{
+	const centity_t* veh;
+	const float* k;
+
+	CG_SpeederChaseUpdate();
+	veh = CG_SpeederChaseVehicle();
+	if (!veh)
+	{
+		return 1.0f;
+	}
+	k = CG_ChaseScales(veh->m_pVehicle->m_pVehicleInfo);
+	return 1.0f + k[0] * speederChaseSpeed + k[1] * speederChaseBoost;
+}
+
+// the chase camera's extra field of view for the pilot of a modern swoop / speeder, animal, fighter (0 when none)
+static float CG_SpeederChaseFov(void)
+{
+	const centity_t* veh;
+	const float* k;
+
+	CG_SpeederChaseUpdate();
+	veh = CG_SpeederChaseVehicle();
+	if (!veh)
+	{
+		return 0.0f;
+	}
+	k = CG_ChaseScales(veh->m_pVehicle->m_pVehicleInfo);
+	return k[2] * speederChaseSpeed + k[3] * speederChaseBoost;
+}
+
 /*
 ===============
 CG_CalcTargetThirdPersonViewLocation
@@ -1797,7 +1917,8 @@ static int CG_CalcFov(void)
 	}
 	else
 	{
-		cgFov = cg_fov.value;
+		//(2026-12-12) g_vehicleModernControls: a little wider with a swoop / speeder's speed
+		cgFov = cg_fov.value + CG_SpeederChaseFov();
 	}
 
 	if (cgFov < 1)
@@ -1838,8 +1959,9 @@ static int CG_CalcFov(void)
 		if (CG_ViewEntityNum())
 		{
 			// through an NPC's eyes (SP: the NPC's own field of view, at most 120 - what every droid of NPCs.cfg has)
-			// or through a security camera (SP: 120)
-			fov_x = 120;
+			// or through a security camera (SP: 120); through a panel's gun 90 (SP: panel_turret_think, 2026-12-12)
+			fov_x = cg_entities[cg.snap->ps.viewEntity].currentState.eType != ET_NPC
+				&& cg_entities[cg.snap->ps.viewEntity].currentState.weapon == WP_TURRET ? 90 : 120;
 		}
 
 		if (cg.predictedPlayerState.zoomMode == 2)
@@ -3679,6 +3801,8 @@ void CG_DrawActiveFrame(const int serverTime, const stereoFrame_t stereoView, co
 
 	// saber block target lock: turns the view to the locked enemy while block is held (g_saberTargetLock)
 	CG_SaberTargetLock();
+	// vehicle target lock: steers the vehicle to the locked enemy while block is held (g_vehicleTargetLock)
+	CG_VehicleTargetLock();
 
 	// decide on third person view
 	cg.renderingThirdPerson = cg_thirdPerson.integer || cg.snap->ps.stats[STAT_HEALTH] <= 0;

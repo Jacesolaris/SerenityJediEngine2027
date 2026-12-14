@@ -879,7 +879,7 @@ static qboolean PM_CanAimGun(void)
 	case WP_BLASTER:
 	case WP_DISRUPTOR:
 	case WP_BOWCASTER:
-	// (no WP_STUN_BATON: SJE SP's stun baton does not aim - Jace 2026-12-12; MD9 SP's does)
+		// (no WP_STUN_BATON: SJE SP's stun baton does not aim - Jace 2026-12-12; MD9 SP's does)
 	case WP_REPEATER:
 	case WP_Z6_ROTARY_CANNON:
 	case WP_DEMP2:
@@ -3171,7 +3171,22 @@ static void PM_HoverTrace(void)
 	pml.groundPlane = qfalse;
 
 	//relativeWaterLevel = (pm->ps->waterheight - (pm->ps->origin[2]+pm->minimum_mins[2]));
-	const float relativeWaterLevel = pm->waterlevel; //I.. guess this works
+	// (2026-12-12, DH: "ich bin stuck im Wasser" - t2_trip's shallow water) as SP: how high the water stands over the
+	// vehicle's bottom, in units (SP's ps.waterheight; MP took pm->waterlevel 0..3 for it, so a swoop - float height
+	// 1 unit - never rose, sank to the bottom and, without SP's "on the ground" in the water below, could not drive out)
+	float relativeWaterLevel = 0.0f;
+	float waterHeight = pm->ps->origin[2] + pm->mins[2];
+	if (pm->waterlevel)
+	{
+		trace_t waterTrace;
+		vec3_t top = { 0 }, bottom = { 0 };
+
+		VectorSet(top, pm->ps->origin[0], pm->ps->origin[1], pm->ps->origin[2] + pm->maxs[2]);
+		VectorSet(bottom, pm->ps->origin[0], pm->ps->origin[1], pm->ps->origin[2] + pm->mins[2]);
+		pm->trace(&waterTrace, top, NULL, NULL, bottom, pm->ps->clientNum, CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA);
+		waterHeight = waterTrace.startsolid ? top[2] : waterTrace.endpos[2]; // (all under water: at least its top)
+		relativeWaterLevel = waterHeight - bottom[2];
+	}
 	if (pm->waterlevel && relativeWaterLevel >= 0)
 	{
 		//in water
@@ -3190,7 +3205,7 @@ static void PM_HoverTrace(void)
 				pm->ps->velocity[2] += (relativeWaterLevel - floatHeight) * p_veh->m_fTimeModifier;
 			}
 		}
-		if (pm->waterlevel <= 1)
+		if (waterHeight < pm->ps->origin[2] + pm->maxs[2]) // (as SP; was pm->waterlevel <= 1)
 		{
 			//part of us is sticking out of water
 			if (fabs(pm->ps->velocity[0]) + fabs(pm->ps->velocity[1]) > 100)
@@ -3222,6 +3237,7 @@ static void PM_HoverTrace(void)
 #endif
 				}
 			}
+			pml.groundPlane = qtrue; // (as SP: it rides on the water, not "flying" - it can drive)
 		}
 	}
 	else
@@ -3980,6 +3996,29 @@ static qboolean PM_WallRunCanMove(const playerState_t* ps)
 	}
 #endif
 	return (ps->userInt3 & 1 << FLAG_FROZEN) ? qfalse : qtrue;
+}
+
+// Wall-runs only from a sprint (Jace/DH 2026-12-12): a player starts one (ground or air start) only while sprinting -
+// PEF_SPRINTING / PEF_WEAPONSPRINTING, set by PM_Footsteps on the ground and kept through the jump, sent with the
+// playerState, so the prediction agrees. Bots and NPCs don't sprint: they keep their wall-runs. A wall-run that has
+// started goes on without the sprint (and so does its wall-to-wall chain, PM_WallRunChain).
+static qboolean PM_WallRunSprintOk(void)
+{
+	if (pm->ps->PlayerEffectFlags & (1 << PEF_SPRINTING | 1 << PEF_WEAPONSPRINTING))
+	{
+		return qtrue;
+	}
+	if (pm->ps->clientNum >= MAX_CLIENTS || (pm_entSelf && pm_entSelf->s.eType == ET_NPC))
+	{
+		return qtrue;
+	}
+#ifdef _GAME
+	if (g_entities[pm->ps->clientNum].r.svFlags & SVF_BOT)
+	{
+		return qtrue;
+	}
+#endif
+	return qfalse;
 }
 
 // Original Jedi Academy wall run, used for Force Levitation levels 0-2.
@@ -23425,7 +23464,13 @@ static void PmoveSingle(pmove_t* pmove)
 			const gentity_t* gEnt = (gentity_t*)pEnt;
 			if (gEnt->client
 				&& !gEnt->client->ps.m_iVehicleNum //vehicle is empty
-				&& gEnt->spawnflags & 2) //SUSPENDED
+				&& (gEnt->spawnflags & 2 //SUSPENDED
+					// (Missions, 2026-12-12: as SP's g_active.cpp - standing on a speeder or an animal = on it; SP's
+					// t2_trip drops the player onto his swoop at the start, MP's landing did not take him at a spawn,
+					// with his weapon still coming up - he stood on the swoop)
+					|| level.gametype == GT_SINGLE_PLAYER && !pm->ps->fd.forceJumpCharge
+					&& (pEnt->m_pVehicle->m_pVehicleInfo->type == VH_SPEEDER
+						|| pEnt->m_pVehicle->m_pVehicleInfo->type == VH_ANIMAL)))
 			{
 				//it's a vehicle, see if we should get in it
 				//if land on an empty, suspended vehicle, get in it
@@ -23949,7 +23994,14 @@ static void Pmove_Internal(pmove_t* pmove)
 
 int G_MinGetUpTime(playerState_t* ps)
 {
+#ifdef _GAME
+	// (his own entity and state, not pmove's: this is asked outside a move too - G_RagFallKnocked, g_combat.c -, where
+	// 'pm' and 'pm_entSelf' are the last move's: another's, or gone. 2026-12-13: the dedicated server crashed here in
+	// a mission, reading through a null 'pm->ps', when a shot stormtrooper was knocked down.)
+	const bgEntity_t* pEnt = (const bgEntity_t*)&g_entities[ps->clientNum];
+#else
 	const bgEntity_t* pEnt = pm_entSelf;
+#endif
 	const int npcget_up_time = NPC_KNOCKDOWN_HOLD_EXTRA_TIME;
 
 	if (ps->legsAnim == BOTH_PLAYER_PA_3_FLY
@@ -23976,9 +24028,9 @@ int G_MinGetUpTime(playerState_t* ps)
 	}
 
 #ifdef _GAME
-	if (g_entities[pm->ps->clientNum].r.svFlags & SVF_BOT)
+	if (g_entities[ps->clientNum].r.svFlags & SVF_BOT)
 	{
-		if (pm->ps->weapon == WP_SABER) //saber out
+		if (ps->weapon == WP_SABER) //saber out
 		{
 			const int jedi_bot_get_up_time = BOT_KNOCKDOWN_HOLD_EXTRA_TIME;
 			return jedi_bot_get_up_time + 400;

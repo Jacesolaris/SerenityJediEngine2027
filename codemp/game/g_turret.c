@@ -363,7 +363,7 @@ static void turret_aim(const gentity_t* self)
 	VectorSet(setAngle, diff_pitch, diff_yaw, 0);
 
 	VectorCopy(top->r.currentAngles, top->s.apos.trBase);
-	VectorScale(setAngle, 1000.0f / FRAMETIME, top->s.apos.trDelta);
+	VectorScale(setAngle, 1000 / FRAMETIME, top->s.apos.trDelta);
 	top->s.apos.trTime = level.time;
 	top->s.apos.trType = TR_LINEAR_STOP;
 	top->s.apos.trDuration = FRAMETIME;
@@ -427,8 +427,8 @@ static qboolean turret_find_enemies(gentity_t* self)
 
 	// static: too big for the stack, and BG_Alloc is never freed: asked for on every call, this ran the pool dry
 	static gentity_t* entity_list[MAX_GENTITIES];
-	static trace_t tr_storage;
-	trace_t* const tr = &tr_storage;
+	trace_t tr_buf = { 0 };
+	trace_t* tr = &tr_buf;
 
 	gentity_t* bestTarget = NULL;
 
@@ -710,12 +710,19 @@ void SP_misc_turret(gentity_t* base)
 	//are checked for the value of 5 to spawn the turbo turrets, but in mp it checks for
 	//a spawn flag of 8 in sp_misc_turretg2, so setting to 8 before spawning.  No hoth style
 	//turrets can be found in sp so far.
-	// SP maps use misc_turret for their wall / ceiling turrets (SP's SP_misc_turret: the G2 turret_canon, never the
-	// turbo one): Missions always spawn those, as SP (2026-11-16, DH: doom_comm's turrets were missing; they needed
+	// SP maps use misc_turret for their wall / ceiling turrets (SP's SP_misc_turret: the G2 turret_canon, with TURBO a
+	// turbolaser): Missions always spawn those, as SP (2026-11-16, DH: doom_comm's turrets were missing; they needed
 	// g_allowturret, default 0, and "spawnflags & 5" made every START_OFF turret a space turbo turret);
 	// g_allowturret 1 also gives them in the other game types
 	if (level.gametype == GT_SINGLE_PLAYER || g_allowturret.integer)
 	{
+		// SP's spawnflags in misc_turretG2's (2026-12-12, DH: t2_wedge's turbolasers stood upside down on the floor):
+		// SP has TURBO 4, LEAD 8, CANRESPAWN 16 (g_turret.cpp), misc_turretG2 CANRESPAWN 4, TURBO 8, LEAD 16. So
+		// t2_wedge's four turbolasers (START_OFF | TURBO) came up as small ceiling turrets that respawn.
+		const int spFlags = base->spawnflags;
+
+		base->spawnflags &= ~(4 | 8 | 16 | 32);
+		base->spawnflags |= (spFlags & 4 ? 8 : 0) | (spFlags & 8 ? 16 : 0) | (spFlags & 16 ? 4 : 0);
 		SP_misc_turretG2(base);
 		return;
 	}
@@ -752,6 +759,203 @@ void SP_misc_turret(gentity_t* base)
 	}
 }
 
+/*
+-------------------------
+misc_panel_turret: a gun a player aims and fires from a panel (ported from SP, g_turret.cpp, 2026-12-12)
+
+t3_byss (the five guns against the TIE fighters), doom_detention, ns_starpad. Until now it was only a model here: no
+use function, so its panel let nobody in. As SP the gun becomes the view entity of the player who uses the panel
+(G_SetViewEntity, g_active.c): his mouse turns it within its limits, attack fires it, a move key, block or use gives
+him his own view back. One player at a time: while one is in it, nobody else gets in.
+His commands steer it as they come (G_PanelTurretPlayerCmd from g_active.c G_ViewEntityThink; SP's panel_turret_think
+read the one player's command every 50 ms).
+-------------------------
+*/
+
+// The click for the one player who goes into or out of the gun's view (as g_misc.c camera_sound: SP plays it on the
+// player, whose ears are at the gun here meanwhile, so it is played to him alone and from nowhere)
+static void panel_turret_sound(const gentity_t* player, const int soundIndex)
+{
+	vec3_t org;
+	VectorCopy(player->r.currentOrigin, org);
+	gentity_t* te = G_TempEntity(org, EV_GLOBAL_SOUND);
+
+	te->s.eventParm = soundIndex;
+	te->r.svFlags |= SVF_BROADCAST | SVF_SINGLECLIENT;
+	te->r.singleClient = player->s.number;
+}
+
+static void panel_turret_shoot(gentity_t* self, vec3_t org, vec3_t dir)
+{
+	gentity_t* missile = CreateMissile(org, dir, self->speed, 10000, self, qfalse);
+
+	missile->classname = "b_proj";
+	missile->s.weapon = WP_EMPLACED_GUN; // (SP: WP_TIE_FIGHTER's bolt, which MP does not have; SP's Outcast one)
+	VectorSet(missile->r.maxs, 9, 9, 9);
+	VectorScale(missile->r.maxs, -1, missile->r.mins);
+
+	missile->bounceCount = 0;
+
+	missile->damage = self->damage;
+	missile->dflags = DAMAGE_DEATH_KNOCKBACK | DAMAGE_EXTRA_KNOCKBACK;
+	missile->methodOfDeath = MOD_TARGET_LASER; // (SP: MOD_ENERGY, as this file's turret)
+	missile->clipmask = MASK_SHOT | CONTENTS_LIGHTSABER;
+
+	G_Sound(self, CHAN_AUTO, G_SoundIndex("sound/movers/objects/ladygun_fire"));
+
+	VectorMA(org, 32, dir, org);
+	org[2] -= 4;
+	G_PlayEffectID(G_EffectIndex("ships/imp_blastermuzzleflash"), org, dir);
+}
+
+// he gets his own view back
+static void panel_turret_leave(gentity_t* self, gentity_t* player)
+{
+	G_UseTargets2(self, player, self->target2);
+	G_ClearViewEntity(player);
+	panel_turret_sound(player, self->soundPos2);
+}
+
+static void misc_panel_turret_die(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, int damage, int mod)
+{
+	// (SP: the player uses them. Here: the one in it, else the player who destroyed it, else the first)
+	gentity_t* user = G_ViewEntityController(self);
+
+	if (!user)
+	{
+		user = attacker && attacker->client && attacker->s.number < MAX_CLIENTS ? attacker : &g_entities[0];
+	}
+	if (self->target3)
+	{
+		G_UseTargets2(self, user, self->target3);
+	}
+
+	// FIXME: might need some other kind of logic or functionality in here??
+	G_UseTargets2(self, user, self->target2);
+	if (user->client && user->client->ps.viewEntity == self->s.number)
+	{
+		G_ClearViewEntity(user);
+	}
+}
+
+// A player's command while he looks through this gun (g_active.c G_ViewEntityThink), as SP's panel_turret_think
+void G_PanelTurretPlayerCmd(gentity_t* self, gentity_t* player, const usercmd_t* ucmd)
+{
+	gclient_t* client = player->client;
+
+	// We are the viewEnt so update our new viewangles based on the sum of our start angles and the ucmd angles
+	for (int i = 0; i < 3; i++)
+	{
+		// convert our base angle to a short, add with the usercmd.angle ( a short ), then switch use back to a real angle
+		self->s.apos.trBase[i] = AngleNormalize180(
+			SHORT2ANGLE(ucmd->angles[i] + ANGLE2SHORT(self->s.angles[i]) + self->pos3[i]));
+	}
+
+	// Only clamp if we have a PITCH clamp
+	if (self->random != 0.0f)
+		// Angle clamping -- PITCH
+	{
+		if (self->s.apos.trBase[PITCH] > self->random) // random is PITCH
+		{
+			self->pos3[PITCH] += ANGLE2SHORT(AngleNormalize180(self->random - self->s.apos.trBase[PITCH]));
+			self->s.apos.trBase[PITCH] = self->random;
+		}
+		else if (self->s.apos.trBase[PITCH] < -self->random)
+		{
+			self->pos3[PITCH] -= ANGLE2SHORT(AngleNormalize180(self->random + self->s.apos.trBase[PITCH]));
+			self->s.apos.trBase[PITCH] = -self->random;
+		}
+	}
+
+	// Only clamp if we have a YAW clamp
+	if (self->radius != 0.0f)
+	{
+		const float yaw_dif = AngleSubtract(self->s.apos.trBase[YAW], self->s.angles[YAW]);
+
+		// Angle clamping -- YAW
+		if (yaw_dif > self->radius) // radius is YAW
+		{
+			self->pos3[YAW] += ANGLE2SHORT(self->radius - yaw_dif);
+			self->s.apos.trBase[YAW] = AngleNormalize180(self->s.angles[YAW] + self->radius);
+		}
+		else if (yaw_dif < -self->radius) // radius is YAW
+		{
+			self->pos3[YAW] -= ANGLE2SHORT(self->radius + yaw_dif);
+			self->s.apos.trBase[YAW] = AngleNormalize180(self->s.angles[YAW] - self->radius);
+		}
+	}
+
+	// Let cgame interpolation smooth out the angle changes
+	self->s.apos.trType = TR_INTERPOLATE;
+	self->s.pos.trType = TR_INTERPOLATE; // not really moving, but this fixes an interpolation error in cg_ents.
+	VectorCopy(self->s.apos.trBase, self->r.currentAngles);
+
+	// Check for backing out of turret (the use key only once he has let go of the one that brought him in)
+	if (!(ucmd->buttons & BUTTON_USE))
+	{
+		client->viewEntityKeysHeld &= ~4;
+	}
+	if (self->useDebounceTime < level.time && (ucmd->buttons & BUTTON_BLOCK
+		|| ucmd->buttons & BUTTON_USE && !(client->viewEntityKeysHeld & 4) || ucmd->forwardmove || ucmd->rightmove
+		|| ucmd->upmove))
+	{
+		self->useDebounceTime = level.time + 200;
+		panel_turret_leave(self, player);
+		return;
+	}
+
+	if (ucmd->buttons & BUTTON_ATTACK || ucmd->buttons & BUTTON_ALT_ATTACK)
+	{
+		if (self->attackDebounceTime < level.time)
+		{
+			vec3_t dir = { 0 }, pt = { 0 };
+
+			AngleVectors(self->s.apos.trBase, dir, NULL, NULL);
+
+			VectorCopy(self->r.currentOrigin, pt);
+			pt[2] -= 4;
+			panel_turret_shoot(self, pt, dir);
+
+			self->attackDebounceTime = level.time + self->delay;
+		}
+	}
+}
+
+static void panel_turret_use(gentity_t* self, gentity_t* other, gentity_t* activator)
+{
+	// really only usable by a player (SP: the player. Here: each one, but one at a time)
+	if (!activator || !activator->client || activator->s.number >= MAX_CLIENTS)
+	{
+		return;
+	}
+
+	if (self->useDebounceTime > level.time || G_ViewEntityController(self))
+	{
+		// can't use it again right away, nor while another player is in it
+		return;
+	}
+
+	if (self->spawnflags & 1) // health...presumably the lady luck gun
+	{
+		G_Sound(self, CHAN_AUTO, G_SoundIndex("sound/movers/objects/ladygun_on"));
+	}
+
+	self->useDebounceTime = level.time + 200;
+
+	// Compensating for the difference between the players view at the time of use and the start angles that the gun object has
+	self->pos3[PITCH] = -activator->client->pers.cmd.angles[PITCH];
+	self->pos3[YAW] = -activator->client->pers.cmd.angles[YAW];
+	self->pos3[ROLL] = 0;
+
+	// set me as view entity
+	G_UseTargets2(self, activator, self->target);
+	G_SetViewEntity(activator, self);
+	// (the use key that brought him here is still down: it takes him out when he presses it again)
+	activator->client->viewEntityKeysHeld |= 4;
+
+	panel_turret_sound(activator, self->soundPos1);
+}
+
 //-----------------------------------------
 void SP_misc_panel_turret(gentity_t* self)
 {
@@ -770,7 +974,9 @@ void SP_misc_panel_turret(gentity_t* self)
 		G_SpawnInt("health", "200", &self->health);
 
 		self->health = 800;
-		//self->dflags |= DAMAGE_CUSTOM_HUD; // dumb, but we draw a custom hud
+		// (SP draws its health in a hud of its own: here the client shows it under the crosshair, cg_draw.c)
+		self->maxHealth = self->health;
+		G_ScaleNetHealth(self);
 		G_SoundIndex("sound/movers/objects/ladygun_on");
 	}
 
@@ -785,8 +991,8 @@ void SP_misc_panel_turret(gentity_t* self)
 	G_SetOrigin(self, self->s.origin);
 	G_SetAngles(self, self->s.angles);
 
-	VectorSet(self->mins, -8, -8, -12);
-	VectorSet(self->maxs, 8, 8, 0);
+	VectorSet(self->r.mins, -8, -8, -12);
+	VectorSet(self->r.maxs, 8, 8, 0);
 	self->r.contents = CONTENTS_SOLID;
 
 	self->s.weapon = WP_TURRET;
@@ -794,8 +1000,8 @@ void SP_misc_panel_turret(gentity_t* self)
 	RegisterItem(BG_FindItemForWeapon(WP_EMPLACED_GUN));
 	trap->LinkEntity((sharedEntity_t*)self);
 
-	self->think = G_FreeEntity;
-	self->die = auto_turret_die;
+	self->use = panel_turret_use;
+	self->die = misc_panel_turret_die;
 }
 
 //-----------------------------------------------------

@@ -1234,6 +1234,25 @@ static void CG_SVStringEdLookup(const char* ref, char* out, const int outSize)
 	}
 
 	trap->SE_GetStringTextString(ref, text, sizeof text);
+	if (text[0] == '?' && text[1] == '?' && !Q_stricmpn(ref, "SP_INGAME_", 10))
+	{ // an SP text the SP package lacks (the mission failed reasons JAN, LANDO, WARDEN, LADYLUCK2: "??" under the red
+		// "Mission Failed"): MP's own package has the JKO mission texts as MD_MP_GAME_<name>
+		char mdText[MAX_STRINGED_SV_STRING] = { 0 };
+
+		trap->SE_GetStringTextString(va("MD_MP_GAME_%s", ref + 10), mdText, sizeof mdText);
+		if (mdText[0] && !(mdText[0] == '?' && mdText[1] == '?'))
+		{
+			Q_strncpyz(out, mdText, outSize);
+			return;
+		}
+		if (!Q_stricmpn(ref, "SP_INGAME_MISSIONFAILED_", 24))
+		{
+			// a mission failed reason no package knows (a new map, or a language without MP's texts): leave the line
+			// empty under the red "Mission Failed" instead of "??"
+			out[0] = '\0';
+			return;
+		}
+	}
 	Q_strncpyz(out, text, outSize);
 }
 
@@ -1739,6 +1758,7 @@ static qboolean CG_CenterPrintKey(const char* str, char* out, const int outSize)
 	return qtrue;
 }
 
+extern void CG_MissionRevive_f(void); // cg_draw.c
 static void CG_CenterPrint_f(void) {
 	char strEd[MAX_STRINGED_SV_STRING] = { 0 };
 
@@ -1928,15 +1948,50 @@ static void CG_MissionObjectivesToCvars(void)
 		}
 	}
 	trap->Cvar_Set("ui_mobjcount", va("%i", line));
+	if (!line)
+	{
+		// as SP's datapad: "No objectives currently specified." (2026-12-12)
+		char text[512] = { 0 };
+
+		if (!trap->SE_GetStringTextString("MD_MP_GAME_OBJNONE", text, sizeof text) || !text[0] || text[0] == '?')
+		{
+			trap->SE_GetStringTextString("SP_INGAME_OBJNONE", text, sizeof text);
+		}
+		trap->Cvar_Set(va("ui_mobj%i", ++line), va(S_COLOR_WHITE "%s", text));
+	}
 	while (line < CG_MISSION_OBJ_LINES)
 	{
 		trap->Cvar_Set(va("ui_mobj%i", ++line), "");
 	}
 }
 
+// SP's "New Objective Information" (2026-12-12, SP cg_draw.cpp missionInfo_Updated): an objective was shown, completed
+// or failed - the line stays at the top for 10 s or until the datapad opens (cg_draw.c CG_DrawMissionInfoUpdated).
+// Not for the table the server sends again after "mobjclear" (a player who comes in gets the whole table): what was known
+// before the clear is no news.
+int cg_missionInfoUpdatedTime;
+static cgMissionObjective_t cgMissionObjectivesBeforeClear[MAX_CG_MISSION_OBJECTIVES];
+static int cgNumMissionObjectivesBeforeClear;
+
+static int CG_MissionObjectiveStateBeforeClear(const char* name)
+{
+	for (int i = 0; i < cgNumMissionObjectivesBeforeClear; i++)
+	{
+		if (!Q_stricmp(cgMissionObjectivesBeforeClear[i].name, name))
+		{
+			return cgMissionObjectivesBeforeClear[i].state;
+		}
+	}
+	return 0;
+}
+
 static void CG_MissionObjective_f(void)
 {
-	const char* name = CG_Argv(1);
+	char name[64];
+
+	// (2026-12-12) a copy: CG_Argv has one buffer, the next CG_Argv(2) wrote the state over the name - every objective was
+	// called "1" (or "2", "3"), the list showed "- 1" once for all the shown ones
+	Q_strncpyz(name, CG_Argv(1), sizeof name);
 	const int state = atoi(CG_Argv(2));
 	cgMissionObjective_t* obj = NULL;
 
@@ -1956,6 +2011,12 @@ static void CG_MissionObjective_f(void)
 		}
 		obj = &cgMissionObjectives[cgNumMissionObjectives++];
 		Q_strncpyz(obj->name, name, sizeof obj->name);
+		obj->state = CG_MissionObjectiveStateBeforeClear(name); // (for the notice below)
+	}
+	if (obj->state != state && state >= 1 && state <= 3)
+	{
+		cg_missionInfoUpdatedTime = cg.time ? cg.time : 1;
+		trap->S_StartLocalSound(cgs.media.messageLitSound, CHAN_LOCAL_SOUND);
 	}
 	obj->state = state;
 	CG_MissionObjectivesToCvars();
@@ -1963,6 +2024,11 @@ static void CG_MissionObjective_f(void)
 
 static void CG_MissionObjectiveClear_f(void)
 {
+	if (cgNumMissionObjectives)
+	{
+		memcpy(cgMissionObjectivesBeforeClear, cgMissionObjectives, sizeof cgMissionObjectives);
+		cgNumMissionObjectivesBeforeClear = cgNumMissionObjectives;
+	}
 	cgNumMissionObjectives = 0;
 	CG_MissionObjectivesToCvars();
 }
@@ -1984,9 +2050,10 @@ static void CG_MissionDarkSide_f(void)
 	cg_missionDarkSide = atoi(CG_Argv(1)) ? qtrue : qfalse;
 }
 
-// the console command "missionobjectives": the objective list menu
+// the console commands "missionobjectives" and "datapad" (SP's datapad key): the objective list menu
 void CG_MissionObjectives_f(void)
 {
+	cg_missionInfoUpdatedTime = 0; // (read: SP's notice goes, as when SP's datapad opens)
 	CG_MissionObjectivesToCvars();
 	trap->Cvar_Set("ui_menubrief", "SJE_MP/missionobjectives"); // (the MP menu folder: ui/SJE_MP/missionobjectives.menu)
 	trap->OpenUIMenu(UIMENU_BRIEFING); // (ui_main.c loads ui/<ui_menubrief>.menu)
@@ -1999,6 +2066,7 @@ static serverCommand_t commands[] = {
 	{ "mcredits",        CG_MissionCredits_f },
 	{ "mdark",           CG_MissionDarkSide_f },
 	{ "clientLevelShot", CG_ClientLevelShot_f },
+	{ "mdrevive",        CG_MissionRevive_f }, // Missions: the revive bar (cg_draw.c, 2026-12-12)
 	{ "cp",              CG_CenterPrint_f },
 	{ "cps",             CG_CenterPrintSE_f },
 	{ "cs",              CG_ConfigStringModified },

@@ -4353,9 +4353,6 @@ static void CG_PlayerAnimation(centity_t* cent, int* legs_old, int* legs, float*
 
 	const int clientNum = cent->currentState.clientNum;
 
-	const qboolean is_holding_block_button = ((cent->currentState.ManualBlockingFlags & 1 << MBF_HOLDINGBLOCK) != 0) ? qtrue : qfalse;
-	const qboolean is_holding_block_button_and_attack = ((cent->currentState.ManualBlockingFlags & 1 << MBF_HOLDINGBLOCKANDATTACK) != 0) ? qtrue : qfalse;
-
 	if (cg_noPlayerAnims.integer)
 	{
 		*legs_old = *legs = *torso_old = *torso = 0;
@@ -4394,15 +4391,6 @@ static void CG_PlayerAnimation(centity_t* cent, int* legs_old, int* legs, float*
 	// If this is not a vehicle, you may lerp the frame (since vehicles never have a torso anim). -AReis
 	if (cent->currentState.NPC_class != CLASS_VEHICLE)
 	{
-		if (!PM_WalkingOrRunningAnim(cent->currentState.legsAnim) && !PM_InKataAnim(cent->currentState.torsoAnim))
-		{
-			//make smooth animations
-			if ((is_holding_block_button_and_attack || is_holding_block_button) && cent->currentState.saberMove == LS_READY)
-			{
-				speed_scale *= 0.3f;
-			}
-		}
-
 		if (cent->currentState.userFloat2 > 0.0f)
 		{// a script's anim speed for the torso (SET_ANIM_SPEED_UPPER_FORCED, SP ps.forceUpperAnimSpeed)
 			speed_scale *= cent->currentState.userFloat2;

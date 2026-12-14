@@ -48,6 +48,77 @@ void LoadDynamicMusic(void)
 extern int BG_SiegeGetPairedValue(const char* buf, char* key, char* outbuf);
 extern int BG_SiegeGetValueGroup(const char* buf, char* group, char* outbuf);
 
+//reads the exit points of one DMS transition ("exit") group the way SP does: every line whose key starts with "time",
+//whatever the numbering. The JKA data writes both time0, time1.. and time00, time01..; the lookup of "time%i" found
+//none of the time00 kind (14 mission maps never changed between explore and action music), and it returned on the
+//9th point, dropping the whole song's transitions. The times are seconds with decimals (46.23 - atoi cut them).
+static int DMS_LoadExitPoints(const char* group, int* exitPoints, const char* song)
+{
+	const char* p = group;
+	int num = 0;
+
+	while (*p)
+	{
+		char key[MAX_QPATH] = { 0 };
+		char value[MAX_QPATH] = { 0 };
+		int k = 0;
+		int v = 0;
+
+		while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == '{' || *p == '}')
+		{
+			p++;
+		}
+		if (!*p)
+		{
+			break;
+		}
+		if (p[0] == '/' && p[1] == '/')
+		{
+			//comment line
+			while (*p && *p != '\n')
+			{
+				p++;
+			}
+			continue;
+		}
+
+		//one "key value" pair per line
+		while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n' && k < MAX_QPATH - 1)
+		{
+			key[k++] = *p++;
+		}
+		key[k] = 0;
+		while (*p == ' ' || *p == '\t')
+		{
+			p++;
+		}
+		while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n' && v < MAX_QPATH - 1)
+		{
+			value[v++] = *p++;
+		}
+		value[v] = 0;
+		while (*p && *p != '\n')
+		{
+			//rest of the line
+			p++;
+		}
+
+		if (Q_stricmpn(key, "time", 4) || !value[0])
+		{
+			continue;
+		}
+		if (num >= MAX_DMS_EXITPOINTS)
+		{
+			Com_Printf("LoadDMSSongData Warning: too many exit points in DMS song %s, using the first %i.\n",
+				song, MAX_DMS_EXITPOINTS);
+			break;
+		}
+		exitPoints[num++] = (int)(atof(value) * 1000.0f + 0.5f);
+	}
+
+	return num;
+}
+
 static void LoadDMSSongData(const char* buffer, char* song, DynamicMusicSet_t* songData, char* mapname)
 {
 	// FIX: move huge buffers off the stack
@@ -79,7 +150,9 @@ static void LoadDMSSongData(const char* buffer, char* song, DynamicMusicSet_t* s
 
 		if (numTransitions >= MAX_DMS_TRANSITIONS)
 		{
-			Com_Printf("LoadDMSSongData Error: Too many transitions found.\n");
+			// keep the transitions loaded so far
+			Com_Printf("LoadDMSSongData Warning: too many transitions for DMS song %s, using the first %i.\n",
+				song, MAX_DMS_TRANSITIONS);
 			return;
 		}
 
@@ -95,19 +168,8 @@ static void LoadDMSSongData(const char* buffer, char* song, DynamicMusicSet_t* s
 			va("music/%s/%s.mp3", mapname, Value));
 
 		// load in exit points for this transition file
-		while (BG_SiegeGetPairedValue(transitionGroup, va("time%i", numExits), Value))
-		{
-			if (numExits >= MAX_DMS_EXITPOINTS)
-			{
-				Com_Printf("LoadDMSSongData Error: Too many transitions found.\n");
-				return;
-			}
-
-			songData->Transitions[numTransitions].exitPoints[numExits] = atoi(Value) * 1000;
-
-			numExits++;
-			songData->Transitions[numTransitions].numExitPoints++;
-		}
+		numExits = DMS_LoadExitPoints(transitionGroup, songData->Transitions[numTransitions].exitPoints, song);
+		songData->Transitions[numTransitions].numExitPoints = numExits;
 
 		// increase the number of transitions in the songData
 		songData->numTransitions++;
@@ -139,7 +201,9 @@ static void LoadLengthforSong(const char* buffer, DynamicMusicSet_t* song)
 
 	if (BG_SiegeGetPairedValue(buffer, token, TempLength))
 	{
-		song->fileLength = atoi(TempLength) * 1000;
+		// exact length like the transitions below (atoi cut 168.138 s to 168 s, and the exit points drifted by that
+		// much on every loop of the song)
+		song->fileLength = (int)(atof(TempLength) * 1000.0f + 0.5f);
 	}
 	else
 	{

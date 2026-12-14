@@ -1717,6 +1717,244 @@ void G_MissionSpreadSpawn(const gentity_t* ent, const gentity_t* spot, vec3_t or
 	}
 }
 
+/*
+-------------------------
+Missions: a start vehicle for every player (2026-12-12)
+
+DH: "man spawnt auch in dem level nur mit einem bike, es müssten mehrere sein, pro spieler 1, und wenn man stirbt und
+respawnt müsste da dann wieder eines stehen". An SP map that starts the player on a vehicle has it right under its
+info_player_start (t2_trip: a swoop 60 units under it; SP's player drops onto it and is on it - and the save he goes
+back to after a death has him on it). In MP that one is there once, for whoever comes first. Now every player who
+spawns there or anywhere else on such a map (start, respawn, checkpoint, beside the team) gets one under him the same
+way, so he drops onto it (bg_pmove.c PM_GroundTrace boards it): his own from before if it is empty and whole (brought
+over - they do not pile up), else a free one of that type near the spot, else a new one. Not for bots.
+-------------------------
+*/
+static struct
+{
+	int level;			// level.startTime of the look below
+	qboolean found;
+	char type[MAX_QPATH];	// its NPC_type (vehicle file)
+	char name[MAX_QPATH];	// its targetname: the map's scripts treat the new ones as the map's own (t2_trip: "playerswoop")
+	float hover;		// its origin over the floor
+	float above;		// the player's spawn origin over its origin
+	vec3_t mins, maxs;
+} missionStartVehicle;
+
+static int missionPlayerVehicle[MAX_CLIENTS]; // each player's vehicle (entity number + 1)
+
+extern gentity_t* NPC_Spawn_Do(gentity_t* ent);
+
+static float G_MissionFloorUnder(const vec3_t org, const int skip)
+{
+	trace_t tr;
+	vec3_t down = { 0 };
+
+	VectorCopy(org, down);
+	down[2] -= 512.0f;
+	trap->Trace(&tr, org, NULL, NULL, down, skip, MASK_SOLID, qfalse, 0, 0);
+	return tr.fraction < 1.0f && !tr.allsolid ? tr.endpos[2] : org[2] - 512.0f;
+}
+
+// a speeder / animal no one rides and that is not dying (of this map's start type)
+static qboolean G_MissionFreeVehicle(const gentity_t* veh)
+{
+	return veh->inuse && veh->client && veh->s.eType == ET_NPC && veh->s.NPC_class == CLASS_VEHICLE && veh->m_pVehicle
+		&& veh->health > 0 && !veh->m_pVehicle->m_pPilot && !veh->m_pVehicle->m_iNumPassengers
+		&& veh->NPC_type && !Q_stricmp(veh->NPC_type, missionStartVehicle.type) ? qtrue : qfalse;
+}
+
+// once a level: does the player start on a vehicle here?
+static qboolean G_MissionStartVehicleFind(void)
+{
+	gentity_t* spot = NULL;
+
+	if (missionStartVehicle.level == level.startTime)
+	{
+		return missionStartVehicle.found;
+	}
+	memset(&missionStartVehicle, 0, sizeof missionStartVehicle);
+	memset(missionPlayerVehicle, 0, sizeof missionPlayerVehicle);
+	missionStartVehicle.level = level.startTime;
+	while ((spot = G_Find(spot, FOFS(classname), "info_player_deathmatch")) != NULL && !missionStartVehicle.found)
+	{
+		for (int i = MAX_CLIENTS; i < level.num_entities; i++)
+		{
+			const gentity_t* veh = &g_entities[i];
+			if (!veh->inuse || !veh->client || veh->s.eType != ET_NPC || veh->s.NPC_class != CLASS_VEHICLE || !veh->m_pVehicle
+				|| veh->m_pVehicle->m_pVehicleInfo->type != VH_SPEEDER && veh->m_pVehicle->m_pVehicleInfo->type != VH_ANIMAL
+				|| !veh->NPC_type || fabs(veh->r.currentOrigin[0] - spot->s.origin[0]) > 32.0f
+				|| fabs(veh->r.currentOrigin[1] - spot->s.origin[1]) > 32.0f
+				|| spot->s.origin[2] - veh->r.currentOrigin[2] <= 0.0f || spot->s.origin[2] - veh->r.currentOrigin[2] > 128.0f)
+			{
+				continue;
+			}
+			missionStartVehicle.found = qtrue;
+			Q_strncpyz(missionStartVehicle.type, veh->NPC_type, sizeof missionStartVehicle.type);
+			Q_strncpyz(missionStartVehicle.name, veh->targetname ? veh->targetname : "", sizeof missionStartVehicle.name);
+			missionStartVehicle.hover = veh->r.currentOrigin[2] - G_MissionFloorUnder(veh->r.currentOrigin, veh->s.number);
+			missionStartVehicle.above = spot->s.origin[2] + 9.0f - veh->r.currentOrigin[2]; // (+9: SelectSPSpawnPoint)
+			VectorCopy(veh->r.mins, missionStartVehicle.mins);
+			VectorCopy(veh->r.maxs, missionStartVehicle.maxs);
+			Com_Printf("Missions: the players start on a vehicle here (%s \"%s\"): one for each\n", veh->NPC_type,
+				missionStartVehicle.name);
+			break;
+		}
+	}
+	return missionStartVehicle.found;
+}
+
+// where his vehicle can stand: at his spawn or around it, on the floor, room for it and for him on it; qfalse if none
+static qboolean G_MissionVehicleSpot(const gentity_t* ent, const gentity_t* veh, const vec3_t origin, vec3_t vehOrg)
+{
+	static const float radii[] = { 0.0f, 96.0f, 160.0f, 224.0f };
+	static const vec3_t mins = { -15.0f, -15.0f, DEFAULT_MINS_2 };
+	static const vec3_t maxs = { 15.0f, 15.0f, DEFAULT_MAXS_2 };
+	const int skip = veh ? veh->s.number : ent->s.number;
+
+	for (int r = 0; r < (int)ARRAY_LEN(radii); r++)
+	{
+		for (int k = 0; k < (r ? 8 : 1); k++)
+		{
+			const float yaw = DEG2RAD(k * 45.0f);
+			vec3_t loc = { 0 }, me = { 0 };
+			trace_t tr;
+
+			VectorCopy(origin, loc);
+			loc[0] += cos(yaw) * radii[r];
+			loc[1] += sin(yaw) * radii[r];
+			if (r)
+			{
+				trap->Trace(&tr, origin, NULL, NULL, loc, ent->s.number, MASK_SOLID, qfalse, 0, 0); // (not through a wall)
+				if (tr.fraction < 1.0f)
+				{
+					continue;
+				}
+			}
+			const float floor = G_MissionFloorUnder(loc, ent->s.number);
+			if (loc[2] - floor > 256.0f)
+			{
+				continue; // (over a drop)
+			}
+			loc[2] = floor + missionStartVehicle.hover;
+			trap->Trace(&tr, loc, missionStartVehicle.mins, missionStartVehicle.maxs, loc, skip, MASK_PLAYERSOLID, qfalse, 0, 0);
+			if ((tr.startsolid || tr.allsolid) && tr.entityNum != ent->s.number && tr.entityNum != ENTITYNUM_WORLD)
+			{
+				continue; // (another vehicle, a player) - the floor itself it may touch, as the map's own did
+			}
+			VectorCopy(loc, me);
+			me[2] += missionStartVehicle.above;
+			trap->Trace(&tr, me, mins, maxs, me, ent->s.number, MASK_PLAYERSOLID, qfalse, 0, 0);
+			if ((tr.startsolid || tr.allsolid) && tr.entityNum != skip)
+			{
+				continue;
+			}
+			VectorCopy(loc, vehOrg);
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+// Missions: the player spawns at origin - on a map that starts him on a vehicle, his own goes under him (origin
+// becomes the spot over it)
+void G_MissionPlayerVehicle(const gentity_t* ent, vec3_t origin, const vec3_t angles)
+{
+	gentity_t* veh = NULL;
+	vec3_t vehOrg = { 0 }, vehAngles = { 0 };
+
+	if (level.gametype != GT_SINGLE_PLAYER || !ent->client || ent->s.number >= MAX_CLIENTS || ent->r.svFlags & SVF_BOT
+		|| ent->client->sess.sessionTeam == TEAM_SPECTATOR || !G_MissionStartVehicleFind())
+	{
+		return;
+	}
+
+	// his own from before, if no one else has got on it since
+	const int own = missionPlayerVehicle[ent->s.number] - 1;
+	if (own >= MAX_CLIENTS && own < level.num_entities && G_MissionFreeVehicle(&g_entities[own]))
+	{
+		veh = &g_entities[own];
+	}
+	// a free one near the spot no other player has (the map's own at the start)
+	for (int i = MAX_CLIENTS; i < level.num_entities && !veh; i++)
+	{
+		gentity_t* other = &g_entities[i];
+		qboolean taken = qfalse;
+
+		if (!G_MissionFreeVehicle(other) || DistanceSquared(other->r.currentOrigin, origin) > 512.0f * 512.0f)
+		{
+			continue;
+		}
+		for (int c = 0; c < MAX_CLIENTS && !taken; c++)
+		{
+			taken = c != ent->s.number && missionPlayerVehicle[c] == i + 1 && g_entities[c].inuse && g_entities[c].client
+				&& g_entities[c].client->pers.connected != CON_DISCONNECTED ? qtrue : qfalse;
+		}
+		if (!taken)
+		{
+			veh = other;
+		}
+	}
+	missionPlayerVehicle[ent->s.number] = 0;
+
+	if (!G_MissionVehicleSpot(ent, veh, origin, vehOrg))
+	{
+		Com_Printf(S_COLOR_YELLOW "Missions: no room for %s's %s at his spawn\n", ent->client->pers.netname,
+			missionStartVehicle.type);
+		return;
+	}
+	VectorSet(vehAngles, 0.0f, angles[YAW], 0.0f);
+	if (veh)
+	{
+		// (brought over: no new one each death)
+		G_SetOrigin(veh, vehOrg);
+		VectorCopy(vehOrg, veh->client->ps.origin);
+		VectorClear(veh->client->ps.velocity);
+		veh->client->ps.eFlags ^= EF_TELEPORT_BIT;
+		SetClientViewAngle(veh, vehAngles);
+		if (veh->m_pVehicle->m_vOrientation)
+		{
+			VectorCopy(vehAngles, veh->m_pVehicle->m_vOrientation);
+		}
+		trap->LinkEntity((sharedEntity_t*)veh);
+	}
+	else
+	{
+		// a new one, as the map's spawner made its own (g_vehicles.c G_VehicleSpawn)
+		gentity_t* spawner = G_Spawn();
+		if (!spawner)
+		{
+			return;
+		}
+		spawner->classname = "NPC_Vehicle";
+		spawner->NPC_type = G_NewString(missionStartVehicle.type);
+		if (missionStartVehicle.name[0])
+		{
+			spawner->NPC_targetname = G_NewString(missionStartVehicle.name);
+		}
+		spawner->count = 1;
+		G_SetOrigin(spawner, vehOrg);
+		VectorCopy(vehOrg, spawner->s.origin);
+		VectorCopy(vehAngles, spawner->s.angles);
+		spawner->think = G_FreeEntity;
+		spawner->nextthink = level.time + FRAMETIME;
+		trap->LinkEntity((sharedEntity_t*)spawner);
+		veh = NPC_Spawn_Do(spawner);
+		if (!veh || !veh->m_pVehicle || !veh->NPC)
+		{
+			return;
+		}
+		veh->s.angles[YAW] = vehAngles[YAW];
+		if (veh->m_pVehicle->m_pVehicleInfo->type != VH_ANIMAL)
+		{
+			veh->NPC->behaviorState = BS_CINEMATIC;
+		}
+	}
+	missionPlayerVehicle[ent->s.number] = veh->s.number + 1;
+	VectorCopy(vehOrg, origin);
+	origin[2] += missionStartVehicle.above;
+}
+
 // Missions: the most players (humans + bots) in a mission, g_missionMaxPlayers (default 4, 0 = no limit); qtrue if
 // this client may not join the game now
 qboolean G_MissionFull(const int clientNum)
@@ -2376,6 +2614,7 @@ typedef struct
 } missionDown_t;
 
 static missionDown_t missionDown[MAX_CLIENTS];
+extern void G_SetAnim(gentity_t* ent, usercmd_t* ucmd, int setAnimParts, int anim, int setAnimFlags, int blendTime);
 static int missionDownLevel = -1;
 static vmCvar_t g_missionRevive;
 static vmCvar_t g_missionPitRescue;
@@ -2413,6 +2652,27 @@ qboolean G_MissionIsDowned(const int clientNum)
 }
 
 // ClientSpawn: a (re)spawned player is up
+// The revive bar (2026-12-12, Jace): the reviver and the downed player see a bar that runs down like the grenade
+// cook bar, with who is reviving whom over it (cgame "mdrevive <start> <length> <label>"; "mdrevive 0": gone). It
+// took the place of the "... 3, 2, 1" centre prints.
+static void G_MissionReviveBar(const int reviver, const int downed, const qboolean on)
+{
+	if (reviver < 0 || reviver >= MAX_CLIENTS || downed < 0 || downed >= MAX_CLIENTS)
+	{
+		return;
+	}
+	if (!on)
+	{
+		trap->SendServerCommand(reviver, "mdrevive 0");
+		trap->SendServerCommand(downed, "mdrevive 0");
+		return;
+	}
+	trap->SendServerCommand(reviver, va("mdrevive %i %i \"Reviving %s" S_COLOR_WHITE "\"", level.time, MISSION_DOWN_REVIVE,
+		g_entities[downed].client ? g_entities[downed].client->pers.netname : ""));
+	trap->SendServerCommand(downed, va("mdrevive %i %i \"%s" S_COLOR_WHITE " is reviving you\"", level.time, MISSION_DOWN_REVIVE,
+		g_entities[reviver].client ? g_entities[reviver].client->pers.netname : ""));
+}
+
 void G_MissionClearDown(const int clientNum)
 {
 	if (clientNum < 0 || clientNum >= MAX_CLIENTS)
@@ -2423,6 +2683,10 @@ void G_MissionClearDown(const int clientNum)
 	if (missionDown[clientNum].downTime)
 	{
 		g_entities[clientNum].flags &= ~FL_NOTARGET;
+	}
+	if (missionDown[clientNum].reviver >= 0 && missionDown[clientNum].reviveStart)
+	{
+		G_MissionReviveBar(missionDown[clientNum].reviver, clientNum, qfalse); // (revived, dead or gone: the bar goes)
 	}
 	memset(&missionDown[clientNum], 0, sizeof missionDown[clientNum]);
 	missionDown[clientNum].reviver = -1;
@@ -2519,6 +2783,13 @@ qboolean G_MissionDownPlayer(gentity_t* targ, const int mod)
 	}
 	G_MissionDownInit();
 	missionDown_t* d = &missionDown[targ->s.number];
+	if (targ->client->ps.eFlags2 & EF2_HELD_BY_MONSTER)
+	{
+		// in a rancor's or a wampa's hand or mouth (also when he was down already): eaten or mauled, nothing is left to
+		// revive - he dies and respawns at the checkpoint, as after giving up. Downed there, the rancor swallowed him
+		// alive: he lay inside it, unseen, for the whole countdown (2026-12-12, the team)
+		return qfalse;
+	}
 	if (d->downTime)
 	{
 		return qtrue; // already down: damage doesn't finish him (bleeding out, giving up or a team wipe do)
@@ -2669,6 +2940,7 @@ void G_MissionDownThink(gentity_t* ent, usercmd_t* ucmd)
 	{
 		if (missionDown[i].reviver == ent->s.number && i != target)
 		{
+			G_MissionReviveBar(ent->s.number, i, qfalse);
 			missionDown[i].reviver = -1;
 			missionDown[i].reviveStart = 0;
 		}
@@ -2689,6 +2961,7 @@ void G_MissionDownThink(gentity_t* ent, usercmd_t* ucmd)
 		td->reviver = ent->s.number;
 		td->reviveStart = level.time;
 		td->nextNote = 0;
+		G_MissionReviveBar(ent->s.number, target, qtrue);
 	}
 	if (level.time - td->reviveStart >= MISSION_DOWN_REVIVE)
 	{
@@ -2708,11 +2981,26 @@ void G_MissionDownThink(gentity_t* ent, usercmd_t* ucmd)
 			ent->client->pers.netname, downed->client->pers.netname));
 		return;
 	}
-	if (level.time >= td->nextNote)
+	// (the bar runs down on both screens: G_MissionReviveBar.) Kneeling at him and working on him (2026-12-12, Jace):
+	// BOTH_CONSOLE1 on the upper body, BOTH_CROUCH1IDLE on the legs, held while he revives - the console anim's hold
+	// keeps him in place (pmove: stiffenedUp); when he lets go the holds run out and he stands up as usual
+	ucmd->forwardmove = 0;
+	ucmd->rightmove = 0;
+	ucmd->upmove = 0;
+	if (ent->client->ps.legsAnim != BOTH_CROUCH1IDLE)
 	{
-		td->nextNote = level.time + 500;
-		const int left = (MISSION_DOWN_REVIVE - (level.time - td->reviveStart) + 999) / 1000;
-		trap->SendServerCommand(ent->s.number, va("cp \"Reviving %s" S_COLOR_WHITE "... %i\n\"", downed->client->pers.netname, left));
-		trap->SendServerCommand(target, va("cp \"%s" S_COLOR_WHITE " is reviving you... %i\n\"", ent->client->pers.netname, left));
+		G_SetAnim(ent, NULL, SETANIM_LEGS, BOTH_CROUCH1IDLE, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD, 100);
+	}
+	if (ent->client->ps.torsoAnim != BOTH_CONSOLE1)
+	{
+		G_SetAnim(ent, NULL, SETANIM_TORSO, BOTH_CONSOLE1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD, 100);
+	}
+	if (ent->client->ps.legsAnim == BOTH_CROUCH1IDLE && ent->client->ps.legsTimer < 200)
+	{
+		ent->client->ps.legsTimer = 200;
+	}
+	if (ent->client->ps.torsoAnim == BOTH_CONSOLE1 && ent->client->ps.torsoTimer < 200)
+	{
+		ent->client->ps.torsoTimer = 200;
 	}
 }

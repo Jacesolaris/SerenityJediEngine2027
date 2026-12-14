@@ -8125,6 +8125,11 @@ static qboolean G_TargetLockValid(const gentity_t* self, const gentity_t* ent)
 		//allies
 		return qfalse;
 	}
+	if (ent->client->leader == self)
+	{
+		//our followers (2026-12-12: enemies only)
+		return qfalse;
+	}
 	if (ent->client->playerTeam == TEAM_NEUTRAL && ent->enemy != self)
 	{
 		//neutrals only when they are after us
@@ -8391,6 +8396,362 @@ static void G_SaberTargetLock(gentity_t* ent, const usercmd_t* ucmd)
 		const int units = static_cast<int>(floorf(total * (65536.0f / 360.0f) + 0.5f));
 		yaw_rest = total - units * (360.0f / 65536.0f);
 		client->ps.delta_angles[YAW] = (client->ps.delta_angles[YAW] + units) & 65535;
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Vehicle target lock (g_vehicleTargetLock, 2026-12-12, off by default)
+// Piloting any vehicle with a weapon (speeder, swoop, fighter, walker, animal...), holding block steers it gently
+// towards the enemy nearest the crosshair: inside a 25 degree cone and 3000 units of the pilot, in sight, alive, not an
+// ally or neutral (a vehicle counts when an enemy pilots it; a rider is left to his vehicle). The pull turns the view
+// - the vehicle follows the view - in yaw, and in pitch for a fighter, at most 60 degrees a second, so the pilot can
+// always steer away: turning away stops the pull at once and lets go of that target after 1 s, a fast turn (40 degrees
+// in 250 ms) switches targets. The lock breaks on the target's death, 750 ms out of sight, or past 3300 units.
+// A new lock plays the lock alarm; cg_draw.cpp draws brackets around the crosshair and turns it red.
+// It only steers: weapons, damage and the homing missiles' own lock are unchanged.
+// ---------------------------------------------------------------------------------------------------------------
+int g_vehicleTargetLockEnt = ENTITYNUM_NONE;
+
+constexpr float VEHLOCK_RANGE = 6000.0f; // from the pilot's eye (2026-12-12: 3000 was far too short)
+constexpr float VEHLOCK_BREAK_RANGE = 6600.0f;
+constexpr float VEHLOCK_RANGE_FIGHTER = 32000.0f; // fighters fight much further out (2026-12-12, Jace: 8000 far too short)
+constexpr float VEHLOCK_BREAK_FIGHTER = 35000.0f;
+constexpr float VEHLOCK_CONE = 25.0f; // degrees off the crosshair
+constexpr float VEHLOCK_TURN_RATE = 3.0f; // per second (the saber lock: 10): a gentle pull
+constexpr float VEHLOCK_MAX_TURN = 60.0f; // degrees per second
+constexpr float VEHLOCK_DEADZONE = 2.0f; // degrees: the pull fades in over this many degrees
+#define VEHLOCK_SOUND "sound/vehicles/common/lockalarm3.mp3"
+
+// the vehicle self pilots, when it has a weapon
+static Vehicle_t* G_VehicleLockRide(const gentity_t* self)
+{
+	Vehicle_t* veh = G_IsRidingVehicle(self);
+
+	if (!veh || !veh->m_pVehicleInfo || veh->m_pPilot != self)
+	{
+		return nullptr;
+	}
+	if (veh->m_pVehicleInfo->weapon[0].ID <= VEH_WEAPON_BASE && veh->m_pVehicleInfo->weapon[1].ID <= VEH_WEAPON_BASE)
+	{
+		//no weapon
+		return nullptr;
+	}
+	return veh;
+}
+
+static qboolean G_VehicleLockEnemy(const gentity_t* self, const gentity_t* other)
+{
+	if (!other || !other->inuse || !other->client || other == self || other->health <= 0 || other->flags & FL_NOTARGET)
+	{
+		return qfalse;
+	}
+	if (other->client->playerTeam == self->client->playerTeam || other->client->leader == self)
+	{
+		//allies, our followers
+		return qfalse;
+	}
+	if (other->client->playerTeam == TEAM_NEUTRAL && other->enemy != self)
+	{
+		//neutrals only when they are after us
+		return qfalse;
+	}
+	return qtrue;
+}
+
+static qboolean G_VehicleLockValid(const gentity_t* self, const Vehicle_t* my_veh, const gentity_t* ent)
+{
+	if (!ent || !ent->inuse || !ent->client || ent == self || ent->health <= 0 || ent->flags & FL_NOTARGET
+		|| ent->svFlags & SVF_NOCLIENT)
+	{
+		return qfalse;
+	}
+	if (my_veh && ent == my_veh->m_pParentEntity)
+	{
+		return qfalse;
+	}
+	if (ent->client->NPC_class == CLASS_VEHICLE)
+	{
+		//a vehicle, when an enemy pilots it
+		return ent->m_pVehicle && ent->m_pVehicle->m_pPilot ? G_VehicleLockEnemy(self, ent->m_pVehicle->m_pPilot) : qfalse;
+	}
+	if (ent->s.eFlags & EF_NODRAW || G_IsRidingVehicle(ent))
+	{
+		//a rider: his vehicle is the target
+		return qfalse;
+	}
+	return G_VehicleLockEnemy(self, ent);
+}
+
+static qboolean G_VehicleLockLOS(const gentity_t* self, const Vehicle_t* my_veh, vec3_t eye, const gentity_t* target, vec3_t center)
+{
+	trace_t tr;
+	const int skip = my_veh && my_veh->m_pParentEntity ? my_veh->m_pParentEntity->s.number : self->s.number;
+
+	gi.trace(&tr, eye, vec3_origin, vec3_origin, center, skip, CONTENTS_SOLID | CONTENTS_TERRAIN, static_cast<EG2_Collision>(0), 0);
+	return tr.fraction >= 1.0f || tr.entityNum == target->s.number ? qtrue : qfalse;
+}
+
+static gentity_t* G_VehicleLockAcquire(gentity_t* self, const Vehicle_t* my_veh, const int skip, const float range)
+{
+	static gentity_t* entity_list[MAX_GENTITIES];
+	vec3_t eye = {}, forward = {}, mins{}, maxs{};
+
+	G_TargetLockEye(self, eye);
+	AngleVectors(self->client->ps.viewangles, forward, nullptr, nullptr);
+	for (int i = 0; i < 3; i++)
+	{
+		mins[i] = eye[i] - range;
+		maxs[i] = eye[i] + range;
+	}
+
+	const int num = gi.EntitiesInBox(mins, maxs, entity_list, MAX_GENTITIES);
+	gentity_t* best = nullptr;
+	float best_dot = cosf(DEG2RAD(VEHLOCK_CONE));
+
+	for (int e = 0; e < num; e++)
+	{
+		gentity_t* ent = entity_list[e];
+
+		if (!G_VehicleLockValid(self, my_veh, ent) || ent->s.number == skip)
+		{
+			continue;
+		}
+		vec3_t center = {}, dir = {};
+		G_TargetLockCenter(ent, center);
+		VectorSubtract(center, eye, dir);
+		const float dist = VectorNormalize(dir);
+		if (dist < 1.0f || dist > range)
+		{
+			continue;
+		}
+		const float dot = DotProduct(dir, forward);
+		if (dot < best_dot || !G_VehicleLockLOS(self, my_veh, eye, ent, center))
+		{
+			continue;
+		}
+		best = ent;
+		best_dot = dot;
+	}
+	return best;
+}
+
+// one axis of the pull: a step towards diff (degrees), into delta_angles with the rest carried to the next frame
+static void G_VehicleLockStep(gclient_t* client, const int axis, const float diff, const float secs, float& rest)
+{
+	float step = diff * (1.0f - expf(-VEHLOCK_TURN_RATE * secs));
+	const float max_step = VEHLOCK_MAX_TURN * secs;
+
+	if (step > max_step)
+	{
+		step = max_step;
+	}
+	else if (step < -max_step)
+	{
+		step = -max_step;
+	}
+	float weight = fabsf(diff) / VEHLOCK_DEADZONE;
+	weight = weight > 1.0f ? 1.0f : weight;
+	step *= weight * weight * (3.0f - 2.0f * weight);
+	const float total = step + rest;
+	const int units = static_cast<int>(floorf(total * (65536.0f / 360.0f) + 0.5f));
+	rest = total - units * (360.0f / 65536.0f);
+	client->ps.delta_angles[axis] = (client->ps.delta_angles[axis] + units) & 65535;
+}
+
+static void G_VehicleTargetLock(gentity_t* ent, const usercmd_t* ucmd)
+{
+	static int last_cmd_time = 0;
+	static int last_cmd_yaw = 0;
+	static int last_cmd_pitch = 0;
+	static int flick_start = 0;
+	static float flick_sum = 0.0f;
+	static int lost_los_time = 0;
+	static int retry_time = 0;
+	static int turn_away_ms = 0;
+	static int turn_away_last = 0;
+	static int turn_away_skip = ENTITYNUM_NONE; // let go by turning away: not taken again until block is released
+	static float smooth_yaw = 0.0f;
+	static float smooth_pitch = 0.0f;
+	static int smooth_ent = ENTITYNUM_NONE;
+	static float yaw_rest = 0.0f;
+	static float pitch_rest = 0.0f;
+	static int sound_ent = ENTITYNUM_NONE;
+
+	gclient_t* client = ent->client;
+
+	int dt = ucmd->serverTime - last_cmd_time;
+	if (dt < 0 || dt > 100)
+	{
+		dt = dt < 0 ? 0 : 100;
+	}
+	const float own_turn = AngleSubtract(SHORT2ANGLE(ucmd->angles[YAW]), SHORT2ANGLE(last_cmd_yaw));
+	const float own_pitch = AngleSubtract(SHORT2ANGLE(ucmd->angles[PITCH]), SHORT2ANGLE(last_cmd_pitch));
+	last_cmd_time = ucmd->serverTime;
+	last_cmd_yaw = ucmd->angles[YAW];
+	last_cmd_pitch = ucmd->angles[PITCH];
+
+	Vehicle_t* veh = g_vehicleTargetLock && g_vehicleTargetLock->integer && ent->s.number == 0 && ent->health > 0 && client
+		&& ucmd->buttons & BUTTON_BLOCK && !in_camera
+		&& (client->ps.viewEntity <= 0 || client->ps.viewEntity >= ENTITYNUM_WORLD)
+		? G_VehicleLockRide(ent) : nullptr;
+
+	if (!veh)
+	{
+		g_vehicleTargetLockEnt = ENTITYNUM_NONE;
+		retry_time = 0;
+		flick_sum = 0.0f;
+		turn_away_ms = 0;
+		turn_away_skip = ENTITYNUM_NONE;
+		smooth_ent = ENTITYNUM_NONE;
+		sound_ent = ENTITYNUM_NONE;
+		return;
+	}
+
+	const qboolean fighter = veh->m_pVehicleInfo->type == VH_FIGHTER ? qtrue : qfalse;
+	const float range = fighter ? VEHLOCK_RANGE_FIGHTER : VEHLOCK_RANGE;
+	const float break_range = fighter ? VEHLOCK_BREAK_FIGHTER : VEHLOCK_BREAK_RANGE;
+	gentity_t* target = g_vehicleTargetLockEnt < ENTITYNUM_WORLD ? &g_entities[g_vehicleTargetLockEnt] : nullptr;
+	vec3_t eye = {}, center = {};
+	G_TargetLockEye(ent, eye);
+
+	if (target)
+	{
+		//a fast turn of the pilot's own breaks the lock
+		if (ucmd->serverTime - flick_start > TARGETLOCK_FLICK_MS)
+		{
+			flick_start = ucmd->serverTime;
+			flick_sum = 0.0f;
+		}
+		flick_sum += fighter ? fabsf(own_turn) + fabsf(own_pitch) : own_turn;
+
+		qboolean keep = G_VehicleLockValid(ent, veh, target);
+
+		if (keep)
+		{
+			G_TargetLockCenter(target, center);
+			if (Distance(eye, center) > break_range)
+			{
+				keep = qfalse;
+			}
+			else if (!G_VehicleLockLOS(ent, veh, eye, target, center))
+			{
+				if (!lost_los_time)
+				{
+					lost_los_time = level.time;
+				}
+				else if (level.time - lost_los_time > TARGETLOCK_LOS_MS)
+				{
+					keep = qfalse;
+				}
+			}
+			else
+			{
+				lost_los_time = 0;
+			}
+		}
+
+		if (fabsf(flick_sum) > TARGETLOCK_FLICK)
+		{
+			keep = qfalse;
+			retry_time = level.time + TARGETLOCK_RETRY_MS;
+		}
+
+		if (!keep)
+		{
+			target = nullptr;
+			g_vehicleTargetLockEnt = ENTITYNUM_NONE;
+		}
+	}
+
+	if (!target && level.time >= retry_time)
+	{
+		target = G_VehicleLockAcquire(ent, veh, turn_away_skip, range);
+		if (target)
+		{
+			g_vehicleTargetLockEnt = target->s.number;
+			lost_los_time = 0;
+			flick_start = ucmd->serverTime;
+			flick_sum = 0.0f;
+			if (sound_ent != target->s.number)
+			{
+				//locked on: the lock alarm
+				sound_ent = target->s.number;
+				G_SoundOnEnt(ent, CHAN_AUTO, VEHLOCK_SOUND);
+			}
+		}
+	}
+
+	if (!target)
+	{
+		return;
+	}
+
+	//steer smoothly towards it: the interpolated position and a smoothed aim point
+	vec3_t dir = {}, lerp_org = {}, aim = {};
+	G_TargetLockCenter(target, center);
+	if (CG_TargetLockEntOrigin(target->s.number, lerp_org))
+	{
+		center[0] += lerp_org[0] - target->currentOrigin[0];
+		center[1] += lerp_org[1] - target->currentOrigin[1];
+		center[2] += lerp_org[2] - target->currentOrigin[2];
+	}
+	VectorSubtract(center, eye, dir);
+	vectoangles(dir, aim);
+	if (smooth_ent != target->s.number)
+	{
+		smooth_ent = target->s.number;
+		smooth_yaw = aim[YAW];
+		smooth_pitch = aim[PITCH];
+		yaw_rest = pitch_rest = 0.0f;
+	}
+	else if (dt > 0)
+	{
+		const float k = 1.0f - expf(-TARGETLOCK_AIM_SMOOTH * dt * 0.001f);
+		smooth_yaw = AngleNormalize360(smooth_yaw + AngleSubtract(aim[YAW], smooth_yaw) * k);
+		smooth_pitch = AngleNormalize360(smooth_pitch + AngleSubtract(aim[PITCH], smooth_pitch) * k);
+	}
+	const float diff = AngleSubtract(smooth_yaw, client->ps.viewangles[YAW]);
+	const float diff_pitch = fighter ? AngleSubtract(smooth_pitch, client->ps.viewangles[PITCH]) : 0.0f;
+
+	// the pilot steering away from the target: no pull while he does, and after TARGETLOCK_TURNAWAY_MS the lock lets go
+	// of this target until block is released
+	const float own_rate = dt > 0 ? fabsf(own_turn) * 1000.0f / dt : 0.0f;
+	const float own_pitch_rate = dt > 0 ? fabsf(own_pitch) * 1000.0f / dt : 0.0f;
+	const qboolean away_yaw = fabsf(diff) > VEHLOCK_DEADZONE && own_turn * diff < 0.0f && own_rate > TARGETLOCK_TURNAWAY_RATE
+		? qtrue : qfalse;
+	const qboolean away_pitch = fighter && fabsf(diff_pitch) > VEHLOCK_DEADZONE && own_pitch * diff_pitch < 0.0f
+		&& own_pitch_rate > TARGETLOCK_TURNAWAY_RATE ? qtrue : qfalse;
+	if (away_yaw || away_pitch)
+	{
+		if (!turn_away_ms)
+		{
+			turn_away_ms = level.time;
+		}
+		turn_away_last = level.time;
+	}
+	else if (level.time - turn_away_last > TARGETLOCK_TURNAWAY_GRACE)
+	{
+		turn_away_ms = 0;
+	}
+	if (turn_away_ms > 0)
+	{
+		if (level.time - turn_away_ms > TARGETLOCK_TURNAWAY_MS)
+		{
+			turn_away_skip = target->s.number;
+			g_vehicleTargetLockEnt = ENTITYNUM_NONE;
+			turn_away_ms = 0;
+		}
+		return;
+	}
+
+	if (dt > 0)
+	{
+		const float secs = dt * 0.001f;
+		G_VehicleLockStep(client, YAW, diff, secs, yaw_rest);
+		if (fighter)
+		{
+			G_VehicleLockStep(client, PITCH, diff_pitch, secs, pitch_rest);
+		}
 	}
 }
 
@@ -9811,6 +10172,7 @@ static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
 	if (ent->s.number == 0)
 	{
 		G_SaberTargetLock(ent, ucmd); // g_saberTargetLock: turns the view to the locked enemy while block is held
+		G_VehicleTargetLock(ent, ucmd); // g_vehicleTargetLock: steers the vehicle to the locked enemy while block is held
 	}
 
 	//remember your last angles

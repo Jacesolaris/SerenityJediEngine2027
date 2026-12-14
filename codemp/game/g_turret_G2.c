@@ -41,6 +41,15 @@ void turretG2_base_use(gentity_t* self, gentity_t* other, gentity_t* activator);
 #define name2 "models/map_objects/imp_mine/turret_damage.md3"
 #define name3 "models/map_objects/wedge/laser_cannon_model.glm"
 
+// An SP map's misc_turret turbolaser (g_turret.c SP_misc_turret): t2_wedge's, which its scripts aim at Wedge's X-wing.
+// As SP's (g_turret.cpp finish_spawning_turret, turret_find_enemies "HACK for t2_wedge"): twice the size, it can't be
+// destroyed, and it never looks for an enemy of its own. A misc_turretG2 turbolaser finds its own.
+static qboolean turretG2_SPTurbo(const gentity_t* self)
+{
+	return self->spawnflags & SPF_TURRETG2_TURBO && self->classname && !Q_stricmp(self->classname, "misc_turret")
+		? qtrue : qfalse;
+}
+
 //special routine for tracking angles between client and server -rww
 static void G2Tur_SetBoneAngles(gentity_t* ent, const char* bone, vec3_t angles)
 {
@@ -713,10 +722,15 @@ static qboolean turretG2_find_enemies(gentity_t* self)
 
 	// static: too big for the stack, and BG_Alloc is never freed: asked for on every call, this ran the pool dry
 	static gentity_t* entity_list[MAX_GENTITIES];
-	static trace_t tr_storage;
-	trace_t* const tr = &tr_storage;
+	trace_t tr_buf = { 0 };
+	trace_t* tr = &tr_buf;
 
 	gentity_t* bestTarget = NULL;
+
+	if (turretG2_SPTurbo(self))
+	{
+		return qfalse; // (its enemy comes from a script)
+	}
 
 	// Turret alert ping logic
 	if (self->aimDebounceTime > level.time) // time since we've been shut off
@@ -1223,6 +1237,8 @@ void finish_spawning_turretG2(gentity_t* base)
 	G_SpawnFloat("shotspeed", "0", &base->mass);
 	if (base->spawnflags & SPF_TURRETG2_TURBO)
 	{
+		const qboolean spTurbo = turretG2_SPTurbo(base); // (SP's values, finish_spawning_turret)
+
 		if (!base->random)
 		{
 			//error worked into projectile direction
@@ -1232,7 +1248,7 @@ void finish_spawning_turretG2(gentity_t* base)
 		if (!base->mass)
 		{
 			//misnomer: speed of projectile
-			base->mass = 20000;
+			base->mass = spTurbo ? 4000 : 20000;
 		}
 
 		if (!base->health)
@@ -1249,7 +1265,7 @@ void finish_spawning_turretG2(gentity_t* base)
 		// How quickly to fire
 		if (!base->wait)
 		{
-			base->wait = 1000; // + Q_flrand(0.0f, 1.0f) * 500;
+			base->wait = spTurbo ? 500 : 1000; // + Q_flrand(0.0f, 1.0f) * 500;
 		}
 
 		if (!base->splashDamage)
@@ -1265,13 +1281,22 @@ void finish_spawning_turretG2(gentity_t* base)
 		// how much damage each shot does
 		if (!base->damage)
 		{
-			base->damage = 500;
+			base->damage = spTurbo ? 10 : 500;
+		}
+
+		if (spTurbo && !base->s.iModelScale)
+		{
+			// SP's is twice the size (modelScale 2, cull radius 256)
+			base->s.iModelScale = 200;
+			VectorSet(base->modelScale, 2.0f, 2.0f, 2.0f);
+			base->s.g2radius = 255;
 		}
 
 		if (base->spawnflags & SPF_TURRETG2_TURBO)
 		{
-			VectorSet(base->r.maxs, 64.0f, 64.0f, 30.0f);
-			VectorSet(base->r.mins, -64.0f, -64.0f, -30.0f);
+			// (SP's: 128 128 120 at its size, scaled below)
+			VectorSet(base->r.maxs, 64.0f, 64.0f, spTurbo ? 60.0f : 30.0f);
+			VectorSet(base->r.mins, -64.0f, -64.0f, spTurbo ? -60.0f : -30.0f);
 		}
 		//start in "off" anim
 		TurboLaser_SetBoneAnim(base, 4, 5);
@@ -1381,7 +1406,7 @@ void finish_spawning_turretG2(gentity_t* base)
 	base->r.contents = CONTENTS_BODY | CONTENTS_PLAYERCLIP | CONTENTS_MONSTERCLIP | CONTENTS_SHOTCLIP;
 
 	//base->max_health = base->health;
-	base->takedamage = qtrue;
+	base->takedamage = turretG2_SPTurbo(base) ? qfalse : qtrue; // (SP's turbolaser can't be destroyed)
 	base->die = turretG2_die;
 
 	base->material = MAT_METAL;

@@ -3259,11 +3259,13 @@ void Admin_PrintHelp(const gentity_t* ent)
 		"^7Adminsay <text>   Admintell <player> <text> ^5- admin messages\n"
 		"^7Adminstatus ^5- players, IPs, admins and mutes\n"
 		"^7Adminnoclip   Admingoto <player>   Adminbring <player>\n"
+		"^7Admingrant <player>   Adminrevoke <player> ^5- make him admin / take it back\n"
 		"^7Adminchangemap <gametype number> <map>\n"
 		"^7Adminnpc spawn <NPC> / kill ^5- with g_cheatoverride 1\n"
 		// (2026-12-10: these were printed to everybody by the ui at start-up, ui_main.c; now admins only)
 		"------Type (seta cl_noprint 0) to see text------\n"
-		"------Type (helpdebug) to open debug command list------\n");
+		"------Type (helpdebug) to open debug command list------\n"
+		"------Type (Adminlogin <password>) to log in as admin------\n\"");
 }
 
 // "Adminban <player> [time] [reason]"
@@ -3706,6 +3708,88 @@ static void Cmd_AdminLogin(gentity_t* ent)
 	{
 		trap->SendServerCommand(ent - g_entities, va("cp \"^1You are not qualified to be admin.\n\""));
 	}
+}
+
+// "Admingrant <player>" (2026-12-12, the admin menu's ADMINS panel): an admin makes another player admin, as if he had
+// logged in - the same rights, the same message to everybody, and it ends the same way (Adminlogout, Adminrevoke,
+// leaving the server, the next map). Not bots, and not a client the login would refuse (no MovieDuels client).
+static void Cmd_AdminGrant_f(gentity_t* ent)
+{
+	char arg[MAX_STRING_CHARS] = { 0 };
+	gentity_t* target = NULL;
+
+	if (!Admin_Check(ent))
+	{
+		return;
+	}
+	trap->Argv(1, arg, sizeof arg);
+	target = Admin_Target(ent, arg, qfalse);
+	if (!target)
+	{
+		return;
+	}
+	if (target->r.svFlags & SVF_BOT)
+	{
+		trap->SendServerCommand(ent - g_entities, "print \"Bots can't be admins.\n\"");
+		return;
+	}
+	if (target->r.svFlags & SVF_ADMIN)
+	{
+		trap->SendServerCommand(ent - g_entities, va("print \"%s^7 is an admin already.\n\"", target->client->pers.netname));
+		return;
+	}
+	if (target->client->pers.connected != CON_CONNECTED || !target->client->pers.plugindetect)
+	{
+		trap->SendServerCommand(ent - g_entities, va("print \"%s^7 can't be admin (not in the game yet, or no MovieDuels client).\n\"",
+			target->client->pers.netname));
+		return;
+	}
+
+	strcpy(target->client->pers.login, g_adminlogin_saying.string);
+	strcpy(target->client->pers.logout, g_adminlogout_saying.string);
+	target->client->pers.iamanadmin = 1;
+	target->r.svFlags |= SVF_ADMIN;
+
+	G_LogPrintf("Admin %s granted admin to %s\n", ent->client->pers.netname, target->client->pers.netname);
+	trap->SendServerCommand(-1, va("print \"%s ^7%s ^7(granted by %s^7)\n\"", target->client->pers.netname,
+		target->client->pers.login, ent->client->pers.netname));
+	Admin_PrintHelp(target);
+}
+
+// "Adminrevoke <player>" (2026-12-12): an admin takes another admin's rights away, as his logout would. Not his own
+// (that is Adminlogout). A password admin can log in again.
+static void Cmd_AdminRevoke_f(gentity_t* ent)
+{
+	char arg[MAX_STRING_CHARS] = { 0 };
+	gentity_t* target = NULL;
+
+	if (!Admin_Check(ent))
+	{
+		return;
+	}
+	trap->Argv(1, arg, sizeof arg);
+	target = Admin_Target(ent, arg, qfalse);
+	if (!target)
+	{
+		return;
+	}
+	if (target == ent)
+	{
+		trap->SendServerCommand(ent - g_entities, "print \"That is you: Adminlogout gives up your own admin status.\n\"");
+		return;
+	}
+	if (!(target->r.svFlags & SVF_ADMIN))
+	{
+		trap->SendServerCommand(ent - g_entities, va("print \"%s^7 is not an admin.\n\"", target->client->pers.netname));
+		return;
+	}
+
+	G_LogPrintf("Admin %s revoked the admin status of %s\n", ent->client->pers.netname, target->client->pers.netname);
+	trap->SendServerCommand(-1, va("print \"%s ^7%s ^7(revoked by %s^7)\n\"", target->client->pers.netname,
+		g_adminlogout_saying.string, ent->client->pers.netname));
+	target->client->pers.iamanadmin = 0;
+	target->r.svFlags &= ~SVF_ADMIN;
+	target->client->pers.bitvalue = 0;
 }
 
 static void Cmd_AdminLogout(gentity_t* ent)
@@ -5379,6 +5463,8 @@ command_t commands[] = {
 	{ "Adminnoclip", Cmd_AdminNoclip_f, CMD_ALIVE | CMD_NOINTERMISSION },
 	{ "Admingoto", Cmd_AdminGoto_f, CMD_ALIVE | CMD_NOINTERMISSION },
 	{ "Adminbring", Cmd_AdminBring_f, CMD_NOINTERMISSION },
+	{ "Admingrant", Cmd_AdminGrant_f, 0 }, // (2026-12-12)
+	{ "Adminrevoke", Cmd_AdminRevoke_f, 0 },
 	{ "noforce", Cmd_Noforce_f, CMD_ALIVE | CMD_NOINTERMISSION },
 };
 

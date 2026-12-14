@@ -1620,6 +1620,9 @@ static void CG_RegisterGraphics(void)
 	{
 		cgs.media.crosshairShader[i] = trap->R_RegisterShaderNoMip(va("gfx/2d/crosshair%c", 'a' + i));
 	}
+	// the force hint round the crosshair (a mover that can be pushed / pulled, CG_DrawCrosshair) - it was never
+	// registered in MP: handle 0, the renderer's default image, an empty grey box with a white frame (2026-12-12)
+	cgs.media.forceCoronaShader = trap->R_RegisterShaderNoMip("gfx/hud/force_swirl");
 
 	cg.loadLCARSStage = 4;
 

@@ -2693,7 +2693,29 @@ static void EWebPositionUser(gentity_t* owner, gentity_t* eweb)
 	trap->Trace(&tr, owner->client->ps.origin, owner->r.mins, owner->r.maxs, p, owner->s.number, MASK_PLAYERSOLID,
 		qfalse, 0, 0);
 
-	if (!tr.startsolid && !tr.allsolid && tr.fraction == 1.0f)
+	qboolean clear = !tr.startsolid && !tr.allsolid && tr.fraction == 1.0f ? qtrue : qfalse;
+
+	if (!clear && EWebIsMapEWeb(eweb))
+	{
+		// a map e-web is walked up to from any side and someone may stand behind it: as SP (g_emplaced.cpp
+		// EWebPositionUser) the spot behind it when that is free, else as far toward it as he gets, and he stays on the
+		// gun (the way there from his side hit the gun's own box or the other player: let go of it after one frame,
+		// 2026-12-12, hoth2)
+		trap->Trace(&tr, p, owner->r.mins, owner->r.maxs, p, owner->s.number, MASK_PLAYERSOLID, qfalse, 0, 0);
+		if (tr.startsolid || tr.allsolid)
+		{
+			trap->Trace(&tr, owner->client->ps.origin, owner->r.mins, owner->r.maxs, p, owner->s.number,
+				MASK_PLAYERSOLID, qfalse, 0, 0);
+			if (tr.startsolid || tr.allsolid)
+			{
+				return; // no room to move at all: where he is
+			}
+			VectorCopy(tr.endpos, p);
+		}
+		clear = qtrue;
+	}
+
+	if (clear)
 	{
 		//all clear, we can move there
 		vec3_t pDown = { 0 };
