@@ -1383,7 +1383,8 @@ qboolean WP_ForcePowerUsable(const gentity_t* self, const forcePowers_t forcePow
 int wp_absorb_conversion(const gentity_t* attacked, const int atd_abs_level, const int at_power,
 	const int at_power_level, const int at_force_spent)
 {
-	if (at_power != FP_DRAIN &&
+	if (at_power != FP_LIGHTNING && // as SP's WP_AbsorbConversion and base JKA MP (DH 2026-12-12)
+		at_power != FP_DRAIN &&
 		at_power != FP_GRIP &&
 		at_power != FP_PUSH &&
 		at_power != FP_PULL)
@@ -11069,7 +11070,11 @@ static void wp_force_power_run(gentity_t* self, const forcePowers_t forcePower, 
 			}
 		}
 
-		if (!WP_ForcePowerAvailable(self, forcePower, 0) || self->client->ps.fd.forcePower < 25)
+		// as SP it runs until the force is used up (SP's WP_ForcePowerAvailable: below the power's cost, 1); it stopped
+		// below 25 here (Raven's MP rule). WP_ForcePowerAvailable can't end it in MP: a running power always counts as
+		// available (DH 2026-12-12: like SP in all MP modes)
+		if (!WP_ForcePowerAvailable(self, forcePower, 0)
+			|| self->client->ps.fd.forcePower < forcePowerNeeded[self->client->ps.fd.forcePowerLevel[forcePower]][forcePower])
 		{
 			WP_ForcePowerStop(self, forcePower);
 		}

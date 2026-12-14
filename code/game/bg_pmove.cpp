@@ -1364,6 +1364,38 @@ static qboolean PM_Is_A_Dash_Anim(const int anim)
 	return qfalse;
 }
 
+// Wall-runs only from a sprint (Jace/DH 2026-12-12): the player starts one (ground or air start) only while sprinting -
+// PEF_SPRINTING / PEF_WEAPONSPRINTING, set by PM_Footsteps on the ground and kept through the jump. NPCs don't sprint:
+// they keep their wall-runs. A wall-run that has started goes on without the sprint (and so does its wall-to-wall
+// chain, PM_WallRunChain).
+static qboolean PM_WallRunSprintOk()
+{
+	if (pm->ps->clientNum >= MAX_CLIENTS && !PM_ControlledByPlayer())
+	{
+		return qtrue;
+	}
+	return pm->ps->PlayerEffectFlags & (1 << PEF_SPRINTING | 1 << PEF_WEAPONSPRINTING) ? qtrue : qfalse;
+}
+
+// a wall move (running up it, flipping or kicking off it) needs a wall: one that goes on up, past his head. What ends
+// below that is a crate, a shelf or a ledge - he jumps on it or holds on to it. The wall was looked for from the feet
+// to the hips only: a few units of a shelf's edge were a wall, and a jump at it threw him back off it.
+// (2026-12-13, the team on kejim_post: "the crate pushes the character off". The short wall flip had this check.)
+static qboolean PM_WallGoesOnUp(const vec3_t dir, const int contents)
+{
+	trace_t tr;
+	vec3_t start = {}, end = {};
+	// (a flat box, as wide as he is, 24 above his head)
+	const vec3_t mins = { pm->mins[0], pm->mins[1], 0 }, maxs = { pm->maxs[0], pm->maxs[1], 0 };
+
+	VectorCopy(pm->ps->origin, start);
+	start[2] += 64.0f;
+	VectorMA(start, 32.0f, dir, end);
+	pm->trace(&tr, start, mins, maxs, end, pm->ps->clientNum, contents, static_cast<EG2_Collision>(0), 0);
+	// (in solid there: no room above him)
+	return !tr.allsolid && !tr.startsolid && tr.fraction < 1.0f ? qtrue : qfalse;
+}
+
 static qboolean PM_CheckJump()
 {
 	//Don't allow jump until all buttons are up
@@ -1995,7 +2027,8 @@ static qboolean PM_CheckJump()
 				{
 					//wall-run
 					if (!(pm->ps->saber[0].saberFlags & SFL_NO_WALL_RUNS)
-						&& (!pm->ps->dualSabers || !(pm->ps->saber[1].saberFlags & SFL_NO_WALL_RUNS)))
+						&& (!pm->ps->dualSabers || !(pm->ps->saber[1].saberFlags & SFL_NO_WALL_RUNS))
+						&& PM_WallRunSprintOk())
 					{
 						//okay to do wall-runs with this saber
 						vert_push = forceJumpStrength[FORCE_LEVEL_2] / 2.0f;
@@ -2021,7 +2054,8 @@ static qboolean PM_CheckJump()
 				{
 					//wall-run
 					if (!(pm->ps->saber[0].saberFlags & SFL_NO_WALL_RUNS)
-						&& (!pm->ps->dualSabers || !(pm->ps->saber[1].saberFlags & SFL_NO_WALL_RUNS)))
+						&& (!pm->ps->dualSabers || !(pm->ps->saber[1].saberFlags & SFL_NO_WALL_RUNS))
+						&& PM_WallRunSprintOk())
 					{
 						//okay to do wall-runs with this saber
 						vert_push = forceJumpStrength[FORCE_LEVEL_2] / 2.0f;
@@ -3482,7 +3516,8 @@ static void PM_CheckAirWallRun()
 		|| PM_InKnockDown(pm->ps)
 		|| PM_InRoll(pm->ps)
 		|| PM_InLedgeMove(pm->ps->legsAnim)
-		|| !WP_ForcePowerAvailable(pm->gent, FP_LEVITATION, 0))
+		|| !WP_ForcePowerAvailable(pm->gent, FP_LEVITATION, 0)
+		|| !PM_WallRunSprintOk())
 	{
 		return;
 	}

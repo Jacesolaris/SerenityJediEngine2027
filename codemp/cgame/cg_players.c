@@ -1858,6 +1858,9 @@ static qboolean CG_ScanForExistingClientInfo(clientInfo_t* ci, const int clientN
 	return qfalse;
 }
 
+// when the last player was deferred (cg.time); CG_AutoLoadDeferredPlayers waits a moment from there
+static int cg_deferredSince = 0;
+
 /*
 ======================
 CG_SetDeferredClientInfo
@@ -1940,10 +1943,6 @@ static void CG_SetDeferredClientInfo(clientInfo_t* ci)
 		CG_CopyClientInfoModel(match, ci);
 		return;
 	}
-
-	// we should never get here...
-	//trap->Print( "CG_SetDeferredClientInfo: no valid clients!\n" );
-	//Actually it is possible now because of the unique sabers.
 
 	CG_LoadClientInfo(ci);
 }
@@ -2351,6 +2350,7 @@ void CG_NewClientInfo(int clientNum, qboolean entities_initialized)
 		{
 			// keep whatever they had if it won't violate team skins
 			CG_SetDeferredClientInfo(&new_info);
+			cg_deferredSince = cg.time;
 		}
 		else
 		{
@@ -2595,6 +2595,38 @@ so deferred players can be loaded
 void CG_LoadDeferredPlayers(void)
 {
 	cgQueueLoad = qtrue;
+}
+
+/*
+======================
+CG_AutoLoadDeferredPlayers
+
+Called each frame. A player who picks another character while the game runs is deferred (cg_deferPlayers) and
+used to stay a copy of somebody else's model until the viewer opened the scoreboard - everybody else kept
+seeing the wrong character. Load them without being asked: a quarter second after the change (so somebody
+flipping through characters loads once) and one player a frame (several changes at once are spread out).
+======================
+*/
+#define DEFERRED_AUTOLOAD_DELAY 250
+
+void CG_AutoLoadDeferredPlayers(void)
+{
+	int i = 0;
+	clientInfo_t* ci = NULL;
+
+	if (cg.time >= cg_deferredSince && cg.time - cg_deferredSince < DEFERRED_AUTOLOAD_DELAY)
+	{
+		return;
+	}
+
+	for (i = 0, ci = cgs.clientinfo; i < cgs.maxclients; i++, ci++)
+	{
+		if (ci->infoValid && ci->deferred)
+		{
+			CG_LoadClientInfo(ci);
+			return;
+		}
+	}
 }
 
 /*
@@ -21772,6 +21804,13 @@ static void CG_DroidWreckFx(centity_t* cent, const refEntity_t* ent)
 	age = cg.time - deadSince[num];
 	if (age > DROID_WRECK_SMOKE_TIME)
 	{
+		return;
+	}
+	if (cent->currentState.eFlags & EF_DISINTEGRATION && cent->dustTrailTime && cg.time - cent->dustTrailTime > 1500)
+	{
+		// the body has disintegrated and is drawn no more (CG_Player): nothing lies there that could smoke. The game
+		// keeps such a body as long as its script runs or it holds a key (NPC.c G_OkayToRemoveCorpse) - on a mission's
+		// maps smoke and sparks stood over an empty floor for up to a minute (the team, 2026-12-13)
 		return;
 	}
 

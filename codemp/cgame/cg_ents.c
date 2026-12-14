@@ -2029,6 +2029,14 @@ static void CG_General(centity_t* cent)
 				VectorMA(ent.origin, 6.6f, ent.axis[0], beam_org); // forward
 				beam_id = cgs.effects.tripmineLaserFX;
 
+				// its line (traced on to the next wall, however far) ends where the game's beam does: s.origin2,
+				// g_weapon.c laserTrapThink - SP's 2048, or something in it (+4: the game's beam is a box 8 wide, it
+				// stops 4 short of a wall)
+				if (!VectorCompare(cent->currentState.origin2, vec3_origin))
+				{
+					cg_fxTraceMax = Distance(beam_org, cent->currentState.origin2) + 4.0f;
+				}
+
 				if (cg.snap->ps.fd.forcePowersActive & 1 << FP_SEE)
 				{
 					int i = 0;
@@ -2043,6 +2051,7 @@ static void CG_General(centity_t* cent)
 				}
 
 				trap->FX_PlayEffectID(beam_id, beam_org, cent->currentState.pos.trDelta, -1, -1, qfalse);
+				cg_fxTraceMax = 0.0f;
 			}
 		}
 	}

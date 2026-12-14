@@ -150,7 +150,7 @@ static void G2Tur_SetBoneAngles(gentity_t* ent, const char* bone, vec3_t angles)
 		level.time);
 }
 
-static void turretG2_set_models(gentity_t* self, const qboolean dying)
+void turretG2_set_models(gentity_t* self, const qboolean dying)
 {
 	if (dying)
 	{
@@ -264,7 +264,7 @@ static void TurretG2Pain(gentity_t* self, gentity_t* attacker, int damage)
 }
 
 //------------------------------------------------------------------------------------------------------------
-static void turretG2_die(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, int damage, int meansOfDeath)
+void turretG2_die(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, int damage, int meansOfDeath)
 //------------------------------------------------------------------------------------------------------------
 {
 	vec3_t forward = { 0, 0, -1 }, pos = { 0 };

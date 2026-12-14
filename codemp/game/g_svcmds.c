@@ -1303,12 +1303,12 @@ static void Svcmd_WPAutoGrid_f(void)
 	G_WP_AutoGridServer(spacing, !Q_stricmp(arg, "force") ? qtrue : qfalse);
 }
 
+extern qboolean G_MissionLoadSave(const char* campaign);
+extern const char* G_MissionCampaign(const char* map);
 // Missions (DH 2026-11-02): "mission_continue [ja | jo | <save>]" loads a saved mission (missions/<name>.sav: its map,
 // last checkpoint and loadouts; g_target.c G_MissionLoadSave). No name: this map's campaign.
 static void Svcmd_MissionContinue_f(void)
 {
-	extern qboolean G_MissionLoadSave(const char* campaign);
-	extern const char* G_MissionCampaign(const char* map);
 	char arg[MAX_QPATH] = { 0 }, mapname[MAX_QPATH] = { 0 };
 
 	trap->Argv(1, arg, sizeof arg);
@@ -1332,7 +1332,14 @@ static void Svcmd_MissionPlayers_f(void)
 	extern qboolean G_MissionIsDowned(int clientNum);
 	static const char* const teamNames[] = { "free", "red", "blue", "spectator" };
 
-	trap->Print("map time %.1f s\n", (level.time - level.startTime) / 1000.0f);
+	extern qboolean in_camera;
+	extern qboolean G_MissionInCutscene(void);
+	extern qboolean G_CameraSkipped(void);
+	extern qboolean G_MissionSkipRunning(void);
+	// (a cutscene: shown, playing out unseen, or skipped and going on unseen - g_ICARUScb.c)
+	trap->Print("map time %.1f s%s%s%s%s\n", (level.time - level.startTime) / 1000.0f, in_camera ? "  camera" : "",
+		G_MissionInCutscene() ? "  cutscene unseen" : "", G_CameraSkipped() ? "  cutscene skipped" : "",
+		G_MissionSkipRunning() ? "  skip running" : "");
 	for (int i = 0; i < level.maxclients; i++)
 	{
 		const gentity_t* ent = &g_entities[i];

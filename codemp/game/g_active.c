@@ -3597,8 +3597,73 @@ static void BotDelayedTauntReply(gentity_t* bot)
 
 static void G_TauntEvent(gentity_t* ent, int taunt, qboolean any_line);
 
+/*
+The reload key in a vehicle (the team, 2026-12-14: "When in ATST the reload function should cool down / reload ATST
+ammo not start the saber"). A vehicle's guns have their own ammo (ext_data/vehicles: the AT-ST's lasers 50 shots with
+one back every 500 ms, its rockets 20 and none back), so after a while in the AT-STs nobody could fire any more. The
+pilot's reload key fills every gun of his vehicle that is not full; none of them fires for VEH_RELOAD_TIME.
+*/
+#define VEH_RELOAD_TIME	2500
+
+static void G_VehicleReload(const gentity_t* rider)
+{
+	const int vehNum = rider->client->ps.m_iVehicleNum;
+	gentity_t* veh = vehNum > 0 && vehNum < MAX_GENTITIES ? &g_entities[vehNum] : NULL;
+	qboolean filled = qfalse;
+
+	if (!veh || !veh->inuse || !veh->client || veh->health <= 0 || !veh->m_pVehicle || !veh->m_pVehicle->m_pVehicleInfo
+		|| veh->m_pVehicle->m_pPilot != (bgEntity_t*)rider)
+	{
+		return; // (its pilot only)
+	}
+	Vehicle_t* p_veh = veh->m_pVehicle;
+
+	for (int i = 0; i < MAX_VEHICLE_WEAPONS; i++)
+	{
+		if (p_veh->m_pVehicleInfo->weapon[i].ID > VEH_WEAPON_BASE
+			&& p_veh->weaponStatus[i].ammo < p_veh->m_pVehicleInfo->weapon[i].ammoMax)
+		{
+			p_veh->weaponStatus[i].ammo = p_veh->m_pVehicleInfo->weapon[i].ammoMax;
+			veh->client->ps.ammo[i] = p_veh->weaponStatus[i].ammo; // (how the clients learn it, g_vehicles.c)
+			filled = qtrue;
+		}
+	}
+	if (!filled)
+	{
+		return; // (all full: nothing to reload, no pause)
+	}
+	for (int i = 0; i < MAX_VEHICLE_MUZZLES; i++)
+	{
+		if (p_veh->m_iMuzzleWait[i] < level.time + VEH_RELOAD_TIME)
+		{
+			p_veh->m_iMuzzleWait[i] = level.time + VEH_RELOAD_TIME;
+		}
+	}
+	G_SoundOnEnt(veh, CHAN_WEAPON, "sound/weapons/reload.mp3");
+}
+
 void G_SetTauntAnim(gentity_t* ent, int taunt)
 {
+	if (!ent || !ent->client)
+	{
+		return;
+	}
+
+	if (ent->client->ps.m_iVehicleNum)
+	{
+		// in a vehicle: the reload key is its guns' (G_VehicleReload). And no gesture of a rider nobody sees (an AT-ST
+		// hides him): with a staff or two sabers the reload gesture and the flourish light the blades (G_TauntSaberOn)
+		if (taunt == TAUNT_RELOAD)
+		{
+			G_VehicleReload(ent);
+			return;
+		}
+		if (ent->client->ps.eFlags & EF_NODRAW)
+		{
+			return;
+		}
+	}
+
 	const saberInfo_t* saber1 = BG_MySaber(ent->clientNum, 0);
 	const qboolean is_holding_block_button = ((ent->client->ps.ManualBlockingFlags & 1 << MBF_HOLDINGBLOCK) != 0) ? qtrue : qfalse;//Normal Blocking
 

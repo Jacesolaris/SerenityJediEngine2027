@@ -387,33 +387,6 @@ static int MoveTypeNameToEnum(const char* name)
 
 extern saber_colors_t TranslateSaberColor(const char* name);
 
-#ifdef CONVENIENT_ANIMATION_FILE_DEBUG_THING
-void SpewDebugStuffToFile(animation_t* anims)
-{
-	char BGPAFtext[40000];
-	fileHandle_t f;
-	int i = 0;
-
-	trap->FS_Open("file_of_debug_stuff_MP.txt", &f, FS_WRITE);
-
-	if (!f)
-	{
-		return;
-	}
-
-	BGPAFtext[0] = 0;
-
-	while (i < MAX_ANIMATIONS)
-	{
-		strcat(BGPAFtext, va("%i %i\n", i, anims[i].frameLerp));
-		i++;
-	}
-
-	trap->FS_Write(BGPAFtext, strlen(BGPAFtext), f);
-	trap->FS_Close(f);
-}
-#endif
-
 static qboolean G_ParseAnimFileSet(const char* filename, const char* animCFG, int* animFileIndex)
 {
 	*animFileIndex = bg_parse_animation_file(filename, NULL, qfalse);
@@ -3606,7 +3579,7 @@ static const char* const* NPC_SPFolders(void)
 }
 
 // qtrue: this game takes its NPCs as SP defines them
-qboolean NPC_UseSPParms(void)
+static qboolean NPC_UseSPParms(void)
 {
 	return g_missionSPNPCs.integer > 0 && (g_missionSPNPCs.integer >= 2 || level.gametype == GT_SINGLE_PLAYER);
 }

@@ -7027,10 +7027,6 @@ int bg_parse_animation_file(const char* filename, animation_t* anim_set, const q
 		}
 	}
 
-#ifdef CONVENIENT_ANIMATION_FILE_DEBUG_THING
-	SpewDebugStuffToFile();
-#endif
-
 	if (is_humanoid)
 	{
 		bgAllAnims[0].anims = anim_set;
@@ -7147,7 +7143,7 @@ static int BG_AnimSetIndexFor(const animation_t* animations)
 	return -1;
 }
 
-int BG_ResolveOwnSkelAnim(const animation_t* animations, const int anim, const qboolean legs)
+static int BG_ResolveOwnSkelAnim(const animation_t* animations, const int anim, const qboolean legs)
 {
 	if (!animations || anim < 0 || anim >= MAX_ANIMATIONS || BG_IsHumanoidAnims(animations) ||
 		animations[anim].numFrames > 0)
@@ -7165,7 +7161,7 @@ int BG_ResolveOwnSkelAnim(const animation_t* animations, const int anim, const q
 	return table ? table[anim] : anim;
 }
 
-int BG_AnimSetSkelClass(const animation_t* animations)
+static int BG_AnimSetSkelClass(const animation_t* animations)
 {
 	const int index = BG_AnimSetIndexFor(animations);
 	return index > 0 ? bgAllAnims[index].skelClass : CLASS_NONE;

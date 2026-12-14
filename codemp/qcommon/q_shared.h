@@ -593,7 +593,10 @@ typedef enum //# lock_mode_e
 #define	RF_LOCKEDANGLE	1
 
 //rww - bot stuff that needs to be shared
-#define MAX_WPARRAY_SIZE 4096
+#define MAX_WPARRAY_SIZE 8192 // bot route waypoints (2026-12-12, was 4096: MD's routes for t1_surprise have 6130, kor2 4173 -
+// the rest was left out, with links to it). Sized by it: gWPArray here (sv_bot.cpp) and in ai_wpnav.c, the bot's route,
+// fail penalties and A* lists (ai_main), the NPC route A* (NPC_AI_Path.c, waypoint numbers kept as short), g_team.c's
+// spawn lists; the route file buffer is WPARRAY_BUFFER_SIZE (ai_wpnav.c)
 #define MAX_NEIGHBOR_SIZE 32
 
 #define MAX_NEIGHBOR_LINK_DISTANCE 128

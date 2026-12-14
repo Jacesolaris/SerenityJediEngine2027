@@ -3538,6 +3538,8 @@ extern qboolean PM_InKnockDown(const playerState_t* ps);
 
 extern qboolean cgQueueLoad;
 extern void CG_ActualLoadDeferredPlayers(void);
+extern void CG_AutoLoadDeferredPlayers(void);
+
 
 static int cg_siegeClassIndex = -2;
 extern qboolean InCinematic;
@@ -3564,6 +3566,10 @@ void CG_DrawActiveFrame(const int serverTime, const stereoFrame_t stereoView, co
 		//do this before you start messing around with adding ghoul2 ref ents and crap
 		CG_ActualLoadDeferredPlayers();
 		cgQueueLoad = qfalse;
+	}
+	else
+	{
+		CG_AutoLoadDeferredPlayers();
 	}
 
 	cg.time = serverTime;

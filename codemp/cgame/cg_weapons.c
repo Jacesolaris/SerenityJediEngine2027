@@ -4864,13 +4864,21 @@ static void CG_MDWheel_UpdateHover(void)
 // The move types as SP's "pm_type != PM_NORMAL": MP's jetpack (PM_JETPACK) and a gripped player (PM_FLOAT) are
 // PM_NORMAL in SP, so only noclip, freeze, spectator and the intermissions keep it shut
 extern qboolean CG_InServerCamera(void);
+extern qboolean CG_InATST(void);
 static qboolean CG_MDWheel_CanOpen(void)
 {
 	const int pmType = cg.predictedPlayerState.pm_type;
+	int botClass;
 
 	if (!cg.snap || cg.demoPlayback || cg.snap->ps.pm_flags & PMF_FOLLOW || cg.snap->ps.emplacedIndex
 		|| (pmType != PM_NORMAL && pmType != PM_JETPACK && pmType != PM_FLOAT)
 		|| cg.predictedPlayerState.stats[STAT_HEALTH] <= 0 || CG_InServerCamera() || CG_ViewEntityNum())
+	{
+		return qfalse;
+	}
+	botClass = cg_entities[cg.snap->ps.clientNum].currentState.botclass;
+	if (botClass == BCLASS_SBD || botClass == BCLASS_DROIDEKA || CG_InATST()
+		|| cg_entities[cg.snap->ps.clientNum].currentState.NPC_class == CLASS_ATST)
 	{
 		return qfalse;
 	}

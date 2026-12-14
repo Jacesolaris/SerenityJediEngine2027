@@ -41,7 +41,7 @@ float gDeactivated = 0;
 float gBotEdit = 0;
 int gWPRenderedFrame = 0;
 
-#define WPARRAY_BUFFER_SIZE 524288
+#define WPARRAY_BUFFER_SIZE 1048576
 wpobject_t* gWPArray[MAX_WPARRAY_SIZE];
 int gWPNum = 0;
 
@@ -393,13 +393,13 @@ static void CreateNewWP(vec3_t origin, const int flags)
 // Creates a new waypoint by copying an existing wpobject_t.
 // Safe, modernized, and warning‑free.
 // ------------------------------------------------------------
-static void CreateNewWP_FromObject(const wpobject_t* wp)
+static qboolean CreateNewWP_FromObject(const wpobject_t* wp)
 {
-	// Bounds check
+	// Bounds check (LoadPathData, the only caller, says once per route file how many were left out - this said it
+	// for every one: 2034 lines at each start of t1_surprise, 2026-12-12)
 	if (gWPNum >= MAX_WPARRAY_SIZE)
 	{
-		trap->Print(S_COLOR_RED "ERROR: Waypoint limit reached\n");
-		return;
+		return qfalse;
 	}
 
 	// Allocate waypoint slot if needed
@@ -412,7 +412,7 @@ static void CreateNewWP_FromObject(const wpobject_t* wp)
 	if (gWPArray[gWPNum] == NULL)
 	{
 		trap->Print(S_COLOR_RED "ERROR: Could not allocate memory for waypoint\n");
-		return;
+		return qfalse;
 	}
 
 	// ------------------------------------------------------------
@@ -451,6 +451,7 @@ static void CreateNewWP_FromObject(const wpobject_t* wp)
 	}
 
 	gWPNum++;
+	return qtrue;
 }
 
 static void RemoveWP(void)
@@ -1999,7 +2000,9 @@ static void CalculateJumpRoutes(void)
 
 		i++;
 	}
-}// ------------------------------------------------------------
+}
+
+// ------------------------------------------------------------
 // LoadPathData
 // Loads waypoint data from a .wnt file.
 // Modernized to avoid massive stack allocation.
@@ -2012,6 +2015,8 @@ static int LoadPathData(const char* filename)
 
 	int i = 0;
 	int i_cv = 0;
+	int fileWPs = 0;		// waypoints in the file
+	int loadedWPs = 0;		// of them loaded (the rest is past MAX_WPARRAY_SIZE)
 
 	// Build path
 	Com_sprintf(routePath, sizeof(routePath), "botroutes/%s.wnt", filename);
@@ -2027,7 +2032,8 @@ static int LoadPathData(const char* filename)
 
 	if (len <= 0 || len >= WPARRAY_BUFFER_SIZE)
 	{
-		trap->Print(S_COLOR_RED "Route file exceeds maximum length or is empty\n");
+		trap->Print(S_COLOR_RED "Route file exceeds maximum length or is empty (%s: %i bytes, at most %i)\n", routePath, len,
+			WPARRAY_BUFFER_SIZE - 1);
 		trap->FS_Close(f);
 		return 0;
 	}
@@ -2192,7 +2198,12 @@ static int LoadPathData(const char* filename)
 
 		thiswp.disttonext = atof(current_var);
 
-		CreateNewWP_FromObject(&thiswp);
+		// once one could not be made (limit or memory), the rest of the file is only counted
+		if (loadedWPs == fileWPs && CreateNewWP_FromObject(&thiswp))
+		{
+			loadedWPs++;
+		}
+		fileWPs++;
 
 		i++;
 	}
@@ -2202,6 +2213,26 @@ static int LoadPathData(const char* filename)
 	B_Free(fileString);
 
 	trap->FS_Close(f);
+
+	if (loadedWPs < fileWPs)
+	{
+		// once per file, not once per waypoint left out. The links to those go too: a bot took such a link as his next
+		// waypoint and read past the end of gWPArray (ai_main.c, the shorter-route check)
+		trap->Print(S_COLOR_RED "ERROR: Waypoint limit reached: %s has %i waypoints, only the first %i are loaded (limit %i)\n",
+			routePath, fileWPs, loadedWPs, MAX_WPARRAY_SIZE);
+		for (int w = 0; w < gWPNum; w++)
+		{
+			int kept = 0;
+			for (int n = 0; n < gWPArray[w]->neighbornum; n++)
+			{
+				if (gWPArray[w]->neighbors[n].num < gWPNum)
+				{
+					gWPArray[w]->neighbors[kept++] = gWPArray[w]->neighbors[n];
+				}
+			}
+			gWPArray[w]->neighbornum = kept;
+		}
+	}
 
 	CalculateSiegeGoals();
 	CalculateWeightGoals();
@@ -2326,7 +2357,8 @@ static void FlagObjects(void)
 		oFlagBlue = flagBlue;
 		eFlagBlue = flag_blue;
 	}
-}// ------------------------------------------------------------
+}
+// ------------------------------------------------------------
 // SavePathData
 // Saves all waypoint data to a .wnt file.
 // Modernized to avoid massive stack allocation.
@@ -2365,8 +2397,10 @@ static int SavePathData(const char* filename)
 
 	// ------------------------------------------------------------
 	// Allocate large buffer on heap instead of stack
+	// (temporary, as JKA had it: B_Free gives nothing back to the BG pool, so every save kept the whole buffer until
+	// the next map - 2026-12-12, with the buffer now 1 MB)
 	// ------------------------------------------------------------
-	char* fileString = (char*)B_Alloc(WPARRAY_BUFFER_SIZE);
+	char* fileString = (char*)B_TempAlloc(WPARRAY_BUFFER_SIZE);
 	if (fileString == NULL)
 	{
 		trap->Print(S_COLOR_RED "ERROR: Could not allocate memory for route buffer\n");
@@ -2383,7 +2417,7 @@ static int SavePathData(const char* filename)
 	{
 		trap->FS_Close(f);
 		B_TempFree(4096);
-		B_Free(fileString);
+		B_TempFree(WPARRAY_BUFFER_SIZE);
 		return 0;
 	}
 
@@ -2528,7 +2562,7 @@ static int SavePathData(const char* filename)
 
 	// Cleanup
 	B_TempFree(4096);
-	B_Free(fileString);
+	B_TempFree(WPARRAY_BUFFER_SIZE);
 
 	trap->FS_Close(f);
 

@@ -3,11 +3,11 @@
 Copyright (C) 1999 - 2005, Id Software, Inc.
 Copyright (C) 2000 - 2013, Raven Software, Inc.
 Copyright (C) 2001 - 2013, Activision, Inc.
-Copyright (C) 2013 - 2015, SerenityJediEngine2027 contributors
+Copyright (C) 2013 - 2015, OpenJK contributors
 
-This file is part of the SerenityJediEngine2027 source code.
+This file is part of the OpenJK source code.
 
-SerenityJediEngine2027 is free software; you can redistribute it and/or modify it
+OpenJK is free software; you can redistribute it and/or modify it
 under the terms of the GNU General Public License version 2 as
 published by the Free Software Foundation.
 
@@ -88,23 +88,26 @@ extern cvar_t* j_sensitivity;
 static void IN_UseGivenForce()
 {
 	const char* c = Cmd_Argv(1);
-	int forceNum = 0;
+	int force_num = 0;
 	int genCmdNum = 0;
 
 	if (c)
 	{
-		forceNum = atoi(c);
+		force_num = atoi(c);
 	}
 	else
 	{
 		return;
 	}
 
-	switch (forceNum)
+	switch (force_num)
 	{
+#ifndef JK2_MODE
 	case FP_DRAIN:
 		genCmdNum = GENCMD_FORCE_DRAIN;
 		break;
+#endif // !JK2_MODE
+
 	case FP_PUSH:
 		genCmdNum = GENCMD_FORCE_THROW;
 		break;
@@ -123,6 +126,8 @@ static void IN_UseGivenForce()
 	case FP_LIGHTNING:
 		genCmdNum = GENCMD_FORCE_LIGHTNING;
 		break;
+
+#ifndef JK2_MODE
 	case FP_RAGE:
 		genCmdNum = GENCMD_FORCE_RAGE;
 		break;
@@ -135,14 +140,11 @@ static void IN_UseGivenForce()
 	case FP_SEE:
 		genCmdNum = GENCMD_FORCE_SEEING;
 		break;
-	case FP_HEAL:
-		genCmdNum = GENCMD_FORCE_HEAL;
+	case FP_DESTRUCTION:
+		genCmdNum = GENCMD_FORCE_DESTRUCTION;
 		break;
 	case FP_STASIS:
 		genCmdNum = GENCMD_FORCE_STASIS;
-		break;
-	case FP_DESTRUCTION:
-		genCmdNum = GENCMD_FORCE_DESTRUCTION;
 		break;
 	case FP_GRASP:
 		genCmdNum = GENCMD_FORCE_GRASP;
@@ -156,9 +158,6 @@ static void IN_UseGivenForce()
 	case FP_DARK_STASIS:
 		genCmdNum = GENCMD_FORCE_DARK_STASIS;
 		break;
-	case FP_PROJECTION:
-		genCmdNum = GENCMD_FORCE_PROJECTION;
-		break;
 	case FP_BLAST:
 		genCmdNum = GENCMD_FORCE_BLAST;
 		break;
@@ -168,11 +167,13 @@ static void IN_UseGivenForce()
 	case FP_DEADLYSIGHT:
 		genCmdNum = GENCMD_FORCE_DEADLYSIGHT;
 		break;
-	case FP_INSANITY:
-		genCmdNum = GENCMD_FORCE_INSANITY;
+	case FP_PROJECTION:
+		genCmdNum = GENCMD_FORCE_PROJECTION;
 		break;
-	case FP_BLINDING:
-		genCmdNum = GENCMD_FORCE_BLINDING;
+#endif // !JK2_MODE
+
+	case FP_HEAL:
+		genCmdNum = GENCMD_FORCE_HEAL;
 		break;
 	default:
 		assert(0);
@@ -366,7 +367,6 @@ static void IN_MoveleftDown() { IN_KeyDown(&in_moveleft); }
 static void IN_MoveleftUp() { IN_KeyUp(&in_moveleft); }
 static void IN_MoverightDown() { IN_KeyDown(&in_moveright); }
 static void IN_MoverightUp() { IN_KeyUp(&in_moveright); }
-
 static void IN_SpeedDown() { IN_KeyDown(&in_speed); }
 static void IN_SpeedUp() { IN_KeyUp(&in_speed); }
 static void IN_StrafeDown() { IN_KeyDown(&in_strafe); }
@@ -410,18 +410,18 @@ static void IN_Button4Down() { IN_KeyDown(&in_buttons[4]); }
 static void IN_Button4Up() { IN_KeyUp(&in_buttons[4]); }
 static void IN_Button5Down() { IN_KeyDown(&in_buttons[5]); }
 static void IN_Button5Up() { IN_KeyUp(&in_buttons[5]); }
-void IN_Button6Down() { IN_KeyDown(&in_buttons[6]); }
-void IN_Button6Up() { IN_KeyUp(&in_buttons[6]); }
+static void IN_Button6Down() { IN_KeyDown(&in_buttons[6]); }
+static void IN_Button6Up() { IN_KeyUp(&in_buttons[6]); }
 static void IN_Button7Down() { IN_KeyDown(&in_buttons[7]); }
 static void IN_Button7Up() { IN_KeyUp(&in_buttons[7]); }
 static void IN_Button8Down() { IN_KeyDown(&in_buttons[8]); }
 static void IN_Button8Up() { IN_KeyUp(&in_buttons[8]); }
 static void IN_Button9Down() { IN_KeyDown(&in_buttons[9]); }
 static void IN_Button9Up() { IN_KeyUp(&in_buttons[9]); }
-void IN_Button10Down() { IN_KeyDown(&in_buttons[10]); }
-void IN_Button10Up() { IN_KeyUp(&in_buttons[10]); }
-void IN_Button11Down() { IN_KeyDown(&in_buttons[11]); }
-void IN_Button11Up() { IN_KeyUp(&in_buttons[11]); }
+static void IN_Button10Down() { IN_KeyDown(&in_buttons[10]); }
+static void IN_Button10Up() { IN_KeyUp(&in_buttons[10]); }
+static void IN_Button11Down() { IN_KeyDown(&in_buttons[11]); }
+static void IN_Button11Up() { IN_KeyUp(&in_buttons[11]); }
 static void IN_Button12Down() { IN_KeyDown(&in_buttons[12]); }
 static void IN_Button12Up() { IN_KeyUp(&in_buttons[12]); }
 static void IN_Button13Down() { IN_KeyDown(&in_buttons[13]); }
@@ -430,7 +430,6 @@ static void IN_Button14Down() { IN_KeyDown(&in_buttons[14]); }
 static void IN_Button14Up() { IN_KeyUp(&in_buttons[14]); }
 static void IN_Button15Down() { IN_KeyDown(&in_buttons[15]); }
 static void IN_Button15Up() { IN_KeyUp(&in_buttons[15]); }
-
 static void IN_Button16Down() { IN_KeyDown(&in_buttons[16]); }
 static void IN_Button16Up() { IN_KeyUp(&in_buttons[16]); }
 static void IN_Button17Down() { IN_KeyDown(&in_buttons[17]); }
@@ -460,6 +459,8 @@ cvar_t* cl_run;
 
 cvar_t* cl_anglespeedkey;
 
+static qboolean CL_VehicleKeyYaw(); // (2026-12-12) below
+
 /*
 ================
 CL_AdjustAngles
@@ -480,7 +481,8 @@ static void CL_AdjustAngles()
 		speed = 0.001 * cls.frametime;
 	}
 
-	if (!in_strafe.active)
+	// (2026-12-12) a modern vehicle: the turn keys turn at its own turn rate (CL_VehicleKeyYaw), as MP
+	if (!in_strafe.active && !CL_VehicleKeyYaw())
 	{
 		if (cl_keyYawScale > 0.0f)
 		{
@@ -613,7 +615,6 @@ void CL_JoystickEvent(const int axis, const int value, int time)
 CL_JoystickMove
 =================
 */
-
 static void CL_JoystickMove(usercmd_t* cmd)
 {
 	float	anglespeed = 0.0f;
@@ -747,37 +748,6 @@ static cvar_t* cl_fighterPilot;
 static cvar_t* in_padStickKeysOff;
 static constexpr float FIGHTER_PAD_THROTTLE = 0.25f; // left stick part up / down that works the throttle
 
-/*
-=================
-CL_SpeederPadMove
-
-(2026-12-03) controller riding for ground vehicles: swoops, speeder bikes and riding animals (cl_speederPad 1).
-A ground vehicle faces where its rider looks. Before this the sticks only pressed keys there: the left stick's left /
-right was a strafe, and a short flick of it (under 0.3 s: easy with a stick that crosses its dead zone while going
-diagonal) started a strafe ram, which locks the steering until it ends, so turning while accelerating broke.
-Now, as arcade racers / Battlefront's speeder bikes: left stick left / right steers (deg/s at full deflection,
-cl_speederPadYawRate, eased in and out over cl_speederPadSteerEase ms so the bike does not twitch), left stick up /
-down = throttle / brake and reverse, right stick = look (left / right steers too, up / down pitches the aim,
-cl_speederPadLookRate). The dead zone and curve are the fighter pad's (cl_fighterPadDeadzone / Expo / Invert).
-The sticks press no keys meanwhile (in_padStickKeysOff); strafe and the strafe ram stay on the strafe keys (the d-pad
-when bound), the buttons work as before.
-=================
-*/
-static cvar_t* cl_speederPad;
-static cvar_t* cl_speederPadYawRate;
-static cvar_t* cl_speederPadLookRate;
-static cvar_t* cl_speederPadSteerEase;
-static cvar_t* cl_speederPilot;
-static float speederPadSteer = 0.0f; // the eased steering, -1 .. 1
-
-static qboolean CL_SpeederPadActive(void)
-{
-	return static_cast<qboolean>(cl_speederPad && cl_speederPad->integer
-		&& cl_speederPilot->integer
-		&& cls.state == CA_ACTIVE
-		&& !(Key_GetCatcher() & (KEYCATCH_UI | KEYCATCH_CONSOLE)));
-}
-
 static qboolean CL_FighterPadActive()
 {
 	return static_cast<qboolean>(cl_fighterPad && cl_fighterPad->integer
@@ -787,10 +757,13 @@ static qboolean CL_FighterPadActive()
 		&& !(Key_GetCatcher() & (KEYCATCH_UI | KEYCATCH_CONSOLE)));
 }
 
-// while a controller flies a fighter its sticks press no keys (sdl_input.cpp); every frame, also when not connected
+static qboolean CL_VehiclePadActive(); // (2026-12-12) below
+
+// while a controller flies a fighter (or pilots a modern vehicle) its sticks press no keys (sdl_input.cpp); every
+// frame, also when not connected
 static void CL_FighterPadKeys()
 {
-	const int off = CL_FighterPadActive() || CL_SpeederPadActive() ? 1 : 0;
+	const int off = CL_FighterPadActive() || CL_VehiclePadActive() ? 1 : 0;
 
 	if (in_padStickKeysOff && in_padStickKeysOff->integer != off)
 	{
@@ -869,17 +842,168 @@ static void CL_FighterPadMove(usercmd_t* cmd)
 	}
 }
 
-static void CL_SpeederPadMove(usercmd_t* cmd)
-{
-	float stick[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-	float lx = 0.0f, ly = 0.0f, rx = 0.0f, ry = 0.0f;
+/*
+=================
+CL_VehicleModernMove
 
-	if (!CL_SpeederPadActive())
+(2026-12-12) g_vehicleModernControls, as MP (codemp/client/cl_input.cpp): the pilot of a modern swoop / speeder,
+animal or walker steers the same way with every input. The cgame tells the vehicle's top turn rate at its speed now
+(cl_vehiclePilot "<deg/s> <1: has a boost, 2: a fighter>", "0": none); the vehicle turns toward the view at that rate
+(SpeederNPC.cpp, AnimalNPC.cpp, WalkerNPC.cpp), so:
+- mouse: as before, the view
+- keys: +left / +right turn the view at the vehicle's turn rate (cl_vehicleKeyTurn 1; 0: as before), a turn starting
+  at 35 % and coming up to all of it over cl_vehicleKeyEaseIn msec, so a tap corrects a little; forward / back /
+  strafe always at full (the walk key does not halve the throttle; an animal or a walker still walks with it, as
+  before); fighters: the keys only (a controller there is the fighter pad above)
+- controller (cl_vehiclePad 1): the right stick turns the view at a rate - full deflection = the vehicle's turn rate x
+  cl_vehiclePadYawScale, pitch at cl_fighterPadPitchRate, the fighter pad's round dead zone (cl_fighterPadDeadzone)
+  and a curve of its own (cl_vehiclePadExpo) for fine steering; the left stick up / down = throttle / brake in
+  proportion, left / right = strafe and lean in proportion (dead zone, then straight; a diagonal gives both in full);
+  the left trigger (+speed) = the boost (the vehicle's own boost button, +altattack, with its own rules). Meanwhile the
+  sticks press no keys. cl_fighterPadSim "lx ly rx ry" (cheat protected) stands in for the sticks, for a scripted test
+  without a controller.
+Old handling (g_vehicleModernControls 0, cl_vehiclePilot "0"): nothing here changes anything.
+=================
+*/
+static cvar_t* cl_vehiclePilot;
+static cvar_t* cl_vehicleKeyTurn;
+static cvar_t* cl_vehicleKeyEaseIn;
+static cvar_t* cl_vehiclePad;
+static cvar_t* cl_vehiclePadYawScale;
+static cvar_t* cl_vehiclePadExpo;
+static constexpr int VEHICLE_PAD_BOOST = 1;
+static constexpr int VEHICLE_PAD_FIGHTER = 2;
+static constexpr float VEHICLE_KEY_EASE_START = 0.35f; // the part of its rate a key turn starts at
+static constexpr int VEHICLE_KEY_TURN_GAP = 120; // msec without turning after which the next turn is a new one
+
+// the turn rate (deg/s) of the modern vehicle the player pilots, 0: none; *flags: VEHICLE_PAD_*
+static float CL_VehicleModernRate(int* flags)
+{
+	float rate = 0.0f;
+	int f = 0;
+
+	if (flags)
 	{
-		speederPadSteer = 0.0f;
+		*flags = 0;
+	}
+	if (!cl_vehiclePilot || cls.state != CA_ACTIVE || !cl.frame.valid || !cl.frame.ps.m_iVehicleNum
+		|| sscanf(cl_vehiclePilot->string, "%f %d", &rate, &f) < 1 || rate <= 0.0f)
+	{
+		return 0.0f;
+	}
+	if (flags)
+	{
+		*flags = f;
+	}
+	return rate;
+}
+
+// the turn keys in a modern vehicle: qtrue when they turned the view here (CL_AdjustAngles skips its own yaw then)
+static qboolean CL_VehicleKeyYaw()
+{
+	static int turnStart = 0;
+	static int turnTime = 0;
+	const float rate = CL_VehicleModernRate(nullptr);
+
+	if (rate <= 0.0f || !cl_vehicleKeyTurn->integer || in_strafe.active)
+	{
+		return qfalse;
+	}
+	if (cls.realtime < turnTime)
+	{
+		turnTime = turnStart = 0;
+	}
+	if (in_left.active || in_right.active)
+	{
+		if (cls.realtime - turnTime > VEHICLE_KEY_TURN_GAP)
+		{
+			turnStart = cls.realtime;
+		}
+		turnTime = cls.realtime;
+	}
+	float frac = 1.0f;
+	if (cl_vehicleKeyEaseIn->value > 0.0f)
+	{
+		float eased = static_cast<float>(cls.realtime - turnStart) / cl_vehicleKeyEaseIn->value;
+		if (eased > 1.0f)
+		{
+			eased = 1.0f;
+		}
+		frac = VEHICLE_KEY_EASE_START + (1.0f - VEHICLE_KEY_EASE_START) * eased;
+	}
+	const float step = frac * rate * 0.001f * cls.frametime;
+	cl.viewangles[YAW] -= step * CL_KeyState(&in_right);
+	cl.viewangles[YAW] += step * CL_KeyState(&in_left);
+	return qtrue;
+}
+
+static qboolean CL_VehiclePadActive()
+{
+	int flags = 0;
+
+	return static_cast<qboolean>(cl_vehiclePad && cl_vehiclePad->integer && CL_VehicleModernRate(&flags) > 0.0f
+		&& !(flags & VEHICLE_PAD_FIGHTER) && !(Key_GetCatcher() & (KEYCATCH_UI | KEYCATCH_CONSOLE)));
+}
+
+// the left stick: the round dead zone, then straight (no curve), stretched from the round gate to a square one, so the
+// stick pushed all the way to a diagonal gives the full throttle and the full strafe (not 71 % of each): -1 .. 1 per axis
+static void CL_VehiclePadStickSquare(const float x, const float y, float* outX, float* outY)
+{
+	const float dead = Com_Clamp(0.0f, 0.9f, cl_fighterPadDeadzone->value);
+	const float mag = sqrtf(x * x + y * y);
+
+	if (mag <= dead)
+	{
+		*outX = *outY = 0.0f;
+		return;
+	}
+	const float m = ((mag > 1.0f ? 1.0f : mag) - dead) / (1.0f - dead);
+	const float ux = x / mag;
+	const float uy = y / mag;
+	const float edge = fabsf(ux) > fabsf(uy) ? fabsf(ux) : fabsf(uy); // 1 along an axis, 0.71 on a diagonal
+	*outX = ux / edge * m;
+	*outY = uy / edge * m;
+}
+
+// the right stick (steering): the round dead zone and its own response curve (cl_vehiclePadExpo): -1 .. 1 per axis
+static void CL_VehiclePadStickCurve(const float x, const float y, float* outX, float* outY)
+{
+	const float dead = Com_Clamp(0.0f, 0.9f, cl_fighterPadDeadzone->value);
+	const float mag = sqrtf(x * x + y * y);
+
+	if (mag <= dead)
+	{
+		*outX = *outY = 0.0f;
+		return;
+	}
+	float m = ((mag > 1.0f ? 1.0f : mag) - dead) / (1.0f - dead);
+	m = powf(m, Com_Clamp(1.0f, 4.0f, cl_vehiclePadExpo->value));
+	*outX = x / mag * m;
+	*outY = y / mag * m;
+}
+
+static void CL_VehicleModernMove(usercmd_t* cmd)
+{
+	int flags = 0;
+	const float rate = CL_VehicleModernRate(&flags);
+
+	if (rate <= 0.0f)
+	{
 		return;
 	}
 
+	//keys: the throttle and the strafe at full (walking gave half)
+	if (!(in_speed.active ^ cl_run->integer))
+	{
+		cmd->forwardmove = ClampChar(cmd->forwardmove * 2);
+		cmd->rightmove = ClampChar(cmd->rightmove * 2);
+	}
+
+	if (!CL_VehiclePadActive())
+	{
+		return;
+	}
+	float stick[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	if (cl_fighterPadSim->string[0])
 	{
 		//test: fixed stick deflections
@@ -896,38 +1020,30 @@ static void CL_SpeederPadMove(usercmd_t* cmd)
 		}
 	}
 
+	//right stick: turn rate (curve for fine steering), full = the vehicle's own
+	float sx = 0.0f, sy = 0.0f;
 	const float dt = 0.001f * cls.frametime;
-	CL_FighterPadStick(stick[0], stick[1], &lx, &ly);
-	CL_FighterPadStick(stick[2], stick[3], &rx, &ry);
+	CL_VehiclePadStickCurve(stick[2], stick[3], &sx, &sy);
+	cl.viewangles[YAW] -= sx * rate * Com_Clamp(0.1f, 2.0f, cl_vehiclePadYawScale->value) * dt;
+	cl.viewangles[PITCH] += (cl_fighterPadInvert->integer ? -sy : sy) * cl_fighterPadPitchRate->value * dt;
 
-	//steering: either stick's left / right, eased
-	const float target = Com_Clamp(-1.0f, 1.0f, lx + rx);
-	if (cl_speederPadSteerEase->value > 0.0f)
+	//left stick: throttle / brake and strafe, in proportion
+	CL_VehiclePadStickSquare(stick[0], stick[1], &sx, &sy);
+	if (sy != 0.0f)
 	{
-		float k = dt * 1000.0f / cl_speederPadSteerEase->value;
-		if (k > 1.0f)
-		{
-			k = 1.0f;
-		}
-		speederPadSteer += (target - speederPadSteer) * k;
+		cmd->forwardmove = ClampChar(static_cast<int>(-sy * 127.0f));
 	}
-	else
+	if (sx != 0.0f)
 	{
-		speederPadSteer = target;
+		cmd->rightmove = ClampChar(static_cast<int>(sx * 127.0f));
 	}
-	cl.viewangles[YAW] -= speederPadSteer * cl_speederPadYawRate->value * dt;
 
-	//right stick up / down: aim
-	cl.viewangles[PITCH] += (cl_fighterPadInvert->integer ? -ry : ry) * cl_speederPadLookRate->value * dt;
-
-	//left stick up / down: throttle, brake and reverse
-	if (ly < -FIGHTER_PAD_THROTTLE)
+	//the left trigger (+speed): the vehicle's boost (with a controller only: on the keyboard +speed stays the walk key),
+	//not the walk button (an animal held at a walk once the boost ran out)
+	if (in_speed.active && flags & VEHICLE_PAD_BOOST && in_joystick && in_joystick->integer)
 	{
-		cmd->forwardmove = 127;
-	}
-	else if (ly > FIGHTER_PAD_THROTTLE)
-	{
-		cmd->forwardmove = -127;
+		cmd->buttons |= BUTTON_ALT_ATTACK;
+		cmd->buttons &= ~BUTTON_WALKING;
 	}
 }
 
@@ -997,21 +1113,21 @@ static void CL_MouseMove(usercmd_t* cmd)
 	if ((in_mlooking || cl_freelook->integer) && !in_strafe.active)
 	{
 		// VVFIXME - This is supposed to be a CVAR
-		constexpr float cl_pitch_sensitivity = 1.0f;
+		constexpr float cl_pitchSensitivity = 1.0f;
 		if (cl_mPitchOverride)
 		{
 			if (pitch > 0)
 			{
-				cl.viewangles[PITCH] += cl_mPitchOverride * my * cl_pitch_sensitivity;
+				cl.viewangles[PITCH] += cl_mPitchOverride * my * cl_pitchSensitivity;
 			}
 			else
 			{
-				cl.viewangles[PITCH] -= cl_mPitchOverride * my * cl_pitch_sensitivity;
+				cl.viewangles[PITCH] -= cl_mPitchOverride * my * cl_pitchSensitivity;
 			}
 		}
 		else
 		{
-			cl.viewangles[PITCH] += pitch * my * cl_pitch_sensitivity;
+			cl.viewangles[PITCH] += pitch * my * cl_pitchSensitivity;
 		}
 	}
 	else
@@ -1119,8 +1235,8 @@ static usercmd_t CL_CreateCmd()
 	// (2026-10-13) a controller flying a fighter
 	CL_FighterPadMove(&cmd);
 
-	// (2026-12-03) a controller riding a ground vehicle
-	CL_SpeederPadMove(&cmd);
+	// (2026-12-12) keys and a controller piloting a modern vehicle
+	CL_VehicleModernMove(&cmd);
 
 	// check to make sure the angles haven't wrapped
 	if (cl.viewangles[PITCH] - oldAngles[PITCH] > 90)
@@ -1242,45 +1358,33 @@ During normal gameplay, a client packet will contain something like:
 
 ===================
 */
-
-void CL_WritePacket(void)
+void CL_WritePacket()
 {
-	// ---------------------------------------------------------
-	// Do not send packets during cinematics
-	// ---------------------------------------------------------
-	if (cls.state == CA_CINEMATIC || CL_IsRunningInGameCinematic() == qtrue)
-	{
-		return;
-	}
-
-	// ---------------------------------------------------------
-	// Allocate packet buffer on heap (fixes 34 KB stack usage)
-	// ---------------------------------------------------------
-	byte* data = static_cast<byte*>(Z_Malloc(MAX_MSGLEN, TAG_TEMP_WORKSPACE, qfalse));
-	if (data == nullptr)
-	{
-		Com_Printf("CL_WritePacket: Failed to allocate packet buffer\n");
-		return;
-	}
-
 	msg_t buf;
-	MSG_Init(&buf, data, MAX_MSGLEN);
+	static byte data[MAX_MSGLEN];
+	int i = 0;
+	usercmd_t nullcmd;
 
-	// ---------------------------------------------------------
-	// Write any unacknowledged reliable commands
-	// ---------------------------------------------------------
-	for (int i = clc.reliableAcknowledge + 1; i <= clc.reliableSequence; i++)
+	// don't send anything if playing back a demo
+	//	if ( cls.state == CA_CINEMATIC )
+	if (cls.state == CA_CINEMATIC || CL_IsRunningInGameCinematic())
+	{
+		return;
+	}
+
+	MSG_Init(&buf, data, sizeof data);
+
+	// write any unacknowledged clientCommands
+	for (i = clc.reliableAcknowledge + 1; i <= clc.reliableSequence; i++)
 	{
 		MSG_WriteByte(&buf, clc_clientCommand);
 		MSG_WriteLong(&buf, i);
-
-		const int index = (i & (MAX_RELIABLE_COMMANDS - 1));
-		MSG_WriteString(&buf, clc.reliableCommands[index]);
+		MSG_WriteString(&buf, clc.reliableCommands[i & MAX_RELIABLE_COMMANDS - 1]);
 	}
 
-	// ---------------------------------------------------------
-	// Determine how many usercmds to send
-	// ---------------------------------------------------------
+	// we want to send all the usercmds that were generated in the last
+	// few packet, so even if a couple packets are dropped in a row,
+	// all the cmds will make it to the server
 	if (cl_packetdup->integer < 0)
 	{
 		Cvar_Set("cl_packetdup", "0");
@@ -1289,81 +1393,68 @@ void CL_WritePacket(void)
 	{
 		Cvar_Set("cl_packetdup", "5");
 	}
-
-	const int oldPacketNum =
-		(clc.netchan.outgoingSequence - 1 - cl_packetdup->integer) & PACKET_MASK;
-
+	const int oldPacketNum = clc.netchan.outgoingSequence - 1 - cl_packetdup->integer & PACKET_MASK;
 	int count = cl.cmdNumber - cl.packetCmdNumber[oldPacketNum];
-
 	if (count > MAX_PACKET_USERCMDS)
 	{
 		count = MAX_PACKET_USERCMDS;
 		Com_Printf("MAX_PACKET_USERCMDS\n");
 	}
-
-	// ---------------------------------------------------------
-	// Write usercmds
-	// ---------------------------------------------------------
 	if (count >= 1)
 	{
+		// begin a client move command
 		MSG_WriteByte(&buf, clc_move);
 
-		// Last reliable message received
+		// write the last reliable message we received
 		MSG_WriteLong(&buf, clc.serverCommandSequence);
 
-		// Current serverId
+		// write the current serverId so the server
+		// can tell if this is from the current gameState
 		MSG_WriteLong(&buf, cl.serverId);
 
-		// Current time
+		// write the current time
 		MSG_WriteLong(&buf, cls.realtime);
 
-		// Delta compression reference
-		if (cl_nodelta->integer != 0 || cl.frame.valid == qfalse)
+		// let the server know what the last messagenum we
+		// got was, so the next message can be delta compressed
+		// FIXME: this could just be a bit flag, with the message implicit
+		// from the unreliable ack of the netchan
+		if (cl_nodelta->integer || !cl.frame.valid)
 		{
-			MSG_WriteLong(&buf, -1);
+			MSG_WriteLong(&buf, -1); // no compression
 		}
 		else
 		{
 			MSG_WriteLong(&buf, cl.frame.messageNum);
 		}
 
-		// Current cmdNumber
+		// write the cmdNumber so the server can determine which ones it
+		// has already received
 		MSG_WriteLong(&buf, cl.cmdNumber);
 
-		// Number of commands
+		// write the command count
 		MSG_WriteByte(&buf, count);
 
-		// Write commands
-		usercmd_t nullcmd;
-		Com_Memset(&nullcmd, 0, sizeof(nullcmd));
-
+		// write all the commands, including the predicted command
+		memset(&nullcmd, 0, sizeof nullcmd);
 		const usercmd_t* oldcmd = &nullcmd;
-
-		for (int i = 0; i < count; i++)
+		for (i = 0; i < count; i++)
 		{
-			const int j = (cl.cmdNumber - count + i + 1) & CMD_MASK;
-			usercmd_t* cmd = &cl.cmds[j];
-
+			const int j = cl.cmdNumber - count + i + 1 & CMD_MASK;
+			const usercmd_t* cmd = &cl.cmds[j];
 			MSG_WriteDeltaUsercmd(&buf, oldcmd, cmd);
 			oldcmd = cmd;
 		}
 	}
 
-	// ---------------------------------------------------------
-	// Transmit packet
-	// ---------------------------------------------------------
-	const int packetNum = clc.netchan.outgoingSequence & PACKET_MASK;
-
-	cl.packetTime[packetNum] = cls.realtime;
-	cl.packetCmdNumber[packetNum] = cl.cmdNumber;
+	//
+	// deliver the message
+	//
+	const int packet_num = clc.netchan.outgoingSequence & PACKET_MASK;
+	cl.packetTime[packet_num] = cls.realtime;
+	cl.packetCmdNumber[packet_num] = cl.cmdNumber;
 	clc.lastPacketSentTime = cls.realtime;
-
 	Netchan_Transmit(&clc.netchan, buf.cursize, buf.data);
-
-	// ---------------------------------------------------------
-	// Free heap buffer
-	// ---------------------------------------------------------
-	Z_Free(data);
 }
 
 /*
@@ -1442,8 +1533,13 @@ void CL_InitInput()
 	Cmd_AddCommand("-force_lightning", IN_Button1Up);
 	Cmd_AddCommand("+useforce", IN_Button2Down); //use current force power
 	Cmd_AddCommand("-useforce", IN_Button2Up);
+#ifdef JK2_MODE
+	Cmd_AddCommand("+block", IN_Button3Down);//manual blocking
+	Cmd_AddCommand("-block", IN_Button3Up);
+#else
 	Cmd_AddCommand("+force_drain", IN_Button3Down); //force drain
 	Cmd_AddCommand("-force_drain", IN_Button3Up);
+#endif
 	Cmd_AddCommand("+walk", IN_Button4Down); //walking
 	Cmd_AddCommand("-walk", IN_Button4Up);
 	Cmd_AddCommand("+use", IN_Button5Down); //use object
@@ -1452,9 +1548,12 @@ void CL_InitInput()
 	Cmd_AddCommand("-force_grip", IN_Button6Up);
 	Cmd_AddCommand("+altattack", IN_Button7Down); //altattack
 	Cmd_AddCommand("-altattack", IN_Button7Up);
+#ifndef JK2_MODE
 	Cmd_AddCommand("+forcefocus", IN_Button8Down); //special saber attacks
 	Cmd_AddCommand("-forcefocus", IN_Button8Up);
-
+	Cmd_AddCommand("+block", IN_Button8Down); //manual blocking
+	Cmd_AddCommand("-block", IN_Button8Up);
+#endif
 	// (Bug 71, DH 2026-12-01: these two were the wrong way round - BUTTON_REPULSE is button 9, BUTTON_FORCEGRASP is
 	// button 10 in q_shared.h, so +force_grasp did a repulse and +force_repulse a grasp)
 	Cmd_AddCommand("+force_grasp", IN_Button10Down);
@@ -1462,6 +1561,7 @@ void CL_InitInput()
 
 	Cmd_AddCommand("+force_repulse", IN_Button9Down);
 	Cmd_AddCommand("-force_repulse", IN_Button9Up);
+
 	Cmd_AddCommand("+force_strike", IN_Button11Down);
 	Cmd_AddCommand("-force_strike", IN_Button11Up);
 
@@ -1474,11 +1574,7 @@ void CL_InitInput()
 
 	Cmd_AddCommand("+force_blast", IN_ForceBlastDown);
 	Cmd_AddCommand("-force_blast", IN_ForceBlastUp);
-	Cmd_AddCommand("+force_insanity", IN_Button15Down);
-	Cmd_AddCommand("-force_insanity", IN_Button15Up);
 
-	Cmd_AddCommand("+force_blinding", IN_Button16Down);
-	Cmd_AddCommand("-force_blinding", IN_Button16Up);
 	Cmd_AddCommand("+force_projection", IN_ForceProjectionDown);
 	Cmd_AddCommand("-force_projection", IN_ForceProjectionUp);
 
@@ -1514,15 +1610,15 @@ void CL_InitInput()
 	Cmd_AddCommand("-button14", IN_Button14Up);
 	Cmd_AddCommand("+button15", IN_Button15Down);
 	Cmd_AddCommand("-button15", IN_Button15Up);
-	Cmd_AddCommand("+button16", IN_Button16Down); //free
+	Cmd_AddCommand("+button16", IN_Button16Down);
 	Cmd_AddCommand("-button16", IN_Button16Up);
-	Cmd_AddCommand("+button17", IN_Button17Down); //free
+	Cmd_AddCommand("+button17", IN_Button17Down);
 	Cmd_AddCommand("-button17", IN_Button17Up);
-	Cmd_AddCommand("+button18", IN_Button18Down); //free
+	Cmd_AddCommand("+button18", IN_Button18Down);
 	Cmd_AddCommand("-button18", IN_Button18Up);
-	Cmd_AddCommand("+button19", IN_Button19Down); //free
+	Cmd_AddCommand("+button19", IN_Button19Down);
 	Cmd_AddCommand("-button19", IN_Button19Up);
-	Cmd_AddCommand("+button20", IN_Button20Down); //free
+	Cmd_AddCommand("+button20", IN_Button20Down);
 	Cmd_AddCommand("-button20", IN_Button20Up);
 
 	// can add up to button31 this just brings the number of available binds up to par with MP
@@ -1543,11 +1639,13 @@ void CL_InitInput()
 	cl_fighterPadInvert = Cvar_Get("cl_fighterPadInvert", "0", CVAR_ARCHIVE); // 1 = stick up pitches down
 	cl_fighterPadSim = Cvar_Get("cl_fighterPadSim", "", CVAR_CHEAT | CVAR_TEMP); // test: "lx ly rx ry", -1 .. 1, y down
 	cl_fighterPilot = Cvar_Get("cl_fighterPilot", "0", CVAR_ROM | CVAR_TEMP); // set by the cgame
-	// (2026-12-03) a controller riding a ground vehicle (CL_SpeederPadMove)
-	cl_speederPad = Cvar_Get("cl_speederPad", "1", CVAR_ARCHIVE);
-	cl_speederPadYawRate = Cvar_Get("cl_speederPadYawRate", "140", CVAR_ARCHIVE); // deg/s at full deflection
-	cl_speederPadLookRate = Cvar_Get("cl_speederPadLookRate", "90", CVAR_ARCHIVE); // aim up / down, deg/s
-	cl_speederPadSteerEase = Cvar_Get("cl_speederPadSteerEase", "120", CVAR_ARCHIVE); // ms, 0 = none
-	cl_speederPilot = Cvar_Get("cl_speederPilot", "0", CVAR_ROM | CVAR_TEMP); // set by the cgame
 	in_padStickKeysOff = Cvar_Get("in_padStickKeysOff", "0", CVAR_ROM | CVAR_TEMP);
+
+	// (2026-12-12) keys and a controller piloting a modern vehicle (CL_VehicleModernMove), as MP
+	cl_vehiclePilot = Cvar_Get("cl_vehiclePilot", "0", CVAR_ROM | CVAR_TEMP); // set by the cgame: "<deg/s> <flags>"
+	cl_vehicleKeyTurn = Cvar_Get("cl_vehicleKeyTurn", "1", CVAR_ARCHIVE); // 1 = the turn keys turn at the vehicle's rate
+	cl_vehicleKeyEaseIn = Cvar_Get("cl_vehicleKeyEaseIn", "250", CVAR_ARCHIVE); // msec from 35 % to the full key turn
+	cl_vehiclePad = Cvar_Get("cl_vehiclePad", "1", CVAR_ARCHIVE); // 1 = analog sticks in a modern vehicle
+	cl_vehiclePadYawScale = Cvar_Get("cl_vehiclePadYawScale", "1", CVAR_ARCHIVE); // right stick full = this x the turn rate
+	cl_vehiclePadExpo = Cvar_Get("cl_vehiclePadExpo", "1.5", CVAR_ARCHIVE); // right stick curve: 1 = linear, more = finer
 }

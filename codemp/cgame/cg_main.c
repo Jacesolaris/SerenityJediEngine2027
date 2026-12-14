@@ -161,10 +161,26 @@ static void C_GetLerpData(void)
 	}
 }
 
+// while > 0, the effects' traces (a line's end, the effects engine's FX_ORG2_FROM_TRACE) go no further than this: a trip
+// mine's beam is drawn as far as the game's reaches (cg_ents.c)
+float cg_fxTraceMax = 0.0f;
+
 static void C_Trace(void)
 {
 	TCGTrace* td = &cg.sharedBuffer.trace;
+	vec3_t dir = { 0 };
+
+	VectorSubtract(td->mEnd, td->mStart, dir);
+	if (cg_fxTraceMax > 0.0f && VectorNormalize(dir) > cg_fxTraceMax)
+	{
+		VectorMA(td->mStart, cg_fxTraceMax, dir, td->mEnd);
+	}
 	CG_Trace(&td->mResult, td->mStart, td->mMins, td->mMaxs, td->mEnd, td->mSkipNumber, td->mMask);
+	if (cg_fxTraceMax > 0.0f && td->mResult.fraction >= 1.0f)
+	{
+		// (nothing there: the glow at its end faces back along it, as off a wall)
+		VectorScale(dir, -1, td->mResult.plane.normal);
+	}
 }
 
 static void C_G2Trace(void)

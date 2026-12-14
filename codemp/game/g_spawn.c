@@ -1006,6 +1006,7 @@ Spawn an entity and fill in all of the level fields from
 level.spawnVars[], then call the class specfic spawn function
 ===================
 */
+extern void G_MissionStateSpawned(gentity_t* ent);
 void G_SpawnGEntityFromSpawnVars(qboolean inSubBSP)
 {
 	int i = 0;
@@ -1036,6 +1037,8 @@ void G_SpawnGEntityFromSpawnVars(qboolean inSubBSP)
 	// check for "notsingle" flag
 	if (level.gametype == GT_SINGLE_PLAYER)
 	{
+		// Missions: its place in the map, for a checkpoint's state (also when it is left out right below)
+		G_MissionStateSpawned(ent);
 		G_SpawnInt("notsingle", "0", &i);
 		if (i)
 		{

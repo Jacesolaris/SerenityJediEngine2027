@@ -2629,6 +2629,7 @@ void G_LimbFeet(const gentity_t* ent)
 	}
 }
 
+extern qboolean G_SaberSlicePieceRagStart(gentity_t* piece);
 void LimbThink(gentity_t* ent)
 {
 	//FIXME: just use object thinking?
@@ -2839,7 +2840,6 @@ void LimbThink(gentity_t* ent)
 			//VectorClear( ent->s.apos.trDelta );
 
 			// SJE 2026-12-02: a saber cut piece ragdolls from here on, as it lies (no turn to lie flat)
-			extern qboolean G_SaberSlicePieceRagStart(gentity_t * piece);
 			if (ent->count == -1)
 			{
 				VectorCopy(ent->currentAngles, ent->s.apos.trBase);

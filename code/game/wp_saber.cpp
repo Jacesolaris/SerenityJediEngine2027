@@ -13017,6 +13017,7 @@ qboolean manual_meleeblocking(const gentity_t* defender) //Is this guy blocking 
 	const qboolean is_sprinting = ((defender->client->ps.PlayerEffectFlags & 1 << PEF_SPRINTING) != 0) ? qtrue : qfalse;
 
 	if (defender->client->ps.weapon == WP_MELEE
+		&& !defender->client->ps.m_iVehicleNum // no melee block stance on a vehicle (a rider keeps his fists there)
 		&& (!(defender->client->buttons & BUTTON_WALKING))
 		&& defender->client->buttons & BUTTON_BLOCK
 		&& !PM_KickMove(defender->client->ps.saberMove)

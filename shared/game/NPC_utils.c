@@ -2489,6 +2489,8 @@ extern stringID_table_t BSETTable[];
 // the entity whose death script was asked for last (g_combat.c G_Damage: a die function that runs it itself - player_die,
 // a breakable's, the E-Web's - is not followed by a second run)
 int g_deathScriptEnt = -1;
+extern void G_MissionNoteScript(int entNum, const char* script);
+extern qboolean G_MissionReplayBlocksScript(const char* script);
 
 qboolean G_ActivateBehavior(gentity_t* self, const int bset)
 {
@@ -2522,9 +2524,6 @@ qboolean G_ActivateBehavior(gentity_t* self, const int bset)
 	}
 	else
 	{
-		extern void G_MissionNoteScript(int entNum, const char* script);
-		extern qboolean G_MissionReplayBlocksScript(const char* script);
-
 		G_MissionNoteScript(self->s.number, bs_name); // (Missions: the script a cutscene comes from, g_target.c)
 		if (G_MissionReplayBlocksScript(bs_name))
 		{

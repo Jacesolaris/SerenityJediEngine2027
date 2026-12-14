@@ -353,6 +353,7 @@ qboolean G_OutcastMapNow(void)
 
 extern void G_FighterRoute_Load(void);
 extern void Pilot_Reset(void);
+extern qboolean G_MissionCheckpointLevelStart(void);
 void G_InitGame(int levelTime, int randomSeed, int restart)
 {
 	int i = 0;
@@ -768,6 +769,12 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 
 	// general initialization
 	G_FindTeams();
+
+	if (level.gametype == GT_SINGLE_PLAYER)
+	{
+		// Missions: a map start that goes back to a checkpoint gets its reached checkpoints done (g_target.c)
+		G_MissionCheckpointLevelStart();
+	}
 
 	G_FighterRoute_Load(); // the ships' route on a space map, the AI pilots' bookkeeping (ai_fighter.c)
 	Pilot_Reset(); // the swoop pilots' bookkeeping (AI_Vehicle.c)
@@ -4491,6 +4498,11 @@ qboolean G_PointInBounds(vec3_t point, vec3_t mins, vec3_t maxs);
 extern qboolean inGameCinematic;
 extern void UpdatePlayerScriptTarget(void);
 extern void UpdatePlayerCameraPos(void);
+extern qboolean G_IsMission(void);
+extern void G_MissionSoloThink(void); // (Missions: a solo player watches the cutscenes, g_ICARUScb.c)
+extern void G_MissionSkipThink(void); // (Missions: a skip script's movers go through the players, g_ICARUScb.c)
+extern void G_MissionMaintainScripts(const gentity_t* ent); // (Missions: a player's scripts, which may be a skip's)
+extern void G_MissionStandInsThink(void);
 int g_siegeRespawnCheck = 0;
 int g_ffaRespawnTimerCheck = 0;
 void SetMoverState(gentity_t* ent, moverState_t moverState, int time);
@@ -4535,6 +4547,7 @@ static qboolean G_SprintReallyMoves(const gentity_t* ent)
 extern void WP_RagHeldExpire(void);
 extern void G_FighterRoute_Frame(void);
 extern void Pilot_Update(void);
+extern void G_MissionStateThink(void);
 void G_RunFrame(const int levelTime)
 {
 	int i = 0;
@@ -4556,6 +4569,11 @@ void G_RunFrame(const int levelTime)
 	{
 		//don't update the game world if an ROQ files is running.
 		return;
+	}
+	if (G_IsMission())
+	{
+		G_MissionSoloThink(); // (after md_soloGame is counted, before any script runs)
+		G_MissionSkipThink(); // (a skip script's movers solid again once they stand and nobody is inside them)
 	}
 	if (level.gametype == GT_SIEGE &&
 		g_siegeRespawn.integer &&
@@ -5163,7 +5181,9 @@ void G_RunFrame(const int levelTime)
 			//total hack to let ICARUS know that dowaits on sound files have ended
 			ICARUS_SoundCheck(ent);
 
-			trap->ICARUS_MaintainTaskManager(ent->s.number);
+			G_MissionMaintainScripts(ent); // (ICARUS_MaintainTaskManager - Missions: is it a skip script's doing, g_ICARUScb.c)
+
+			//trap->ICARUS_MaintainTaskManager(ent->s.number);
 
 			G_RunClient(ent);
 			continue;
@@ -5203,6 +5223,10 @@ void G_RunFrame(const int levelTime)
 	SiegeCheckTimers();
 	UpdatePlayerScriptTarget();
 	UpdatePlayerCameraPos();
+	if (G_IsMission())
+	{
+		G_MissionStandInsThink(); // (in co-op a stand-in for the player is there for its scripts only)
+	}
 
 	if (DMSData.valid)
 	{
@@ -5245,6 +5269,9 @@ void G_RunFrame(const int levelTime)
 
 	G_MissionSquadThink(); // Missions: the squad's queue (g_cmds.c)
 	G_MissionSpawnTargetsThink(); // Missions: start spot targets that waited for the map's NPCs (g_target.c)
+	{
+		G_MissionStateThink(); // Missions: a checkpoint's state written / put back once more (g_missionstate.c)
+	}
 
 	// see if it is time to end the level
 	CheckExitRules();

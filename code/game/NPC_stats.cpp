@@ -410,33 +410,6 @@ extern void CG_RegisterClientRenderInfo(clientInfo_t* ci, const renderInfo_t* ri
 extern void CG_RegisterClientModels(int entityNum);
 extern void CG_RegisterNPCCustomSounds(clientInfo_t* ci);
 
-#ifdef CONVENIENT_ANIMATION_FILE_DEBUG_THING
-static void SpewDebugStuffToFile(animation_t* bgGlobalAnimations)
-{
-	char BGPAFtext[40000];
-	fileHandle_t f;
-	int i = 0;
-
-	gi.FS_FOpenFile("file_of_debug_stuff_SP.txt", &f, FS_WRITE);
-
-	if (!f)
-	{
-		return;
-	}
-
-	BGPAFtext[0] = 0;
-
-	while (i < MAX_ANIMATIONS)
-	{
-		strcat(BGPAFtext, va("%i %i\n", i, bgGlobalAnimations[i].frameLerp));
-		i++;
-	}
-
-	gi.FS_Write(BGPAFtext, strlen(BGPAFtext), f);
-	gi.FS_FCloseFile(f);
-}
-#endif
-
 static int CG_CheckAnimFrameForEventType(const animevent_t* animEvents, const int key_frame, const animEventType_t event_type,
 	const unsigned short modelIndex)
 {

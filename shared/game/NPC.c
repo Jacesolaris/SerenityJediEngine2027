@@ -5563,6 +5563,7 @@ Main NPC AI - called once per frame
 extern int AITime;
 #endif//	AI_TIMERS
 extern void G_ScriptHeldAnimThink(gentity_t* ent);
+extern qboolean G_MissionIntroHoldsEnt(const gentity_t* ent);
 
 void NPC_Think(gentity_t* self)
 {
@@ -5607,7 +5608,6 @@ void NPC_Think(gentity_t* self)
 	}
 
 	// (DH 2026-12-10) a SOLO game's intro is on the screen: an NPC that is not in it holds still until it ends
-	extern qboolean G_MissionIntroHoldsEnt(const gentity_t * ent);
 	if (d_npcfreeze.value || NPCS.NPC->r.svFlags & SVF_ICARUS_FREEZE || G_MissionIntroHoldsEnt(self))
 	{
 		//our AI is frozen.

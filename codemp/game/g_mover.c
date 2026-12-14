@@ -1001,6 +1001,41 @@ void Use_BinaryMover_Go(gentity_t* ent)
 	}
 }
 
+// Missions (g_missionstate.c): a map start that goes back to a checkpoint puts a door's team open or shut as it was
+// there (one on its way counts as where it goes), with its area portal as Use_BinaryMover_Go / Reached_BinaryMover
+// have it: open while the door is not shut. Not lifts (they go back after their wait anyway).
+void G_MissionDoorRestore(gentity_t* ent, const int state)
+{
+	gentity_t* master = ent->teammaster ? ent->teammaster : ent;
+	const int now = master->moverState;
+	const qboolean wasOpen = now == MOVER_POS2 || now == MOVER_1TO2 ? qtrue : qfalse;
+	const qboolean open = state == MOVER_POS2 || state == MOVER_1TO2 ? qtrue : qfalse;
+
+	if (open == wasOpen || G_DoorIsLift(master))
+	{
+		return;
+	}
+	MatchTeam(master, open ? MOVER_POS2 : MOVER_POS1, level.time);
+	for (gentity_t* slave = master; slave; slave = slave->teamchain)
+	{
+		slave->s.loopSound = 0;
+		slave->s.loopIsSoundset = qfalse;
+		if (slave->think == ReturnToPos1 && (!open || !(slave->spawnflags & MOVER_TOGGLE)))
+		{
+			slave->think = 0; // (open for good as in a mission, or shut; a door's spawn think is left to run)
+			slave->nextthink = 0;
+		}
+	}
+	if (now == MOVER_POS1 && open)
+	{
+		trap->AdjustAreaPortalState((sharedEntity_t*)master, qtrue);
+	}
+	else if (now != MOVER_POS1 && !open)
+	{
+		trap->AdjustAreaPortalState((sharedEntity_t*)master, qfalse);
+	}
+}
+
 void un_lock_doors(gentity_t* ent)
 {
 	//noise?
@@ -3098,6 +3133,21 @@ static void funcBBrushDie(gentity_t* self, gentity_t* inflictor, gentity_t* atta
 	}
 
 	funcBBrushDieGo(self);
+}
+
+// Missions (g_missionstate.c, a checkpoint's state): a breakable brush that was hit and breaks after its "delay"
+qboolean G_MissionBBrushDying(const gentity_t* ent)
+{
+	return ent->think == funcBBrushDieGo && ent->nextthink > level.time ? qtrue : qfalse;
+}
+
+// ... it breaks that much later again, firing its targets as then (the one who broke it is not known any more)
+void G_MissionBBrushResume(gentity_t* ent, const int ms)
+{
+	ent->takedamage = qfalse;
+	ent->enemy = ent;
+	ent->think = funcBBrushDieGo;
+	ent->nextthink = level.time + (ms > FRAMETIME ? ms : FRAMETIME);
 }
 
 void funcBBrushUse(gentity_t* self, gentity_t* other, gentity_t* activator)

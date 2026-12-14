@@ -2034,7 +2034,7 @@ int CG_Argc(void);
 
 void CG_StartMusic(qboolean bForceStart);
 
-void CG_UpdateCvars(void);
+extern float cg_fxTraceMax; // (while > 0: how far the effects' traces go, C_Trace - a trip mine's beam, cg_ents.c)
 
 void CG_ApplyWeather(void);
 void CG_WeatherCvarChanged(void);

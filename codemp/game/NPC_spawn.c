@@ -1330,6 +1330,22 @@ static qboolean NPC_SpotWouldTelefrag(const gentity_t* npc)
 	return qfalse;
 }
 
+/*
+Missions, co-op (2026-12-14): a script's stand-in for the player (NPC_type "player") does not wait for a player to
+leave its spot, and it kills nobody there. In SP the player is not solid while a cutscene runs (cg_camera.cpp
+CGCam_Enable), so the stand-in spawns right on him - most stand at the trigger that starts their cutscene. Here
+the cutscene plays out unseen and the players stay where they are, solid: the spawn waited, the script's affect()
+on the stand-in found nobody and that block was dropped for good (t2_rancor hurry1c: the rancor never woke, the
+map could not go on). The stand-in is hidden and solid to nobody in co-op anyway (g_ICARUScb.c
+G_MissionStandInsThink), so nobody gets stuck in it. A cutscene that is shown holds the players at its camera:
+nothing changes there.
+*/
+static qboolean NPC_MissionStandInUnseen(const gentity_t* ent)
+{
+	extern qboolean G_MissionSkipsCutscenes(void);
+	return ent->NPC_type && !Q_stricmp(ent->NPC_type, "player") && G_MissionSkipsCutscenes() ? qtrue : qfalse;
+}
+
 extern qboolean G_ValidSaberStyle(const gentity_t* ent, int saber_style);
 extern qboolean WP_SaberCanTurnOffSomeBlades(const saberInfo_t* saber);
 //--------------------------------------------------------------
@@ -1341,7 +1357,7 @@ void NPC_Begin(gentity_t* ent)
 
 	memset(&ucmd, 0, sizeof ucmd);
 
-	if (!(ent->spawnflags & SFB_NOTSOLID))
+	if (!(ent->spawnflags & SFB_NOTSOLID) && !NPC_MissionStandInUnseen(ent))
 	{
 		//No NPCs should telefrag
 		if (NPC_SpotWouldTelefrag(ent))
@@ -1563,7 +1579,7 @@ void NPC_Begin(gentity_t* ent)
 		{
 			//FIXME: should be a better way to check this
 		}
-		else
+		else if (!NPC_MissionStandInUnseen(ent)) // (in co-op a stand-in kills nobody at its spot: above)
 		{
 			g_kill_box(ent);
 		}
@@ -1941,9 +1957,20 @@ static qboolean NPC_SafeSpawn(const gentity_t* ent, const float safeRadius)
 	return qtrue;
 }
 
+extern void G_MissionStateNPCSpawned(const gentity_t* spawner, gentity_t* npc);
+extern qboolean G_MissionStateSpawnBlocked(const gentity_t* spawner);
 gentity_t* NPC_Spawn_Do(gentity_t* ent)
 {
 	vec3_t saveOrg = { 0 };
+
+	if (level.gametype == GT_SINGLE_PLAYER && ent->missionSpawnIndex > 0)
+	{
+		// Missions: a map start that went back to a checkpoint - what the map's start spawned then is there already
+		if (G_MissionStateSpawnBlocked(ent))
+		{
+			return NULL;
+		}
+	}
 
 	if (ent->spawnflags & 4096)
 	{
@@ -2334,6 +2361,12 @@ gentity_t* NPC_Spawn_Do(gentity_t* ent)
 	}
 
 	trap->LinkEntity((sharedEntity_t*)newent);
+
+	if (level.gametype == GT_SINGLE_PLAYER && ent->missionSpawnIndex > 0)
+	{
+		// Missions: whose NPC this is (a checkpoint's state brings it back from its spawner, g_missionstate.c)
+		G_MissionStateNPCSpawned(ent, newent);
+	}
 
 	if (!ent->use)
 	{

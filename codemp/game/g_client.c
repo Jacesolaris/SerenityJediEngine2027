@@ -4813,6 +4813,12 @@ qboolean G_MissionCharacterForce(gentity_t* ent)
 extern void G_MissionSpreadSpawn(const gentity_t* ent, const gentity_t* spot, vec3_t origin);
 extern void G_MissionPlayerVehicle(const gentity_t* ent, vec3_t origin, const vec3_t angles);
 extern qboolean G_MissionSpawnBesideTeam(const gentity_t* ent, vec3_t origin, vec3_t angles);
+extern void G_MissionStoryGearStart(gentity_t* ent, const gentity_t* spot);
+extern void G_MissionApplyLoadout(gentity_t* ent);
+extern qboolean G_MissionLateStart(const gentity_t* ent);
+extern void G_MissionStoryGearSpawn(gentity_t* ent, const gentity_t* spot);
+extern void G_MissionGiveMindTrick(gentity_t* ent);
+extern gentity_t* G_MissionSpawnPoint(const gentity_t* ent, vec3_t origin, vec3_t angles);
 void ClientSpawn(gentity_t* ent)
 {
 	int i = 0, index = 0, savesaber_num = ENTITYNUM_NONE, wDisable = 0, savedSiegeIndex = 0, maxHealth = 100;
@@ -5110,7 +5116,6 @@ void ClientSpawn(gentity_t* ent)
 	if (level.gametype == GT_SINGLE_PLAYER)
 	{
 		// a player who came along from the last map starts at its spawn target (g_target.c G_MissionSpawnPoint)
-		extern gentity_t* G_MissionSpawnPoint(const gentity_t * ent, vec3_t origin, vec3_t angles);
 		spawnPoint = G_MissionSpawnPoint(ent, spawn_origin, spawn_angles);
 		if (!spawnPoint && ent->r.svFlags & SVF_BOT)
 		{
@@ -7690,12 +7695,9 @@ spawn_done:
 	if (level.gametype == GT_SINGLE_PLAYER)
 	{
 		// g_missionStoryGear 1: SP's start weapons in place of his own, before what he brought is added (g_ICARUScb.c)
-		extern void G_MissionStoryGearStart(gentity_t * ent, const gentity_t * spot);
 		G_MissionStoryGearStart(ent, spawnPoint);
 		// Missions: the loadout he brought from the last map, on his first spawn here (g_target.c G_MissionApplyLoadout).
 		// Not if the map starts again for him (its first player came late): it waits for his spawn in that start.
-		extern void G_MissionApplyLoadout(gentity_t * ent);
-		extern qboolean G_MissionLateStart(const gentity_t * ent);
 		if (!G_MissionLateStart(ent))
 		{
 			G_MissionApplyLoadout(ent);
@@ -7707,10 +7709,8 @@ spawn_done:
 			ent->takedamage = qfalse;
 		}
 		// g_missionStoryGear 1: the story's gear (g_ICARUScb.c)
-		extern void G_MissionStoryGearSpawn(gentity_t * ent, const gentity_t * spot);
 		G_MissionStoryGearSpawn(ent, spawnPoint);
 		// and the mind trick this map's scripts gave (g_ICARUScb.c), also after a death
-		extern void G_MissionGiveMindTrick(gentity_t * ent);
 		G_MissionGiveMindTrick(ent);
 	}
 
