@@ -24,6 +24,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 //rww - mangled to work in server exe setting.
 
 #include "game/g_public.h"
+#include "game/bg_public.h"
 #include "server/server.h"
 #include "interface.h"
 #include "GameInterface.h"
@@ -37,6 +38,13 @@ entlist_t ICARUS_EntList;
 
 extern uint32_t Com_BlockChecksum(const void* buffer, int length);
 extern void Q3_DebugPrint(int level, const char* format, ...);
+
+const char* ICARUS_GetScriptDirectory(void)
+{
+	const int gametype = Cvar_VariableIntegerValue("g_gametype");
+	const int outcast = Cvar_VariableIntegerValue("com_outcast");
+	return Q3_SCRIPT_DIR_FOR_GAME(gametype, outcast);
+}
 
 int ICARUS_entFilter = -1;
 
@@ -382,16 +390,6 @@ bool ICARUS_RegisterScript(const char* name, qboolean bCalledDuringInterrogate /
 
 	length = qbIgnoreFileRead ? -1 : FS_ReadFile(newname, reinterpret_cast<void**>(&buffer));
 
-	// A script with no MP version (scriptsmp/) is read from the SP script folder (scripts/), as SP has it: MP's
-	// script folder holds the rewritten JA / JO campaign scripts, the MD missions' scripts are only in scripts/
-	// (2026-12-07). The camera() commands in SP scripts work in Missions (TaskManager Camera).
-	if (length <= 0 && !qbIgnoreFileRead && !Q_stricmpn(newname, "scriptsmp/", 10))
-	{
-		char spname[MAX_FILENAME_LENGTH];
-		Com_sprintf(spname, sizeof spname, "scripts/%s", newname + 10);
-		length = FS_ReadFile(spname, reinterpret_cast<void**>(&buffer));
-	}
-
 	if (length <= 0)
 	{
 		// File not found, but keep quiet during interrogate stage, because of stuff like BS_RUN_AND_SHOOT as scriptname
@@ -440,8 +438,7 @@ ICARUS_InterrogateScript
 -------------------------
 */
 
-// at this point the filename should have had the "scriptsmp" (Q3_SCRIPT_DIR) added to it (but not the IBI extension)
-//
+// At this point the filename should have the active script directory added (but not the IBI extension).
 static void ICARUS_InterrogateScript(const char* filename)
 {
 	CBlockStream stream;
@@ -453,18 +450,18 @@ static void ICARUS_InterrogateScript(const char* filename)
 
 	//////////////////////////////////
 	//
-	// ensure "scriptsmp" (Q3_SCRIPT_DIR), which will be missing if this was called recursively...
-	//
+	// Ensure the active script directory is present, including for recursively referenced scripts.
 	char sFilename[MAX_FILENAME_LENGTH];
 	// should really be MAX_QPATH (and 64 bytes instead of 1024), but this fits the rest of the code
+	const char* scriptDir = ICARUS_GetScriptDirectory();
 
-	if (!Q_stricmpn(filename, Q3_SCRIPT_DIR, strlen(Q3_SCRIPT_DIR)))
+	if (!Q_stricmpn(filename, scriptDir, strlen(scriptDir)))
 	{
 		Q_strncpyz(sFilename, filename, sizeof sFilename);
 	}
 	else
 	{
-		Q_strncpyz(sFilename, va("%s/%s", Q3_SCRIPT_DIR, filename), sizeof sFilename);
+		Q_strncpyz(sFilename, va("%s/%s", scriptDir, filename), sizeof sFilename);
 	}
 	//
 	//////////////////////////////////
@@ -648,7 +645,7 @@ static void ICARUS_PrecacheEnt(const sharedEntity_t* ent)
 		{
 			char newname[MAX_FILENAME_LENGTH];
 			//not a behavior set
-			Com_sprintf(newname, sizeof newname, "%s/%s", Q3_SCRIPT_DIR, ent->behaviorSet[i]);
+			Com_sprintf(newname, sizeof newname, "%s/%s", ICARUS_GetScriptDirectory(), ent->behaviorSet[i]);
 
 			//Precache this, and all internally referenced scripts
 			ICARUS_InterrogateScript(newname);

@@ -185,6 +185,7 @@ XCVAR_DEF(g_saberDmgDelay_Wound, "100", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_saberDmgVelocityScale, "0", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_saberLockFactor, "2", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_saberLockRandomNess, "0", NULL, CVAR_ARCHIVE, qtrue) // 2026-11-10: how often saber locks happen: 0 rarely, 1 sometimes, 2 often (SJE SP rule)
+XCVAR_DEF(g_noAutoFollow, "0", NULL, CVAR_ARCHIVE, qfalse) // (2026-12-15) SP: 1 = a spawned ally follows nobody, stands guard (NPC_spawn.c)
 XCVAR_DEF(g_saberLocking, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_saberBlasterAimArc, "30", NULL, CVAR_ARCHIVE, qtrue) // SS_BLASTER (2026-10-14): pistol auto aim half angle (degrees)
 XCVAR_DEF(g_saberBlasterAimRange, "4096", NULL, CVAR_ARCHIVE, qtrue) // SS_BLASTER (2026-10-14): pistol auto aim range
@@ -230,15 +231,27 @@ XCVAR_DEF(timelimit, "0", NULL, CVAR_SERVERINFO | CVAR_ARCHIVE | CVAR_NORESTART,
 XCVAR_DEF(g_dodgeRegenTime, "1000", NULL, CVAR_SERVERINFO | CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_mishapRegenTime, "3000", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_debugviewlock, "0", NULL, CVAR_NONE, qfalse)
-XCVAR_DEF(g_saberAnimSpeed, "1.0", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // saber swing speed of the medium (and default) style; sent to the clients, which play and predict the swings with it
+XCVAR_DEF(g_saberAnimSpeed, "1.0", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue)// saber swing speed of the medium (and default) style; sent to the clients, which play and predict the swings with it (bg_panimate.c PM_SaberStartTransAnim)
+XCVAR_DEF(g_RealisticBlockingMode, "0", NULL, CVAR_ARCHIVE | CVAR_LATCH, qtrue) // as SP: the player's menu choice (used when hosting a local game)
+// Animation style (SP g_ActivateAnimationStyle, g_main.c G_LatchAnimationStyle). The host's setting: 0 = Classic (every
+// model its own dedicated animation set), 1 = Master (the master _humanoid set; each player's own style from his
+// userinfo md_animstyle). Used in every game, solo or online (DH 2026-11-02); Update 9 clients only with Master.
+XCVAR_DEF(g_ActivateAnimationStyle, "0", NULL, CVAR_ARCHIVE, qtrue)
+XCVAR_DEF(g_PlayerAnimationStyle, "default", NULL, CVAR_ARCHIVE, qfalse) // the host's console style ("animationstyle" command) when his userinfo md_animstyle is "default"
+XCVAR_DEF(g_animationStyleActive, "0", NULL, CVAR_SYSTEMINFO | CVAR_ROM, qfalse) // the style in force for this map (set at map load), sent to every client: renderer, cgame and ui follow it
+XCVAR_DEF(md_soloGame, "0", NULL, CVAR_SYSTEMINFO | CVAR_ROM, qfalse) // 1 while the game is solo (the menus show the animation style options only then)
+XCVAR_DEF(md_soloMasterStyle, "0", NULL, CVAR_SYSTEMINFO | CVAR_ROM, qfalse) // 1 while the Master style is in force (online too since 2026-11-02; the name is kept for the menus)
+XCVAR_DEF(g_animStyleRemoteHumans, "0", NULL, CVAR_ROM, qfalse) // other humans connected (kept over map loads: decides the style of the next map)
+XCVAR_DEF(bg_realisticBlocking, "1", NULL, CVAR_SYSTEMINFO, qfalse) // the value in force, set by the server at map start (G_InitGame) and sent to every client
+
 XCVAR_DEF(bg_gunStance, "2", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // standing with a gun plays the weapon set's whole-body stance / shot / reload clips (bg_pmove.c; 0 = Raven's split poses, 1 = players, 2 = bots and NPCs in a fight too; SP g_gunStance)
-XCVAR_DEF(bg_footIK, "1", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // the clients put the feet on the ground under them (cgame cg_footIK) (MD9 PR #27)
+XCVAR_DEF(bg_footIK, "1", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // the clients put the feet on the ground under them (cgame cg_footIK) and Raven's five slope poses are off (bg_pmove.c PM_AdjustStandAnimForSlope; 0 = the slope poses as before, the foot IK off; SP: cg_footIK alone)
 XCVAR_DEF(bot_thinklevel, "3", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(m_nerf, "0", NULL, CVAR_INTERNAL | CVAR_SERVERINFO, qtrue)
 XCVAR_DEF(g_vehAutoAimLead, "0", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_hookChangeProtectTime, "0", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_grapple_shoot_speed, "900", NULL, CVAR_ARCHIVE, qtrue)
-XCVAR_DEF(g_allowROQ, "0", NULL, CVAR_NONE, qtrue)
+XCVAR_DEF(g_allowROQ, "1", NULL, CVAR_NONE, qtrue)
 
 XCVAR_DEF(storyhead, "", NULL, CVAR_NONE, qfalse)
 XCVAR_DEF(tier_storyinfo, "0", NULL, CVAR_ARCHIVE, qfalse)
@@ -308,8 +321,11 @@ XCVAR_DEF(g_missionStartOnJoin, "1", NULL, CVAR_ARCHIVE, qfalse) // a mission ma
 XCVAR_DEF(g_missionCheckpointState, "1", NULL, CVAR_ARCHIVE, qfalse) // Missions (DH 2026-12-12): 1 = a map that goes back to a checkpoint (mission failed, team down restart, continue) keeps the checkpoints reached before it done, so walking over one of them does not move the save back (g_target.c G_MissionCheckpointLevelStart); 0 = as before
 XCVAR_DEF(g_missionSPFall, "2", NULL, CVAR_ARCHIVE, qfalse) // a player's fall hurts as in SP (a quarter of what SP counts, nothing under 50): 1 in missions, 2 in any game, 0 never - MP's own, much harder rule (bg_pmove.c PM_SPFallDamage)
 XCVAR_DEF(g_missionSPShield, "1", NULL, CVAR_ARCHIVE, qfalse) // shields stop damage as in SP (at half shield or less 40 % of a hit, MP's own rule half of it; above half both stop all of it): 1 in missions, 2 in any game, 0 never (g_combat.c CheckArmor)
-XCVAR_DEF(g_missionStoryGear, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions: 1 = the players' weapons and force powers go as in SP's story, for all of them (the map's start STUN_BATON / NOWEAPON, the scripts give and take weapons, set force powers and styles, lock the weapons); their looks stay their own (g_ICARUScb.c). 0 = each keeps what he picked (DH 2026-11-02)
-XCVAR_DEF(g_missionCharForce, "1", NULL, CVAR_ARCHIVE, qfalse) // Missions (DH 2026-12-10): 1 = a player's force powers and their levels are those of the character he plays, from its NPC file as SP gives them (g_client.c G_MissionCharacterForce); 0 = his own force setup. Not with g_missionStoryGear 1 (the scripts give them)
+XCVAR_DEF(g_missionStoryGear, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions: 1 = story gear on every map; 0 = automatic JKO story gear (g_missionStoryGearAuto) plus t2_dpred; -1 = none. Weapon/Force selection cvars override independently (g_ICARUScb.c)
+XCVAR_DEF(g_missionStoryGearAuto, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions: 1 = JKO maps automatically use story gear; 0 = keep player/class weapons and player Force powers unless g_missionStoryGear explicitly enables story gear
+XCVAR_DEF(g_missionPlayerWeapons, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions: 1 = keep the player's/class's weapon loadout and ignore script weapon changes; 0 = follow the map's story gear setting
+XCVAR_DEF(g_missionPlayerForce, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions: 1 = keep the player's menu-selected force powers and ignore script/character force overrides; 0 = follow the map's story force setting
+XCVAR_DEF(g_missionCharForce, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions (DH 2026-12-10): 1 = a player's force powers and their levels are those of the character he plays, from its NPC file as SP gives them (g_client.c G_MissionCharacterForce); 0 = his own force setup. Not with g_missionStoryGear 1 (the scripts give them)
 XCVAR_DEF(g_missionSPWeapons, "0", NULL, CVAR_ARCHIVE | CVAR_SERVERINFO | CVAR_LATCH, qfalse) // Missions (DH 2026-12-13): 1 = a player's weapons deal SP's damage and splash, fly at SP's speed and fire at SP's pace and ammo cost, and no missile has MP's close range bonus (g_weapon.c WP_MissionPlayerShot, bg_weapons.c BG_MissionWeaponData, g_missile.c); 0 = MP's own numbers. Latched: the players' games read it from the server info, both sides change with the next map
 XCVAR_DEF(g_emplacedChair, "1", NULL, CVAR_ARCHIVE, qfalse) // emplaced_gun is SP's chair: 1 on SP maps (no "mp/" in the name) and missions, 2 everywhere, 0 never (2026-11-18)
 XCVAR_DEF(g_AllowWeather, "1", NULL, CVAR_ARCHIVE, qtrue)

@@ -3593,7 +3593,7 @@ static int Item_Multi_CountSettings(itemDef_t* item)
 	return multiPtr->count;
 }
 
-int Item_Multi_FindCvarByValue(itemDef_t* item)
+static int Item_Multi_FindCvarByValue(itemDef_t* item)
 {
 	const multiDef_t* multiPtr = item->typeData.multi;
 	if (multiPtr)
@@ -5532,9 +5532,13 @@ static const char* g_bindCommands[] = {
 	"use_decca",
 	"pazaak",
 	"shop", // the shop menu (2026-10-31, g_pazaak shop code)
+	"ally_follow", // ally orders (2026-12-15, as SP's list; g_cmds.c Cmd_AllyOrder_f)
+	"ally_hold",
+	"ally_attack",
 	"+md_wheel", // the radial weapon wheel (cgame)
 	"+md_forcewheel", // the same wheel on the force ring
-	"+voip"	// controls menu "Voice Chat (hold to talk)" (cl_voip.cpp, push-to-talk)
+	"+voip",	// controls menu "Voice Chat (hold to talk)" (cl_voip.cpp, push-to-talk)
+	"la_zoom"	// controls menu "Light Amp Goggles" (Missions on a Jedi Outcast map: g_cmds.c Cmd_LAGoggles_f)
 };
 
 #define g_bindCount ARRAY_LEN(g_bindCommands)

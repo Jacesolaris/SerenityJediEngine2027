@@ -37,6 +37,7 @@ using bufferlist_t = std::map<std::string, pscript_t*>;
 //ICARUS includes
 extern interface_export_t interface_export;
 
+const char* ICARUS_GetScriptDirectory(void);
 extern void Interface_Init(interface_export_t* pe);
 extern int ICARUS_RunScript(const sharedEntity_t* ent, const char* name);
 extern bool ICARUS_RegisterScript(const char* name, qboolean bCalledDuringInterrogate = qfalse);

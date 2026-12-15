@@ -219,10 +219,14 @@ void TeleportPlayer(gentity_t* player, vec3_t origin, vec3_t angles)
 	}
 
 	const qboolean noAngles = angles[0] > 999999.0 ? qtrue : qfalse;
+	// Missions: as SP's TeleportPlayer - he stands still where he comes out (MP throws him out at 400 units a second
+	// and holds his keys for 160 ms: md_arena1-3 put the player and the NPCs of the next wave on small platforms), and
+	// there is no teleport flash and sound (SP has none).
+	const qboolean asSP = level.gametype == GT_SINGLE_PLAYER ? qtrue : qfalse;
 
 	// use temp events at source and destination to prevent the effect
 	// from getting dropped by a second player event
-	if (player->client->sess.sessionTeam != TEAM_SPECTATOR)
+	if (player->client->sess.sessionTeam != TEAM_SPECTATOR && !asSP)
 	{
 		gentity_t* tent = G_TempEntity(player->client->ps.origin, EV_PLAYER_TELEPORT_OUT);
 		tent->s.clientNum = player->s.clientNum;
@@ -238,7 +242,15 @@ void TeleportPlayer(gentity_t* player, vec3_t origin, vec3_t angles)
 	player->client->ps.origin[2] += 1;
 
 	// spit the player out
-	if (!noAngles)
+	if (asSP)
+	{
+		VectorClear(player->client->ps.velocity);
+		if (!noAngles)
+		{
+			SetClientViewAngle(player, angles);
+		}
+	}
+	else if (!noAngles)
 	{
 		AngleVectors(angles, player->client->ps.velocity, NULL, NULL);
 		VectorScale(player->client->ps.velocity, 400, player->client->ps.velocity);

@@ -669,10 +669,6 @@ extern qboolean Q3_TaskIDPending(const gentity_t* ent, taskID_t taskType);
 extern void Q3_TaskIDComplete(gentity_t* ent, taskID_t taskType);
 extern void Q3_DPrintf(const char*, ...);
 
-//Not referenced directly as script function - all are called through Q3_Set
-extern void Q3_SetAnimBoth(int entID, const char* anim_name);
-extern void Q3_SetVelocity(int entID, vec3_t angles);
-
 //////////////////////////////////////////////////////////////////////////
 /*		BEGIN Almost useless tokenizer and interpreter constants BEGIN	*/
 //////////////////////////////////////////////////////////////////////////
@@ -844,18 +840,6 @@ enum
 //////////////////////////////////////////////////////////////////////////
 /*						END Constants END								*/
 //////////////////////////////////////////////////////////////////////////
-
-//NOTENOTE: Only change this to re-point ICARUS to a new script directory
-// NOTE! A '/' (forward slash) should be checked for along with the script dir.
-#define Q3_SCRIPT_DIR	    "scripts"
-#define Q3_SCRIPT_DIR_JK2	"scriptsjk2"
-#define Q3_SCRIPT_DIR_CR	"scriptscr"
-#define Q3_SCRIPT_DIR_YAV	"scriptsyav"
-#define Q3_SCRIPT_DIR_DF	"scriptsdf"
-#define Q3_SCRIPT_DIR_KT	"scriptskt"
-#define Q3_SCRIPT_DIR_SV	"scriptsizzy"
-#define Q3_SCRIPT_DIR_NINA	"scriptsnina"
-#define Q3_SCRIPT_DIR_VENG	"scriptsveng"
 
 constexpr auto MAX_FILENAME_LENGTH = 256;
 

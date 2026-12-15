@@ -802,6 +802,12 @@ extern const char* G_MissionCutsceneSeen(void);
 // can be told apart (g_ICARUScb.c G_MissionCutsceneMessage)
 static char missionScriptRun[MAX_GENTITIES][MAX_QPATH];
 static int missionScriptRunLevel[MAX_GENTITIES];
+// ... and the ones started in this frame on any entity (2026-12-12: a cutscene's camera comes on in an affect block on
+// another entity - t2_dpred's end_intro1, run on npc_fakeplayer4, turns it on on Rax, after its use of a switch has
+// started that one's script)
+#define MISSION_SCRIPTS_NOW	8
+static char missionScriptNow[MISSION_SCRIPTS_NOW][MAX_QPATH];
+static int missionScriptsNow, missionScriptNowTime = -1, missionScriptNowLevel = -1;
 
 void G_MissionNoteScript(const int entNum, const char* script)
 {
@@ -811,6 +817,26 @@ void G_MissionNoteScript(const int entNum, const char* script)
 	}
 	Q_strncpyz(missionScriptRun[entNum], script, sizeof missionScriptRun[entNum]);
 	missionScriptRunLevel[entNum] = level.startTime;
+	if (missionScriptNowTime != level.time || missionScriptNowLevel != level.startTime)
+	{
+		missionScriptsNow = 0;
+		missionScriptNowTime = level.time;
+		missionScriptNowLevel = level.startTime;
+	}
+	if (missionScriptsNow < MISSION_SCRIPTS_NOW)
+	{
+		Q_strncpyz(missionScriptNow[missionScriptsNow++], script, sizeof missionScriptNow[0]);
+	}
+}
+
+// the n-th script started in this very frame, on any entity, the last one first ("" if none)
+const char* G_MissionScriptStartedNow(const int n)
+{
+	if (missionScriptNowTime != level.time || missionScriptNowLevel != level.startTime || n < 0 || n >= missionScriptsNow)
+	{
+		return "";
+	}
+	return missionScriptNow[missionScriptsNow - 1 - n];
 }
 
 const char* G_MissionScriptRunOn(const int entNum)
@@ -883,16 +909,16 @@ void scriptrunner_run(gentity_t* ent)
 				return; // (Missions: a replayed map's first cutscene does not run again, g_ICARUScb.c)
 			}
 
-			//make the code handle the case of the scripts directory already being given
-			if (strncmp(ent->behaviorSet[BSET_USE], va("%s/", Q3_SCRIPT_DIR), 8) == 0)
+			// make the code handle the case of the active scripts directory already being given
+			const char* scriptDir = Q3_SCRIPT_DIR_FOR_GAME(level.gametype, com_outcast.integer);
+			if (Q_stricmpn(ent->behaviorSet[BSET_USE], va("%s/", scriptDir), strlen(scriptDir) + 1) == 0)
 			{
-				//already has script directory specified.
 				trap->ICARUS_RunScript((sharedEntity_t*)ent->activator, ent->behaviorSet[BSET_USE]);
 			}
 			else
 			{
 				trap->ICARUS_RunScript((sharedEntity_t*)ent->activator,
-					va("%s/%s", Q3_SCRIPT_DIR, ent->behaviorSet[BSET_USE]));
+					va("%s/%s", scriptDir, ent->behaviorSet[BSET_USE]));
 			}
 		}
 		else

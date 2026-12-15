@@ -78,6 +78,7 @@ float G_CanJumpToEnemyVeh(Vehicle_t* p_veh, const usercmd_t* pUcmd)
 	return 0.0f;
 }
 
+extern void G_FighterAI_ShipSpawned(const gentity_t* ship);
 // Spawn this vehicle into the world.
 void G_VehicleSpawn(gentity_t* self)
 {
@@ -108,7 +109,6 @@ void G_VehicleSpawn(gentity_t* self)
 	}
 
 	// a new ship nobody has flown: one an AI pilot may take when its side has it to spare (ai_fighter.c)
-	extern void G_FighterAI_ShipSpawned(const gentity_t * ship);
 	G_FighterAI_ShipSpawned(vehEnt);
 
 	vehEnt->s.angles[YAW] = yaw;

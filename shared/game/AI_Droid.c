@@ -568,6 +568,16 @@ NPC_BSDroid_Default
 */
 void NPC_BSDroid_Default(void)
 {
+	if (NPCS.NPC->client && NPCS.NPC->client->ps.m_iVehicleNum)
+	{
+		// (2026-12-14) a ship's droid unit: the ship keeps it standing on its socket (AttachRiders, BOTH_STAND2 every
+		// frame); its patrol's turn / run animations went over that every other frame - it jerked all the time
+		if (NPCS.NPC->client->NPC_class != CLASS_GONK)
+		{
+			R2D2_PartsMove(); // its eye still moves
+		}
+		return;
+	}
 	if (NPCS.NPCInfo->localState == LSTATE_SPINNING)
 	{
 		Droid_Spin();

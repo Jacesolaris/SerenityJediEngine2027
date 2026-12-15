@@ -22,6 +22,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "RoffSystem.h"
+#include "game/bg_public.h"
 
 #ifndef DEDICATED
 #include "client/cl_cgameapi.h"
@@ -356,12 +357,10 @@ int CROFFSystem::Cache(const char* file, const qboolean isClient)
 		{
 			char otherPath[1024];
 			COM_StripExtension(file, otherPath, sizeof otherPath);
-			len = FS_ReadFile(va("scriptsmp/%s.rof", otherPath), reinterpret_cast<void**>(&data));
-			if (len <= 0)
-			{
-				// no MP version: the SP one, as the scripts (ICARUS_RegisterScript, 2026-12-07)
-				len = FS_ReadFile(va("scripts/%s.rof", otherPath), reinterpret_cast<void**>(&data));
-			}
+			const int gametype = Cvar_VariableIntegerValue("g_gametype");
+			const int outcast = Cvar_VariableIntegerValue("com_outcast");
+			const char* scriptDir = Q3_SCRIPT_DIR_FOR_GAME(gametype, outcast);
+			len = FS_ReadFile(va("%s/%s.rof", scriptDir, otherPath), reinterpret_cast<void**>(&data));
 			if (len <= 0)
 			{
 				Com_Printf(S_COLOR_RED"Could not open .ROF file '%s'\n", file);

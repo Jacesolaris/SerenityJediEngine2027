@@ -86,6 +86,8 @@ constexpr auto HOMEPATH_NAME_WIN = "SerenityJediEngine2027";
 constexpr auto BASEGAME = "base";
 constexpr auto SerenityJediEngine2027GAME = "SerenityJediEngine2027";
 
+#include "../../shared/qcommon/q3_script_dirs.h"
+
 #define Q3CONFIG_NAME PRODUCT_NAME ".cfg"
 
 #define BASE_SAVE_COMPAT // this is defined to disable/fix some changes that break save compatibility

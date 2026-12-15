@@ -711,6 +711,12 @@ static void NPC_SetMiscDefaultData(gentity_t* ent)
 	{
 		ent->NPC->defaultBehavior = BS_CINEMATIC;
 	}
+	else if (g_noAutoFollow.integer)
+	{
+		// (2026-12-15) SP's switch: the ally follows nobody, it stands guard
+		ent->NPC->defaultBehavior = BS_STAND_GUARD;
+		ent->client->leader = NULL;
+	}
 	else
 	{
 		ent->NPC->defaultBehavior = BS_FOLLOW_LEADER;
@@ -2599,6 +2605,7 @@ fires something is kept all the same.
 */
 #define MISSION_ACTORS_FILE		"ext_data/mission_cutscene_actors.dat"
 #define MISSION_ACTORS_MAXSIZE	16384
+extern qboolean G_MissionShowsCutscenes(void);
 
 static qboolean NPC_MissionCutsceneActor(const gentity_t* self)
 {
@@ -2610,6 +2617,11 @@ static qboolean NPC_MissionCutsceneActor(const gentity_t* self)
 	if (level.gametype != GT_SINGLE_PLAYER || !self->NPC_targetname || !self->NPC_targetname[0])
 	{
 		return qfalse;
+	}
+	if (G_MissionShowsCutscenes() || md_soloGame.integer)
+	{
+		return qfalse; // (2026-12-12: the cutscenes are watched - g_missionCutscenes 1, g_mdMapCutscenes on an md_ map, a solo game: G_MissionSoloThink -
+		// so they have their actors; without them the start cutscene's camera never went off)
 	}
 	if (G_SpawnString("deathtarget", "", &s) && s[0] || self->target && self->target[0]
 		|| self->target2 && self->target2[0])

@@ -1239,6 +1239,14 @@ struct gclient_s
 	int mdWheelPitch;			// his view's pitch (short units) before it opened: it goes back there when the wheel closes
 	int mdWheelLastPitch;		// his last move's pitch
 	char mdForceLevelsSent[NUM_FORCE_POWERS + 1];	// his force levels as his wheel was told last ("mdfplv", g_active.c)
+
+	// a script switched his weapon (g_ICARUScb.c G_ScriptWeaponSwitch): his cgame is told ("mdweapon"), and until his
+	// moves carry that weapon (at most SCRIPT_WEAPON_TIME) they are taken as if they did (g_active.c)
+	int scriptWeapon;
+	int scriptWeaponTime;
+	// Missions, the story's gear: a script's SET_WEAPON WP_NONE left his hands empty, as SP's (he keeps his weapons,
+	// holds his fists and can't strike) until he takes up a weapon or a script gives him one (g_active.c)
+	qboolean missionHandsEmpty;
 };
 
 //animations
@@ -1343,6 +1351,7 @@ typedef struct
 	qboolean spawned; // he came into this map's game (saved / given back from then on)
 	qboolean saved;   // what follows is his, kept at his respawn
 	qboolean locked;  // FL_LOCK_PLAYER_WEAPONS
+	qboolean handsEmpty; // gclient_t missionHandsEmpty
 	int weapons, weapons2, weapon, items, item, known, saberAnimLevel;
 	int ammo[AMMO_MAX];
 	int levels[NUM_FORCE_POWERS];
@@ -1538,6 +1547,7 @@ typedef struct level_locals_s
 	int missionStoryForceSet;
 	int missionStoryForce[NUM_FORCE_POWERS];
 	missionStoryGear_t missionStoryGear[MAX_CLIENTS];
+	qboolean missionStoryLocked; // the scripts locked the players' weapons (SET_LOCK_PLAYER_WEAPONS): who spawns now is too
 } level_locals_t;
 
 qboolean sje_is_ally(const gentity_t* ent, const gentity_t* other);
@@ -1674,6 +1684,7 @@ qboolean G_IsOutcastSPMap(const char* mapname); // g_main.c: a Jedi Outcast SP m
 qboolean G_IsOutcastMap(const char* mapname); // g_main.c: a Jedi Outcast map, SP or MP: played as JKO (2026-12-12)
 qboolean G_OutcastMapNow(void); // g_main.c: the map being loaded is one (also before level is set up)
 qboolean NPC_OutcastGame(void); // NPC_stats.c: a Jedi Outcast game for the NPCs (SP's is_outcast_map)
+qboolean G_MissionSceneActorSafe(const gentity_t* targ, const gentity_t* attacker); // g_ICARUScb.c: no hurt (2026-12-12)
 int G_NPCTeamForName(const char* name); // NPC_stats.c: a team name ("enemy", "TEAM_ENEMY", "NPCTEAM_ENEMY") to its NPCTEAM_, -1 if none (2026-11-19)
 
 void GetAnglesForDirection(const vec3_t p1, const vec3_t p2, vec3_t out);

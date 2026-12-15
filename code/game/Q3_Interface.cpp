@@ -7797,13 +7797,13 @@ int CQuake3GameInterface::MakeValidScriptName(char** strScriptName)
 	if (com_outcast && com_outcast->integer == 0) //playing academy
 	{
 		// The actual path
-		if (!Q_stricmpn(*strScriptName, Q3_SCRIPT_DIR, strlen(Q3_SCRIPT_DIR)))
+		if (!Q_stricmpn(*strScriptName, Q3_SCRIPT_DIR_JKA, strlen(Q3_SCRIPT_DIR_JKA)))
 		{
 			Q_strncpyz(sFilename, *strScriptName, sizeof sFilename);
 		}
 		else
 		{
-			Q_strncpyz(sFilename, va("%s/%s", Q3_SCRIPT_DIR, *strScriptName), sizeof sFilename);
+			Q_strncpyz(sFilename, va("%s/%s", Q3_SCRIPT_DIR_JKA, *strScriptName), sizeof sFilename);
 		}
 	}
 	else if (com_outcast && com_outcast->integer == 1) //playing outcast
@@ -7905,13 +7905,13 @@ int CQuake3GameInterface::MakeValidScriptName(char** strScriptName)
 	else
 	{
 		// The actual path
-		if (!Q_stricmpn(*strScriptName, Q3_SCRIPT_DIR, strlen(Q3_SCRIPT_DIR)))
+		if (!Q_stricmpn(*strScriptName, Q3_SCRIPT_DIR_JKA, strlen(Q3_SCRIPT_DIR_JKA)))
 		{
 			Q_strncpyz(sFilename, *strScriptName, sizeof sFilename);
 		}
 		else
 		{
-			Q_strncpyz(sFilename, va("%s/%s", Q3_SCRIPT_DIR, *strScriptName), sizeof sFilename);
+			Q_strncpyz(sFilename, va("%s/%s", Q3_SCRIPT_DIR_JKA, *strScriptName), sizeof sFilename);
 		}
 	}
 
@@ -7935,13 +7935,13 @@ int CQuake3GameInterface::RegisterScript(const char* strFileName, void** ppBuf, 
 	if (com_outcast && com_outcast->integer == 0) //playing academy
 	{
 		// The actual path
-		if (!Q_stricmpn(strFileName, Q3_SCRIPT_DIR, strlen(Q3_SCRIPT_DIR)))
+		if (!Q_stricmpn(strFileName, Q3_SCRIPT_DIR_JKA, strlen(Q3_SCRIPT_DIR_JKA)))
 		{
 			Q_strncpyz(sFilename, strFileName, sizeof sFilename);
 		}
 		else
 		{
-			Q_strncpyz(sFilename, va("%s/%s", Q3_SCRIPT_DIR, strFileName), sizeof sFilename);
+			Q_strncpyz(sFilename, va("%s/%s", Q3_SCRIPT_DIR_JKA, strFileName), sizeof sFilename);
 		}
 	}
 	else if (com_outcast && com_outcast->integer == 1) //playing outcast
@@ -8043,13 +8043,13 @@ int CQuake3GameInterface::RegisterScript(const char* strFileName, void** ppBuf, 
 	else
 	{
 		// The actual path
-		if (!Q_stricmpn(strFileName, Q3_SCRIPT_DIR, strlen(Q3_SCRIPT_DIR)))
+		if (!Q_stricmpn(strFileName, Q3_SCRIPT_DIR_JKA, strlen(Q3_SCRIPT_DIR_JKA)))
 		{
 			Q_strncpyz(sFilename, strFileName, sizeof sFilename);
 		}
 		else
 		{
-			Q_strncpyz(sFilename, va("%s/%s", Q3_SCRIPT_DIR, strFileName), sizeof sFilename);
+			Q_strncpyz(sFilename, va("%s/%s", Q3_SCRIPT_DIR_JKA, strFileName), sizeof sFilename);
 		}
 	}
 
@@ -8078,10 +8078,10 @@ int CQuake3GameInterface::RegisterScript(const char* strFileName, void** ppBuf, 
 	{
 		// Maps imported from other mods reference "scripts/<path>" although the game mode keeps its
 		// scripts in its own folder (e.g. scriptskt/<path> for kotor), so retry there.
-		const size_t baseDirLen = strlen(Q3_SCRIPT_DIR);
+		const size_t baseDirLen = strlen(Q3_SCRIPT_DIR_JKA);
 		const char* slash = strchr(sFilename, '/');
 
-		if (slash && !Q_stricmpn(strFileName, Q3_SCRIPT_DIR "/", baseDirLen + 1)
+		if (slash && !Q_stricmpn(strFileName, Q3_SCRIPT_DIR_JKA "/", baseDirLen + 1)
 			&& static_cast<size_t>(slash - sFilename) != baseDirLen)
 		{
 			Com_sprintf(newname, sizeof newname, "%.*s/%s%s", static_cast<int>(slash - sFilename), sFilename,
@@ -8093,7 +8093,7 @@ int CQuake3GameInterface::RegisterScript(const char* strFileName, void** ppBuf, 
 		// MP maps played in singleplayer: their scripts are in the multiplayer script folder ("scriptsmp/mp/...")
 		if (iLength <= 0 && slash)
 		{
-			Com_sprintf(newname, sizeof newname, "scriptsmp/%s%s", slash + 1, IBI_EXT);
+			Com_sprintf(newname, sizeof newname, "%s/%s%s", Q3_SCRIPT_DIR_MP, slash + 1, IBI_EXT);
 			pBuf = nullptr;
 			iLength = gi.FS_ReadFile(newname, reinterpret_cast<void**>(&pBuf));
 		}

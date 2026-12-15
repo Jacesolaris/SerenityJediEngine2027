@@ -2022,7 +2022,8 @@ static int CGCam_LoadRoff(const char* roffName)
 	camRoff_t* roff = NULL;
 	int i = 0;
 
-	Com_sprintf(file, sizeof file, "%s/%s.rof", Q3_SCRIPT_DIR, roffName);
+	const char* scriptDir = Q3_SCRIPT_DIR_FOR_GAME(cgs.gametype, com_outcast.integer);
+	Com_sprintf(file, sizeof file, "%s/%s.rof", scriptDir, roffName);
 
 	for (i = 0; i < cam_numRoffs; i++)
 	{
@@ -2033,18 +2034,6 @@ static int CGCam_LoadRoff(const char* roffName)
 	}
 
 	int len = trap->FS_Open(file, &f, FS_READ);
-	if (len <= 0 || !f)
-	{
-		// no MP version: the SP one (scripts/), as the scripts themselves (ICARUS_RegisterScript, 2026-12-07)
-		char spFile[MAX_QPATH];
-		if (f)
-		{
-			trap->FS_Close(f);
-			f = 0;
-		}
-		Com_sprintf(spFile, sizeof spFile, "scripts/%s.rof", roffName);
-		len = trap->FS_Open(spFile, &f, FS_READ);
-	}
 	if (len <= 0 || !f)
 	{
 		if (f)

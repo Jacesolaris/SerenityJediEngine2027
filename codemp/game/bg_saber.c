@@ -1579,7 +1579,51 @@ static void PM_SetAnimFrame(playerState_t* gent, const int frame)
 	gent->saberLockFrame = frame;
 }
 
-static int PM_SaberLockWinAnim(const qboolean victory, const qboolean super_break)
+// SP saberLockResult_t (wp_saber.h): how a saber lock ends (2026-11-03, batch 4). MP had only "victory or not" and
+// played the draw anims for every lock nobody won.
+typedef enum
+{
+	LOCK_VICTORY = 0,	// one side won
+	LOCK_STALEMATE,		// neither side won
+	LOCK_DRAW			// both fall back
+} saberLockResult_t;
+
+#define SABERLOCK_SKILL	2	// SP adds Q_irand(0, g_spskill) to every push; g_spskill defaults to 2 and MP has no skill
+
+// SP G_SaberLockStrength (AMD mode), the part every push adds to: the saber's lockBonus, +1 for a two-handed saber,
+// +1 and its lockBonus for a lit second saber, the rage level, or -1 while recovering from rage
+static int PM_SaberLockBaseStrength(const playerState_t* ps)
+{
+	const saberInfo_t* saber1 = BG_MySaber(ps->clientNum, 0);
+	const saberInfo_t* saber2 = BG_MySaber(ps->clientNum, 1);
+	int strength = saber1 ? saber1->lockBonus : 0;
+
+	if (saber1 && saber1->saberFlags & SFL_TWO_HANDED)
+	{
+		strength += 1;
+	}
+	if (saber2 && saber2->model[0] && ps->saberHolstered == 0)
+	{
+		strength += 1 + saber2->lockBonus;
+	}
+	if (ps->fd.forcePowersActive & 1 << FP_RAGE)
+	{
+		strength += ps->fd.forcePowerLevel[FP_RAGE];
+	}
+	else if (ps->fd.forceRageRecoveryTime > pm->cmd.serverTime)
+	{
+		strength--;
+	}
+	return strength;
+}
+
+// SP G_SaberLockStrength for one push: the base, the saber offense level and Q_irand(0, g_spskill)
+static int PM_SaberLockPushStrength(const playerState_t* ps)
+{
+	return PM_SaberLockBaseStrength(ps) + ps->fd.forcePowerLevel[FP_SABER_OFFENSE] + PM_irand_timesync(0, SABERLOCK_SKILL);
+}
+
+static int PM_SaberLockWinAnim(const saberLockResult_t result, const qboolean super_break)
 {
 	int win_anim = -1;
 	switch (pm->ps->torsoAnim)
@@ -1589,7 +1633,7 @@ static int PM_SaberLockWinAnim(const qboolean victory, const qboolean super_brea
 		{
 			win_anim = BOTH_LK_S_S_T_SB_1_W;
 		}
-		else if (!victory)
+		else if (result == LOCK_DRAW)
 		{
 			win_anim = BOTH_BF1BREAK;
 		}
@@ -1604,7 +1648,7 @@ static int PM_SaberLockWinAnim(const qboolean victory, const qboolean super_brea
 		{
 			win_anim = BOTH_LK_S_S_T_SB_1_W;
 		}
-		else if (!victory)
+		else if (result == LOCK_DRAW)
 		{
 			win_anim = BOTH_KNOCKDOWN4;
 		}
@@ -1619,7 +1663,7 @@ static int PM_SaberLockWinAnim(const qboolean victory, const qboolean super_brea
 		{
 			win_anim = BOTH_LK_S_S_S_SB_1_W;
 		}
-		else if (!victory)
+		else if (result == LOCK_DRAW)
 		{
 			pm->ps->saberMove = pm->ps->saberBounceMove = LS_V1_BL;
 			pm->ps->saberBlocked = BLOCKED_PARRY_BROKEN;
@@ -1635,7 +1679,7 @@ static int PM_SaberLockWinAnim(const qboolean victory, const qboolean super_brea
 		{
 			win_anim = BOTH_LK_S_S_S_SB_1_W;
 		}
-		else if (!victory)
+		else if (result == LOCK_DRAW)
 		{
 			pm->ps->saberMove = pm->ps->saberBounceMove = LS_V1_BR;
 			pm->ps->saberBlocked = BLOCKED_PARRY_BROKEN;
@@ -1673,7 +1717,7 @@ extern void WP_SaberAIAdaptRecord(const int clientNum, const int move); // w_sab
 #include "game/surfaceflags.h"
 #include <math.h>
 
-static int PM_SaberLockLoseAnim(playerState_t* genemy, const qboolean victory, const qboolean super_break)
+static int PM_SaberLockLoseAnim(playerState_t* genemy, const saberLockResult_t result, const qboolean super_break)
 {
 	int lose_anim = -1;
 
@@ -1684,13 +1728,13 @@ static int PM_SaberLockLoseAnim(playerState_t* genemy, const qboolean victory, c
 		{
 			lose_anim = BOTH_LK_S_S_T_SB_1_L;
 		}
-		else if (!victory)
+		else if (result == LOCK_DRAW)
 		{
 			lose_anim = BOTH_BF1BREAK;
 		}
 		else
 		{
-			if (!victory)
+			if (result == LOCK_STALEMATE)
 			{
 				//no-one won
 				genemy->saberMove = LS_K1_T_;
@@ -1708,13 +1752,13 @@ static int PM_SaberLockLoseAnim(playerState_t* genemy, const qboolean victory, c
 		{
 			lose_anim = BOTH_LK_S_S_T_SB_1_L;
 		}
-		else if (!victory)
+		else if (result == LOCK_DRAW)
 		{
 			lose_anim = BOTH_KNOCKDOWN4;
 		}
 		else
 		{
-			if (!victory)
+			if (result == LOCK_STALEMATE)
 			{
 				//no-one won
 				genemy->saberMove = LS_A_T2B;
@@ -1731,7 +1775,7 @@ static int PM_SaberLockLoseAnim(playerState_t* genemy, const qboolean victory, c
 		{
 			lose_anim = BOTH_LK_S_S_S_SB_1_L;
 		}
-		else if (!victory)
+		else if (result == LOCK_DRAW)
 		{
 			genemy->saberMove = genemy->saberBounceMove = LS_V1_BL;
 			genemy->saberBlocked = BLOCKED_PARRY_BROKEN;
@@ -1739,7 +1783,7 @@ static int PM_SaberLockLoseAnim(playerState_t* genemy, const qboolean victory, c
 		}
 		else
 		{
-			if (!victory)
+			if (result == LOCK_STALEMATE)
 			{
 				//no-one won
 				lose_anim = BOTH_CCWCIRCLEBREAK;
@@ -1757,7 +1801,7 @@ static int PM_SaberLockLoseAnim(playerState_t* genemy, const qboolean victory, c
 		{
 			lose_anim = BOTH_LK_S_S_S_SB_1_L;
 		}
-		else if (!victory)
+		else if (result == LOCK_DRAW)
 		{
 			genemy->saberMove = genemy->saberBounceMove = LS_V1_BR;
 			genemy->saberBlocked = BLOCKED_PARRY_BROKEN;
@@ -1765,7 +1809,7 @@ static int PM_SaberLockLoseAnim(playerState_t* genemy, const qboolean victory, c
 		}
 		else
 		{
-			if (!victory)
+			if (result == LOCK_STALEMATE)
 			{
 				//no-one won
 				lose_anim = BOTH_CWCIRCLEBREAK;
@@ -1886,19 +1930,43 @@ static int PM_SaberLockResultAnim(playerState_t* duelist, const qboolean super_b
 	return base_anim;
 }
 
-static void PM_SaberLockBreak(playerState_t* genemy, const qboolean victory, const int strength)
+
+#ifdef _GAME
+extern qboolean G_SaberLockBossResistsSuperBreak(int loser_num); // g_combat.c (2026-12-14)
+extern qboolean G_SaberLockHandChop(int winner_num, int loser_num, int victory_strength, qboolean single_vs_single);
+#endif
+
+static void PM_SaberLockBreak(playerState_t* genemy, const saberLockResult_t result, const int frame_strength)
 {
-	const qboolean super_break = strength + pm->cmd.buttons & BUTTON_ATTACK;
+	// (2026-12-14) SP passes the winner's G_SaberLockStrength as the victory strength (bg_pmove.cpp PM_SaberLocked). MP
+	// passed its frame step (1 up to the saber offense level, bots 1), so "strength > 3" never came true: no super break,
+	// no hand chop. A win by pushing now takes SP's strength (PM_SaberLockPushStrength, the same on server and client); a
+	// win without a push (the blaster lock shot passes 0) keeps 0.
+	const int strength = result == LOCK_VICTORY && frame_strength > 0 ? PM_SaberLockPushStrength(pm->ps) : frame_strength;
+	// SP PM_SaberLockBreak (g_allowSuperSaberLockBreaks 1): a win with strength above 3 may be a super break. Was
+	// "strength + pm->cmd.buttons & BUTTON_ATTACK", which is (strength + buttons) & BUTTON_ATTACK
+	qboolean super_break = result == LOCK_VICTORY && strength > 3
+		&& PM_irand_timesync(0, 10) < strength ? qtrue : qfalse;
+#ifdef _GAME
+	if (super_break && G_SaberLockBossResistsSuperBreak(genemy->clientNum))
+	{	// (2026-12-14) SP: against a boss, sub-boss, shadowtrooper or jedi master NPC 4 super breaks in 5 are normal
+		// breaks (server only - a client does not know NPC flags; its predicted win anim is corrected by the server)
+		super_break = qfalse;
+	}
+#endif
 
 	pm->ps->userInt3 &= ~(1 << FLAG_SABERLOCK_ATTACKER);
 	genemy->userInt3 &= ~(1 << FLAG_SABERLOCK_ATTACKER);
 
-	int win_anim = PM_SaberLockWinAnim(victory, super_break);
-	int loseAnim = PM_SaberLockLoseAnim(genemy, victory, super_break);
+	int win_anim = PM_SaberLockWinAnim(result, super_break);
+#ifdef _GAME
+	const qboolean single_vs_single = win_anim != -1 ? qtrue : qfalse; // (2026-12-14) SP: the hand chop is single vs. single only
+#endif
+	int loseAnim = PM_SaberLockLoseAnim(genemy, result, super_break);
 
 	if (win_anim != -1)
 	{//a single vs. single break
-		loseAnim = PM_SaberLockLoseAnim(genemy, victory, super_break);
+		loseAnim = PM_SaberLockLoseAnim(genemy, result, super_break);
 	}
 	else
 	{//must be a saberlock that's not between single and single..
@@ -1909,11 +1977,39 @@ static void PM_SaberLockBreak(playerState_t* genemy, const qboolean victory, con
 		genemy->weaponstate = WEAPON_READY;
 	}
 
-	if (victory)
+	if (result == LOCK_VICTORY)
 	{//someone lost the lock, so punish them by knocking them down
 		if (!super_break)
 		{//if we're not in a superbreak, force the loser to mishap.
-			pm->checkDuelLoss = genemy->clientNum + 1;
+#ifdef _GAME
+			// (2026-12-14) SP PM_SaberLockBreak: a strong normal win may cut off the loser's sword hand instead of
+			// disarming him (G_SaberLockHandChop); the winner then swings through with SP's chop anim
+			if (G_SaberLockHandChop(pm->ps->clientNum, genemy->clientNum, strength, single_vs_single))
+			{
+				int chop_anim = win_anim;
+				int chop_move = pm->ps->saberMove;
+
+				if (win_anim == BOTH_A3_T__B_)
+				{
+					chop_anim = BOTH_D1_TL___;
+					chop_move = LS_D1_TL;
+				}
+				else if (win_anim == BOTH_CCWCIRCLEBREAK)
+				{
+					chop_anim = BOTH_A1_BR_TL;
+					chop_move = LS_A_BR2TL;
+				}
+				PM_SetAnim(SETANIM_BOTH, chop_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+				pm->ps->weaponTime = pm->ps->torsoTimer + 500;
+				pm->ps->saberMove = chop_move;
+				pm->ps->saberBlocked = BLOCKED_NONE;
+				pm->ps->weaponstate = WEAPON_FIRING;
+			}
+			else
+#endif
+			{
+				pm->checkDuelLoss = genemy->clientNum + 1;
+			}
 		}
 	}
 	else
@@ -1939,7 +2035,7 @@ static void PM_SaberLockBreak(playerState_t* genemy, const qboolean victory, con
 	pm->ps->saberLockFrame = genemy->saberLockFrame = 0;
 	pm->ps->saberLockEnemy = genemy->saberLockEnemy = 0;
 
-	if (!victory)
+	if (result == LOCK_STALEMATE)
 	{
 		//no-one won
 		BG_AddPredictableEventToPlayerstate(EV_JUMP, 0, genemy);
@@ -5875,7 +5971,7 @@ extern qboolean PM_ForceAnim(int anim);
 // PM_TorsoAnimLightsaber), the legs of a figure that stands still too (PM_Footsteps) - unless a second saber is still in
 // its hand. MP held it only on the upper body and only while the throw button was down: once the button was let go the
 // figure stood in its plain stance for the rest of the flight.
-qboolean PM_ThrownSaberInAir(void)
+static qboolean PM_ThrownSaberInAir(void)
 {
 	return pm->ps->weapon == WP_SABER && pm->ps->saberInFlight && pm->ps->saberEntityNum
 		&& (pm->ps->fd.saberAnimLevel != SS_DUAL || pm->ps->saberHolstered) ? qtrue : qfalse;

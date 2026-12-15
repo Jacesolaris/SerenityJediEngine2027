@@ -9011,6 +9011,7 @@ void WP_saberReactivate(gentity_t* saberent, gentity_t* saber_owner)
 
 #define SABER_BOTRETRIEVE_DELAY 1500
 #define SABER_RETRIEVE_DELAY    3000   // Players wait 3 seconds before retrieval
+#define SABER_STUCK_TIME        6000   // SP's SES_STUCK_TIME: a player's saber stuck in a wall falls out after 6 seconds
 
 static void WP_saberKnockDown(gentity_t* saberent, gentity_t* saber_owner, const gentity_t* other)
 {
@@ -9823,7 +9824,7 @@ void WP_thrownSaberTouch(gentity_t* saberent, gentity_t* other, const trace_t* t
 	if (other &&
 		!(saber_own->r.svFlags & SVF_BOT) && // players' sabers only (this tested the world entity)
 		other->s.number == ENTITYNUM_WORLD &&
-		saber_own->client->ps.fd.forcePowerLevel[FP_SABERTHROW] >= FORCE_LEVEL_3)
+		saber_own->client->ps.fd.forcePowerLevel[FP_SABERTHROW] >= FORCE_LEVEL_2)
 	{
 		// Reject floors and ceilings
 		if (trace->plane.normal[2] >= 0.8f || trace->plane.normal[2] <= -0.8f)
@@ -9840,8 +9841,8 @@ void WP_thrownSaberTouch(gentity_t* saberent, gentity_t* other, const trace_t* t
 			vec3_t wallInward = { 0 };
 			VectorScale(trace->plane.normal, -1.0f, wallInward);
 
-			// Blade must be pointing INTO the wall
-			if (DotProduct(bladeDir, wallInward) > 0.5f)
+			// Blade must be pointing INTO the wall (SP's 0.35, 2026-12-15)
+			if (DotProduct(bladeDir, wallInward) > 0.35f)
 			{
 				WP_thrownSaberBallistics(saberent, saber_own, qtrue);
 				return;
@@ -13064,7 +13065,7 @@ nextStep:
 			//for now I'm keeping a broken right arm swingable, it will just look and act damaged
 			//but still be useable
 
-			if (rSaberNum == 1 && self->client->ps.brokenLimbs & 1 << BROKENLIMB_LARM)
+			if (rSaberNum == 1 && (self->client->ps.brokenLimbs & 1 << BROKENLIMB_LARM || rSaberNum == 1 && self->client->ps.m_iVehicleNum))
 			{
 				//don't to saber 1 if the left arm is broken
 				break;
@@ -16553,7 +16554,7 @@ static void WP_SaberBallisticsThink(gentity_t* saberEnt)
 			return;
 		}
 		if (saber_owner->client->pers.cmd.buttons & BUTTON_ATTACK
-			&& level.time - saber_owner->client->saberKnockedTime > MIN_LEAVE_TIME
+			&& level.time >= saber_owner->client->saberKnockedTime // SP: SES_STUCK_RETRIEVE_DELAY after it stuck (2026-12-15)
 			&& !(saber_owner->client->pers.cmd.buttons & BUTTON_BLOCK)
 			&& !(saber_owner->r.svFlags & SVF_BOT))
 		{
@@ -16571,7 +16572,8 @@ static void WP_SaberBallisticsThink(gentity_t* saberEnt)
 
 			saberEnt->r.contents = CONTENTS_LIGHTSABER;
 		}
-		else if (level.time - saber_owner->client->saberKnockedTime > MAX_LEAVE_TIME)
+		else if (level.time - saber_owner->client->saberKnockedTime > (saber_owner->r.svFlags & SVF_BOT
+			? MAX_LEAVE_TIME : SABER_STUCK_TIME - SABER_RETRIEVE_DELAY)) // a player's: SP's SES_STUCK_TIME (2026-12-15)
 		{
 			//We left it too long.  Just have it turn off and fall to the ground.
 			VectorClear(saberEnt->s.pos.trDelta);

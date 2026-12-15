@@ -990,8 +990,10 @@ void NPC_BSDefault(void)
 			}
 		}
 	}
-	else if (!NPCS.NPC->enemy && NPCS.NPC->client->leader)
+	else if (!NPCS.NPC->enemy && NPCS.NPC->client->leader
+		&& NPCS.NPCInfo->behaviorState != BS_STAND_GUARD && NPCS.NPCInfo->tempBehavior != BS_STAND_GUARD)
 	{
+		// (2026-12-15) not while told to hold (ally_hold: BS_STAND_GUARD) - the held ally ran after its leader again
 		NPC_BSFollowLeader();
 	}
 

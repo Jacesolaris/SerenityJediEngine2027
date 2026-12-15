@@ -155,13 +155,13 @@ void UI_LoadArenas(void)
 	uiInfo.mapCount = 0;
 
 	// get all arenas from .arena files
-	const int numdirs = trap->FS_GetFileList("scriptsmp", ".arena", dirlist, ARRAY_LEN(dirlist));
+	const int numdirs = trap->FS_GetFileList(Q3_SCRIPT_DIR_MP, ".arena", dirlist, ARRAY_LEN(dirlist));
 	char* dirptr = dirlist;
 	for (int i = 0; i < numdirs; i++, dirptr += dirlen + 1)
 	{
 		char filename[MAX_QPATH] = { 0 };
 		dirlen = strlen(dirptr);
-		strcpy(filename, "scriptsmp/");
+		strcpy(filename, Q3_SCRIPT_DIR_MP "/");
 		strcat(filename, dirptr);
 		UI_LoadArenasFromFile(filename);
 	}
@@ -254,13 +254,13 @@ void UI_LoadSPArenas(void)
 	uiInfo.mapCount = 0;
 
 	// get all arenas from .arena files
-	const int numdirs = trap->FS_GetFileList("scriptsmp", ".arena", dirlist, ARRAY_LEN(dirlist));
+	const int numdirs = trap->FS_GetFileList(Q3_SCRIPT_DIR_MP, ".arena", dirlist, ARRAY_LEN(dirlist));
 	char* dirptr = dirlist;
 	for (int i = 0; i < numdirs; i++, dirptr += dirlen + 1)
 	{
 		char filename[MAX_QPATH] = { 0 };
 		dirlen = strlen(dirptr);
-		strcpy(filename, "scriptsmp/");
+		strcpy(filename, Q3_SCRIPT_DIR_MP "/");
 		strcat(filename, dirptr);
 		UI_LoadArenasFromFile(filename);
 	}
@@ -447,10 +447,9 @@ void UI_LoadBots(void)
 		UI_LoadBotsFromFile("botfiles/bots.txt");
 	}
 
-	// get all bots from .bot files: scriptsmp/ (this mod's), then botfiles/ (the other mod's layout, so a bot file from
-	// MovieDuels / SerenityJediEngine2027 loads in either; repeated names are skipped) (2026-10-13)
-	static const char* const botFolders[] = { "scriptsmp", "botfiles" };
-	for (int folder = 0; folder < 2; folder++)
+	// MP bot definitions live in scriptsmp; do not scan the single-player scripts folder here.
+	static const char* const botFolders[] = { Q3_SCRIPT_DIR_MP };
+	for (int folder = 0; folder < (int)ARRAY_LEN(botFolders); folder++)
 	{
 		const int numdirs = trap->FS_GetFileList(botFolders[folder], ".bot", dirlist, sizeof dirlist);
 		char* dirptr = dirlist;

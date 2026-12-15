@@ -9055,7 +9055,11 @@ static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
 		if (ent->owner && ent->client->NPC_class == CLASS_VEHICLE)
 		{
 			memcpy(ucmd, &ent->owner->client->usercmd, sizeof(usercmd_t));
-			ucmd->buttons &= ~(BUTTON_USE); //Vehicles NEVER try to use ANYTHING!!!
+			ucmd->buttons &= ~BUTTON_USE; //Vehicles NEVER try to use ANYTHING!!!
+			// (2026-12-14) but the vehicle keeps the NPC clock (NPC.c: level.time - 50), not the driver's: his command time
+			// came from the client and moved the ship 45..58 ms worth per 50 ms server frame - the cgame spreads every frame
+			// over 50 ms, so the flight sped up and slowed down by up to 15 % twenty times a second.
+			ucmd->serverTime = level.time - 50;
 			//ucmd->weapon = ent->client->ps.weapon;	// but keep our weapon.
 			ent->client->usercmd = *ucmd;
 		}

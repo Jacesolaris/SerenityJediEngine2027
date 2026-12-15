@@ -667,7 +667,7 @@ int G_LoadRoff(const char* fileName)
 	if (com_outcast && com_outcast->integer == 0) //playing academy
 	{
 		// The actual path
-		sprintf(file, "%s/%s.rof", Q3_SCRIPT_DIR, fileName);
+		sprintf(file, "%s/%s.rof", Q3_SCRIPT_DIR_JKA, fileName);
 	}
 	else if (com_outcast && com_outcast->integer == 1) //playing outcast
 	{
@@ -712,7 +712,7 @@ int G_LoadRoff(const char* fileName)
 	else
 	{
 		// The actual path
-		sprintf(file, "%s/%s.rof", Q3_SCRIPT_DIR, fileName);
+		sprintf(file, "%s/%s.rof", Q3_SCRIPT_DIR_JKA, fileName);
 	}
 
 	// See if I'm already precached

@@ -2,11 +2,11 @@
 ===========================================================================
 Copyright (C) 2000 - 2013, Raven Software, Inc.
 Copyright (C) 2001 - 2013, Activision, Inc.
-Copyright (C) 2013 - 2015, SerenityJediEngine2027 contributors
+Copyright (C) 2013 - 2015,MovieDuels contributors
 
-This file is part of the SerenityJediEngine2027 source code.
+This file is part of the MovieDuels source code.
 
-SerenityJediEngine2027 is free software; you can redistribute it and/or modify it
+MovieDuels is free software; you can redistribute it and/or modify it
 under the terms of the GNU General Public License version 2 as
 published by the Free Software Foundation.
 
@@ -34,9 +34,9 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "g_dynmusic.h"
 #include "g_roff.h"
 #include "g_camera.h"
-#include <qcommon\q_platform.h>
+#include <qcommon/q_platform.h>
 #include "g_local.h"
-#include <qcommon\q_math.h>
+#include <qcommon/q_math.h>
 #include "bg_weapons.h"
 #include "g_team.h"
 #include <math.h>
@@ -49,7 +49,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include <string.h>
 #include "g_public.h"
 #include <stdarg.h>
-#include <qcommon\q_string.h>
+#include <qcommon/q_string.h>
 #include "anims.h"
 
 qboolean BG_SabersOff(const playerState_t* ps);
@@ -1586,7 +1586,6 @@ static int Icarus_SoundTime(char soundName[MAX_QPATH])
 	return time;
 }
 
-extern qboolean G_CutsceneVoicesOff(void);
 int Q3_PlaySound(const int taskID, const int entID, const char* name, const char* channel)
 {
 	gentity_t* ent = &g_entities[entID];
@@ -1631,14 +1630,6 @@ int Q3_PlaySound(const int taskID, const int entID, const char* name, const char
 	if (type_voice)
 	{
 		char buf[128] = { 0 };
-
-		// (DH 2026-12-10) a skipped cutscene goes on unseen, and a mission's unseen one too: its actors' lines are not
-		// played (the line's task is done at once - the script goes through them as SP's fast-forwarded skip does).
-		// They talked on in the background while the player played.
-		if (G_CutsceneVoicesOff())
-		{
-			return qtrue;
-		}
 
 		trap->Cvar_VariableStringBuffer("timescale", buf, sizeof buf);
 
@@ -2936,6 +2927,18 @@ int Q3_GetFloat(const int entID, int type, const char* name, float* value)
 		// (Missions: the campaign's light side objective, as SP: 0 pending, 1 succeeded, 2 failed = the dark side)
 		*value = (float)G_MissionLightSide();
 		break;
+	case SET_SABERACTIVE:
+		// Is a blade lit, as SP's ps.SaberActive(). MP had no get for it, and a get that fails makes ICARUS take the
+		// condition as false: MD's endings that wait for the player to put his saber away (md_fas_jedi's choice,
+		// md_dd_sith's) never went on, md_twj_jedi's cutscenes skipped giving their NPCs sabers. MP has no blade
+		// state of its own: the saber in hand and not all blades off (ps.saberHolstered, BG_SabersOff).
+		if (ent->client == NULL)
+		{
+			G_DebugPrint(WL_WARNING, "GetFloat: SET_SABERACTIVE, %s not a client\n", ent->targetname);
+			return 0;
+		}
+		*value = ent->client->ps.weapon == WP_SABER && !BG_SabersOff(&ent->client->ps) ? 1.0f : 0.0f;
+		break;
 
 	default:
 		/*if (trap->ICARUS_VariableDeclared(name) != VTYPE_FLOAT)
@@ -3690,6 +3693,37 @@ static void Q3_SetEnemy(const int entID, const char* name)
 					}
 				}
 			}
+
+			// in missions the closest living player of the NPC's enemy team, as SP's one player. The loop above always
+			// ends on the first player of the list: doom_comm's interrogation droids all went for player 1 (the team,
+			// 2026-12-13). NPC_MissionCloserEnemy may still switch to a closer one later.
+			if (level.gametype == GT_SINGLE_PLAYER)
+			{
+				gentity_t* closest = NULL;
+				float closest_dist = 0.0f;
+
+				for (i = 0; i < MAX_CLIENTS; i++)
+				{
+					gentity_t* pl = &g_entities[i];
+
+					if (!pl->inuse || !pl->client || pl->client->pers.connected != CON_CONNECTED
+						|| pl->client->sess.sessionTeam == TEAM_SPECTATOR || pl->health <= 0
+						|| pl->client->playerTeam != ent->client->enemyTeam)
+					{
+						continue;
+					}
+					const float dist = DistanceSquared(pl->r.currentOrigin, ent->r.currentOrigin);
+					if (!closest || dist < closest_dist)
+					{
+						closest = pl;
+						closest_dist = dist;
+					}
+				}
+				if (closest)
+				{
+					enemy = closest;
+				}
+			}
 		}
 		if (enemy == NULL)
 		{
@@ -3971,6 +4005,202 @@ static void SetLowerAnim(const int entID, const int animID)
 }
 
 /*
+-------------------------
+The JK2 actors' script anims (2026-12-12, Jace / DH: "ns_hideout scripts animations broken for actors")
+
+JKO's actors (kyleJK2, landoJK2, reelojk2, chissJK2 ...: model.glm on models/players/JK2anims) play on the master
+_humanoid set in MP (the renderers put 72-bone meshes on it, R_MD_ChooseAnimGLA); SP keeps them on JK2anims
+(md_animsets.h MD_SkeletonFitsMaster). JKO's scripts name their clips as JK2anims/animation.cfg does, part of them under
+stand-in names (BOTH_VS_IDLE_G, BOTH_CIN_1, BOTH_VT_TURBO ... for JK2's talk gestures, the bartender's glass, the head
+shake), which on the master are other clips: a swoop rider's pose. The master has JK2's clips under their own names
+(BOTH_TALKGESTURE11START, BOTH_BARTENDER_IDLE1, BOTH_HEADSHAKE ...), so such an actor plays a stand-in name as the one
+name with the same JK2 clip: in JK2anims' animation.cfg the same first frame and length, on the master that length. A
+name the master has at the JK2 clip's length is its own clip. (Checked against the SP scripts that use the own names:
+65 of the 74 changed lines in cinematics/ get SP's name back, the rest a talk gesture where SP has another.)
+-------------------------
+*/
+#define JK2ANIMS_CFG	"models/players/JK2anims/animation.cfg"
+static int jk2AnimsLoaded; // 0 not yet read, 1 read, -1 not there
+static int jk2AnimFirst[MAX_ANIMATIONS], jk2AnimNum[MAX_ANIMATIONS];
+static short jk2AnimAlias[MAX_ANIMATIONS]; // 0 not looked at yet, else the anim to play + 1
+
+static void G_JK2AnimsLoad(void)
+{
+	static char buf[131072];
+	fileHandle_t f = 0;
+
+	jk2AnimsLoaded = -1;
+	memset(jk2AnimNum, 0, sizeof jk2AnimNum);
+	memset(jk2AnimAlias, 0, sizeof jk2AnimAlias);
+	const int len = trap->FS_Open(JK2ANIMS_CFG, &f, FS_READ);
+	if (!f)
+	{
+		return;
+	}
+	if (len <= 0 || len >= (int)sizeof buf)
+	{
+		trap->FS_Close(f);
+		return;
+	}
+	trap->FS_Read(buf, len, f);
+	buf[len] = 0;
+	trap->FS_Close(f);
+
+	const char* p = buf;
+	while (1)
+	{
+		const char* token = COM_ParseExt(&p, qtrue);
+		if (!token[0])
+		{
+			break;
+		}
+		const int anim = GetIDForString(animTable, token);
+		if (anim < 0 || anim >= MAX_ANIMATIONS)
+		{
+			continue;
+		}
+		jk2AnimFirst[anim] = atoi(COM_ParseExt(&p, qfalse));
+		jk2AnimNum[anim] = atoi(COM_ParseExt(&p, qfalse));
+		SkipRestOfLine(&p);
+	}
+	jk2AnimsLoaded = 1;
+}
+
+// an NPC whose model.glm names a GLA in models/players/JK2anims (cached per model index and map)
+static qboolean G_ModelOnJK2Anims(const gentity_t* ent)
+{
+	static signed char known[MAX_MODELS]; // 0 not looked at, 1 no, 2 yes
+	static int knownLevel = -1;
+	const int index = ent->s.modelIndex;
+
+	if (knownLevel != level.startTime)
+	{
+		memset(known, 0, sizeof known);
+		knownLevel = level.startTime;
+	}
+	if (ent->s.number < MAX_CLIENTS || index <= 0 || index >= MAX_MODELS)
+	{
+		return qfalse;
+	}
+	if (!known[index])
+	{
+		char path[MAX_QPATH] = { 0 };
+		byte head[72 + MAX_QPATH] = { 0 }; // (mdxmHeader_t: ident, version, name[64], animName[64])
+		fileHandle_t f = 0;
+
+		known[index] = 1;
+		trap->GetConfigstring(CS_MODELS + index, path, sizeof path);
+		char* skin = strchr(path, '*');
+		if (skin)
+		{
+			*skin = 0;
+		}
+		const int len = trap->FS_Open(path, &f, FS_READ);
+		if (f)
+		{
+			if (len >= (int)sizeof head)
+			{
+				trap->FS_Read(head, sizeof head, f);
+				head[sizeof head - 1] = 0;
+				if (!memcmp(head, "2LGM", 4) && !Q_stricmpn((const char*)head + 72, "models/players/JK2anims/",
+					(int)strlen("models/players/JK2anims/")))
+				{
+					known[index] = 2;
+				}
+			}
+			trap->FS_Close(f);
+		}
+	}
+	return known[index] == 2 ? qtrue : qfalse;
+}
+
+// the master's clip under this name is the JK2 clip of that length: as long, or both a held pose (JK2anims has its poses
+// as one frame, the master as two: BOTH_ALORA_FLIP_3 is JK2's BOTH_TALKGESTURE8, BOTH_CIN_18 its BOTH_COCKPIT_SIT)
+static qboolean G_JK2ClipFits(const int anim, const int num)
+{
+	const int masterNum = bgHumanoidAnimations[anim].numFrames;
+	return masterNum == num || num == 1 && masterNum >= 1 && masterNum <= 2 ? qtrue : qfalse;
+}
+
+// the anim a script's anim name stands for on this entity (the JK2 actors above; any other: itself)
+static int G_ScriptAnimForActor(const int entID, const int anim)
+{
+	const gentity_t* ent = &g_entities[entID];
+
+	if (anim < 0 || anim >= MAX_ANIMATIONS || !ent->client || ent->localAnimIndex != 0 || !G_ModelOnJK2Anims(ent))
+	{
+		return anim;
+	}
+	if (!jk2AnimsLoaded)
+	{
+		G_JK2AnimsLoad();
+	}
+	if (jk2AnimsLoaded < 0)
+	{
+		return anim;
+	}
+	if (!jk2AnimAlias[anim])
+	{
+		int found = anim;
+		const int num = jk2AnimNum[anim];
+		if (num > 0 && !G_JK2ClipFits(anim, num))
+		{
+			// (the first such name: JK2anims has a talk gesture's START and STOP on one clip, the master both at its
+			// length - BOTH_ALORA_FLIP_2 plays BOTH_TALKGESTURE8START)
+			for (int i = 0; i < MAX_ANIMATIONS; i++)
+			{
+				if (i != anim && jk2AnimNum[i] == num && jk2AnimFirst[i] == jk2AnimFirst[anim] && G_JK2ClipFits(i, num))
+				{
+					found = i;
+					break;
+				}
+			}
+		}
+		jk2AnimAlias[anim] = (short)(found + 1);
+	}
+	return jk2AnimAlias[anim] - 1;
+}
+
+// A JKA map's cutscene anims (2026-12-15, as SP): SP plays a JKA map's plain BOTH_CIN_N from the map's own cutscene GLA
+// (models/players/_humanoid_<map>, code/game/NPC_stats.cpp G_CinematicGLAHandles); MP has only the master, whose plain
+// BOTH_CIN_N are MD's own cutscene clips. The master has the maps' clips as BOTH_CIN_N_<MAP> (anims_variants.h).
+static int G_MapCinematicAnim(const int entID, const int anim, const char* animName)
+{
+	const gentity_t* ent = &g_entities[entID];
+	const char* p;
+	char suffix[MAX_QPATH];
+	int mapAnim;
+
+	if (anim < 0 || !ent->client || ent->localAnimIndex != 0 || !animName || Q_stricmpn(animName, "BOTH_CIN_", 9)
+		|| !animName[9])
+	{
+		return anim;
+	}
+	for (p = animName + 9; *p; p++)
+	{
+		if (*p < '0' || *p > '9')
+		{
+			return anim; // only the plain BOTH_CIN_N
+		}
+	}
+	if (!Q_stricmp(level.sjemapname, "t1_surprise"))
+	{
+		Q_strncpyz(suffix, "T1_SURPISE", sizeof suffix); // the master's spelling
+	}
+	else if (!Q_stricmp(level.sjemapname, "academy4"))
+	{
+		Q_strncpyz(suffix, "ACADEMY6", sizeof suffix); // _humanoid_academy4.gla is academy6's (all but its name)
+	}
+	else
+	{
+		Q_strncpyz(suffix, level.sjemapname, sizeof suffix);
+		Q_strupr(suffix);
+	}
+	mapAnim = GetIDForString(animTable, va("%s_%s", animName, suffix));
+	return mapAnim >= 0 && BG_HasAnimation(ent->localAnimIndex, mapAnim) ? mapAnim : anim;
+}
+
+/*
 ============
 SetUpperAnim
   Description	:
@@ -4008,12 +4238,17 @@ Sets the upper animation of an entity
 */
 static qboolean Q3_SetAnimUpper(const int entID, const char* anim_name)
 {
-	const int animID = GetIDForString(animTable, anim_name);
+	int animID = GetIDForString(animTable, anim_name);
 
 	if (animID == -1)
 	{
 		G_DebugPrint(WL_WARNING, "Q3_SetAnimUpper: unknown animation sequence '%s'\n", anim_name);
 		return qfalse;
+	}
+	if (entID >= 0 && entID < MAX_GENTITIES)
+	{
+		animID = G_MapCinematicAnim(entID, animID, anim_name); // (a JKA map's cutscene anim: above)
+		animID = G_ScriptAnimForActor(entID, animID); // (a JK2 actor's stand-in name: above)
 	}
 
 	// As SP (Q3_Interface.cpp PM_HasAnimation, 2026-11-18): an anim this model doesn't have is not played and the script
@@ -4044,12 +4279,17 @@ static qboolean Q3_SetAnimLower(const int entID, const char* anim_name)
 {
 	//FIXME: Setting duck anim does not actually duck!
 
-	const int animID = GetIDForString(animTable, anim_name);
+	int animID = GetIDForString(animTable, anim_name);
 
 	if (animID == -1)
 	{
 		G_DebugPrint(WL_WARNING, "Q3_SetAnimLower: unknown animation sequence '%s'\n", anim_name);
 		return qfalse;
+	}
+	if (entID >= 0 && entID < MAX_GENTITIES)
+	{
+		animID = G_MapCinematicAnim(entID, animID, anim_name); // (a JKA map's cutscene anim: above)
+		animID = G_ScriptAnimForActor(entID, animID); // (a JK2 actor's stand-in name: above)
 	}
 
 	// As SP (Q3_Interface.cpp PM_HasAnimation, 2026-11-18): an anim this model doesn't have is not played and the script
@@ -4982,21 +5222,111 @@ static qboolean G_MissionKeepsPlayer(const int entID)
 }
 
 /*
-Missions, g_missionStoryGear 1 (DH 2026-12-10: a switch, off by default): the players' gear goes as in SP's story - the
-map's start (info_player_start STUN_BATON: stun baton and pistol, no saber; NOWEAPON: nothing), the scripts give and take
-weapons and items, set the force powers, their levels and the saber styles, lock the weapons (SET_LOCK_PLAYER_WEAPONS).
-What a script does to "the player" goes for every player in the game (Q3_Set), who comes in later or back after his
-death gets it too (G_MissionStoryGearSpawn). Model, skin and sabers stay each player's own (G_MissionKeepsPlayer).
+Missions, the story's gear (DH 2026-12-10: a switch; 2026-12-12 DH: "fuer JKO-Karten auf 1"): the players' gear goes as in
+SP's story - the map's start (info_player_start STUN_BATON: stun baton and pistol, no saber; NOWEAPON: nothing), the
+scripts give and take weapons and items, lock the weapons (SET_LOCK_PLAYER_WEAPONS). What a script does to "the
+player" goes for every player in the game (Q3_Set), who comes in later or back after his death gets it too
+(G_MissionStoryGearSpawn). Model, skin and sabers stay each player's own (G_MissionKeepsPlayer).
+Their force powers (DH 2026-12-13): the story's gear is the weapons and items only - the force powers stay those of
+the characters they play (g_missionCharForce 1), as on every other mission map, with the campaign's mind trick on top
+(G_MissionGiveMindTrick). Only with g_missionCharForce 0 the scripts set the force powers and their levels too, as
+SP's story does for Kyle (G_MissionStoryForce).
+g_missionStoryGear 0 (the default) = automatic: Jedi Outcast's maps (g_main.c G_IsOutcastSPMap, the list that also sets
+com_outcast) use SP's story gear when g_missionStoryGearAuto is on; t2_dpred remains automatic. On other maps each player
+keeps what he picked; 1 = every mission map uses SP's story gear; -1 = none. The player weapon and Force selectors can
+independently preserve those loadouts. (0 is the automatic setting: the cvar is archived, the configs hold its old "0".)
 */
-qboolean G_MissionStoryGear(void)
+// Jedi Academy maps whose story takes the player's weapons (DH 2026-12-13): on t2_dpred SP's start spot has NOWEAPON -
+// he wakes without his saber and his guns and finds weapons on the map. In the automatic setting they go as SP's story
+// too, or the map's whole point is gone.
+static qboolean G_MissionStoryGearMap(void)
 {
-	return level.gametype == GT_SINGLE_PLAYER && g_missionStoryGear.integer ? qtrue : qfalse;
+	static const char* maps[] = { "maps/t2_dpred.bsp" };
+	for (int i = 0; i < (int)ARRAY_LEN(maps); i++)
+	{
+		if (!Q_stricmp(level.mapname, maps[i]))
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
 }
 
-// a player's weapons, force powers and styles are his own: no script changes them (not with g_missionStoryGear 1)
+qboolean G_MissionStoryGear(void)
+{
+	const qboolean automatic = !g_missionStoryGear.integer
+		&& ((level.is_outcast_map && g_missionStoryGearAuto.integer) || G_MissionStoryGearMap());
+	return level.gametype == GT_SINGLE_PLAYER
+		&& (g_missionStoryGear.integer > 0 || automatic) ? qtrue : qfalse;
+}
+
+static qboolean G_MissionPlayerWeaponsSelected(void)
+{
+	return level.gametype == GT_SINGLE_PLAYER && (g_missionPlayerWeapons.integer
+		|| !g_missionStoryGear.integer && level.is_outcast_map && !g_missionStoryGearAuto.integer) ? qtrue : qfalse;
+}
+
+qboolean G_MissionPlayerForceSelected(void)
+{
+	return level.gametype == GT_SINGLE_PLAYER && (g_missionPlayerForce.integer
+		|| !g_missionStoryGear.integer && level.is_outcast_map && !g_missionStoryGearAuto.integer) ? qtrue : qfalse;
+}
+
+static qboolean G_MissionStoryWeapons(void)
+{
+	return G_MissionStoryGear() && !G_MissionPlayerWeaponsSelected() ? qtrue : qfalse;
+}
+
+// the story's force powers too: the scripts set the players' force powers and their levels as SP's story does (see above)
+static qboolean G_MissionStoryForce(void)
+{
+	return G_MissionStoryGear() && !G_MissionPlayerForceSelected() && !g_missionCharForce.integer ? qtrue : qfalse;
+}
+
+// a player's weapons are his own: no script changes them (not with the story's gear)
 static qboolean G_MissionKeepsGear(const int entID)
 {
-	return G_MissionKeepsPlayer(entID) && !G_MissionStoryGear() ? qtrue : qfalse;
+	return G_MissionKeepsPlayer(entID) && !G_MissionStoryWeapons() ? qtrue : qfalse;
+}
+
+// a player's force powers and styles are his own: no script changes them (not with the story's force powers)
+static qboolean G_MissionKeepsForce(const int entID)
+{
+	return G_MissionKeepsPlayer(entID) && !G_MissionStoryForce() ? qtrue : qfalse;
+}
+
+// The story's gear with the characters' own force powers: the story hands its saber to every player (SET_WEAPON,
+// yavin_trial), also to one whose character has no saber skill at all (a gunner). He gets the story's levels of saber
+// offense and defense with it (offense at least 1), so the saber works in his hand; a character with his own keeps his.
+static void G_MissionStorySaberSkill(gentity_t* ent)
+{
+	if (!G_MissionStoryGear() || G_MissionStoryForce() || G_MissionPlayerForceSelected() || !ent || !ent->inuse
+		|| !ent->client || ent->NPC || ent->s.number < 0 || ent->s.number >= MAX_CLIENTS
+		|| ent->client->sess.sessionTeam == TEAM_SPECTATOR
+		|| !BG_HasWeapon(ent->client->ps.stats, WP_SABER) || ent->client->ps.fd.forcePowerLevel[FP_SABER_OFFENSE])
+	{
+		return;
+	}
+	static const int skills[] = { FP_SABER_OFFENSE, FP_SABER_DEFENSE };
+	playerState_t* ps = &ent->client->ps;
+	for (int i = 0; i < (int)ARRAY_LEN(skills); i++)
+	{
+		const int fp = skills[i];
+		int lvl = level.missionStoryForceSet & 1 << fp ? level.missionStoryForce[fp] : 0;
+		if (lvl < 1 && fp == FP_SABER_OFFENSE)
+		{
+			lvl = FORCE_LEVEL_1;
+		}
+		if (lvl > FORCE_LEVEL_3)
+		{
+			lvl = FORCE_LEVEL_3; // (MP's tables end there)
+		}
+		if (lvl > ps->fd.forcePowerLevel[fp])
+		{
+			ps->fd.forcePowerLevel[fp] = ps->fd.forcePowerBaseLevel[fp] = lvl;
+			ps->fd.forcePowersKnown |= 1 << fp;
+		}
+	}
 }
 
 // the set fields that change a player's gear (g_missionStoryGear 1: on every player in the game, Q3_Set)
@@ -5024,6 +5354,17 @@ static qboolean G_MissionStoryGearSet(const int toSet)
 	case SET_FORCE_ABSORB_LEVEL:
 	case SET_FORCE_DRAIN_LEVEL:
 	case SET_FORCE_SIGHT_LEVEL:
+	case SET_FORCE_DESTRUCTION_LEVEL: // (the SP powers MP has too: SP's scripts set them for the player as well)
+	case SET_FORCE_STASIS_LEVEL:
+	case SET_FORCE_GRASP_LEVEL:
+	case SET_FORCE_REPULSE_LEVEL:
+	case SET_FORCE_LIGHTNING_STRIKE_LEVEL:
+	case SET_FORCE_FEAR_LEVEL:
+	case SET_FORCE_DEADLYSIGHT_LEVEL:
+	case SET_FORCE_PROJECTION_LEVEL:
+	case SET_FORCE_BLAST_LEVEL:
+	case SET_FORCE_DARK_STASIS_LEVEL:
+	case SET_SABERACTIVE: // (the saber lit in every player's hand: ns_streets' bar, SP cinematic15's end)
 	case SET_FORCE_HEAL:
 	case SET_FORCE_PUSH:
 	case SET_FORCE_PULL:
@@ -5036,6 +5377,30 @@ static qboolean G_MissionStoryGearSet(const int toSet)
 	default:
 		return qfalse;
 	}
+}
+
+/*
+A script switched a player's weapon (SET_WEAPON, SET_SABERACTIVE; 2026-12-12, DH: "wie SP"). The server sets ps.weapon,
+but a real player's next move carries the weapon his cgame has selected (usercmd_t weapon) and Pmove changes back to it:
+after ns_streets' bar the saber was in his hand for a frame and then his fists again. SP's G_SetWeapon tells the cgame
+(CG_ChangeWeapon); here his cgame is told by the server command "mdweapon" (cg_servercmds.c), and until his moves carry
+that weapon they are taken as if they did (g_active.c, at most SCRIPT_WEAPON_TIME). Bots choose their own weapons.
+*/
+#define SCRIPT_WEAPON_TIME 1000
+
+static void G_ScriptWeaponSwitch(gentity_t* ent, const int wp)
+{
+	if (!ent->client || ent->NPC || ent->s.number >= MAX_CLIENTS || ent->r.svFlags & SVF_BOT)
+	{
+		return;
+	}
+	ent->client->scriptWeapon = wp;
+	ent->client->scriptWeaponTime = level.time + SCRIPT_WEAPON_TIME;
+	if (wp != WP_MELEE)
+	{
+		ent->client->missionHandsEmpty = qfalse; // (a script gave him a weapon in hand)
+	}
+	trap->SendServerCommand(ent->s.number, va("mdweapon %i", wp));
 }
 
 static void G_SetWeapon(gentity_t* self, const int wp)
@@ -5068,10 +5433,22 @@ static void G_SetWeapon(gentity_t* self, const int wp)
 		{
 			//make sure the cgame-side knows this
 			self->client->ps.weapon = WP_MELEE;
+			if (G_MissionStoryWeapons() && !self->NPC)
+			{
+				// Missions, the story's gear (2026-12-12): SP's WP_NONE puts the weapon away and keeps them all (SP
+				// G_SetWeapon, ns_streets' force-weapons_ns1 and bar): his fists in hand, MP's "no weapon", and empty
+				// hands don't strike (missionHandsEmpty, g_active.c) until he takes up a weapon or a script gives him one
+				BG_GiveWeapon(self->client->ps.stats, WP_MELEE);
+				self->client->ps.weaponstate = WEAPON_READY;
+				G_ScriptWeaponSwitch(self, WP_MELEE);
+				self->client->missionHandsEmpty = qtrue;
+				return;
+			}
 			// remove all the player's weapons but his fists (a bit mask: "= WP_MELEE" left him the stun baton, bit 1, and
 			// not the fists he held)
 			BG_SetOnlyWeapon(self->client->ps.stats, WP_MELEE);
 			SetSpawnWeapon(WP_MELEE);
+			G_ScriptWeaponSwitch(self, WP_MELEE);
 		}
 		else
 		{
@@ -5111,7 +5488,8 @@ static void G_SetWeapon(gentity_t* self, const int wp)
 		BG_GiveWeapon(self->client->ps.stats, wp);
 		self->client->ps.ammo[weaponData[wp].ammoIndex] = ammoData[weaponData[wp].ammoIndex].max;
 
-		G_AddEvent(self, EV_ITEM_PICKUP, item - bg_itemlist);
+		// (no EV_ITEM_PICKUP: MP's cgame takes its parm for the picked-up item's entity number, not an item index - it
+		// marked that entity and switched nothing; the switch is G_ScriptWeaponSwitch's)
 		G_AddEvent(self, EV_GENERAL_SOUND, G_SoundIndex("sound/weapons/change.wav"));
 
 		//also set things up so players respawn with the these weapons.
@@ -5119,6 +5497,8 @@ static void G_SetWeapon(gentity_t* self, const int wp)
 
 		//force a switch to this weapon as well (for start game scripts.)
 		self->client->ps.weapon = wp;
+		self->client->ps.weaponstate = WEAPON_READY;
+		G_ScriptWeaponSwitch(self, wp);
 	}
 
 	if (!had_weapon)
@@ -5132,6 +5512,7 @@ static void G_SetWeapon(gentity_t* self, const int wp)
 		{
 			wp_saber_init_blade_data(self);
 		}
+		G_MissionStorySaberSkill(self);
 	}
 	else
 	{
@@ -5162,6 +5543,10 @@ static void Q3_SetWeapon(const int entID, const char* wp_name)
 		return;
 	}
 
+	if (G_MissionPlayerWeaponsSelected() && G_MissionKeepsPlayer(entID))
+	{
+		return; // Keep the loadout chosen by the player or supplied by the selected class.
+	}
 	if (G_MissionKeepsGear(entID) && (wp == WP_NONE || !Q_stricmp("drop", wp_name)))
 	{
 		return; // Missions: a script never takes a player's weapons away (G_MissionKeepsPlayer; g_missionStoryGear 1: as SP)
@@ -5787,14 +6172,16 @@ static void Q3_SetForcePowerLevel(const int entID, const int forcePower, const i
 		return;
 	}
 
-	if (G_MissionKeepsPlayer(entID) && G_MissionStoryGear())
+	if (G_MissionKeepsPlayer(entID) && G_MissionStoryGear() && !G_MissionPlayerForceSelected())
 	{
-		// g_missionStoryGear 1: as SP (below), and who spawns later on this map gets it too (G_MissionStoryGearSpawn)
+		// the story's gear: what this map's scripts have set so far. With the story's force powers it goes as SP (below)
+		// and who spawns later gets it too (G_MissionStoryGearSpawn); else only G_MissionStorySaberSkill reads it
 		level.missionStoryForce[forcePower] = forceLevel;
 		level.missionStoryForceSet |= 1 << forcePower;
 	}
-	else if (G_MissionKeepsPlayer(entID))
+	if (G_MissionKeepsForce(entID))
 	{
+		G_MissionStorySaberSkill(&g_entities[entID]);
 		if (forcePower == FP_TELEPATHY && forceLevel > level.missionMindTrick)
 		{
 			// mind trick is the one the campaign gives on top (G_MissionGiveMindTrick): every player, now and on spawn
@@ -7085,7 +7472,6 @@ static void Q3_SetInvincible(const int entID, const qboolean invincible)
 	{
 		ent->client->ruleGodMode = qfalse; // (the script's now, not a rule's: g_active.c)
 	}
-
 	if (invincible)
 	{
 		ent->flags |= FL_GODMODE;
@@ -7709,11 +8095,29 @@ static void Q3_SetLockPlayerWeapons(int entID, const qboolean locked)
 
 	if (level.gametype == GT_SINGLE_PLAYER)
 	{
-		// Missions: the players keep their weapons in hand (G_MissionKeepsPlayer; SP's no-weapon zones, ns_streets) -
-		// with g_missionStoryGear 1 the player the script names (Q3_Set: every player) is locked as in SP: no weapon
-		// change, no force power (g_active.c, w_force.c)
-		if (!G_MissionStoryGear() || entID < 0 || entID >= MAX_CLIENTS || !g_entities[entID].client)
+		// Missions: scripts may lock weapons only while the story gear path controls player weapons.
+		if (!G_MissionStoryWeapons())
 		{
+			return;
+		}
+		level.missionStoryLocked = locked; // (who comes in or back now is locked or not as the story is: G_MissionGearGive)
+		if (entID < 0 || entID >= MAX_CLIENTS || !g_entities[entID].client)
+		{
+			// (2026-12-12) set on an NPC, it is still the player's, as SP (g_entities[0] whoever runs it): ns_streets'
+			// bartender_talk runs on the bartender (his use script in MP), its "false" gives the weapons back - every player
+			for (int i = 0; i < level.maxclients; i++)
+			{
+				gentity_t* other = &g_entities[i];
+				if (other->inuse && other->client && !other->NPC && other->client->pers.connected == CON_CONNECTED
+					&& other->client->sess.sessionTeam != TEAM_SPECTATOR)
+				{
+					other->flags &= ~FL_LOCK_PLAYER_WEAPONS;
+					if (locked)
+					{
+						other->flags |= FL_LOCK_PLAYER_WEAPONS;
+					}
+				}
+			}
 			return;
 		}
 		ent = &g_entities[entID];
@@ -8195,14 +8599,13 @@ static void Q3_SetSaberActive(const int entID, const qboolean active)
 				// Players: ensure saber item is cached
 				const gitem_t* item = BG_FindItemForWeapon(WP_SABER);
 				RegisterItem(item);
-
-				// Play pickup event
-				G_AddEvent(ent, EV_ITEM_PICKUP, item - bg_itemlist);
+				// (no EV_ITEM_PICKUP: MP's cgame takes its parm for an entity number; his cgame is told below)
 			}
 
 			// Force saber as active weapon
 			ent->client->ps.weapon = WP_SABER;
 			ent->client->ps.weaponstate = WEAPON_READY;
+			G_ScriptWeaponSwitch(ent, WP_SABER);
 
 			// Play weapon change sound
 			G_AddEvent(ent, EV_GENERAL_SOUND, G_SoundIndex("sound/weapons/change.wav"));
@@ -8695,7 +9098,7 @@ int G_MissionLightSide(void)
 	return trap->Cvar_VariableIntegerValue("g_darkkorriban") ? MISSION_LIGHTSIDE_DARK : mission_lightside;
 }
 
-qboolean G_MissionDarkSide(void)
+static qboolean G_MissionDarkSide(void)
 {
 	return G_MissionLightSide() == MISSION_LIGHTSIDE_DARK ? qtrue : qfalse;
 }
@@ -9225,9 +9628,9 @@ static void Q3_SetSkinMP(gentity_t* ent, const char* skinPath)
 	}
 	ent->s.modelIndex = G_model_index(newEntry);
 }
-
-//returns qtrue if it got to the end, otherwise qfalse.
+qboolean G_MissionSolo(void);
 extern void G_MissionCampaignEnd(void);
+//returns qtrue if it got to the end, otherwise qfalse.
 qboolean Q3_Set(const int taskID, const int entID, const char* type_name, const char* data)
 {
 	gentity_t* ent = &g_entities[entID];
@@ -9385,7 +9788,6 @@ qboolean Q3_Set(const int taskID, const int entID, const char* type_name, const 
 			//the players are currently in a cutscene.  This means that we need to change the player's stored origin.
 			UpdatePlayerCameraOrigin(ent, vector_data);
 		}
-
 		//SP Code
 		if (ent->client)
 		{
@@ -10359,7 +10761,7 @@ qboolean Q3_Set(const int taskID, const int entID, const char* type_name, const 
 
 	case SET_VIDEO_PLAY:
 		// (never in a mission: a video would stop everybody's game; it is skipped)
-		if (g_allowROQ.integer && !G_IsMission())
+		if (g_allowROQ.integer && !g_missionSkipIntro.integer && G_MissionSolo())
 		{
 			trap->SendServerCommand(-1, va("inGameCinematic %s", (char*)data));
 			inGameCinematic = qtrue;
@@ -10547,14 +10949,14 @@ qboolean Q3_Set(const int taskID, const int entID, const char* type_name, const 
 		break;
 
 	case SET_FORCE_PULL:
-		if (!G_MissionKeepsGear(entID)) // (Missions: not on a player)
+		if (!G_MissionKeepsForce(entID)) // (Missions: not on a player)
 		{
 			Q3_SetForcePower(entID, FP_PULL, Q_stricmp("true", (char*)data) == 0);
 		}
 		break;
 
 	case SET_FORCE_PROTECT:
-		if (!G_MissionKeepsGear(entID))
+		if (!G_MissionKeepsForce(entID))
 		{
 			Q3_SetForcePower(entID, FP_PROTECT, Q_stricmp("true", (char*)data) == 0);
 		}
@@ -10661,6 +11063,12 @@ qboolean Q3_Set(const int taskID, const int entID, const char* type_name, const 
 
 	case DISABLE:
 		ICam_Disable();
+		if (G_IsMission())
+		{
+			// (2026-12-12: its cutscene is over - a solo player watched it to its end. The next one that plays out
+			// unseen in co-op ran this one's skip: t2_dpred's amb2 ran intro_skip)
+			cinematicSkipScript[0] = 0;
+		}
 		break;
 
 	case SHAKE:
@@ -10717,14 +11125,23 @@ qboolean Q3_Set(const int taskID, const int entID, const char* type_name, const 
 		{
 			playerState_t* ps = &ent->client->ps;
 			ps->stats[STAT_HOLDABLE_ITEMS] = ps->stats[STAT_HOLDABLE_ITEM] = 0;
-			BG_SetOnlyWeapon(ps->stats, WP_MELEE);
-			ps->weapon = WP_MELEE;
-			ps->weaponstate = WEAPON_READY;
-			memset(ps->fd.forcePowerLevel, 0, sizeof ps->fd.forcePowerLevel);
-			ps->fd.forcePowersKnown = 0;
-			ps->fd.forcePowersActive = 0;
-			level.missionStoryForceSet = ~0; // (all of them 0 for who spawns later on this map)
-			memset(level.missionStoryForce, 0, sizeof level.missionStoryForce);
+			if (G_MissionStoryWeapons())
+			{
+				BG_SetOnlyWeapon(ps->stats, WP_MELEE);
+				ps->weapon = WP_MELEE;
+				ps->weaponstate = WEAPON_READY;
+			}
+			if (G_MissionStoryForce()) // (his force powers go only with the story's; else they are his character's)
+			{
+				memset(ps->fd.forcePowerLevel, 0, sizeof ps->fd.forcePowerLevel);
+				ps->fd.forcePowersKnown = 0;
+				ps->fd.forcePowersActive = 0;
+			}
+			if (G_MissionStoryForce())
+			{
+				level.missionStoryForceSet = ~0; // (all of them 0 for who spawns later on this map)
+				memset(level.missionStoryForce, 0, sizeof level.missionStoryForce);
+			}
 		}
 		break;
 
@@ -10782,7 +11199,7 @@ qboolean Q3_Set(const int taskID, const int entID, const char* type_name, const 
 	case SET_FORCE_LIGHTNING:
 	case SET_FORCE_SABERTHROW:
 	case SET_FORCE_RAGE:
-		if (!G_MissionKeepsGear(entID))
+		if (!G_MissionKeepsForce(entID))
 		{
 			static const int powers[] = { FP_HEAL, FP_PUSH, FP_GRIP, FP_LIGHTNING, FP_SABERTHROW, FP_RAGE };
 			const int which = toSet == SET_FORCE_HEAL ? 0 : toSet == SET_FORCE_PUSH ? 1 : toSet == SET_FORCE_GRIP ? 2
@@ -10930,13 +11347,15 @@ qboolean Q3_Set(const int taskID, const int entID, const char* type_name, const 
 
 /*
 -------------------------
-Missions (GT_SINGLE_PLAYER): cutscenes are skipped
+Missions (GT_SINGLE_PLAYER): cutscenes are skipped (in co-op: G_MissionSoloThink)
 
 A cutscene never takes the players' view or stops their game in a mission: its camera commands are not sent to the
 clients and in_camera stays off, so the players (and the NPCs) go on as normal while the cutscene's script plays out
-unseen, in its own time. No timescale: at timescale 100 a camera script that waits a long time (a console's camera
+unseen, in its own time (2026-12-12: GCam_Enable had turned in_camera on, so the players were held at the camera,
+invisible and frozen, until the script turned it off). No timescale: at timescale 100 a camera script that waits a long time (a console's camera
 view, t1_fatal) froze the game ("Connection Interrupted"). As the SP skip key does it (G_StartCinematicSkip), the
-cutscene's skip script (SET_CINEMATIC_SKIPSCRIPT) runs at once, which usually takes the script to its end. A script's
+cutscene's skip script (SET_CINEMATIC_SKIPSCRIPT) runs at once - at the next player think (2026-12-12), not inside the
+camera's own ICARUS task -, which usually takes the script to its end. A script's
 player lock is not kept while a cutscene runs (g_active.c). A camera still on after MISSION_CUTSCENE_MAX_TIME is taken
 as over (the script itself goes on).
 -------------------------
@@ -10945,6 +11364,7 @@ as over (the script itself goes on).
 void ICam_Disable(void);
 static int mission_cutscene_start;
 static qboolean mission_cutscene; // a mission's cutscene camera is on (unseen)
+static qboolean mission_solo; // the solo player watches the cutscenes (G_MissionSoloThink)
 static qboolean mission_camera_intro; // (DH 2026-12-10) the camera on is the map's intro (G_MissionCameraClassify)
 
 // a co-op mission (Missions, GT_SINGLE_PLAYER)
@@ -10955,7 +11375,8 @@ qboolean G_IsMission(void)
 
 // Cutscene camera in co-op (2026-11-16, DH; the JKG cinematics idea): g_missionCutscenes 1 shows a mission's cutscenes to every
 // player through the MP camera (CS_CAMERA, as outside Missions: everyone frozen, any player's skip key skips it for all);
-// 0 = they play out unseen as before. Videos (ROQ) are always skipped in a mission.
+// 0 = they play out unseen as before, but in a solo game (2026-12-12, the team: G_MissionSoloThink) the player watches
+// them as in SP. Videos (ROQ) are always skipped in a mission.
 // (Not from a campaign's closing credits on: they roll over its last shot, G_MissionCreditsCamera.)
 static int mission_credits_level = -1; // the map start whose closing credits are on
 
@@ -10979,38 +11400,18 @@ static qboolean G_MissionCreditsOn(void)
 	return mission_credits_level == level.startTime ? qtrue : qfalse;
 }
 
-// md_ maps (DH 2026-12-12: "ja"): MD's own missions show their cutscenes by default (g_mdMapCutscenes 1) - played out
-// unseen there, a cutscene kept the players frozen up to 30 s (in_camera); shown, any player's key skips it for all
-// (G_CameraSkip). g_mdMapCutscenes 0: as g_missionCutscenes says, as on the JKA / JKO maps. Every player watches them
-// (in co-op too), as with g_missionCutscenes 1 (NPC_spawn.c NPC_MissionCutsceneActor, G_MissionSoloThink)
+// Cutscenes are shown only in a solo mission. Archived solo-menu choices must not enable cameras in co-op.
 qboolean G_MissionShowsCutscenes(void)
 {
+	if (!G_MissionSolo())
+	{
+		return qfalse;
+	}
 	if (g_missionCutscenes.integer)
 	{
 		return qtrue;
 	}
 	return g_mdMapCutscenes.integer && !Q_stricmpn(level.sjemapname, "md_", 3) ? qtrue : qfalse;
-}
-
-// a mission's cutscene is running (unseen)
-qboolean G_MissionInCutscene(void)
-{
-	return G_MissionSkipsCutscenes() && mission_cutscene ? qtrue : qfalse;
-}
-
-// the player the skip script runs on (the SP skip runs it on the player): the first one in the game
-static gentity_t* G_MissionCutscenePlayer(void)
-{
-	for (int i = 0; i < MAX_CLIENTS; i++)
-	{
-		gentity_t* ent = &g_entities[i];
-		if (ent->inuse && ent->client && ent->client->pers.connected == CON_CONNECTED
-			&& ent->client->sess.sessionTeam != TEAM_SPECTATOR)
-		{
-			return ent;
-		}
-	}
-	return NULL;
 }
 
 /*
@@ -11083,28 +11484,51 @@ qboolean G_MissionIntroHoldsEnt(const gentity_t* ent)
 	return qtrue;
 }
 
+// a mission's cutscene is running (unseen)
+qboolean G_MissionInCutscene(void)
+{
+	return G_MissionSkipsCutscenes() && mission_cutscene ? qtrue : qfalse;
+}
+
+// the player the skip script runs on (the SP skip runs it on the player): the first one in the game
+static gentity_t* G_MissionCutscenePlayer(void)
+{
+	for (int i = 0; i < MAX_CLIENTS; i++)
+	{
+		gentity_t* ent = &g_entities[i];
+		if (ent->inuse && ent->client && ent->client->pers.connected == CON_CONNECTED
+			&& ent->client->sess.sessionTeam != TEAM_SPECTATOR)
+		{
+			return ent;
+		}
+	}
+	return NULL;
+}
+
 // the last skip script that was run (G_MissionSkipRunning): on which entity, on which map start, when; and whether what
 // the scripts do right now is its doing - it is being started (its first commands and those of its affect blocks run at
 // once), or its entity runs its scripts (G_MissionMaintainScripts)
 static int mission_skip_ent = -1, mission_skip_level = -1, mission_skip_start;
 static qboolean mission_skip_starting, mission_skip_updating;
-static qboolean mission_ghost[MAX_GENTITIES]; // goes through bodies for now
-static int mission_ghost_contents[MAX_GENTITIES]; // ... and what it was solid to before
-static int mission_ghost_level = -1, mission_ghosts;
-extern gentity_t* G_TestEntityPosition(const gentity_t* ent);
 
 // run a skip script on ent: its name as scripts give it ("t3_stamp/intro_skip"), with the script folder in front as
 // target_scriptrunner does (ICARUS_RunScript takes the file's path as it is)
 static void G_MissionRunScript(gentity_t* ent, const char* name)
 {
-	if (!Q_stricmpn(name, Q3_SCRIPT_DIR "/", strlen(Q3_SCRIPT_DIR) + 1))
+	mission_skip_starting = qtrue;
+	const char* scriptDir = Q3_SCRIPT_DIR_FOR_GAME(level.gametype, com_outcast.integer);
+	if (!Q_stricmpn(name, va("%s/", scriptDir), strlen(scriptDir) + 1))
 	{
 		trap->ICARUS_RunScript((sharedEntity_t*)ent, name);
 	}
 	else
 	{
-		trap->ICARUS_RunScript((sharedEntity_t*)ent, va("%s/%s", Q3_SCRIPT_DIR, name));
+		trap->ICARUS_RunScript((sharedEntity_t*)ent, va("%s/%s", scriptDir, name));
 	}
+	mission_skip_starting = qfalse;
+	mission_skip_ent = ent->s.number;
+	mission_skip_level = level.startTime;
+	mission_skip_start = level.time;
 }
 
 // a skip script still waits on the entity it was run on (an intro's skip run from the map start in co-op, or a replayed
@@ -11131,6 +11555,25 @@ void G_MissionMaintainScripts(const gentity_t* ent)
 	trap->ICARUS_MaintainTaskManager(ent->s.number);
 	mission_skip_updating = qfalse;
 }
+
+/*
+-------------------------
+Missions: the movers of a skip script go through the players (2026-12-13, DH: the skip scripts in real time)
+
+SP plays a skip at timescale 100, behind a black screen, with its player held at the camera: what it moves is where it
+ends before he can move again. Here a ROFF the skip plays on a mover runs in real time, among players who can walk - in
+co-op the cutscenes play out unseen, and a replayed map runs its first cutscene's skip without a camera: taspir2's
+intro_skip drops seventeen ceiling blocks into the room the players start in (they fall 2 s and slide on up to 6 s,
+block_d lands 100 units in front of the start), artus_detention's intro_skipmp drops the tram bridge in front of them
+(12.5 s). Such a mover pushes a player it meets, or is held up by him and then jumps on to its next ROFF spot - into him.
+So it goes through bodies (contents 0) while its ROFF runs, and is solid again once it has stopped and nobody stands in
+it (G_MissionSkipThink). Not an NPC or a player moved by a ROFF.
+-------------------------
+*/
+extern gentity_t* G_TestEntityPosition(const gentity_t* ent);
+static qboolean mission_ghost[MAX_GENTITIES]; // goes through bodies for now
+static int mission_ghost_contents[MAX_GENTITIES]; // ... and what it was solid to before
+static int mission_ghost_level = -1, mission_ghosts;
 
 // Q3_Play, a ROFF that has started on ent
 static void G_MissionSkipGhost(gentity_t* ent)
@@ -11221,7 +11664,7 @@ void G_MissionSkipThink(void)
 	}
 }
 
-// the skip of the running cutscene: run at the camera's start and every player think while it is on
+// the skip of the running cutscene: run every player think while it is on (the first one after the camera's start)
 void G_MissionCutsceneSkip(void)
 {
 	if (!mission_cutscene)
@@ -11275,8 +11718,16 @@ void G_MissionSoloThink(void)
 		anyone = level.clients[i].pers.connected != CON_DISCONNECTED && !(g_entities[i].r.svFlags & SVF_BOT)
 			? qtrue : qfalse;
 	}
-	if (!anyone)
+	if (!anyone || (md_soloGame.integer ? qtrue : qfalse) == mission_solo)
 	{
+		return;
+	}
+	if (md_soloGame.integer)
+	{
+		if (!mission_cutscene && !in_camera && mission_script_camera_level != level.startTime)
+		{
+			mission_solo = qtrue; // (not in the middle of a cutscene that goes on unseen)
+		}
 		return;
 	}
 	if (in_camera && !G_MissionShowsCutscenes() && !G_MissionCreditsOn())
@@ -11284,12 +11735,14 @@ void G_MissionSoloThink(void)
 		// a second player: the camera off for everyone ("disable" goes out while the solo rule still holds)
 		trap->SetConfigstring(CS_CAMERA, "fade 0 0 0 0 0 0 0 0 0");
 		G_MissionCameraOffUnseen();
+		mission_solo = qfalse;
 		mission_cutscene = qtrue;
 		mission_cutscene_start = level.time;
 		Com_Printf("Missions: another player comes in, the cutscene goes on unseen\n");
 		G_MissionCutsceneSkip();
 		return;
 	}
+	mission_solo = qfalse;
 }
 
 // Missions in co-op: where a cutscene that plays out unseen puts a player (SET_ORIGIN, SET_COPY_ORIGIN, SET_ANGLES), he
@@ -11413,19 +11866,25 @@ When a cutscene camera comes on in a mission (and none is on yet), every player 
 from ext_data/mission_cutscenes.dat: one line per cutscene, <map or *> <script> "<text>". The script is the one the
 camera's entity runs: the last script a target_scriptrunner ran on it (g_target.c G_MissionScriptRunOn) or one of its
 own behaviour scripts. A cutscene not in the file shows nothing.
+(2026-12-12: first the scripts started in this very frame on any entity - a camera turned on in an affect block on
+another entity: t2_dpred's end_intro1 on Rax, whose pain script raxdeath gave "Rax Joris is defeated" at the docking
+bay - and the first of these names that has a line wins, not the file's first line)
 -------------------------
 */
 #define MISSION_CUTSCENES_FILE		"ext_data/mission_cutscenes.dat"
 #define MISSION_CUTSCENES_MAXSIZE	32768
 
 extern const char* G_MissionScriptRunOn(int entNum);
+extern const char* G_MissionScriptStartedNow(int n);
+#define MISSION_MESSAGE_NAMES	(NUM_BSETS + 1 + 8) // (8: g_target.c MISSION_SCRIPTS_NOW)
 
 // a script name as the file has it: no script folder, no extension, forward slashes
 static void G_MissionScriptKey(const char* script, char* key, const int keySize)
 {
-	if (!Q_stricmpn(script, Q3_SCRIPT_DIR "/", strlen(Q3_SCRIPT_DIR) + 1))
+	const char* scriptDir = Q3_SCRIPT_DIR_FOR_GAME(level.gametype, com_outcast.integer);
+	if (!Q_stricmpn(script, va("%s/", scriptDir), strlen(scriptDir) + 1))
 	{
-		script += strlen(Q3_SCRIPT_DIR) + 1;
+		script += strlen(scriptDir) + 1;
 	}
 	Q_strncpyz(key, script, keySize);
 	for (char* c = key; *c; c++)
@@ -11441,9 +11900,10 @@ static void G_MissionScriptKey(const char* script, char* key, const int keySize)
 void G_MissionCutsceneMessage(const int entID)
 {
 	static char buf[MISSION_CUTSCENES_MAXSIZE];
-	char names[NUM_BSETS + 1][MAX_QPATH] = { 0 };
+	char names[MISSION_MESSAGE_NAMES][MAX_QPATH] = { 0 };
 	char mapname[MAX_QPATH] = { 0 };
-	int numNames = 0;
+	char text[MAX_STRING_CHARS] = { 0 };
+	int numNames = 0, best = MISSION_MESSAGE_NAMES;
 	fileHandle_t f = 0;
 
 	if (!G_MissionSkipsCutscenes() || mission_cutscene || entID < 0 || entID >= MAX_GENTITIES)
@@ -11451,8 +11911,12 @@ void G_MissionCutsceneMessage(const int entID)
 		return;
 	}
 
-	// the scripts this entity runs
+	// the scripts started just now, then the scripts this entity runs
 	const gentity_t* ent = &g_entities[entID];
+	for (int i = 0; G_MissionScriptStartedNow(i)[0] && numNames < MISSION_MESSAGE_NAMES - (NUM_BSETS + 1); i++)
+	{
+		G_MissionScriptKey(G_MissionScriptStartedNow(i), names[numNames++], MAX_QPATH);
+	}
 	const char* run = G_MissionScriptRunOn(entID);
 	if (run[0])
 	{
@@ -11486,13 +11950,13 @@ void G_MissionCutsceneMessage(const int entID)
 	trap->Cvar_VariableStringBuffer("mapname", mapname, sizeof mapname);
 
 	const char* p = buf;
-	while (1)
+	while (best > 0)
 	{
 		char map[MAX_QPATH] = { 0 }, script[MAX_QPATH] = { 0 };
 		const char* token = COM_ParseExt(&p, qtrue);
 		if (!token[0])
 		{
-			return;
+			break;
 		}
 		Q_strncpyz(map, token, sizeof map);
 		Q_strncpyz(script, COM_ParseExt(&p, qfalse), sizeof script);
@@ -11501,15 +11965,20 @@ void G_MissionCutsceneMessage(const int entID)
 		{
 			continue;
 		}
-		for (int i = 0; i < numNames; i++)
+		for (int i = 0; i < numNames && i < best; i++)
 		{
 			if (!Q_stricmp(script, names[i]) && token[0])
 			{
-				trap->SendServerCommand(-1, va("cp \"" S_COLOR_CYAN "%s\n\"", token));
-				trap->SendServerCommand(-1, va("print \"" S_COLOR_CYAN "%s\n\"", token));
-				return;
+				Q_strncpyz(text, token, sizeof text);
+				best = i;
+				break;
 			}
 		}
+	}
+	if (text[0])
+	{
+		trap->SendServerCommand(-1, va("cp \"" S_COLOR_CYAN "%s\n\"", text));
+		trap->SendServerCommand(-1, va("print \"" S_COLOR_CYAN "%s\n\"", text));
 	}
 }
 
@@ -11518,7 +11987,8 @@ void G_MissionCutsceneMessage(const int entID)
 Missions: a map's first cutscene plays once per mission (DH 2026-11-03; 2026-11-19, DH: also when the players watch
 the cutscenes, g_missionCutscenes 1 - killed two minutes into artus_mine, the map restarted with its intro again)
 
-The script that started a map's first cutscene (the one its camera's entity runs: G_MissionScriptRunOn) and that
+The script that started a map's first cutscene (the one its camera's entity runs: G_MissionScriptRunOn; 2026-12-13:
+the map's intro from mission_intros.dat if that has started within MISSION_INTRO_WINDOW - G_MissionIntroStarted) and that
 cutscene's skip script are kept in g_missionCutsceneSeen ("<map> <script> <skip script>") and in the checkpoint save
 (g_target.c). When the mission goes back to a checkpoint or restarts the map (mission failed, team down, a saved mission
 continued: g_target.c sets g_missionReplay), that script does not run again (g_target.c scriptrunner_run, NPC_utils.c
@@ -11536,6 +12006,7 @@ static vec3_t mission_replay_spot;
 static int mission_gather_time; // (below)
 static gentity_t* G_MissionLead(void);
 static void G_MissionIntroLevelStart(void); // (below: the map's intro, g_missionSkipIntro)
+static qboolean G_MissionIntroStarted(char* script, char* skip, int size); // (below: a watched intro)
 
 static qboolean mission_replay_start; // g_missionReplay as this map start found it (mission_replay: only with a first cutscene on record)
 
@@ -11550,6 +12021,9 @@ void G_MissionCutsceneLevelStart(void)
 {
 	char mapname[MAX_QPATH] = { 0 }, seen[MAX_CVAR_VALUE_STRING] = { 0 };
 
+	mission_solo = md_soloGame.integer ? qtrue : qfalse; // (as the map load counted the humans: G_MissionSoloThink)
+	memset(mission_spot_have, 0, sizeof mission_spot_have);
+	memset(mission_standin_hidden, 0, sizeof mission_standin_hidden);
 	mission_first_level = -1;
 	mission_replay_skip[0] = 0;
 	mission_replay_restore = 0;
@@ -11580,14 +12054,19 @@ void G_MissionCutsceneNoteFirst(const int entID)
 	mission_first_level = level.startTime;
 	trap->Cvar_VariableStringBuffer(MISSION_SEEN_CVAR, seen, sizeof seen);
 	const char* run = G_MissionScriptRunOn(entID);
-	if (seen[0] || !run[0])
+	char introSkip[MAX_QPATH] = { 0 };
+	const qboolean intro = G_MissionIntroStarted(key, introSkip, sizeof key); // (the map's intro, when it is watched)
+	if (seen[0] || (!run[0] && !intro))
 	{
 		return; // (noted before, or not started by a script we can stop)
 	}
 	trap->Cvar_VariableStringBuffer("mapname", mapname, sizeof mapname);
-	G_MissionScriptKey(run, key, sizeof key);
+	if (!intro)
+	{
+		G_MissionScriptKey(run, key, sizeof key);
+	}
 	trap->Cvar_Set(MISSION_SEEN_CVAR, va("%s %s %s", mapname, key,
-		cinematicSkipScript[0] && !strchr(cinematicSkipScript, ' ') ? cinematicSkipScript : "-"));
+		cinematicSkipScript[0] && !strchr(cinematicSkipScript, ' ') ? cinematicSkipScript : introSkip[0] ? introSkip : "-"));
 	if (trap->Cvar_VariableIntegerValue("developer"))
 	{
 		Com_Printf("Missions: first cutscene of %s is %s, it won't run again in this mission\n", mapname, key);
@@ -11604,7 +12083,7 @@ replayed map's first cutscene is): its skip script runs in its place on the firs
 starts in its after-intro state with the players at their spawn (or where the skip script puts them, the others come
 along: G_MissionGatherThink), and everyone gets the intro's line from mission_cutscenes.dat. The skip is the intro's own
 (SET_CINEMATIC_SKIPSCRIPT) or, for an intro that has none, one made for the mission from the intro's lasting effects
-(scriptsmp/<map>/*_skipmp: actors removed, doors and effects used, objectives, the player's end spot). Intros the file
+({Q3_SCRIPT_DIR_MP}/<map>/*_skipmp: actors removed, doors and effects used, objectives, the player's end spot). Intros the file
 does not name (started by a later trigger) are caught when their camera comes on within MISSION_INTRO_WINDOW of the
 first player in the game: the camera's entity's script is stopped and its skip runs; one without a skip plays out
 unseen as before. Cutscenes later in a map are skipped as before (G_MissionCutsceneSkip).
@@ -11625,12 +12104,30 @@ static int mission_intro_firstPlayer; // level.time of the first player think, 0
 static qboolean mission_intro_cameraChecked; // the runtime check had its one camera
 static int mission_intro_stopEnt = -1; // the entity whose intro script is stopped at the next player think
 static char mission_intro_stopSkip[MAX_QPATH]; // and the skip to run then ("" = it already ran)
+// (2026-12-13) the file is read in a solo game too, where the intros are watched: only a map start that skips them
+// blocks them; one that is watched is the map's first cutscene (G_MissionCutsceneNoteFirst - taspir2's camera comes on
+// on the player, whose last script was light_arm, the arm in the room, not weapons3, the intro: a checkpoint replay held
+// the arm back and showed the intro once more after its skip)
+static qboolean mission_intro_skipping; // the map start skips its intros
+static int mission_intro_ran = -1, mission_intro_ranTime; // the watched intro that has started, and when
 
 static qboolean G_MissionSkipIntro(void)
 {
-	// (DH 2026-12-10) the intro is skipped unless the SOLO player wants it (g_missionSkipIntro 0), whatever the
-	// cutscene setting
-	return G_IsMission() && !G_MissionCreditsOn() && (!G_MissionSolo() || g_missionSkipIntro.integer) ? qtrue : qfalse;
+	return G_MissionSkipsCutscenes() && G_IsMission() && !G_MissionCreditsOn() && (!G_MissionSolo() || g_missionSkipIntro.integer) ? qtrue : qfalse;
+}
+
+// the watched intro a camera that comes on now belongs to (G_MissionCutsceneNoteFirst): its script and its skip from
+// the file ("" = none)
+static qboolean G_MissionIntroStarted(char* script, char* skip, const int size)
+{
+	if (mission_intro_ran < 0 || mission_intro_ran >= mission_intro_count || level.time < mission_intro_ranTime
+		|| level.time - mission_intro_ranTime > MISSION_INTRO_WINDOW)
+	{
+		return qfalse;
+	}
+	Q_strncpyz(script, mission_intro_script[mission_intro_ran], size);
+	Q_strncpyz(skip, mission_intro_skip[mission_intro_ran], size);
+	return qtrue;
 }
 
 // the line of a script in mission_cutscenes.dat, to everyone
@@ -11689,9 +12186,11 @@ static void G_MissionIntroLevelStart(void)
 	mission_intro_cameraChecked = qfalse;
 	mission_intro_stopEnt = -1;
 	mission_intro_stopSkip[0] = 0;
+	mission_intro_ran = -1;
+	mission_intro_skipping = G_MissionSkipIntro();
 	if (!G_IsMission())
 	{
-		return; // (the list is read in every mission: a shown intro is told from the other cutscenes by it)
+		return; // (a watched intro is read too: which script it is, G_MissionCutsceneNoteFirst)
 	}
 
 	const int len = trap->FS_Open(MISSION_INTROS_FILE, &f, FS_READ);
@@ -11738,7 +12237,7 @@ static qboolean G_MissionIntroBlocksScript(const char* script)
 {
 	char key[MAX_QPATH] = { 0 };
 
-	if (!G_MissionSkipIntro() || !mission_intro_count || !script || !script[0])
+	if (!mission_intro_count || !script || !script[0])
 	{
 		return qfalse;
 	}
@@ -11748,6 +12247,12 @@ static qboolean G_MissionIntroBlocksScript(const char* script)
 		if (Q_stricmp(key, mission_intro_script[i]))
 		{
 			continue;
+		}
+		if (!mission_intro_skipping || !G_MissionSkipIntro())
+		{
+			mission_intro_ran = i; // (watched: it runs, G_MissionCutsceneNoteFirst)
+			mission_intro_ranTime = level.time;
+			return qfalse;
 		}
 		if (mission_intro_numPending < MISSION_INTRO_MAX)
 		{
@@ -11781,7 +12286,7 @@ void G_MissionIntroCamera(const int entID)
 	const char* run = G_MissionScriptRunOn(entID);
 	G_MissionScriptKey(run, key, sizeof key);
 	mission_intro_stopSkip[0] = 0;
-	for (int i = 0; i < mission_intro_count; i++)
+	for (int i = 0; i < (mission_intro_skipping ? mission_intro_count : 0); i++) // (a watched map start's: not its own)
 	{
 		if (run[0] && !Q_stricmp(key, mission_intro_script[i]) && mission_intro_skip[i][0])
 		{
@@ -11792,7 +12297,7 @@ void G_MissionIntroCamera(const int entID)
 	{
 		return; // nothing to put in its place: it plays out unseen, as any cutscene
 	}
-	// (its own skip script runs now: ICam_Enable / G_MissionCutsceneSkip)
+	// (its own skip script runs at the next player think, before the stop: G_MissionIntroThink / G_MissionCutsceneSkip)
 	mission_intro_stopEnt = entID;
 	Com_Printf("Missions: the intro (%s) is cut short\n", run[0] ? key : "camera");
 }
@@ -11860,6 +12365,7 @@ static void G_MissionIntroThink(void)
 	{
 		gentity_t* ent = &g_entities[mission_intro_stopEnt];
 		mission_intro_stopEnt = -1;
+		G_MissionCutsceneSkip(); // (its own skip script first, while its camera is still on - ICam_Enable left it to now)
 		if (ent->inuse && trap->ICARUS_IsInitialized(ent->s.number))
 		{
 			// its script stops here (the next frame after the camera came on, not from inside its own ICARUS task)
@@ -11969,10 +12475,7 @@ script then goes on unseen in its own time, as in a mission with g_missionCutsce
 any more and its player lock is not kept, until it turns its camera off itself or a new camera comes on.
 -------------------------
 */
-// (DH 2026-12-10) was 3000: a skip script that waits before it turns the camera off (cinematics/cinematic1_skip: 2 s
-// of fade) kept the cutscene on screen for seconds after the key. SP fast-forwards the skip at timescale 100; MP cannot
-// (it froze a mission's game), so the players' view comes back at once and the skip script goes on unseen
-#define CAMERA_SKIP_GRACE 250
+#define CAMERA_SKIP_GRACE 3000
 static qboolean camera_skipped; // a shown cutscene was skipped, its script goes on unseen
 static int camera_skip_time; // when the skip key was pressed (0 = not skipping)
 
@@ -11983,7 +12486,6 @@ void G_CameraSkip(gentity_t* ent)
 		return;
 	}
 	camera_skip_time = level.time;
-	trap->SendServerCommand(-1, "stopvoices"); // (DH 2026-12-10) the line an actor is saying stops (cg_servercmds.c)
 	if (cinematicSkipScript[0] && ent)
 	{
 		G_MissionRunScript(ent, cinematicSkipScript);
@@ -12008,10 +12510,21 @@ qboolean G_CameraSkipped(void)
 	return camera_skipped;
 }
 
-// (DH 2026-12-10) the cutscene's actors do not talk: it was skipped (from the key on), or a mission's plays out unseen
-qboolean G_CutsceneVoicesOff(void)
+/*
+Missions (2026-12-12, DH: the skip scripts): a cutscene that plays out unseen in co-op, or one a player skipped, goes on
+in real time with its skip script - SP runs a skip at timescale 100, its waits pass at once. t2_dpred's Rax stood 10 s in
+BS_CINEMATIC in end_intro1_skip before he turned to fight and became UNDYING, and the players killed him (no raxdeath, no
+end of the map); t3_stamp's skip waits 25 s with the rancor, the JKO cinematics' 2 to 3 s. Until the cutscene's camera
+goes off, a player can't hurt its actors (NPCs in BS_CINEMATIC), as SP's player in the cutscene couldn't reach them -
+also while it is shown (a shot still in the air, the skip key's grace), and while a skip script run without a camera
+still waits (G_MissionSkipRunning). The scripts' own kills (ICARUS kill: die) still go.
+*/
+qboolean G_MissionSceneActorSafe(const gentity_t* targ, const gentity_t* attacker)
 {
-	return camera_skipped || camera_skip_time || G_MissionInCutscene() ? qtrue : qfalse;
+	return G_IsMission() && targ && targ->NPC && targ->NPC->behaviorState == BS_CINEMATIC && attacker
+		&& attacker->client && attacker->s.number < MAX_CLIENTS
+		&& (G_MissionInCutscene() || camera_skipped || in_camera || G_MissionSkipRunning())
+		? qtrue : qfalse;
 }
 
 //server side camera enable
@@ -12036,7 +12549,10 @@ void ICam_Enable(void)
 			}
 		}
 		GCam_Enable();
-		G_MissionCutsceneSkip();
+		in_camera = qfalse; // (GCam_Enable turns it on: nobody is held at the camera)
+		// (its skip script runs at the next player think, g_active.c G_MissionCutsceneSkip - not from in here, inside
+		// the ICARUS task that turned the camera on: a skip that flushes that entity's script then ran its own later
+		// blocks at once - t2_dpred's end_intro1_skip turned the camera off and dropped Rax's 10 s guard at the start)
 		return;
 	}
 
@@ -12064,17 +12580,22 @@ static qboolean ICam_SendToClients(void)
 -------------------------
 Missions: the players come along with the lead (as JACoop's G_CoopFollowHostTeleport / G_CoopPlaceBeside)
 
-The SP scripts move only "player" (the lead, UpdatePlayerScriptTarget): at the end of a cutscene, which a mission
-skips, or when a script puts him somewhere else (SET_ORIGIN, SET_COPY_ORIGIN). The others would be left in the wrong
-room, often behind a door the script has locked. So after a cutscene and after such a move, every player in the game
-who is far from the lead (or out of his sight) is put next to him: around him in rings (64 to 176 out, 8 ways, a
-different start for each), on a free spot he can see, dropped to the floor. Not one in a vehicle or at a gun.
+The SP scripts move only "player" (the lead, UpdatePlayerScriptTarget): a script puts him somewhere else (SET_ORIGIN,
+SET_COPY_ORIGIN), in a cutscene too (a mission skips it and he goes there at its end). The others would be left in the
+wrong room, often behind a door the script has locked. So after such a move, every player in the game who is far from
+the lead (or out of his sight) is put next to him: around him in rings (64 to 176 out, 8 ways, a different start for
+each), on a free spot he can see, dropped to the floor. Not one in a vehicle or at a gun.
+
+Only when the script really moved him (MISSION_GATHER_MOVE or more in that one move; the team, 2026-12-13: "when we are
+too far from each other it teleports the player to the group - that should not happen"). Before, the end of every
+cutscene brought everybody to the lead, moved or not, and so did any script move of his once he had walked 128 units
+from the last gathering: players who had split up were pulled together by a cutscene somebody else set off.
+g_missionGather 0: never.
 -------------------------
 */
 #define MISSION_GATHER_DIST 768.0f
 #define MISSION_GATHER_MOVE 128.0f
 static int mission_gather_time;
-static vec3_t mission_lead_pos;
 
 static gentity_t* G_MissionLead(void)
 {
@@ -12086,13 +12607,13 @@ static gentity_t* G_MissionLead(void)
 	return NULL;
 }
 
-void G_MissionPlayerMoved(const gentity_t* ent, const vec3_t before, const vec3_t origin)
+void G_MissionPlayerMoved(const gentity_t* ent, const vec3_t from, const vec3_t to)
 {
 	if (!G_IsMission() || !ent || !ent->client || ent != G_MissionLead())
 	{
 		return;
 	}
-	if (Distance(ent->client->ps.origin, mission_lead_pos) > MISSION_GATHER_MOVE)
+	if (Distance(from, to) >= MISSION_GATHER_MOVE)
 	{
 		mission_gather_time = level.time + 300; // (once the script has finished moving him)
 	}
@@ -12267,29 +12788,63 @@ static void G_MissionGearGet(missionStoryGear_t* gear, const gentity_t* ent)
 	gear->known = ps->fd.forcePowersKnown;
 	gear->saberAnimLevel = ps->fd.saberAnimLevel;
 	gear->locked = ent->flags & FL_LOCK_PLAYER_WEAPONS ? qtrue : qfalse;
+	gear->handsEmpty = ent->client->missionHandsEmpty;
 	memcpy(gear->ammo, ps->ammo, sizeof gear->ammo);
 	memcpy(gear->levels, ps->fd.forcePowerLevel, sizeof gear->levels);
+}
+
+// the weapon lock is the story's as it is now (level.missionStoryLocked), not what he had: it may have come off while he
+// was dead or away, and a slot's last player may have left locked (2026-12-12)
+static void G_MissionStoryLock(gentity_t* ent)
+{
+	if (!G_MissionStoryWeapons())
+	{
+		return;
+	}
+	if (level.missionStoryLocked)
+	{
+		ent->flags |= FL_LOCK_PLAYER_WEAPONS;
+	}
+	else
+	{
+		ent->flags &= ~FL_LOCK_PLAYER_WEAPONS;
+	}
 }
 
 static void G_MissionGearGive(gentity_t* ent, const missionStoryGear_t* gear)
 {
 	gclient_t* client = ent->client;
 	playerState_t* ps = &client->ps;
-	ps->stats[STAT_WEAPONS] = gear->weapons;
-	ps->stats[STAT_WEAPONS2] = gear->weapons2;
+	if (!G_MissionPlayerWeaponsSelected())
+	{
+		ps->stats[STAT_WEAPONS] = gear->weapons;
+		ps->stats[STAT_WEAPONS2] = gear->weapons2;
+	}
 	ps->stats[STAT_HOLDABLE_ITEMS] = gear->items;
 	ps->stats[STAT_HOLDABLE_ITEM] = gear->item;
-	ps->fd.forcePowersKnown = gear->known;
-	memcpy(ps->ammo, gear->ammo, sizeof gear->ammo);
-	memcpy(ps->fd.forcePowerLevel, gear->levels, sizeof gear->levels);
-	if (gear->saberAnimLevel > SS_NONE)
+	// (the force powers and the saber style only with the story's force powers: else they are his character's and his
+	// own, set up at his spawn - a mate's would be another character's)
+	const qboolean storyForce = G_MissionStoryForce();
+	if (storyForce)
+	{
+		ps->fd.forcePowersKnown = gear->known;
+		memcpy(ps->fd.forcePowerLevel, gear->levels, sizeof gear->levels);
+	}
+	if (!G_MissionPlayerWeaponsSelected())
+	{
+		memcpy(ps->ammo, gear->ammo, sizeof gear->ammo);
+	}
+	if (storyForce && gear->saberAnimLevel > SS_NONE)
 	{
 		ps->fd.saberAnimLevel = ps->fd.saber_anim_levelBase = ps->fd.saberDrawAnimLevel = client->saberCycleQueue =
 			gear->saberAnimLevel;
 	}
-	ps->weapon = gear->weapon > WP_NONE && gear->weapon < WP_NUM_WEAPONS && BG_HasWeapon(ps->stats, gear->weapon)
-		? gear->weapon : WP_NONE;
-	if (ps->weapon == WP_NONE)
+	if (!G_MissionPlayerWeaponsSelected())
+	{
+		ps->weapon = gear->weapon > WP_NONE && gear->weapon < WP_NUM_WEAPONS && BG_HasWeapon(ps->stats, gear->weapon)
+			? gear->weapon : WP_NONE;
+	}
+	if (!G_MissionPlayerWeaponsSelected() && ps->weapon == WP_NONE)
 	{
 		// (dead, he held none: the saber, a pistol, a rifle, the stun baton, his fists - else any he has)
 		static const int pick[] = { WP_SABER, WP_BRYAR_PISTOL, WP_BLASTER, WP_STUN_BATON, WP_MELEE };
@@ -12308,15 +12863,17 @@ static void G_MissionGearGive(gentity_t* ent, const missionStoryGear_t* gear)
 			}
 		}
 	}
+	if (!G_MissionPlayerWeaponsSelected() && gear->handsEmpty && BG_HasWeapon(ps->stats, WP_MELEE))
+	{
+		ps->weapon = WP_MELEE; // (a script left his hands empty - ns_streets: so he comes back, not with the saber above)
+	}
 	ps->weaponstate = WEAPON_READY;
-	if (gear->locked)
+	if (!G_MissionPlayerWeaponsSelected())
 	{
-		ent->flags |= FL_LOCK_PLAYER_WEAPONS;
+		client->missionHandsEmpty = gear->handsEmpty && ps->weapon == WP_MELEE ? qtrue : qfalse;
 	}
-	else
-	{
-		ent->flags &= ~FL_LOCK_PLAYER_WEAPONS;
-	}
+	G_MissionStoryLock(ent);
+	G_MissionStorySaberSkill(ent);
 }
 
 // from ClientSpawn, before it clears the client: his gear as it is (he died, or changes team)
@@ -12343,8 +12900,9 @@ static qboolean G_MissionStoryStartSpot(const gentity_t* spot)
 void G_MissionStoryGearStart(gentity_t* ent, const gentity_t* spot)
 {
 	const int n = ent->s.number;
-	if (!G_MissionStoryGear() || n < 0 || n >= MAX_CLIENTS || !ent->client || ent->r.svFlags & SVF_BOT
-		|| ent->client->sess.sessionTeam == TEAM_SPECTATOR || level.missionStoryGear[n].saved
+	if (!G_MissionStoryGear() || G_MissionPlayerWeaponsSelected() || n < 0 || n >= MAX_CLIENTS
+		|| !ent->client || ent->r.svFlags & SVF_BOT || ent->client->sess.sessionTeam == TEAM_SPECTATOR
+		|| level.missionStoryGear[n].saved
 		|| level.time - level.startTime >= MISSION_SPAWN_OPENING || !G_MissionStoryStartSpot(spot) || !(spot->spawnflags & 32))
 	{
 		return;
@@ -12397,6 +12955,18 @@ void G_MissionStoryGearSpawn(gentity_t* ent, const gentity_t* spot)
 					mate = &g_entities[i];
 				}
 			}
+			// (2026-12-12) nobody alive: one who is dead now has what the story gave too (his gear stays on him until his
+			// respawn) - not the map's start gear, the story may have given and taken since
+			for (int i = 0; i < level.maxclients && !mate; i++)
+			{
+				const gentity_t* other = &g_entities[i];
+				if (other != ent && other->inuse && other->client && !(other->r.svFlags & SVF_BOT)
+					&& other->client->pers.connected == CON_CONNECTED
+					&& other->client->sess.sessionTeam != TEAM_SPECTATOR && level.missionStoryGear[i].spawned)
+				{
+					mate = other;
+				}
+			}
 		}
 		if (mate)
 		{
@@ -12408,14 +12978,31 @@ void G_MissionStoryGearSpawn(gentity_t* ent, const gentity_t* spot)
 	}
 
 	playerState_t* ps = &ent->client->ps;
-	if (G_MissionStoryStartSpot(spot) && spot->spawnflags & 64)
+	G_MissionStoryLock(ent);
+	if (level.is_outcast_map)
+	{
+		// (Jedi Outcast's story has none of SP's newer powers: every MD SP JKO script that names them sets them to 0 -
+		// kejim_start, force-weapons_ns1, player_setup ... MP's scripts leave them out)
+		static const int none[] = { FP_STASIS, FP_DESTRUCTION, FP_GRASP, FP_REPULSE, FP_LIGHTNING_STRIKE, FP_FEAR,
+			FP_DEADLYSIGHT, FP_BLAST, FP_DARK_STASIS, FP_PROJECTION };
+		for (int i = 0; i < (int)ARRAY_LEN(none); i++)
+		{
+			if (!(level.missionStoryForceSet & 1 << none[i]))
+			{
+				level.missionStoryForce[none[i]] = 0;
+				level.missionStoryForceSet |= 1 << none[i];
+			}
+		}
+	}
+	if (!G_MissionPlayerWeaponsSelected() && G_MissionStoryStartSpot(spot) && spot->spawnflags & 64)
 	{
 		// NOWEAPON: nothing at all, also not what he brought from the last map (SP: after Player_RestoreFromPrevLevel)
 		BG_ClearWeapons(ps->stats);
 		ps->weapon = WP_NONE;
 		ps->weaponstate = WEAPON_READY;
 	}
-	for (int fp = 0; fp < NUM_FORCE_POWERS; fp++)
+	G_MissionStorySaberSkill(ent);
+	for (int fp = 0; fp < NUM_FORCE_POWERS && G_MissionStoryForce(); fp++)
 	{
 		if (level.missionStoryForceSet & 1 << fp)
 		{
@@ -12445,11 +13032,10 @@ void G_MissionGatherThink(void)
 	}
 	mission_gather_time = 0;
 	const gentity_t* lead = G_MissionLead();
-	if (!lead)
+	if (!lead || !g_missionGather.integer)
 	{
 		return;
 	}
-	VectorCopy(lead->client->ps.origin, mission_lead_pos);
 
 	int slot = 0;
 	for (int i = 0; i < MAX_CLIENTS; i++)
@@ -12484,14 +13070,14 @@ void ICam_Disable(void)
 	mission_shot_have = 0;
 	camera_skipped = qfalse;
 	camera_skip_time = 0;
-	if (!G_MissionSkipsCutscenes() || in_camera) // (a shown camera goes off for the players, also when the game
-	{                                             // stopped being SOLO while it ran)
+	if (!G_MissionSkipsCutscenes() || in_camera)
+	{
 		trap->SetConfigstring(CS_CAMERA, "disable");
 	}
-	if (mission_cutscene)
+	else if (mission_cutscene)
 	{
 		mission_cutscene = qfalse;
-		mission_gather_time = level.time + 500; // the cutscene is over: the others come to the lead
+		G_MissionCutsceneSpotsEnd(); // (where its scripts put the players; the others come along if it moved the lead)
 	}
 
 	in_camera = qfalse;
@@ -12730,7 +13316,7 @@ void ICam_Distance(const float distance, const float initLerp)
 	GCam_Distance(distance, initLerp);
 }
 
-// the camera plays a ROFF (scriptsmp/<roff>.rof)
+// the camera plays a ROFF ({Q3_SCRIPT_DIR_MP}/<roff>.rof)
 void ICam_Path(const char* roff)
 {
 	if (!roff || !roff[0])

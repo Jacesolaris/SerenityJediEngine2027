@@ -413,10 +413,6 @@ extern  void		Q3_CameraFollow(const char* name, float speed, float initLerp);
 extern  void		Q3_CameraTrack(const char* name, float speed, float initLerp);
 extern  void		Q3_CameraDistance(float distance, float initLerp);
 
-//Not referenced directly as script function - all are called through Q3_Set
-extern	void		Q3_SetAnimBoth(int entID, const char* anim_name);
-extern	void		Q3_SetVelocity(int entID, vec3_t angles);
-
 extern	void		Q3_DeclareVariable(int type, const char* name);
 extern	void		Q3_FreeVariable(const char* name);
 

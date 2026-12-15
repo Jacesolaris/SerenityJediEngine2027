@@ -2529,15 +2529,19 @@ qboolean G_ActivateBehavior(gentity_t* self, const int bset)
 		{
 			return qtrue; // (Missions: a replayed map's first cutscene does not run again, g_ICARUScb.c)
 		}
-		//make the code handle the case of the scripts directory already being given
-		if (!Q_strncmp(bs_name, va("%s/", Q3_SCRIPT_DIR), 8))
+		// Keep behavior scripts in the same game-specific folder used by the other ICARUS entry points.
+#ifdef SP_GAME
+		const char* scriptDir = Q3_SCRIPT_DIR_FOR_OUTCAST(com_outcast ? com_outcast->integer : 0);
+#else
+		const char* scriptDir = Q3_SCRIPT_DIR_FOR_GAME(level.gametype, com_outcast.integer);
+#endif
+		if (!Q_stricmpn(bs_name, va("%s/", scriptDir), strlen(scriptDir) + 1))
 		{
-			//already has script directory specified.
 			trap->ICARUS_RunScript((sharedEntity_t*)self, bs_name);
 		}
 		else
 		{
-			trap->ICARUS_RunScript((sharedEntity_t*)self, va("%s/%s", Q3_SCRIPT_DIR, bs_name));
+			trap->ICARUS_RunScript((sharedEntity_t*)self, va("%s/%s", scriptDir, bs_name));
 		}
 	}
 	return qtrue;

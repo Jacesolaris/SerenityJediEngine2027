@@ -20578,6 +20578,50 @@ static void CG_ScepterUpdate(centity_t* cent, const clientInfo_t* ci)
 	}
 }
 
+// (2026-12-14) As SP, a rider has no second saber: SP adds none while he rides (wp_saber.cpp WP_SaberAddG2SaberModels)
+// and takes the weapon models off when he gets on (g_vehicles.cpp Board). The swoop / tauntaun saber anims (the swing to
+// the left, BOTH_VS_ATL_S / BOTH_VT_ATL_S, the *_SL poses) move the *r_hand tag (rhang_tag_bone) into his left hand -
+// SP's toss of the saber to the left hand -, where the second saber already is: both sabers were in his left hand. The
+// second saber's hilt goes out of ghoul2 slot 2 while he rides and back in when he is off; its blades are not drawn
+// then (CG_Player's saber loop) and do no damage (w_saber.c)
+static void* cg_riderSaberOwner[MAX_GENTITIES]; // the model instance whose second saber hilt is out (a rider)
+
+static void CG_RiderSecondSaber(centity_t* cent, const clientInfo_t* ci)
+{
+	const int num = cent->currentState.number;
+
+	if (!cent->ghoul2 || !ci || num < 0 || num >= MAX_GENTITIES)
+	{
+		return;
+	}
+	if (cg_riderSaberOwner[num] != cent->ghoul2)
+	{
+		cg_riderSaberOwner[num] = NULL; // (a new model instance: its weapon models are the weapon code's)
+	}
+	if (cent->currentState.weapon != WP_SABER || !ci->saber[1].model[0] || !ci->ghoul2Weapons[1]
+		|| cent->currentState.eFlags & EF_DEAD)
+	{
+		cg_riderSaberOwner[num] = NULL; // (a weapon change puts the models in itself: CG_CopyG2WeaponInstance)
+		return;
+	}
+	if (cent->currentState.m_iVehicleNum)
+	{
+		if (trap->G2API_HasGhoul2ModelOnIndex(&cent->ghoul2, 2))
+		{
+			trap->G2API_RemoveGhoul2Model(&cent->ghoul2, 2);
+		}
+		cg_riderSaberOwner[num] = cent->ghoul2;
+	}
+	else if (cg_riderSaberOwner[num])
+	{
+		if (!trap->G2API_HasGhoul2ModelOnIndex(&cent->ghoul2, 2))
+		{
+			trap->G2API_CopySpecificGhoul2Model(ci->ghoul2Weapons[1], 0, cent->ghoul2, 2);
+		}
+		cg_riderSaberOwner[num] = NULL;
+	}
+}
+
 void CG_VisualWeaponsUpdate(centity_t* cent, clientInfo_t* ci)
 {
 	//renders holstered weapons on players.
@@ -23689,6 +23733,7 @@ void CG_Player(centity_t* cent)
 	CG_SaberBlasterChargeGlow(cent); // the charged shot's glow (2026-10-31)
 	CG_ScepterUpdate(cent, ci); // Ragnos' scepter in the left hand (EF2_SCEPTER, 2026-10-23)
 	CG_HandModelUpdate(cent, ci); // a script's model in an NPC's hand (SET_ADDLHANDBOLT_MODEL, 2026-11-19)
+	CG_RiderSecondSaber(cent, ci); // as SP: no second saber on a vehicle (2026-12-14)
 
 	if (cent->saberWasInFlight && g2_has_weapon && cent->ghoul2weapon == CG_G2WeaponInstance(cent, WP_SABER))
 	{
@@ -25573,6 +25618,10 @@ stillDoSaber:
 			if (!ci->saber[l].model[0])
 			{
 				break;
+			}
+			if (l > 0 && cent->currentState.m_iVehicleNum)
+			{
+				break; // (2026-12-14) as SP: a rider has no second saber (CG_RiderSecondSaber)
 			}
 
 			if (cent->currentState.eFlags2 & EF2_HELD_BY_MONSTER)

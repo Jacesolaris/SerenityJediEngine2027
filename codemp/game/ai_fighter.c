@@ -334,7 +334,11 @@ static int Fighter_ShipSide(const gentity_t* ship)
 	{
 		return TEAM_FREE;
 	}
-	if (pilot->client->sess.sessionTeam == TEAM_RED || pilot->client->sess.sessionTeam == TEAM_BLUE)
+	// (2026-12-14) a player's team only in team games: in missions every player is on NPCTEAM_PLAYER - the number of
+	// TEAM_BLUE -, which made a player in a Rebel X-wing an Empire ship on siege_destroyer2, and the Rebels' AI shot him
+	// down as he flew out. NPC pilots are on the side they were given.
+	if ((level.gametype >= GT_TEAM || pilot->NPC)
+		&& (pilot->client->sess.sessionTeam == TEAM_RED || pilot->client->sess.sessionTeam == TEAM_BLUE))
 	{
 		return pilot->client->sess.sessionTeam;
 	}
@@ -373,7 +377,8 @@ static int Fighter_PlayersWithoutShip(const int side)
 			continue;
 		}
 		const team_t team = ent->client->sess.sessionTeam;
-		if (team == TEAM_SPECTATOR || team != TEAM_FREE && team != side)
+		// (2026-12-14: without teams - missions, where the players are all on NPCTEAM_PLAYER = TEAM_BLUE - for both)
+		if (team == TEAM_SPECTATOR || level.gametype >= GT_TEAM && team != TEAM_FREE && team != side)
 		{
 			continue;
 		}
@@ -611,7 +616,7 @@ G_FighterAI_Frame
 Every few seconds: an AI pilot for an empty ship of a side that has more empty ships than players who need one.
 -------------------------
 */
-void G_FighterAI_Frame(void)
+static void G_FighterAI_Frame(void)
 {
 	if (!g_spaceBattle.integer || fighter_crew_time > level.time)
 	{
@@ -776,6 +781,19 @@ static qboolean Fighter_Walk(gentity_t* npc)
 	}
 	fighter_reserved[ship_num] = level.time + 3000; // nobody else takes it while he walks
 	fighter_reserver[ship_num] = 0;
+	// (2026-12-14) as SP's walking pilot (AI_Fighter.cpp: made whole at once, then unarmed): unarmed. MP's
+	// NPC_Begin comes a frame after Fighter_MakePilot and, finding WP_NONE, hands him his team's weapons
+	// (NPC_SetWeapons): he ran with a blaster / two pistols (BOTH_RUN_BLASTER / BOTH_RUN_DOUBLE_PISTOL)
+	if (npc->client->ps.weapon != WP_NONE)
+	{
+		npc->client->ps.weapon = WP_NONE;
+		npc->s.weapon = WP_NONE;
+		BG_ClearWeapons(npc->client->ps.stats);
+	}
+	// and at a run all the way: the NPC speed code (g_active.c) slows an NPC near his goal by distToGoal, which only
+	// NPC_MoveToGoal sets - his stayed 0, so every other frame he was slowed to a walk (walk / run anim 50 ms apart).
+	// His goal is his ship
+	npc->NPC->distToGoal = DistanceHorizontal(npc->r.currentOrigin, ship->r.currentOrigin);
 
 	vec3_t goal = { 0 }, dir = { 0 };
 	Walk_NextGoal(npc->r.currentOrigin, ship->r.currentOrigin, goal);
@@ -1832,8 +1850,10 @@ static qboolean Fighter_Fly(gentity_t* npc, Vehicle_t* p_veh)
 	const float turn_rate = 60.0f + 20.0f * (float)skill; // degrees per second
 	const float max_step = turn_rate * FIGHTER_THINK_SECONDS;
 	const float aim_error = 3.0f - 0.8f * (float)skill; // degrees
-	// his side: his team's, or (no teams: a bot in a free for all) the side of the hangar the ship came from
-	const int my_side = npc->client->sess.sessionTeam == TEAM_RED || npc->client->sess.sessionTeam == TEAM_BLUE
+	// his side: his team's, or (no teams: a bot in a free for all or a mission) the side of the hangar the ship came from
+	// (2026-12-14: a mission's bot is on NPCTEAM_PLAYER = TEAM_BLUE, no side of the battle); an NPC pilot's own
+	const int my_side = (level.gametype >= GT_TEAM || npc->NPC)
+		&& (npc->client->sess.sessionTeam == TEAM_RED || npc->client->sess.sessionTeam == TEAM_BLUE)
 		? npc->client->sess.sessionTeam
 		: ship->s.teamowner;
 
@@ -2174,7 +2194,8 @@ gentity_t* G_FighterAI_BotShip(const gentity_t* bot, gentity_t* current)
 		{
 			gentity_t* cand = &g_entities[i];
 			if (!Fighter_BotShipFree(cand, n)
-				|| (team == TEAM_RED || team == TEAM_BLUE) && cand->s.teamowner != team)
+				// (2026-12-14: his team only in team games - a mission's bot is on NPCTEAM_PLAYER = TEAM_BLUE)
+				|| level.gametype >= GT_TEAM && (team == TEAM_RED || team == TEAM_BLUE) && cand->s.teamowner != team)
 			{
 				continue;
 			}

@@ -50,6 +50,7 @@ extern void G_LimbBodyReset(void); // g_limbbody.c
 extern void G_CivilianThink(void);
 extern void G_CivilianReset(void);
 void G_RunFrame(const int levelTime);
+extern void G_NPCWorldEffects(gentity_t* ent); // (2026-12-14) drowning, lava / slime for NPCs (g_active.c)
 void G_ShutdownGame(int restart);
 void CheckExitRules(void);
 void G_ROFF_NotetrackCallback(gentity_t* cent, const char* notetrack);
@@ -612,7 +613,7 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 		Q_stricmp(sje_mapname, "secbase") == 0 || Q_stricmp(sje_mapname, "sewers") == 0 ||
 		Q_stricmp(sje_mapname, "talay") == 0 || Q_stricmp(sje_mapname, "testbase") == 0 ||
 		// MD's own missions (2026-12-07): every md_ map is one (MD_Missions_*.pk3, 127 maps, all with only an
-		// info_player_start), their scripts come from scripts/ when there is no MP version (ICARUS_RegisterScript)
+		// info_player_start); mission script paths are selected by com_outcast in GT_SINGLE_PLAYER.
 		Q_stricmpn(sje_mapname, "md_", 3) == 0)
 	{
 		level.sp_map = qtrue;
@@ -5207,6 +5208,10 @@ void G_RunFrame(const int levelTime)
 			{
 				WP_BlockPointsUpdate(ent);
 			}
+
+			// acid rain / lava weather damage (players get it in P_WorldEffects, NPCs only its water part)
+			G_WeatherDamageCheck(ent);
+			G_NPCWorldEffects(ent); // (2026-12-14) as SP: an NPC drowns in deep water (it never did in MP)
 		}
 
 		G_RunThink(ent);

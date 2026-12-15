@@ -356,12 +356,12 @@ void g_load_arenas(void)
 	level.arenas.num = 0;
 
 	// get all arenas from .arena files
-	numdirs = trap->FS_GetFileList("scriptsmp", ".arena", dirlist, 1024);
+	numdirs = trap->FS_GetFileList(Q3_SCRIPT_DIR_MP, ".arena", dirlist, 1024);
 	dirptr = dirlist;
 	for (i = 0; i < numdirs; i++, dirptr += dirlen + 1)
 	{
 		dirlen = strlen(dirptr);
-		Q_strncpyz(filename, "scriptsmp/", sizeof(filename));
+		Q_strncpyz(filename, Q3_SCRIPT_DIR_MP "/", sizeof(filename));
 		strcat(filename, dirptr);
 		G_LoadArenasFromFile(filename);
 	}
@@ -381,7 +381,7 @@ void g_load_arenas(void)
 	level.arenas.num = 0;
 
 	// get all arenas from .arena files
-	int numFiles = trap->FS_GetFileList("scriptsmp", ".arena", filelist, ARRAY_LEN(filelist));
+	int numFiles = trap->FS_GetFileList(Q3_SCRIPT_DIR_MP, ".arena", filelist, ARRAY_LEN(filelist));
 
 	char* fileptr = filelist;
 	int i = 0;
@@ -396,7 +396,7 @@ void g_load_arenas(void)
 		char filename[MAX_QPATH] = { 0 };
 		const int len = strlen(fileptr);
 
-		Com_sprintf(filename, sizeof(filename), "scriptsmp/%s", fileptr);
+		Com_sprintf(filename, sizeof(filename), "%s/%s", Q3_SCRIPT_DIR_MP, fileptr);
 		G_LoadArenasFromFile(filename);
 
 		fileptr += len + 1;
@@ -425,12 +425,14 @@ void g_load_sp_arenas(void)
 	level.arenas.num = 0;
 
 	// get all arenas from .arena files
-	numdirs = trap->FS_GetFileList("scriptsmp", ".arena", dirlist, 1024);
+	numdirs = trap->FS_GetFileList(Q3_SCRIPT_DIR_MP, ".arena", dirlist, 1024);
+
 	dirptr = dirlist;
 	for (i = 0; i < numdirs; i++, dirptr += dirlen + 1)
 	{
 		dirlen = strlen(dirptr);
-		Q_strncpyz(filename, "scriptsmp/", sizeof(filename));
+
+		Q_strncpyz(filename, Q3_SCRIPT_DIR_MP "/", sizeof(filename));
 		strcat(filename, dirptr);
 		G_LoadArenasFromFile(filename);
 	}
@@ -450,7 +452,7 @@ void g_load_sp_arenas(void)
 	level.arenas.num = 0;
 
 	// get all arenas from .arena files
-	int numFiles = trap->FS_GetFileList("scriptsmp", ".arena", filelist, ARRAY_LEN(filelist));
+	int numFiles = trap->FS_GetFileList(Q3_SCRIPT_DIR_MP, ".arena", filelist, ARRAY_LEN(filelist));
 
 	char* fileptr = filelist;
 	int i = 0;
@@ -465,7 +467,7 @@ void g_load_sp_arenas(void)
 		char filename[MAX_QPATH] = { 0 };
 		const int len = strlen(fileptr);
 
-		Com_sprintf(filename, sizeof(filename), "scriptsmp/%s", fileptr);
+		Com_sprintf(filename, sizeof(filename), "%s/%s", Q3_SCRIPT_DIR_MP, fileptr);
 		G_LoadArenasFromFile(filename);
 
 		fileptr += len + 1;
@@ -1479,7 +1481,7 @@ static void G_LoadBots(void)
 
 	// get all bots from .bot files: scriptsmp/ (this mod's), then botfiles/ (the other mod's layout, so a bot file from
 	// MovieDuels / SerenityJediEngine2027 loads in either; repeated names are skipped) (2026-10-13)
-	static const char* const botFolders[] = { "scriptsmp", "botfiles" };
+	static const char* const botFolders[] = { Q3_SCRIPT_DIR_MP, "botfiles" };
 	for (int folder = 0; folder < 2; folder++)
 	{
 		const int numdirs = trap->FS_GetFileList(botFolders[folder], ".bot", dirlist, sizeof dirlist);

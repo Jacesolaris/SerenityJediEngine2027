@@ -3936,6 +3936,13 @@ void CG_DrawActiveFrame(const int serverTime, const stereoFrame_t stereoView, co
 	{
 		CG_AddViewWeapon(&cg.predictedPlayerState);
 	}
+	if (cg.laGoggles && cg.snap && cg.snap->ps.stats[STAT_HEALTH] > 0 && cg.snap->ps.pm_type != PM_SPECTATOR
+		&& cg.snap->ps.pm_type != PM_INTERMISSION)
+	{
+		// Missions, the light amp goggles (2026-12-13): SP's renderer draws the world full bright with them; MP's have
+		// no such pass, so a wide greenish light at my eyes shows what is around me in the dark
+		trap->R_AddLightToScene(cg.refdef.vieworg, 2200.0f, 0.55f, 1.0f, 0.55f);
+	}
 
 	if (!cg.hyperspace)
 	{

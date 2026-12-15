@@ -173,6 +173,7 @@ field_t fields[] = {
 	{ "idealclass", FOFS(idealclass), F_STRING }, //for siege spawnpoints
 	{ "linear", FOFS(alt_fire), F_INT }, //for movers to use linear movement
 	{ "lostenemyscript", FOFS(behaviorSet[BSET_LOSTENEMY]), F_STRING }, //name of script to run
+	{ "mass", FOFS(mass), F_FLOAT }, //a falling misc_model_breakable's weight (as SP; without it every box weighed what its size gave, DH 2026-12-08)
 	{ "message", FOFS(message), F_STRING },
 	{ "mindtrickscript", FOFS(behaviorSet[BSET_MINDTRICK]), F_STRING }, //name of script to run
 	{ "model", FOFS(model), F_STRING },

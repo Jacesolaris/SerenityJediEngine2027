@@ -1501,10 +1501,18 @@ int CTaskManager::Camera(CTask* task)
 			ie->I_CameraShake(fVal, static_cast<int>(fVal2));
 		}
 		break;
-	default:;
+	default:
+		Completed(task->GetGUID()); // (no I_Set for an unknown camera command)
+		return TASK_OK;
 	}
 
-	Completed(task->GetGUID());
+	// (Missions: I_Set has marked it done already - the game's Q3_Set returns true for every camera field, then
+	// Q3_Interface.cpp's Q3_Set completes the task. Done twice, a task( ) block's count of done commands went past its
+	// size and a wait( ) on it never ended: md_dotf_epilogue's cutscene stopped at Yoda's first task, 2026-12-15)
+	if (!toGame)
+	{
+		Completed(task->GetGUID());
+	}
 
 	return TASK_OK;
 }

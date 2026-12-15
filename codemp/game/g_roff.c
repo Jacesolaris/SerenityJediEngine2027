@@ -420,7 +420,8 @@ int G_LoadRoffs(const char* fileName)
 	}
 
 	// The actual path
-	sprintf(file, "%s/%s.rof", Q3_SCRIPT_DIR, fileName);
+	const char* scriptDir = Q3_SCRIPT_DIR_FOR_GAME(level.gametype, com_outcast.integer);
+	sprintf(file, "%s/%s.rof", scriptDir, fileName);
 
 	// See if I'm already precached
 	for (int i = 0; i < num_roffs; i++)
@@ -434,19 +435,6 @@ int G_LoadRoffs(const char* fileName)
 
 	// Read the file in one fell swoop
 	len = trap->FS_Open(file, &f, FS_READ);
-
-	if (len <= 0)
-	{
-		// no MP version: the SP one (scripts/), as the scripts themselves (ICARUS_RegisterScript, 2026-12-07)
-		char spFile[MAX_QPATH];
-		if (f)
-		{
-			trap->FS_Close(f);
-			f = 0;
-		}
-		Com_sprintf(spFile, sizeof spFile, "scripts/%s.rof", fileName);
-		len = trap->FS_Open(spFile, &f, FS_READ);
-	}
 
 	if (len <= 0)
 	{

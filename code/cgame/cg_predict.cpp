@@ -413,6 +413,7 @@ static void CG_InterpolatePlayerState(const qboolean grab_angles)
 
 	VectorCopy(out->origin, old_org);
 	*out = cg.snap->ps;
+	bool lerp_view = !grab_angles;
 
 	// if we are still allowing local input, short circuit the view angles
 	if (grab_angles)
@@ -428,6 +429,12 @@ static void CG_InterpolatePlayerState(const qboolean grab_angles)
 		{
 			//NULL so that it doesn't execute a block of code that must be run from game
 			PM_UpdateViewAngles(out->saberAnimLevel, out, &cmd, nullptr);
+		}
+		else if (out->m_iVehicleNum && VectorCompare(out->viewangles, prev->ps.viewangles))
+		{
+			// (2026-12-14) riding: the view angles come from the game, one snapshot at a time - interpolated below like the
+			// origin (the vehicle camera follows them and turned in 50 ms steps, 3..6 degrees at a time in a turn)
+			lerp_view = true;
 		}
 	}
 
@@ -451,7 +458,7 @@ static void CG_InterpolatePlayerState(const qboolean grab_angles)
 		for (i = 0; i < 3; i++)
 		{
 			out->origin[i] = prev->ps.origin[i] + f * (next->ps.origin[i] - prev->ps.origin[i]);
-			if (!grab_angles)
+			if (lerp_view)
 			{
 				out->viewangles[i] = LerpAngle(
 					prev->ps.viewangles[i], next->ps.viewangles[i], f);
@@ -478,6 +485,9 @@ static void CG_InterpolatePlayerState(const qboolean grab_angles)
 		cg_smoothPlayerPos.value > 0.0f &&
 		cg_smoothPlayerPos.value < 1.0f &&
 		!on_plat
+		// (2026-12-14) not in a vehicle: the camera follows this origin, the ship is drawn at its own interpolated one -
+		// smoothed, the pilot fell behind his ship by a frame-time dependent amount and the ship shook in the picture
+		&& !out->m_iVehicleNum
 		)
 	{
 		// 0 = no smoothing, 1 = no movement

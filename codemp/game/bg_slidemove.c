@@ -230,7 +230,15 @@ static void PM_VehicleImpact(bgEntity_t* pEnt, trace_t* trace)
 				{
 					if (p_self_veh->m_pVehicleInfo->type == VH_SPEEDER)
 					{
-						pm->ps->speed *= pml.frametime;
+						// (2026-12-14) not when it comes down on a floor it can drive on (DH: "every time I land I brake"): the
+						// cut to speed * frametime all but stopped a swoop after every jump or bump; walls and steep slopes still do
+						const float floor_normal = p_self_veh->m_pVehicleInfo->maxSlope > 0.0f
+							? p_self_veh->m_pVehicleInfo->maxSlope
+							: MIN_WALK_NORMAL;
+						if (trace->plane.normal[2] < floor_normal)
+						{
+							pm->ps->speed *= pml.frametime;
+						}
 						VectorCopy(trace->plane.normal, bounceDir);
 					}
 					else if (trace->plane.normal[2] >= MIN_LANDING_SLOPE &&

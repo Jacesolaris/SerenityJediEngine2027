@@ -4719,6 +4719,7 @@ Not with g_missionStoryGear 1 (the scripts give the powers, as in SP's story) an
 has, or a character whose NPC has no FP_ line (the gunners), keeps the player's own setup.
 */
 extern qboolean G_MissionStoryGear(void);
+extern qboolean G_MissionPlayerForceSelected(void);
 
 // SJE (2026-12-11): SJE has no character menu table (MD9's ui_mdchars.h). The character a player plays is the SP NPC
 // named like his model: "folder_skin" (luke_jedi), else "folder" (luke, kyle, tavion). None: his own setup stays
@@ -4758,8 +4759,9 @@ qboolean G_MissionCharacterForceFor(const gentity_t* ent, int levels[NUM_FORCE_P
 	char model[MAX_QPATH] = { 0 };
 	char saber1[MAX_QPATH] = { 0 };
 
-	if (level.gametype != GT_SINGLE_PLAYER || !g_missionCharForce.integer || G_MissionStoryGear() || !ent
-		|| !ent->client || ent->NPC || ent->s.number < 0 || ent->s.number >= MAX_CLIENTS || ent->r.svFlags & SVF_BOT)
+	if (level.gametype != GT_SINGLE_PLAYER || !g_missionCharForce.integer || G_MissionStoryGear()
+		|| G_MissionPlayerForceSelected() || !ent || !ent->client || ent->NPC || ent->s.number < 0
+		|| ent->s.number >= MAX_CLIENTS || ent->r.svFlags & SVF_BOT)
 	{
 		return qfalse;
 	}
@@ -4819,6 +4821,8 @@ extern qboolean G_MissionLateStart(const gentity_t* ent);
 extern void G_MissionStoryGearSpawn(gentity_t* ent, const gentity_t* spot);
 extern void G_MissionGiveMindTrick(gentity_t* ent);
 extern gentity_t* G_MissionSpawnPoint(const gentity_t* ent, vec3_t origin, vec3_t angles);
+extern void G_MissionDarkSidePlayer(gentity_t* ent);
+extern void G_MissionStoryGearSave(const gentity_t* ent);
 void ClientSpawn(gentity_t* ent)
 {
 	int i = 0, index = 0, savesaber_num = ENTITYNUM_NONE, wDisable = 0, savedSiegeIndex = 0, maxHealth = 100;
@@ -4840,7 +4844,6 @@ void ClientSpawn(gentity_t* ent)
 	G_MissionClearDown(index); // (Missions: a (re)spawned player is up, g_target.c)
 	{
 		// (Missions, g_missionStoryGear 1: his gear as it is, given back below - before anything here changes it)
-		extern void G_MissionStoryGearSave(const gentity_t * ent);
 		G_MissionStoryGearSave(ent);
 	}
 	client = ent->client;
@@ -7688,7 +7691,6 @@ spawn_done:
 	}
 	{
 		// (Missions: on the dark side he is nobody's friend, as SP G_CheckPlayerDarkSide: g_ICARUScb.c)
-		extern void G_MissionDarkSidePlayer(gentity_t * ent);
 		G_MissionDarkSidePlayer(ent);
 	}
 

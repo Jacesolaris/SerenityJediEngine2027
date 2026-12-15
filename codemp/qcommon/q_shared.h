@@ -49,8 +49,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define	BASEGAME "base"
 #define SerenityJediEngine2027GAME "SerenityJediEngine2027"
 
-//NOTENOTE: Only change this to re-point ICARUS to a new script directory
-#define Q3_SCRIPT_DIR	"scriptsmp"
+#include "../../shared/qcommon/q3_script_dirs.h"
 
 #define MAX_TEAMNAME 32
 #define MAX_MASTER_SERVERS      5	// number of supported master servers

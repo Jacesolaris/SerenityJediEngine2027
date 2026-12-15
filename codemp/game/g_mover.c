@@ -745,7 +745,7 @@ void MatchTeam(gentity_t* team_leader, const int mover_state, const int time)
 ReturnToPos1
 ================
 */
-void ReturnToPos1(gentity_t* ent)
+static void ReturnToPos1(gentity_t* ent)
 {
 	ent->think = 0;
 	ent->nextthink = 0;
@@ -773,13 +773,74 @@ static qboolean G_DoorIsLift(const gentity_t* ent)
 	{
 		return qfalse; // (not vertical)
 	}
-	return size[2] < size[0] && size[2] < size[1] ? qtrue : qfalse;
+	if (size[2] < size[0] && size[2] < size[1])
+	{
+		return qtrue;
+	}
+	// a pillar that carries the players on its top (the team, 2026-12-13, bespin_undercity: "the lift behind us does
+	// not work any more"): wide both ways and a long way to go - JKO's lifts (128 x 128 x 392, 376 up) and MD's
+	// (md_dd controlroom_elevator, falconelevator). A door that slides up is thin one way or goes its own height
+	return size[0] >= 96.0f && size[1] >= 96.0f && len >= 192.0f ? qtrue : qfalse;
+}
+
+// A door that fires a closetarget has to shut again: the map waits for it. JKO's lifts are such doors - they go up,
+// come back after their wait and their closetarget (lift_end) switches their call buttons back on; held open they
+// stayed up for good with the buttons off (bespin_undercity, bespin_streets, bespin_platform, doom_comm,
+// doom_detention, doom_shields). The same for a real door whose shutting goes on with the map (yavin2, taspir2,
+// ns_hideout, kejim_base, md_jt). Any door of its team counts.
+static qboolean G_DoorHasCloseTarget(const gentity_t* ent)
+{
+	const gentity_t* door = ent->teammaster ? ent->teammaster : ent;
+
+	if (ent->closetarget && ent->closetarget[0])
+	{
+		return qtrue;
+	}
+	for (int i = 0; door && i < 16; door = door->teamchain, i++)
+	{
+		if (door->closetarget && door->closetarget[0])
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+// (the team, 2026-12-13: "after its lock is cut the door should not stand open for good, but open and shut like a
+// normal door") A door every player opens himself shuts again after its wait, as in SP: nobody is shut out behind it.
+// That is a door with its own touch trigger (no targetname; not opened by use, the Force or a shot) while the trigger
+// is on - a JKO door's maglock switches it off until the lock is cut (g_misc.c maglock_link) - and the door is not
+// locked. Doors a script, a switch or a map trigger opens stay open as before.
+qboolean G_TriggerActive(const gentity_t* self);
+
+static qboolean G_DoorOpensByTouch(const gentity_t* ent)
+{
+	const gentity_t* door = ent;
+	gentity_t* trigger = NULL;
+
+	for (int i = 0; i < 8 && door->teammaster && door->teammaster != door && door->flags & FL_TEAMSLAVE; i++)
+	{
+		door = door->teammaster;
+	}
+	if (door->spawnflags & MOVER_LOCKED)
+	{
+		return qfalse;
+	}
+	while ((trigger = G_Find(trigger, FOFS(classname), "trigger_door")) != NULL)
+	{
+		if (trigger->parent == door)
+		{
+			return G_TriggerActive(trigger);
+		}
+	}
+	return qfalse;
 }
 
 static qboolean G_MissionDoorStaysOpen(const gentity_t* ent)
 {
 	return level.gametype == GT_SINGLE_PLAYER && !(ent->spawnflags & 8)
-		&& ent->classname && !Q_stricmp(ent->classname, "func_door") && !G_DoorIsLift(ent) ? qtrue : qfalse;
+		&& ent->classname && !Q_stricmp(ent->classname, "func_door") && !G_DoorIsLift(ent) && !G_DoorHasCloseTarget(ent)
+		&& !G_DoorOpensByTouch(ent) ? qtrue : qfalse;
 }
 
 /*
@@ -787,7 +848,7 @@ static qboolean G_MissionDoorStaysOpen(const gentity_t* ent)
 Reached_BinaryMover
 ================
 */
-void Reached_BinaryMover(gentity_t* ent)
+static void Reached_BinaryMover(gentity_t* ent)
 {
 	// stop the looping sound
 	ent->s.loopSound = 0;
@@ -872,7 +933,7 @@ void Reached_BinaryMover(gentity_t* ent)
 Use_BinaryMover_Go
 ================
 */
-void Use_BinaryMover_Go(gentity_t* ent)
+static void Use_BinaryMover_Go(gentity_t* ent)
 {
 	int total = 0;
 	int partial = 0;
@@ -1074,7 +1135,7 @@ Use_BinaryMover
 */
 extern qboolean INV_GoodieKeyTake(void);
 
-void Use_BinaryMover(gentity_t* ent, gentity_t* other, gentity_t* activator)
+static void Use_BinaryMover(gentity_t* ent, gentity_t* other, gentity_t* activator)
 {
 	if (!ent->use)
 	{
@@ -1342,7 +1403,7 @@ targeted by another entity.
 Blocked_Door
 ================
 */
-void Blocked_Door(gentity_t* ent, gentity_t* other)
+static void Blocked_Door(gentity_t* ent, gentity_t* other)
 {
 	//determines if we need to relock after moving or not.
 	const qboolean relock = ent->spawnflags & MOVER_LOCKED ? qtrue : qfalse;
@@ -1498,7 +1559,7 @@ All of the parts of a door have been spawned, so create
 a trigger that encloses all of them
 ======================
 */
-void Think_SpawnNewDoorTrigger(gentity_t* ent)
+static void Think_SpawnNewDoorTrigger(gentity_t* ent)
 {
 	// SAFETY: prevent NULL dereference (fixes C6011)
 	if (ent == NULL)
@@ -1555,7 +1616,7 @@ void Think_SpawnNewDoorTrigger(gentity_t* ent)
 	MatchTeam(ent, ent->moverState, level.time);
 }
 
-void Think_MatchTeam(gentity_t* ent)
+static void Think_MatchTeam(gentity_t* ent)
 {
 	MatchTeam(ent, ent->moverState, level.time);
 }
@@ -1840,7 +1901,7 @@ Touch_Plat
 Don't allow descent if a living player is on it
 ===============
 */
-void Touch_Plat(gentity_t* ent, const gentity_t* other, trace_t* trace)
+static void Touch_Plat(gentity_t* ent, const gentity_t* other, trace_t* trace)
 {
 	if (!other->client || other->client->ps.stats[STAT_HEALTH] <= 0)
 	{
@@ -1861,7 +1922,7 @@ Touch_PlatCenterTrigger
 If the plat is at the bottom position, start it going up
 ===============
 */
-void Touch_PlatCenterTrigger(gentity_t* ent, gentity_t* other, trace_t* trace)
+static void Touch_PlatCenterTrigger(gentity_t* ent, gentity_t* other, trace_t* trace)
 {
 	if (!other->client)
 	{
@@ -2115,7 +2176,7 @@ Think_BeginMoving
 The wait time at a corner has completed, so start moving again
 ===============
 */
-void Think_BeginMoving(gentity_t* ent)
+static void Think_BeginMoving(gentity_t* ent)
 {
 	G_PlayDoorSound(ent, BMS_START);
 	G_PlayDoorLoopSound(ent);
@@ -2139,7 +2200,7 @@ void Think_BeginMoving(gentity_t* ent)
 Reached_Train
 ===============
 */
-void Reached_Train(gentity_t* ent)
+static void Reached_Train(gentity_t* ent)
 {
 	float speed = 0.0f;
 	vec3_t move = { 0 };
@@ -2287,7 +2348,7 @@ Think_SetupTrainTargets
 Link all the corners together
 ===============
 */
-void Think_SetupTrainTargets(gentity_t* ent)
+static void Think_SetupTrainTargets(gentity_t* ent)
 {
 	gentity_t* next = NULL;
 
@@ -2576,7 +2637,7 @@ ROTATING
 ===============================================================================
 */
 
-void func_rotating_use(gentity_t* self, gentity_t* other, gentity_t* activator)
+static void func_rotating_use(gentity_t* self, gentity_t* other, gentity_t* activator)
 {
 	if (self->s.apos.trType == TR_LINEAR)
 	{
@@ -2984,7 +3045,7 @@ void G_Chunks(const int owner, vec3_t origin, const vec3_t normal, const vec3_t 
 }
 
 //--------------------------------------
-void funcBBrushDieGo(gentity_t* ent)
+static void funcBBrushDieGo(gentity_t* ent)
 {
 	vec3_t org = { 0 }, dir = { 0 }, up = { 0 };
 	gentity_t* attacker = ent->enemy;
@@ -3150,7 +3211,7 @@ void G_MissionBBrushResume(gentity_t* ent, const int ms)
 	ent->nextthink = level.time + (ms > FRAMETIME ? ms : FRAMETIME);
 }
 
-void funcBBrushUse(gentity_t* self, gentity_t* other, gentity_t* activator)
+static void funcBBrushUse(gentity_t* self, gentity_t* other, gentity_t* activator)
 {
 	G_ActivateBehavior(self, BSET_USE);
 	if (self->spawnflags & 64)
@@ -3298,7 +3359,7 @@ static void InitBBrush(gentity_t* ent)
 	VectorCopy(ent->pos1, ent->s.pos.trBase);
 }
 
-void funcBBrushTouch(gentity_t* ent, gentity_t* other, trace_t* trace)
+static void funcBBrushTouch(gentity_t* ent, gentity_t* other, trace_t* trace)
 {}
 
 /*QUAKED func_breakable (0 .8 .5) ? INVINCIBLE IMPACT CRUSHER THIN SABERONLY HEAVY_WEAP USE_NOT_BREAK PLAYER_USE NO_EXPLOSION
@@ -3652,7 +3713,7 @@ void func_usable_use(gentity_t* self, const gentity_t* other, gentity_t* activat
 
 extern gentity_t* G_TestEntityPosition(const gentity_t* ent);
 
-void func_wait_return_solid(gentity_t* self)
+static void func_wait_return_solid(gentity_t* self)
 {
 	//once a frame, see if it's clear.
 	self->clipmask = CONTENTS_BODY;
@@ -3689,7 +3750,7 @@ void func_wait_return_solid(gentity_t* self)
 	}
 }
 
-void func_usable_think(gentity_t* self)
+static	void func_usable_think(gentity_t* self)
 {
 	if (self->spawnflags & 8)
 	{
@@ -3924,7 +3985,7 @@ WALL
 */
 
 //static -slc
-void use_wall(gentity_t* ent, gentity_t* other, gentity_t* activator)
+static void use_wall(gentity_t* ent, gentity_t* other, gentity_t* activator)
 {
 	G_ActivateBehavior(ent, BSET_USE);
 

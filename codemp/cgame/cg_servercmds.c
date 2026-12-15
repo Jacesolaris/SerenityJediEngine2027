@@ -2050,6 +2050,20 @@ static void CG_MissionDarkSide_f(void)
 	cg_missionDarkSide = atoi(CG_Argv(1)) ? qtrue : qfalse;
 }
 
+// the server command "mdweapon <weapon>": a script switched my weapon (g_ICARUScb.c G_ScriptWeaponSwitch) - my selection
+// follows, as SP's CG_ChangeWeapon, so my moves carry it and Pmove does not change back (2026-12-12)
+static void CG_MDScriptWeapon_f(void)
+{
+	const int weapon = atoi(CG_Argv(1));
+
+	if (weapon <= WP_NONE || weapon >= WP_NUM_WEAPONS)
+	{
+		return;
+	}
+	cg.weaponSelectTime = cg.time;
+	cg.weaponSelect = weapon;
+}
+
 // the console commands "missionobjectives" and "datapad" (SP's datapad key): the objective list menu
 void CG_MissionObjectives_f(void)
 {
@@ -2059,12 +2073,30 @@ void CG_MissionObjectives_f(void)
 	trap->OpenUIMenu(UIMENU_BRIEFING); // (ui_main.c loads ui/<ui_menubrief>.menu)
 }
 
+// the server command "lagoggles": my light amp goggles go on or off (Missions on a Jedi Outcast map, the key "la_zoom":
+// g_cmds.c Cmd_LAGoggles_f). As SP's CG_ToggleLAGoggles: not while dead or zoomed, with the zoom sounds.
+static void CG_LAGoggles_f(void)
+{
+	if (!cg.snap)
+	{
+		return;
+	}
+	if (!cg.laGoggles && (cg.snap->ps.stats[STAT_HEALTH] <= 0 || cg.predictedPlayerState.zoomMode))
+	{
+		return;
+	}
+	cg.laGoggles = cg.laGoggles ? qfalse : qtrue;
+	trap->S_StartSound(NULL, cg.snap->ps.clientNum, CHAN_AUTO, cg.laGoggles ? cgs.media.zoomStart : cgs.media.zoomEnd);
+}
+
 static serverCommand_t commands[] = {
 	{ "chat",            CG_Chat_f },
 	{ "mobj",            CG_MissionObjective_f },
 	{ "mobjclear",       CG_MissionObjectiveClear_f },
 	{ "mcredits",        CG_MissionCredits_f },
 	{ "mdark",           CG_MissionDarkSide_f },
+	{ "mdweapon",		 CG_MDScriptWeapon_f }, // a script switched my weapon (g_ICARUScb.c, 2026-12-12)
+	{ "lagoggles",		 CG_LAGoggles_f }, // Missions: my light amp goggles on / off (2026-12-13)
 	{ "clientLevelShot", CG_ClientLevelShot_f },
 	{ "mdrevive",        CG_MissionRevive_f }, // Missions: the revive bar (cg_draw.c, 2026-12-12)
 	{ "cp",              CG_CenterPrint_f },

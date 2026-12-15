@@ -9252,7 +9252,7 @@ static void PM_CrashLandEffect(void)
 			effectID = EFFECT_LANDING_GRAVEL;
 			break;
 		case MATERIAL_LAVA:
-			effectID = EFFECT_LANDING_SAND;
+			effectID = EFFECT_LANDING_DIRT;
 			break;
 		default:;
 		}
@@ -9960,6 +9960,20 @@ qboolean PM_KnockDownAnimExtended(int anim);
 #ifdef _GAME
 extern void NPC_RemoveBody(gentity_t* self);
 extern qboolean FlyingCreature(const gentity_t* ent);
+
+// (2026-12-14) not a fall to death: an NPC on a vehicle (it carries him) or a fighter (it flies). A TIE let go from
+// its rack on siege_destroyer2 drops about 1800 units: its pilot was taken for one falling into a pit, and
+// PM_FallToDeath stopped his thinking for good, so the Empire's AI ships flew on straight and never fought. (A ridden
+// animal still throws its riders off over a pit, as before.)
+static qboolean PM_NPCNoFallDeath(const gentity_t* self)
+{
+	if (self->client->NPC_class == CLASS_VEHICLE)
+	{
+		return self->m_pVehicle && self->m_pVehicle->m_pVehicleInfo
+			&& self->m_pVehicle->m_pVehicleInfo->type == VH_FIGHTER ? qtrue : qfalse;
+	}
+	return self->client->ps.m_iVehicleNum ? qtrue : qfalse;
+}
 #endif
 
 static void PM_GroundTraceMissed(void)
@@ -10045,7 +10059,8 @@ static void PM_GroundTraceMissed(void)
 	else if (pm->ps->clientNum >= MAX_CLIENTS
 		&& g_entities[pm->ps->clientNum].NPC
 		&& g_entities[pm->ps->clientNum].client
-		&& g_entities[pm->ps->clientNum].client->NPC_class != CLASS_DESANN) //desann never falls to his death
+		&& g_entities[pm->ps->clientNum].client->NPC_class != CLASS_DESANN //desann never falls to his death
+		&& !PM_NPCNoFallDeath(&g_entities[pm->ps->clientNum])) // (2026-12-14) nor one on a vehicle, nor a fighter
 	{
 		gentity_t* self = &g_entities[pm->ps->clientNum];
 		if (pm->ps->groundEntityNum == ENTITYNUM_NONE)
@@ -10441,6 +10456,7 @@ static void PM_GroundTrace(void)
 			// top of him, after the little throw below) would restart both knockdowns over and over.
 			if (trEnt->inuse && trEnt->client && !trEnt->item
 				&& trEnt->s.NPC_class != CLASS_SEEKER && trEnt->s.NPC_class != CLASS_VEHICLE && !G_InDFA(trEnt)
+				&& trEnt->s.NPC_class != CLASS_RANCOR // (2026-12-15) as SP: the Rancor bucks him off (g_active.c)
 				&& !PM_InKnockDown(&trEnt->client->ps))
 			{
 				vec3_t pushdir = { 0 };
@@ -16761,7 +16777,18 @@ static void PM_Weapon(void)
 			const int torsoAnimBefore = pm->ps->torsoAnim;
 
 			PM_SetAnim(SETANIM_TORSO, desiredAnim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-			pm->ps->torsoTimer = 1;
+
+			// (2026-12-15) SP (ForceThrow) holds a push / pull anim on the torso for its whole length; an attack ends it.
+			// MP set the timer to 1 here in every frame, so a saber / melee figure dropped into its stance when the hand
+			// extend ended while its legs still played the anim (Anakin's BF2 pull: torso 0.85 s of 2.86 s). Such a
+			// figure now keeps the timer the anim got when it started (the same anim does not restart it); guns go on as
+			// before, into their raise anim at the end of the hand extend.
+			if (!((pm->ps->forceHandExtend == HANDEXTEND_FORCEPUSH || pm->ps->forceHandExtend == HANDEXTEND_FORCEPULL)
+				&& (pm->ps->weapon == WP_SABER || pm->ps->weapon == WP_MELEE)
+				&& pm->ps->torsoAnim == desiredAnim && PM_ForceAnim(desiredAnim)))
+			{
+				pm->ps->torsoTimer = 1;
+			}
 
 			// SP (ForceThrow): a figure that stands still, not crouched, pushes / pulls with its whole body - its legs
 			// play the anim too, once; a step cuts it (PM_Footsteps: moving overrides a force anim on the legs). MP

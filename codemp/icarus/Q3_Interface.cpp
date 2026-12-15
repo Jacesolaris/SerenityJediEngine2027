@@ -28,6 +28,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 //	-- jweier
 
 #include "game/g_public.h"
+#include "game/bg_public.h"
 #include "server/server.h"
 #include "interface.h"
 #include "GameInterface.h"
@@ -77,7 +78,10 @@ Q3_ReadScript
 extern int ICARUS_GetScript(const char* name, char** buf); //g_icarus.cpp
 static int Q3_ReadScript(const char* name, void** buf)
 {
-	return ICARUS_GetScript(va("%s/%s", Q3_SCRIPT_DIR, name), reinterpret_cast<char**>(buf));
+	const int gametype = Cvar_VariableIntegerValue("g_gametype");
+	const int outcast = Cvar_VariableIntegerValue("com_outcast");
+	const char* scriptDir = Q3_SCRIPT_DIR_FOR_GAME(gametype, outcast);
+	return ICARUS_GetScript(va("%s/%s", scriptDir, name), reinterpret_cast<char**>(buf));
 	//get a (hopefully) cached file
 }
 

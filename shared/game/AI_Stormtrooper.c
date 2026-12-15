@@ -2923,6 +2923,48 @@ qboolean NPC_CheckPlayerTeamStealth(void)
 	const qboolean cairn_dock1 = (Q_stricmp(level.mapname, "cairn_dock1") == 0) ? qtrue : qfalse;
 	const qboolean isYavin1b = (Q_stricmp(level.mapname, "yavin1b") == 0) ? qtrue : qfalse;
 
+	// in missions the closest ones first: by entity number he took the first he could notice, so with two players in
+	// sight always player 1 (the team, 2026-12-13: doom_comm's interrogation droids; their rule of 2026-12-12:
+	// "attack the closest enemy to them")
+	if (level.gametype == GT_SINGLE_PLAYER)
+	{
+		static int cand_num[MAX_GENTITIES];
+		static float cand_dist[MAX_GENTITIES];
+		const qboolean smart = g_npcspskill.integer > 1 && g_npcspskill.integer != 0 && cairn_dock1 == qfalse && isYavin1b == qfalse
+			&& g_npc_is_smart.integer != 0 ? qtrue : qfalse;
+		int cands = 0;
+
+		for (int i = 0; i < ENTITYNUM_WORLD; i++)
+		{
+			const gentity_t* cand = &g_entities[i];
+
+			if (!cand->inuse || !cand->client || !NPC_ValidEnemy(cand)
+				|| cand->client->playerTeam != NPCS.NPC->client->enemyTeam)
+			{
+				continue;
+			}
+			const float d = DistanceSquared(cand->r.currentOrigin, NPCS.NPC->r.currentOrigin);
+			int k = cands++;
+			while (k > 0 && cand_dist[k - 1] > d)
+			{
+				cand_num[k] = cand_num[k - 1];
+				cand_dist[k] = cand_dist[k - 1];
+				k--;
+			}
+			cand_num[k] = i;
+			cand_dist[k] = d;
+		}
+		for (int c = 0; c < cands; c++)
+		{
+			enemy = &g_entities[cand_num[c]];
+			if (smart ? NPC_CheckEnemyStealth_Smart(enemy) : NPC_CheckEnemyStealth(enemy))
+			{
+				return qtrue;
+			}
+		}
+		return qfalse;
+	}
+
 	for (int i = 0; i < ENTITYNUM_WORLD; i++)
 	{
 		if (!g_entities[i].inuse)

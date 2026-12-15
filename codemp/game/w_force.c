@@ -6097,6 +6097,67 @@ static qboolean playeris_resisting_force_throw(const gentity_t* player, gentity_
 	return qfalse;
 }
 
+// (2026-12-14) SP's push rules name the pusher by his NPC class or NPC file. An MP player has neither: he is named
+// by his class (pers.botclass, from his model - Palpatine is a Sith lord there), Grogu by his model name, as he
+// has no player class. wideList: the list SP uses against a player target (ShouldPlayerResistForceThrow), else
+// the shorter one it uses against an NPC target (Desann, a Sith lord, Vader, Yoda)
+static qboolean WP_StrongPusher(const gentity_t* pusher, const qboolean wideList)
+{
+	if (!pusher || !pusher->client)
+	{
+		return qfalse;
+	}
+	if (pusher->s.eType == ET_NPC || pusher->NPC)
+	{
+		const int npcClass = pusher->client->NPC_class;
+		const char* npcType = pusher->NPC_type;
+
+		if (npcClass == CLASS_DESANN || npcClass == CLASS_SITHLORD || npcClass == CLASS_VADER
+			|| npcType && !Q_stricmp("Yoda", npcType))
+		{
+			return qtrue;
+		}
+		return wideList && (npcClass == CLASS_GROGU
+			|| npcType && (!Q_stricmp("T_Yoda", npcType) || !Q_stricmp("jedi_kdm1", npcType)
+				|| !Q_stricmp("RebornBoss", npcType) || !Q_stricmp("T_Palpatine_sith", npcType))) ? qtrue : qfalse;
+	}
+	switch (pusher->client->pers.botclass)
+	{
+	case BCLASS_DESANN:
+	case BCLASS_SITHLORD:
+	case BCLASS_VADER:
+	case BCLASS_YODA:
+		return qtrue;
+	default:
+		break;
+	}
+	return wideList && !Q_stricmpn(pusher->client->modelname, "grogu", 5) ? qtrue : qfalse;
+}
+
+// (2026-12-14) SP WP_ForceKnockdown: "desann always knocks down, unless you're Luke" - as SP's code has it, Desann
+// and a Sith lord always, Vader unless the target is Luke
+static qboolean WP_PushAlwaysKnocksDown(const gentity_t* pusher, const gentity_t* target)
+{
+	if (!pusher || !pusher->client || !target || !target->client)
+	{
+		return qfalse;
+	}
+	const qboolean npcPusher = pusher->s.eType == ET_NPC || pusher->NPC ? qtrue : qfalse;
+	const qboolean npcTarget = target->s.eType == ET_NPC || target->NPC ? qtrue : qfalse;
+
+	if (npcPusher ? pusher->client->NPC_class == CLASS_DESANN || pusher->client->NPC_class == CLASS_SITHLORD
+		: pusher->client->pers.botclass == BCLASS_DESANN || pusher->client->pers.botclass == BCLASS_SITHLORD)
+	{
+		return qtrue;
+	}
+	if (npcPusher ? pusher->client->NPC_class == CLASS_VADER : pusher->client->pers.botclass == BCLASS_VADER)
+	{
+		return (npcTarget ? target->client->NPC_class == CLASS_LUKE : target->client->pers.botclass == BCLASS_LUKE)
+			? qfalse : qtrue;
+	}
+	return qfalse;
+}
+
 static qboolean ShouldPlayerResistForceThrow(const gentity_t* self, const gentity_t* thrower, const qboolean pull)
 {
 	int power_use = 0;
@@ -6185,6 +6246,13 @@ static qboolean ShouldPlayerResistForceThrow(const gentity_t* self, const gentit
 	}
 
 	if (!WP_ForcePowerUsable(self, power_use))
+	{
+		return 0;
+	}
+
+	// (2026-12-14) SP: only a 30 % chance of resisting a push / pull from Desann, a Sith lord, Vader, Grogu, Yoda,
+	// jedi_kdm1, the Reborn boss or Palpatine
+	if (WP_StrongPusher(thrower, qtrue) && Q_irand(0, 2) > 0)
 	{
 		return 0;
 	}
@@ -6482,9 +6550,8 @@ static npcThrowReaction_t WP_NPCForceThrowReaction(gentity_t* target, gentity_t*
 		&& target->health > 0
 		&& target->client->ps.weapon == WP_SABER
 		&& target->client->ps.fd.forceRageRecoveryTime < level.time
-		&& (self->client->NPC_class != CLASS_DESANN && self->client->NPC_class != CLASS_SITHLORD
-			&& self->client->NPC_class != CLASS_VADER && (!self->NPC_type || Q_stricmp("Yoda", self->NPC_type))
-			|| !Q_irand(0, 2)) //only 30% chance of resisting a Desann push
+		&& (!WP_StrongPusher(self, qfalse)
+			|| !Q_irand(0, 2)) //only 30% chance of resisting a Desann push (2026-12-14: a player Desann / Vader too)
 		&& target->client->ps.groundEntityNum != ENTITYNUM_NONE
 		&& InFront(self->r.currentOrigin, target->r.currentOrigin, target->client->ps.viewangles, 0.3f)
 		&& (target->client->ps.powerups[PW_FORCE_PUSH] > level.time || target->client->ps.weaponTime <= 0))
@@ -8080,9 +8147,13 @@ void ForceThrow(gentity_t* self, qboolean pull)
 					//full body push effect
 					push_target[x]->client->pushEffectTime = level.time + 600;
 
+					// (2026-12-14) SP WP_ForceKnockdown: a push / pull from Desann or a Sith lord, or from Vader on
+					// anyone but Luke, always knocks down - walking, blocking or a gunner's stance don't save from it
+					const qboolean always_knockdown = WP_PushAlwaysKnocksDown(self, push_target[x]);
+
 					if (!pull)
 					{
-						if (npc_reaction == NPC_THROW_DEFAULT
+						if (npc_reaction == NPC_THROW_DEFAULT && !always_knockdown
 							&& (WalkCheck(push_target[x])
 								|| push_target[x]->client->ps.fd.blockPoints >= BLOCKPOINTS_HALF && push_target[x]->client->
 								pers.cmd.buttons & BUTTON_BLOCK
@@ -8203,7 +8274,7 @@ void ForceThrow(gentity_t* self, qboolean pull)
 					}
 					else if (pull)
 					{
-						if (npc_reaction == NPC_THROW_DEFAULT
+						if (npc_reaction == NPC_THROW_DEFAULT && !always_knockdown
 							&& (WalkCheck(push_target[x])
 								|| push_target[x]->client->ps.fd.blockPoints >= BLOCKPOINTS_HALF && push_target[x]->client->
 								pers.cmd.buttons & BUTTON_BLOCK

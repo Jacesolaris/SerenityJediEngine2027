@@ -950,6 +950,7 @@ typedef struct cg_s {
 
 	int			forceSelect;
 	int			itemSelect;
+	qboolean	laGoggles; // Missions: my light amp goggles are on (cg_servercmds.c "lagoggles", cg_draw.c)
 
 	// auto rotating items
 	vec3_t		autoAngles;
@@ -2371,7 +2372,7 @@ void CG_InitConsoleCommands(void);
 
 //
 // cg_credits.c (Missions: the closing credits of a campaign)
-extern qboolean cg_missionDarkSide; // (Missions: the players are on the dark side, cg_servercmds.c "mdark")
+qboolean cg_missionDarkSide; // (Missions: the players are on the dark side, cg_servercmds.c "mdark")
 void CG_Credits_Start(qboolean darkSide);
 qboolean CG_Credits_Active(void);
 void CG_Credits_Stop(void);

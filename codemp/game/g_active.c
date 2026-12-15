@@ -590,15 +590,27 @@ static void P_WorldEffects(gentity_t* ent)
 					G_Damage(ent, NULL, NULL, NULL, NULL, 10 * waterlevel, 0, MOD_SLIME);
 				}
 			}
+			if (ent->s.eType == ET_NPC)
+			{	// (2026-12-14) a player's pain sets this (P_DamageFeedback), an NPC's never did: a hit every frame
+				ent->pain_debounce_time = level.time + 700;
+			}
 		}
 	}
 
+	if (ent->s.eType == ET_NPC)
+	{	// (2026-12-14) an NPC gets the water part above only (G_NPCWorldEffects); its weather damage is done in
+		// G_RunFrame, and poison, stun and space stay as they were for NPCs
+		return;
+	}
+
 	// acid rain / lava weather damage: G_RunWeatherDamage (once per frame for clients and NPCs)
+	G_WeatherDamageCheck(ent);
 
 	// Poisoned?
 	if (ent->client->poisonDamage && ent->client->tempSpectate < level.time && ent->client->poisonTime < level.time)
 	{
-		ent->client->poisonDamage -= 4;
+		// in missions as SP: 2 a second, so all of the dose hurts (an interrogator's 18 did 10; the team, 2026-12-14)
+		ent->client->poisonDamage -= level.gametype == GT_SINGLE_PLAYER ? 2 : 4;
 		ent->client->poisonTime = level.time + 1000;
 		G_Damage(ent, NULL, NULL, 0, 0, 2, DAMAGE_NO_KNOCKBACK | DAMAGE_NO_ARMOR, MOD_UNKNOWN); //FIXME: MOD_POISON?
 
@@ -700,6 +712,17 @@ static void P_WorldEffects(gentity_t* ent)
 				ent->client->inSpaceSuffocation = level.time + Q_irand(1000, 2000);
 			}
 		}
+	}
+}
+
+// (2026-12-14) NPCs never come to ClientEndFrame, so in MP an NPC never ran out of air: one pushed into deep water
+// stayed alive down there (DH). As SP (its ClientThink runs P_WorldEffects for every NPC), once a frame from
+// G_RunFrame: drowning, and lava / slime they are in. Not vehicles (no breath, their own damage rules).
+void G_NPCWorldEffects(gentity_t* ent)
+{
+	if (ent->client && ent->client->NPC_class != CLASS_VEHICLE)
+	{
+		P_WorldEffects(ent);
 	}
 }
 
@@ -1114,6 +1137,17 @@ void Client_CheckImpactBBrush(gentity_t* self, gentity_t* other)
 		return;
 	}
 
+	if (level.gametype == GT_SINGLE_PLAYER)
+	{
+		// Missions, as SP (g_active.cpp DoImpact, the one the NPCs use here): a player breaks something by landing
+		// on it or flying into it only with a hard impact - speed / 5 has to reach 100, twice as easy against glass,
+		// grates and thin brushes - and the damage is small (speed 500: 2). MP's rule below takes every breakable
+		// brush of 10 health or less for fragile and breaks it at a touch after 100 ms in the air: a crate blew up
+		// when jumped on (DH 2026-12-13). No harm to himself from it, MP's own falling damage does that.
+		DoImpact(self, other, qfalse);
+		return;
+	}
+
 	if (other->material == MAT_GLASS
 		|| other->material == MAT_GLASS_METAL
 		|| other->material == MAT_GRATE1
@@ -1294,8 +1328,11 @@ static void ClientImpacts(gentity_t* ent, const pmove_t* pmove)
 		}
 		gentity_t* other = &g_entities[pmove->touchents[i]];
 
-		if (ent->r.svFlags & SVF_BOT && ent->touch)
+		if ((ent->r.svFlags & SVF_BOT || (ent->NPC && level.gametype == GT_SINGLE_PLAYER)) && ent->touch)
 		{
+			// Missions, as SP (g_active.cpp ClientImpacts): an NPC's own touch function hears of what he walks into.
+			// The rancor takes the breakable in his way from it (NPC_Touch: blockedEntity) and smashes it - without it
+			// he walked against t3_stamp's crates and walls for good (DH 2026-12-13).
 			ent->touch(ent, other, &trace);
 		}
 
@@ -5312,6 +5349,21 @@ qboolean Bot_Is_Allowed_to_use_force(gentity_t* ent)
 	return qtrue;
 }
 
+// (the team, 2026-12-13: as Yoda, a dash right after landing from a jump broke jumping until he changed his character)
+// ClientThink_real's button chain ends in an "else" that takes back the flags of what a button started - the dash,
+// the kick, the saber smash, the stun - once none of them is held. The size classes - the undersized Jedi (Yoda) and
+// the over- and undersized gunners - have their own branch before it and never got there: a dash its own branch did
+// not end itself (it is skipped as soon as the legs play no running clip or the button is let go) left CF_DASHING
+// set for good, and pm_check_jump (bg_pmove.c) allows no jump while it is set. The same for the other three.
+static void G_ClearButtonActionFlags(gclient_t* client)
+{
+	client->ps.communicatingflags &= ~(1 << CF_DASHING | 1 << CF_KICKING | 1 << CF_SABERSMASHING);
+	if (client->ps.weapon != WP_STUN_BATON)
+	{
+		client->ps.communicatingflags &= ~(1 << CF_STUNNING);
+	}
+}
+
 static qboolean Is_Oversized_Gunner(gentity_t* ent)
 {
 	gclient_t* client = ent->client;
@@ -5632,6 +5684,33 @@ static void G_NoJumpTaunt(gentity_t* ent, const usercmd_t* ucmd)
 extern void ForceDarkStasis(gentity_t* self); // w_force.c
 extern void ForceProjection(gentity_t* self); // w_force.c
 
+// SP G_SaberLockStrength (AMD mode), the part every push adds to: the saber's lockBonus, +1 for a two-handed saber, +1
+// and its lockBonus for a lit second saber, the rage level, or -1 while recovering from rage (2026-11-03, batch 4;
+// MP's lock pushes had only the saber offense / skill / button part)
+static int G_SaberLockBaseStrength(const gentity_t* ent)
+{
+	const gclient_t* cl = ent->client;
+	int strength = cl->saber[0].lockBonus;
+
+	if (cl->saber[0].saberFlags & SFL_TWO_HANDED)
+	{
+		strength += 1;
+	}
+	if (cl->saber[1].model[0] && cl->ps.saberHolstered == 0)
+	{
+		strength += 1 + cl->saber[1].lockBonus;
+	}
+	if (cl->ps.fd.forcePowersActive & 1 << FP_RAGE)
+	{
+		strength += cl->ps.fd.forcePowerLevel[FP_RAGE];
+	}
+	else if (cl->ps.fd.forceRageRecoveryTime > level.time)
+	{
+		strength--;
+	}
+	return strength;
+}
+
 static void ClientThink_real(gentity_t* ent)
 {
 	if (!ent || !ent->client)
@@ -5684,6 +5763,36 @@ static void ClientThink_real(gentity_t* ent)
 		if (G_MissionStoryGear())
 		{
 			ucmd->weapon = client->ps.weapon;
+		}
+	}
+
+	if (!isNPC && ent->s.number < MAX_CLIENTS)
+	{
+		// a script switched his weapon (g_ICARUScb.c G_ScriptWeaponSwitch): until his moves carry it, as if they did
+		if (client->scriptWeaponTime)
+		{
+			if (ucmd->weapon == client->scriptWeapon || level.time > client->scriptWeaponTime)
+			{
+				client->scriptWeaponTime = 0;
+			}
+			else
+			{
+				ucmd->weapon = client->scriptWeapon;
+			}
+		}
+		// Missions, the story's gear: empty hands (a script's SET_WEAPON WP_NONE) don't strike, as SP's - until he takes
+		// up a weapon (not while a script locks them)
+		if (client->missionHandsEmpty)
+		{
+			// (not WP_NONE: Pmove puts a dead player's weapon there - he died with them empty and comes back so)
+			if (client->ps.weapon > WP_NONE && client->ps.weapon != WP_MELEE)
+			{
+				client->missionHandsEmpty = qfalse;
+			}
+			else if (client->ps.stats[STAT_HEALTH] > 0) // (dead, his attack key respawns him)
+			{
+				ucmd->buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK | BUTTON_KICK | BUTTON_THERMALTHROW);
+			}
 		}
 	}
 
@@ -7363,6 +7472,7 @@ static void ClientThink_real(gentity_t* ent)
 		}
 		else if (Is_Oversized_Gunner(ent))
 		{
+			G_ClearButtonActionFlags(client);
 			if (!(client->ps.communicatingflags & 1 << CF_OVERSIZEDGUNNER))
 			{
 				client->ps.communicatingflags |= 1 << CF_OVERSIZEDGUNNER;
@@ -7382,6 +7492,7 @@ static void ClientThink_real(gentity_t* ent)
 		}
 		else if (Is_Undersized_Jedi(ent))
 		{
+			G_ClearButtonActionFlags(client);
 			if (!(client->ps.communicatingflags & 1 << CF_UNDERSIZEDJEDI))
 			{
 				client->ps.communicatingflags |= 1 << CF_UNDERSIZEDJEDI;
@@ -7401,6 +7512,7 @@ static void ClientThink_real(gentity_t* ent)
 		}
 		else if (Is_Undersized_Gunner(ent))
 		{
+			G_ClearButtonActionFlags(client);
 			if (!(client->ps.communicatingflags & 1 << CF_UNDERSIZEDGUNNER))
 			{
 				client->ps.communicatingflags |= 1 << CF_UNDERSIZEDGUNNER;
@@ -7786,6 +7898,13 @@ static void ClientThink_real(gentity_t* ent)
 		// it stopped at his body, a body's width away, and never attacked (the team, 2026-12-08).
 		pmove.tracemask = ent->clipmask;
 	}
+	else if (ent->s.eType == ET_NPC && level.gametype == GT_SINGLE_PLAYER)
+	{
+		// In missions every NPC moves with its own clip mask, as in SP (g_active.cpp). With the players' mask a
+		// player clip stopped it: doom_comm's R5, steered through the console, stuck at the blue shields of the
+		// droid bays (world brushes with PLAYERCLIP, made to let droids through; the team, 2026-12-14).
+		pmove.tracemask = ent->clipmask;
+	}
 	else
 	{
 		pmove.tracemask = MASK_PLAYERSOLID;
@@ -7910,7 +8029,8 @@ static void ClientThink_real(gentity_t* ent)
 					}
 					else
 					{
-						if (ent->client->pers.botclass == BCLASS_DESANN || ent->client->pers.botclass == BCLASS_LUKE)
+						if (ent->client->pers.botclass == BCLASS_DESANN || ent->client->pers.botclass == BCLASS_VADER
+							|| ent->client->pers.botclass == BCLASS_LUKE) // (2026-12-14) Vader as in SP's list
 						{
 							strength = Q_irand(2, 3);
 						}
@@ -7920,7 +8040,7 @@ static void ClientThink_real(gentity_t* ent)
 						}
 					}
 
-					ent->client->ps.saberLockHits += strength;
+					ent->client->ps.saberLockHits += strength > 0 ? strength + G_SaberLockBaseStrength(ent) : strength; // + SP's base (batch 4)
 				}
 
 				if (ent->client->ps.saberLockHits > 0)
@@ -7944,7 +8064,13 @@ static void ClientThink_real(gentity_t* ent)
 
 						strength += ent->client->ps.fd.forcePowerLevel[FP_SABER_OFFENSE] + Q_irand(1, g_attackskill.integer) + Q_irand(0, ent->client->buttons & BUTTON_ATTACK);
 
-						ent->client->ps.saberLockHits += strength;
+						if (ent->NPC && (ent->client->NPC_class == CLASS_DESANN || ent->client->NPC_class == CLASS_VADER
+							|| ent->client->NPC_class == CLASS_LUKE))
+						{	// (2026-12-14) SP PM_SaberLocked (an AI push): Desann, Vader and Luke push one stronger
+							strength += 1;
+						}
+
+						ent->client->ps.saberLockHits += strength > 0 ? strength + G_SaberLockBaseStrength(ent) : strength; // + SP's base (batch 4)
 					}
 				}
 				else
@@ -7955,7 +8081,7 @@ static void ClientThink_real(gentity_t* ent)
 
 						strength = Q_irand(0, ent->client->buttons & BUTTON_ATTACK);
 
-						ent->client->ps.saberLockHits += strength;
+						ent->client->ps.saberLockHits += strength > 0 ? strength + G_SaberLockBaseStrength(ent) : strength; // + SP's base (batch 4)
 					}
 				}
 
@@ -8112,6 +8238,43 @@ static void ClientThink_real(gentity_t* ent)
 		}
 
 		pmove.checkDuelLoss = 0;
+	}
+
+	// (2026-12-15) SP ClientThink_real: whoever stands on a living Rancor (not charging a force jump) is bucked off - the
+	// Rancor plays BOTH_BUCK_RIDER (not while it attacks or already bucks) and throws him back over its tail, a little to
+	// the side and up, and knocks him down if his set has the knockdown anims. MP had no such rule.
+	if (ent->client->ps.groundEntityNum < ENTITYNUM_WORLD && !ent->client->ps.fd.forceJumpCharge
+		&& ent->s.NPC_class != CLASS_RANCOR)
+	{
+		gentity_t* rancorBelow = &g_entities[ent->client->ps.groundEntityNum];
+
+		if (rancorBelow->inuse && rancorBelow->client && rancorBelow->s.eType == ET_NPC
+			&& rancorBelow->s.NPC_class == CLASS_RANCOR && rancorBelow->health > 0
+			&& rancorBelow->client->ps.legsAnim != BOTH_ATTACK3
+			&& rancorBelow->client->ps.legsAnim != BOTH_ATTACK4
+			&& rancorBelow->client->ps.legsAnim != BOTH_BUCK_RIDER)
+		{
+			vec3_t throwDir, throwRight;
+
+			AngleVectors(rancorBelow->r.currentAngles, throwDir, throwRight, NULL);
+			VectorScale(throwDir, -1, throwDir);
+			VectorMA(throwDir, Q_flrand(-0.5f, 0.5f), throwRight, throwDir);
+			throwDir[2] = 0.2f;
+			VectorNormalize(throwDir);
+			if (!(ent->flags & FL_NO_KNOCKBACK))
+			{
+				G_Throw(ent, throwDir, Q_flrand(50, 200));
+			}
+			// SP G_HasKnockdownAnims
+			if (BG_HasAnimation(ent->localAnimIndex, BOTH_KNOCKDOWN1) && BG_HasAnimation(ent->localAnimIndex, BOTH_KNOCKDOWN2)
+				&& BG_HasAnimation(ent->localAnimIndex, BOTH_KNOCKDOWN3) && BG_HasAnimation(ent->localAnimIndex, BOTH_KNOCKDOWN4)
+				&& BG_HasAnimation(ent->localAnimIndex, BOTH_KNOCKDOWN5) && BG_HasAnimation(ent->localAnimIndex, BOTH_SLAPDOWNRIGHT)
+				&& BG_HasAnimation(ent->localAnimIndex, BOTH_SLAPDOWNLEFT))
+			{
+				G_Knockdown(ent, rancorBelow, vec3_origin, 300, qtrue);
+			}
+			NPC_SetAnim(rancorBelow, SETANIM_BOTH, BOTH_BUCK_RIDER, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+		}
 	}
 
 	if (ent->client->ps.groundEntityNum < ENTITYNUM_WORLD)

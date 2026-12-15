@@ -5399,6 +5399,22 @@ static int cmdcmp(const void* a, const void* b)
 	return Q_stricmp(a, ((command_t*)b)->name);
 }
 
+/*
+Missions, the light amplification goggles (2026-12-13): SP's key "la_zoom". In SP whoever plays Jedi Outcast has the
+goggles (code/game/g_client.cpp: com_outcast gives INV_LIGHTAMP_GOGGLES); here every player of a mission on a Jedi
+Outcast map (level.is_outcast_map). They are the key alone: MP has no inventory slot left for them - the item bits
+that reach the clients are 16, all in use. The picture is the player's game's (cg_draw.c CG_DrawLAGoggles).
+*/
+static void Cmd_LAGoggles_f(gentity_t* ent)
+{
+	if (level.gametype != GT_SINGLE_PLAYER || !level.is_outcast_map || !ent->client
+		|| ent->client->sess.sessionTeam == TEAM_SPECTATOR || ent->health <= 0)
+	{
+		return;
+	}
+	trap->SendServerCommand(ent - g_entities, "lagoggles");
+}
+
 command_t commands[] = {
 	{ "addbot", Cmd_AddBot_f, 0 },
 	{ "callteamvote", Cmd_CallTeamVote_f, CMD_NOINTERMISSION },
@@ -5422,6 +5438,7 @@ command_t commands[] = {
 	{ "giveother", Cmd_GiveOther_f, CMD_CHEAT | CMD_NOINTERMISSION },
 	{ "god", Cmd_God_f, CMD_CHEAT | CMD_ALIVE | CMD_NOINTERMISSION },
 	{ "kill", Cmd_Kill_f, CMD_ALIVE | CMD_NOINTERMISSION },
+	{ "la_zoom", Cmd_LAGoggles_f, CMD_ALIVE | CMD_NOINTERMISSION }, // (SP's key for the light amp goggles)
 	{ "killother", Cmd_KillOther_f, CMD_CHEAT | CMD_NOINTERMISSION },
 	{ "levelshot", Cmd_LevelShot_f, CMD_NOINTERMISSION },
 	{ "maplist", Cmd_MapList_f, CMD_NOINTERMISSION },
@@ -5487,6 +5504,7 @@ extern void Create_Autosave(vec3_t origin, int size, qboolean teleportPlayers);
 extern void Save_Autosaves(void);
 extern void Delete_Autosaves(const gentity_t* ent);
 extern void G_SetsaberdownorAnim(gentity_t* ent);
+extern qboolean G_FighterRoute_ClientCommand(gentity_t* ent, const char* cmd);
 
 void ClientCommand(const int clientNum)
 {
@@ -5506,8 +5524,6 @@ void ClientCommand(const int clientNum)
 		// pazaak, ~pzk
 		return;
 	}
-
-	extern qboolean G_FighterRoute_ClientCommand(gentity_t * ent, const char* cmd);
 	if (G_FighterRoute_ClientCommand(ent, cmd))
 	{
 		// ship_wp_add, ship_wp_save... (ai_fighter.c)

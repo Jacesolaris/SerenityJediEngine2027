@@ -1642,7 +1642,7 @@ void G2_SetRagDoll(CGhoul2Info_v& ghoul2_v, CRagDollParams* parms)
 		if (Q_stricmp(lastNoRag, ghoul2.mFileName))
 		{
 			Q_strncpyz(lastNoRag, ghoul2.mFileName, sizeof lastNoRag);
-			ri.Printf(PRINT_ALL, "G2_SetRagDoll: %s: skeleton has no ragdoll bones, no ragdoll\n", ghoul2.mFileName);
+			//ri.Printf(PRINT_ALL, "G2_SetRagDoll: %s: skeleton has no ragdoll bones, no ragdoll\n", ghoul2.mFileName);
 		}
 		return;
 	}
