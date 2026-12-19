@@ -143,6 +143,23 @@ static void Rancor_MoveStraightAt(vec3_t dest)
 	NPCS.ucmd.forwardmove = 127;
 	NPCS.ucmd.rightmove = 0;
 }
+
+// The team to ask FindClosestPlayer for. An enemy team of NPCTEAM_FREE means "everybody but my own kind"
+// (NPC_ValidEnemy) and no player is ever on team FREE: asked for that team, the mutant's rule "all else failing,
+// always go after the player" never found one and he stood where his last victim had died (t3_stamp, 2026-12-13).
+static int Rancor_HatedTeam(const gentity_t* self)
+{
+	return self->client->enemyTeam == NPCTEAM_FREE ? -1 : self->client->enemyTeam;
+}
+
+// His size factor, as SP's s.modelScale: MP's gentity modelScale stays 0 unless the NPC file scales him
+// (NPC_stats.c), SP's is 1 then. The MP functions below had no scale in their distances, or the raw 0.
+static float Rancor_ScaleMP(const int axis)
+{
+	const float scale = NPCS.NPC->modelScale[axis];
+
+	return scale < 0.001f ? 1.0f : scale;
+}
 #endif
 
 #ifndef SP_GAME // file-level declarations of the MP versions below
@@ -432,7 +449,8 @@ void Rancor_Move()
 	if (NPCS.NPCInfo->localState != LSTATE_WAITING)
 	{
 		NPCS.NPCInfo->goalEntity = NPCS.NPC->enemy;
-		NPCS.NPCInfo->goalRadius = NPCS.NPC->maxs[0] + MIN_DISTANCE; // just get us within combat range
+		// (SP: his box and his scale - MP's own gentity maxs is never set)
+		NPCS.NPCInfo->goalRadius = NPCS.NPC->r.maxs[0] + MIN_DISTANCE * Rancor_ScaleMP(0); // just get us within combat range
 		const float sav_yaw = NPCS.NPCInfo->desiredYaw;
 
 		if (!NPC_MoveToGoal(qtrue))
@@ -454,7 +472,8 @@ void Rancor_Move()
 				//nothing to destroy?  just go straight at goal dest
 				qboolean horz_close = qfalse;
 
-				if (DistanceHorizontal(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin) < NPCS.NPC->maxs[0] + MIN_DISTANCE)
+				if (DistanceHorizontal(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin) < NPCS.NPC->r.maxs[0] + MIN_DISTANCE
+					* Rancor_ScaleMP(0))
 				{
 					//close, just look at him
 					horz_close = qtrue;
@@ -1881,11 +1900,11 @@ void Rancor_Attack(const float distance, const qboolean do_charge, const qboolea
 				if (check_ent)
 				{
 					const float z_rel = center[2] - NPCS.NPC->r.currentOrigin[2];
-					if (z_rel >= 128.0f * NPCS.NPC->modelScale[2])
+					if (z_rel >= 128.0f * Rancor_ScaleMP(2))
 					{
 						breathAnim = BOTH_ATTACK7;
 					}
-					else if (z_rel >= 64.0f * NPCS.NPC->modelScale[2])
+					else if (z_rel >= 64.0f * Rancor_ScaleMP(2))
 					{
 						breathAnim = BOTH_ATTACK6;
 					}
@@ -1930,7 +1949,8 @@ void Rancor_Attack(const float distance, const qboolean do_charge, const qboolea
 			TIMER_Set(NPCS.NPC, "attack_dmg", 1000);
 			VectorCopy(NPCS.NPC->r.currentOrigin, NPCS.NPC->pos3); // (SP: the hand's sweep for breakables starts here)
 		}
-		else if (NPCS.NPC->spawnflags & SPF_RANCOR_MUTANT || distance >= NPCS.NPC->maxs[0] + MIN_DISTANCE - 64.0f)
+		else if (NPCS.NPC->spawnflags & SPF_RANCOR_MUTANT
+			|| distance >= NPCS.NPC->r.maxs[0] + MIN_DISTANCE * Rancor_ScaleMP(0) - 64.0f)
 		{
 			//try to grab
 			int grabAnim = BOTH_ATTACK2;
@@ -1948,7 +1968,9 @@ void Rancor_Attack(const float distance, const qboolean do_charge, const qboolea
 				if (VectorCompare(NPCS.NPCInfo->blockedEntity->s.origin, vec3_origin))
 				{
 					//no origin brush, calc center
-					VectorAdd(NPCS.NPCInfo->blockedEntity->mins, NPCS.NPCInfo->blockedEntity->maxs, center);
+					//(the brush's real bounds as in SP and in the attack choice above: MP's own gentity mins/maxs
+					// fields are never set for a brush, so the swing height was always picked for a thing at the floor)
+					VectorAdd(NPCS.NPCInfo->blockedEntity->r.absmin, NPCS.NPCInfo->blockedEntity->r.absmax, center);
 					VectorScale(center, 0.5f, center);
 				}
 				else
@@ -1960,11 +1982,11 @@ void Rancor_Attack(const float distance, const qboolean do_charge, const qboolea
 			if (check_ent)
 			{
 				const float z_height_relative = center[2] - NPCS.NPC->r.currentOrigin[2];
-				if (z_height_relative >= 128.0f)
+				if (z_height_relative >= 128.0f * Rancor_ScaleMP(2))
 				{
 					grabAnim = BOTH_ATTACK11;
 				}
-				else if (z_height_relative >= 64.0f)
+				else if (z_height_relative >= 64.0f * Rancor_ScaleMP(2))
 				{
 					grabAnim = BOTH_ATTACK10;
 				}
@@ -2284,7 +2306,7 @@ static void Rancor_Combat(void)
 		return;
 	}
 
-	NPCS.NPCInfo->goalRadius = NPCS.NPC->maxs[0] + MAX_DISTANCE * MIN_DISTANCE; // just get us within combat range
+	NPCS.NPCInfo->goalRadius = NPCS.NPC->r.maxs[0] + MAX_DISTANCE * Rancor_ScaleMP(0); // just get us within combat range
 	//NPCS.NPCInfo->goalRadius = MIN_DISTANCE; //MAX_DISTANCE;	// just get us within combat range
 
 	// If we cannot see our target or we have somewhere to go, then do that
@@ -2303,7 +2325,7 @@ static void Rancor_Combat(void)
 	NPC_FaceEnemy(qtrue);
 
 	const float distance = Distance(NPCS.NPC->r.currentOrigin, NPCS.NPC->enemy->r.currentOrigin);
-	qboolean advance = distance > NPCS.NPC->r.maxs[0] + MIN_DISTANCE ? qtrue : qfalse;
+	qboolean advance = distance > NPCS.NPC->r.maxs[0] + MIN_DISTANCE * Rancor_ScaleMP(0) ? qtrue : qfalse;
 	qboolean do_charge = qfalse;
 
 	if (advance)
@@ -2316,7 +2338,7 @@ static void Rancor_Combat(void)
 			//don't do breath attack vs. bbrushes
 		}
 		else if (NPCS.NPC->enemy->health > 0
-			&& fabs(distance - 250) <= 80
+			&& fabs(distance - 250.0f * Rancor_ScaleMP(0)) <= 80.0f * Rancor_ScaleMP(0)
 			&& InFOV3(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, yawOnlyAngles, 30, 30))
 		{
 			//higher chance of doing breath attack (SP)
@@ -2330,7 +2352,9 @@ static void Rancor_Combat(void)
 		}
 	}
 
-	if (advance || NPCS.NPCInfo->localState == LSTATE_WAITING && TIMER_Done(NPCS.NPC, "attacking"))
+	// (the brackets as SP and the original: without them he walked on in the middle of an attack whenever the enemy
+	// was out of reach, and the attack's damage step was never run)
+	if ((advance || NPCS.NPCInfo->localState == LSTATE_WAITING) && TIMER_Done(NPCS.NPC, "attacking"))
 		// waiting monsters can't attack
 	{
 		if (TIMER_Done2(NPCS.NPC, "takingPain", qtrue))
@@ -2612,7 +2636,7 @@ static qboolean Rancor_AttackBBrush(void)
 	const float brushSize = ((brush->r.absmax[0] - brush->r.absmin[0]) * 0.5f
 		+ (brush->r.absmax[1] - brush->r.absmin[1]) * 0.5f) * 0.5f;
 	const float dist2Brush = VectorNormalize(dir2Brush) - NPCS.NPC->r.maxs[0] - brushSize;
-	if (dist2Brush < MIN_DISTANCE)
+	if (dist2Brush < MIN_DISTANCE * Rancor_ScaleMP(0))
 	{
 		//close enough to just hit it
 		trace.fraction = 0.0f;
@@ -3256,7 +3280,7 @@ void NPC_BSRancor_Default(void)
 				{
 					//it's been a while since the enemy died, or enemy is completely gone, get bored with him
 					gentity_t* player = NPCS.NPC->spawnflags & SPF_RANCOR_MUTANT
-						? FindClosestPlayer(NPCS.NPC->r.currentOrigin, NPCS.NPC->client->enemyTeam)
+						? FindClosestPlayer(NPCS.NPC->r.currentOrigin, Rancor_HatedTeam(NPCS.NPC))
 						: NULL;
 					if (player && player->health > 0)
 					{
@@ -3349,7 +3373,7 @@ void NPC_BSRancor_Default(void)
 			if (!NPCS.NPC->enemy && NPCS.NPC->wait && NPCS.NPC->spawnflags & SPF_RANCOR_MUTANT)
 			{
 				//we've been mad before and can't find an enemy: all else failing, always go after the player
-				gentity_t* player = FindClosestPlayer(NPCS.NPC->r.currentOrigin, NPCS.NPC->client->enemyTeam);
+				gentity_t* player = FindClosestPlayer(NPCS.NPC->r.currentOrigin, Rancor_HatedTeam(NPCS.NPC));
 				if (player && player->health > 0)
 				{
 					NPCS.NPC->lastEnemy = NPCS.NPC->enemy;

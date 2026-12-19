@@ -3702,7 +3702,7 @@ void CG_NextWeapon_f()
 		return;
 	}
 
-	if (cg.snap->ps.eFlags & EF_FORCE_GRABBED)
+	if (cg.snap->ps.eFlags & EF_FORCE_GRASPED)
 	{
 		// can't do any sort of weapon switching when being gripped
 		return;
@@ -3884,7 +3884,7 @@ void CG_PrevWeapon_f()
 		return;
 	}
 
-	if (cg.snap->ps.eFlags & EF_FORCE_GRABBED)
+	if (cg.snap->ps.eFlags & EF_FORCE_GRASPED)
 	{
 		// can't do any sort of weapon switching when being gripped
 		return;
@@ -4003,7 +4003,7 @@ void CG_ChangeWeapon(const int num)
 		return;
 	}
 
-	if (cg.predictedPlayerState.eFlags & EF_FORCE_GRABBED)
+	if (cg.predictedPlayerState.eFlags & EF_FORCE_GRASPED)
 	{
 		// can't do any sort of weapon switching when being gripped
 		return;
@@ -4120,7 +4120,7 @@ void CG_Weapon_f()
 		return;
 	}
 
-	if (cg.snap->ps.eFlags & EF_FORCE_GRABBED)
+	if (cg.snap->ps.eFlags & EF_FORCE_GRASPED)
 	{
 		// can't do any sort of weapon switching when being gripped
 		return;

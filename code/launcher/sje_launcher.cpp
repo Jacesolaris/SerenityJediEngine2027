@@ -105,6 +105,8 @@ namespace
 	constexpr int kHitSrvStart = 195;
 	constexpr int kHitSrvNpcOff = 196;   // MISSIONS: ALLOW NPCS
 	constexpr int kHitSrvNpcOn = 197;
+	constexpr int kHitSrvStoryGearOff = 202; // MISSIONS: automatic JKO story gear
+	constexpr int kHitSrvStoryGearOn = 203;
 	constexpr int kHitSrvMapPrev = 198;  // FIRST MAP: < >, the name (opens the list), anywhere else closes the list
 	constexpr int kHitSrvMapOpen = 200;
 	constexpr int kHitSrvMapClose = 201;
@@ -207,6 +209,7 @@ namespace
 		int score_limit = -1;
 		int friendly_fire = -1;      // -1 preset, 0 off, 1 on
 		bool allow_npc = true;       // Missions: g_allowNPC 1 every NPC of the level, 0 only the NPCs the mission needs
+		bool story_gear_auto = false; // Missions: g_missionStoryGearAuto
 	};
 
 	// the installation check
@@ -1698,7 +1701,7 @@ namespace
 	};
 	constexpr int kServerGametypeCount = static_cast<int>(sizeof(kServerGametypes) / sizeof(kServerGametypes[0]));
 
-	// the maps of each game type (the .arena files of scriptsmp, generated 2026-12-10): map, the name the menu shows
+	// the maps of each game type (the .arena files of scriptsmp, generated 2026-12-10; game.arena / missions.arena 2026-12-19): map, the name the menu shows
 	struct ServerMap
 	{
 		const wchar_t* map;
@@ -1769,9 +1772,24 @@ namespace
 		{ L"mp/ffa_bonus2", L"The Fortress" },
 		{ L"mp/ffa_bonus3", L"Conquest of Byss" },
 		{ L"mp/ffa_bonus4", L"Ord Mantell Canyon" },
-		{ L"deathstar_trench_v1", L"Deathstar Trench" },
-		{ L"deathstar_trench_v2", L"Deathstar Trench 2" },
+		{ L"deathstar_trench_v1", L"Death Star Trench" },
+		{ L"deathstar_trench_v2", L"Death Star Trench 2" },
 		{ L"mp/siege_destroyer2", L"Star Destroyer" },
+		{ L"mp/ffa_rog1", L"Coruscant City Heights" },
+		{ L"mp/hoth1", L"The Planet Hoth" },
+		{ L"mp/hoth2", L"Echo Base on Hoth" },
+		{ L"mp/ffa_sou1", L"Tatooine Space Port" },
+		{ L"mp/taspir1", L"Taspir Landing Zone" },
+		{ L"mp/taspir2", L"Taspir Refinery Plant" },
+		{ L"mp/korriban1", L"Korriban Tombs" },
+		{ L"artus_topside", L"Artus Topside" },
+		{ L"yavin_temple", L"Yavin Temple" },
+		{ L"bespin_streets", L"Bespin Streets" },
+		{ L"Bespin_Platform", L"Bespin Platform" },
+		{ L"doom_shields", L"Doomgiver Shields" },
+		{ L"yavin_courtyard", L"Yavin Courtyard" },
+		{ L"yavin_final", L"Yavin Final" },
+		{ L"valley", L"Valley of the Jedi" },
 	};
 	const ServerMap kMapsTFFA[] = {
 		{ L"PeragusFightWithHK50Multiplayer", L"Peragus II Observation Deck" },
@@ -1838,9 +1856,24 @@ namespace
 		{ L"mp/ffa_bonus2", L"The Fortress" },
 		{ L"mp/ffa_bonus3", L"Conquest of Byss" },
 		{ L"mp/ffa_bonus4", L"Ord Mantell Canyon" },
-		{ L"deathstar_trench_v1", L"Deathstar Trench" },
-		{ L"deathstar_trench_v2", L"Deathstar Trench 2" },
+		{ L"deathstar_trench_v1", L"Death Star Trench" },
+		{ L"deathstar_trench_v2", L"Death Star Trench 2" },
 		{ L"mp/siege_destroyer2", L"Star Destroyer" },
+		{ L"mp/ffa_rog1", L"Coruscant City Heights" },
+		{ L"mp/hoth1", L"The Planet Hoth" },
+		{ L"mp/hoth2", L"Echo Base on Hoth" },
+		{ L"mp/ffa_sou1", L"Tatooine Space Port" },
+		{ L"mp/taspir1", L"Taspir Landing Zone" },
+		{ L"mp/taspir2", L"Taspir Refinery Plant" },
+		{ L"mp/korriban1", L"Korriban Tombs" },
+		{ L"artus_topside", L"Artus Topside" },
+		{ L"yavin_temple", L"Yavin Temple" },
+		{ L"bespin_streets", L"Bespin Streets" },
+		{ L"Bespin_Platform", L"Bespin Platform" },
+		{ L"doom_shields", L"Doomgiver Shields" },
+		{ L"yavin_courtyard", L"Yavin Courtyard" },
+		{ L"yavin_final", L"Yavin Final" },
+		{ L"valley", L"Valley of the Jedi" },
 		{ L"mp/siege_hoth", L"Hoth Attack" },
 		{ L"mp/siege_desert", L"Desert Rescue" },
 		{ L"mp/siege_korriban", L"Korriban Valley" },
@@ -1859,10 +1892,10 @@ namespace
 		{ L"mp/ctf_bonus1", L"Rift of Shadows" },
 	};
 	const ServerMap kMapsMissions[] = {
-		{ L"deathstar_trench_v1", L"Deathstar Trench" },
-		{ L"deathstar_trench_v2", L"Deathstar Trench 2" },
+		{ L"deathstar_trench_v1", L"Death Star Trench" },
+		{ L"deathstar_trench_v2", L"Death Star Trench 2" },
 		{ L"mp/siege_destroyer2", L"Star Destroyer" },
-		{ L"pit", L"Training pit" },
+		{ L"pit", L"Saber Training Pit" },
 		{ L"t1_danger", L"JA - Danger" },
 		{ L"t1_fatal", L"JA - Fatal" },
 		{ L"t1_rail", L"JA - Rail" },
@@ -1872,8 +1905,8 @@ namespace
 		{ L"hoth3", L"JA - Hoth Part 2" },
 		{ L"t2_dpred", L"JA - Dpredicament" },
 		{ L"t2_rancor", L"JA - Rancor" },
-		{ L"t2_rogue", L"Capture Crime Lord - Coruscant" },
-		{ L"t2_trip", L"Investigation" },
+		{ L"t2_rogue", L"JA - Coruscant" },
+		{ L"t2_trip", L"JA - Zonju V" },
 		{ L"t2_wedge", L"JA - Wedge" },
 		{ L"vjun1", L"JA - Vjun 1" },
 		{ L"vjun2", L"JA - Vjun 2" },
@@ -1887,6 +1920,7 @@ namespace
 		{ L"taspir2", L"JA - Taspir Part 2" },
 		{ L"kor1", L"JA - Korriban 1" },
 		{ L"kor2", L"JA - Korriban 2" },
+		{ L"jodemo", L"JO - Alzoc III" },
 		{ L"kejim_post", L"JO - Kejim Post" },
 		{ L"kejim_base", L"JO - Kejim Base" },
 		{ L"artus_mine", L"JO - Artus Mine" },
@@ -1899,17 +1933,17 @@ namespace
 		{ L"ns_starpad", L"JO - Nar Shaddaa Starpad" },
 		{ L"bespin_undercity", L"JO - Bespin Undercity" },
 		{ L"bespin_streets", L"JO - Bespin Streets" },
-		{ L"Bespin_Platform", L"Bespin Infiltration 3" },
+		{ L"Bespin_Platform", L"JO - Bespin Platform" },
 		{ L"cairn_bay", L"JO - Cairn Bay" },
 		{ L"cairn_assembly", L"JO - Cairn Assembly" },
-		{ L"cairn_reactor", L"JO -Cairn Infiltration 4" },
+		{ L"cairn_reactor", L"JO - Cairn Reactor" },
 		{ L"cairn_dock1", L"JO - Cairn Dock" },
 		{ L"doom_comm", L"JO - Doomgiver Comms" },
-		{ L"doom_detention", L"Doomgiver Infiltration 2" },
+		{ L"doom_detention", L"JO - Doomgiver Detention" },
 		{ L"doom_shields", L"JO - Doomgiver Shields" },
 		{ L"yavin_swamp", L"JO - Yavin Swamp" },
 		{ L"yavin_canyon", L"JO - Yavin Canyon" },
-		{ L"yavin_courtyard", L"Yavin Infiltration 3" },
+		{ L"yavin_courtyard", L"JO - Yavin Courtyard" },
 		{ L"yavin_final", L"JO - Yavin Final" },
 		{ L"valley", L"JO - Valley of the Jedi" },
 	};
@@ -2026,6 +2060,7 @@ namespace
 		o.score_limit = static_cast<int>(GetPrivateProfileIntW(L"Server", L"ScoreLimit", -1, ini.c_str()));
 		o.friendly_fire = (std::max)(-1, (std::min)(1, static_cast<int>(GetPrivateProfileIntW(L"Server", L"FriendlyFire", -1, ini.c_str()))));
 		o.allow_npc = GetPrivateProfileIntW(L"Server", L"AllowNPC", 1, ini.c_str()) != 0;
+		o.story_gear_auto = GetPrivateProfileIntW(L"Server", L"StoryGearAuto", 0, ini.c_str()) != 0;
 		for (int field = 0; field < kFieldCount; field++)
 		{
 			std::wstring& s = ServerText(field);
@@ -2054,6 +2089,7 @@ namespace
 		WritePrivateProfileStringW(L"Server", L"ScoreLimit", std::to_wstring(o.score_limit).c_str(), ini.c_str());
 		WritePrivateProfileStringW(L"Server", L"FriendlyFire", std::to_wstring(o.friendly_fire).c_str(), ini.c_str());
 		WritePrivateProfileStringW(L"Server", L"AllowNPC", o.allow_npc ? L"1" : L"0", ini.c_str());
+		WritePrivateProfileStringW(L"Server", L"StoryGearAuto", o.story_gear_auto ? L"1" : L"0", ini.c_str());
 	}
 
 	// a cfg value: UTF-8, between quotes (the characters that would break it never get in: ServerTextChar)
@@ -2121,6 +2157,7 @@ namespace
 			cfg += "seta g_missionBots 0\n";  // (nor bots filling the squad)
 			cfg += "seta g_missionMaxPlayers " + std::to_string(ServerMaxPlayers()) + "\n"; // the squad: the players
 			cfg += "seta g_allowNPC " + std::string(o.allow_npc ? "1" : "0") + "\n";
+			cfg += "seta g_missionStoryGearAuto " + std::string(o.story_gear_auto ? "1" : "0") + "\n";
 			cfg += "seta g_missionCutscenes 0\n"; // an online / dedicated mission: no cutscenes,
 			cfg += "seta g_missionSkipIntro 1\n"; // and the map intros skipped
 		}
@@ -2385,6 +2422,13 @@ namespace
 		RowLabel(g, L"Time limit", kColumnRight, y, label_w);
 		DrawStepper(g, rc, y, control_w, PresetOr(o.time_limit, L"NONE", L" MIN"), kHitSrvTimePrev);
 		y += step;
+		if (ServerIsMissions())
+		{
+			RowLabel(g, L"Story gear", kColumnRight, y, label_w);
+			DrawChoice(g, MakeRect(rc, y, control_w, 30), L"OFF", L"ON", o.story_gear_auto,
+				kHitSrvStoryGearOff, kHitSrvStoryGearOn);
+		}
+		else
 		{
 			const std::wstring score = type.score;
 			RowLabel(g, score == L"capturelimit" ? L"Capture limit" : score == L"duel_fraglimit" ? L"Duel rounds" : L"Score limit",
@@ -2987,6 +3031,8 @@ namespace
 		case kHitSrvLan: g_launcher.server.internet = false; break;
 		case kHitSrvNpcOff: g_launcher.server.allow_npc = false; break;
 		case kHitSrvNpcOn: g_launcher.server.allow_npc = true; break;
+		case kHitSrvStoryGearOff: g_launcher.server.story_gear_auto = false; break;
+		case kHitSrvStoryGearOn: g_launcher.server.story_gear_auto = true; break;
 		case kHitSrvNet: g_launcher.server.internet = true; break;
 		case kHitSrvMaxPrev: { int& m = g_launcher.server.max_players; m = ServerMaxPlayers(); m = m <= 2 ? ServerMaxPlayersLimit() : m - 1; break; }
 		case kHitSrvMaxPrev + 1: { int& m = g_launcher.server.max_players; m = ServerMaxPlayers(); m = m >= ServerMaxPlayersLimit() ? 2 : m + 1; break; }

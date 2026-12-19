@@ -21,6 +21,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 #include "tr_local.h"
 
+#include <map>
+#include <vector>
+
 world_t* R_GetWorld(int worldIndex)
 {
 	if (worldIndex == -1)
@@ -329,6 +332,11 @@ R_AddWorldSurface
 static void R_AddWorldSurface(msurface_t* surf, const trRefEntity_t* entity, int entityNum, int dlightBits, int pshadowBits)
 {
 	// FIXME: bmodel fog?
+
+	if (*surf->data == SF_SKIP)
+	{
+		return; // (hidden: a crate of the map that is a thing now - RE_HideWorldSurface)
+	}
 
 	// try to cull before dlighting or adding
 	if (R_CullSurface(surf, entityNum)) {
@@ -951,5 +959,71 @@ void R_AddWorldSurfaces(viewParms_t* viewParms, trRefdef_t* refdef) {
 			REFENTITYNUM_WORLD,
 			tr.world->mergedSurfacesDlightBits[i],
 			tr.world->mergedSurfacesPshadowBits[i]);
+	}
+}
+/*
+=================
+RE_WorldSurfacesApart / RE_HideWorldSurface
+
+A crate of the map's brushes that the game makes a thing (shared/game/md_brushcrates.cpp): its draw surfaces are no
+more drawn while the client draws it as a model. Hidden, a surface is one to skip (SF_SKIP) - its own kind is kept here
+and given back. Those surfaces are not joined with others (R_MergeLeafSurfaces: one joined surface draws the crates of
+a leaf together) - the client names them before it loads the world.
+=================
+*/
+static std::vector<char> s_apartSurfaces; // by surface: 1 - not to be joined
+static std::map<int, surfaceType_t> s_hiddenSurfaces; // the surface -> its kind
+static const world_t* s_hiddenWorld = nullptr; // the world they are of
+
+void RE_WorldSurfacesApart(const int* surfaces, const int count)
+{
+	s_apartSurfaces.clear();
+	for (int i = 0; surfaces && i < count; i++)
+	{
+		if (surfaces[i] >= 0 && surfaces[i] < (1 << 24))
+		{
+			if (surfaces[i] >= static_cast<int>(s_apartSurfaces.size()))
+			{
+				s_apartSurfaces.resize(surfaces[i] + 1, 0);
+			}
+			s_apartSurfaces[surfaces[i]] = 1;
+		}
+	}
+}
+
+qboolean R_WorldSurfaceApart(const int surface)
+{
+	return surface >= 0 && surface < static_cast<int>(s_apartSurfaces.size()) && s_apartSurfaces[surface] ? qtrue : qfalse;
+}
+
+void RE_HideWorldSurface(const int surface, const qboolean hide)
+{
+	if (s_hiddenWorld != tr.world)
+	{
+		s_hiddenSurfaces.clear(); // (another map: its surfaces are as they were made)
+		s_hiddenWorld = tr.world;
+	}
+	if (!tr.world || surface < 0 || surface >= tr.world->numWorldSurfaces || !tr.world->surfaces[surface].data)
+	{
+		return;
+	}
+	surfaceType_t* kind = tr.world->surfaces[surface].data;
+	const auto it = s_hiddenSurfaces.find(surface);
+	if (hide)
+	{
+		// (a kind kept of a world read again where the old one was: this surface is as it was made - kept anew)
+		if (*kind == SF_FACE || *kind == SF_GRID || *kind == SF_TRIANGLES)
+		{
+			s_hiddenSurfaces[surface] = *kind;
+			*kind = SF_SKIP;
+		}
+	}
+	else if (it != s_hiddenSurfaces.end())
+	{
+		if (*kind == SF_SKIP)
+		{
+			*kind = it->second;
+		}
+		s_hiddenSurfaces.erase(it);
 	}
 }

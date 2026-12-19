@@ -358,6 +358,23 @@ void cgi_R_LoadWorldMap(const char* mapname)
 	Q_syscall(CG_R_LOADWORLDMAP, mapname);
 }
 
+// the map's crates of brushes (shared/game/md_brushcrates.cpp): their draw surfaces kept apart (before the world is
+// loaded), hidden (qfalse: the renderer cannot), their models made in memory
+void cgi_R_WorldSurfacesApart(const int* surfaces, const int count)
+{
+	Q_syscall(CG_R_WORLD_SURFACES_APART, surfaces, count);
+}
+
+qboolean cgi_R_HideWorldSurface(const int surface, const qboolean hide)
+{
+	return static_cast<qboolean>(Q_syscall(CG_R_HIDE_WORLD_SURFACE, surface, hide) != 0);
+}
+
+void cgi_FS_VirtualFile(const char* qpath, const void* data, const int len)
+{
+	Q_syscall(CG_FS_VIRTUAL_FILE, qpath, data, len);
+}
+
 qhandle_t cgi_R_RegisterModel(const char* name)
 {
 	return Q_syscall(CG_R_REGISTERMODEL, name);

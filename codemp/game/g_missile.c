@@ -33,6 +33,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 /// /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////// ///
 
 #include "g_local.h"
+#include "g_things.h"
 #include "w_saber.h"
 #include "qcommon/q_shared.h"
 #include "bg_vehicles.h"
@@ -79,6 +80,9 @@ extern qboolean pm_walking_or_standing(const gentity_t* self);
 extern qboolean G_ControlledByPlayer(const gentity_t* self);
 extern float manual_npc_saberblocking(const gentity_t* defender);
 extern qboolean WP_BrokenBoltBlockKnockBack(gentity_t* victim);
+extern qboolean WP_BoltBlockVictimFatigued(gentity_t* victim);
+extern qboolean WP_ComputerSaberistBlocking(const gentity_t* ent);
+extern qboolean WP_SaberBouncedSaberDirection(gentity_t* self, vec3_t hitloc, qboolean missileBlock);
 extern qboolean WP_SaberBlockBolt(gentity_t* self, vec3_t hitloc, qboolean missileBlock);
 void WP_HandleBoltBlock(gentity_t* bolt, gentity_t* blocker, trace_t* trace, vec3_t fwd);
 extern int WP_SaberBlockCost(gentity_t* defender, const gentity_t* attacker, vec3_t hit_locs);
@@ -871,36 +875,25 @@ static void G_Missile_Bounce_Effect(gentity_t* ent, vec3_t org, vec3_t dir, cons
 	}
 }
 
-void G_MissileReflectEffect(gentity_t* ent, vec3_t dir)
+void G_MissileReflectEffect(const gentity_t* ent, vec3_t dir)
 {
-	switch (ent->s.weapon)
+	vec3_t effectOrigin;
+	VectorCopy(ent->r.currentOrigin, effectOrigin);
+
+	if (ent->s.weapon == WP_BOWCASTER)
 	{
-	case WP_BOWCASTER:
-		G_PlayEffectID(G_EffectIndex("bowcaster/deflect"), ent->r.currentOrigin, dir);
-		break;
-	case WP_BLASTER:
-	case WP_BRYAR_PISTOL:
-	case WP_BRYAR_OLD:
-	case WP_DROIDEKA:
-		G_PlayEffectID(G_EffectIndex("blaster/deflect"), ent->r.currentOrigin, dir);
-		break;
-	case WP_REPEATER:
-	case WP_Z6_ROTARY_CANNON:
-		G_PlayEffectID(G_EffectIndex("repeater/deflectblock"), ent->r.currentOrigin, dir);
-		break;
-	default:
-		G_PlayEffectID(G_EffectIndex("blaster/deflect"), ent->r.currentOrigin, dir);
-		break;
+		G_PlayEffectID(G_EffectIndex("bowcaster/deflect"), effectOrigin, dir);
+	}
+	else
+	{
+		G_PlayEffectID(G_EffectIndex("blaster/deflect"), effectOrigin, dir);
 	}
 
-	// ent is the bolt: shake the blocker's view (the bolt is his now). It was called with the blocker as ent.
+	// Shake only a human player's view; NPCs and bots have no player camera.
+	gentity_t* blocker = G_GetEntitySafe(ent->r.ownerNum);
+	if (blocker && blocker->client && blocker->s.number < MAX_CLIENTS && !(blocker->r.svFlags & SVF_BOT))
 	{
-		gentity_t* blocker = G_GetEntitySafe(ent->r.ownerNum);
-
-		if (blocker && blocker->client && !(blocker->r.svFlags & SVF_BOT))
-		{
-			CGCam_BlockShakeMP(blocker->s.origin, blocker, 0.45f, 100);
-		}
+		CGCam_BlockShakeMP(blocker->s.origin, blocker, 0.45f, 100);
 	}
 }
 
@@ -1133,6 +1126,8 @@ static void G_SpawnNoghriGasCloud(const gentity_t* missile, vec3_t origin)
 	G_PlayEffectID(G_EffectIndex("noghri_stick/gas_cloud"), origin, up);
 	cloud->fx_time = level.time + 250;
 }
+
+extern void G_LimbBlast(const vec3_t origin, float radius, float strength); // g_combat.c (g_limbPhysics)
 
 qboolean G_MissileImpact(gentity_t* ent, trace_t* trace)
 {
@@ -1465,40 +1460,31 @@ qboolean G_MissileImpact(gentity_t* ent, trace_t* trace)
 	{
 		gentity_t* saber_owner = &g_entities[other->r.ownerNum];
 
-		if (saber_owner->takedamage &&
-			saber_owner->client &&
-			ent->s.weapon != WP_ROCKET_LAUNCHER &&
-			ent->s.weapon != WP_THERMAL &&
-			ent->s.weapon != WP_TRIP_MINE &&
-			ent->s.weapon != WP_DET_PACK &&
-			ent->methodOfDeath != MOD_REPEATER_ALT &&
-			ent->methodOfDeath != MOD_FLECHETTE_ALT_SPLASH &&
-			ent->methodOfDeath != MOD_CONC &&
-			ent->methodOfDeath != MOD_CONC_ALT &&
-			// Jedi cannot block shots from behind (as SP; MP reflected any bolt that touched the blade)
-			(saber_owner->client->ps.saberInFlight
+		if (saber_owner->takedamage && saber_owner->client)
+		{
+			const qboolean cannot_block = ent->s.weapon == WP_ROCKET_LAUNCHER || ent->s.weapon == WP_THERMAL
+				|| ent->s.weapon == WP_TRIP_MINE || ent->s.weapon == WP_DET_PACK || ent->s.weapon == WP_NOGHRI_STICK
+				|| ent->methodOfDeath == MOD_REPEATER_ALT || ent->methodOfDeath == MOD_FLECHETTE_ALT_SPLASH
+				|| ent->methodOfDeath == MOD_CONC || ent->methodOfDeath == MOD_CONC_ALT;
+
+			if (!cannot_block && (saber_owner->client->ps.saberInFlight
 				|| InFront(ent->r.currentOrigin, saber_owner->r.currentOrigin, saber_owner->client->ps.viewangles,
 					SABER_REFLECT_MISSILE_CONE)))
-		{
-			if (saber_owner->client &&
-				(!PM_SaberInAttack(saber_owner->client->ps.saberMove) ||
-					(saber_owner->client->pers.cmd.buttons & (BUTTON_FORCEPOWER |
-						BUTTON_FORCEGRIP |
-						BUTTON_DASH |
-						BUTTON_FORCE_LIGHTNING))) &&
-				!WP_DoingForcedAnimationForForcePowers(other))
 			{
-				saber_owner->client->ps.weaponTime = 0;
-			}
-
-			WP_HandleBoltBlock(ent, saber_owner, trace, fwd);
-
-			if (saber_owner->client)
-			{
+				if ((!PM_SaberInAttack(saber_owner->client->ps.saberMove)
+					|| (saber_owner->client->pers.cmd.buttons & (BUTTON_FORCEPOWER | BUTTON_FORCEGRIP | BUTTON_DASH
+						| BUTTON_FORCE_LIGHTNING))) && !WP_DoingForcedAnimationForForcePowers(other))
+				{
+					saber_owner->client->ps.weaponTime = 0;
+				}
+				WP_HandleBoltBlock(ent, saber_owner, trace, fwd);
 				saber_owner->client->ps.saberEventFlags |= SEF_DEFLECTED;
+				return qtrue;
 			}
-
-			return qtrue;
+			if (cannot_block)
+			{
+				G_MissileReflectEffect(ent, trace->plane.normal);
+			}
 		}
 	}
 
@@ -1519,8 +1505,14 @@ qboolean G_MissileImpact(gentity_t* ent, trace_t* trace)
 	// here every frame - it blew the parts within 40 units every frame (300) for as long as it lay there.
 	if (ent->damage > 0 && !ent->splashDamage && ent->s.weapon != WP_SABER)
 	{
-		extern void G_LimbBlast(const vec3_t origin, float radius, float strength); // g_combat.c (g_limbPhysics)
 		G_LimbBlast(trace->endpos, 40.0f, ent->damage * 10.0f > 350.0f ? 350.0f : ent->damage * 10.0f);
+	}
+	// A direct shot also nudges a physics thing; explosive projectiles use their splash instead.
+	if (ent->damage > 0 && !ent->splashDamage && ent->s.weapon != WP_SABER)
+	{
+		vec3_t shot_dir = { 0 };
+		BG_EvaluateTrajectoryDelta(&ent->s.pos, level.time, shot_dir);
+		G_ThingShot(other, trace->endpos, trace->plane.normal, shot_dir, (float)ent->damage);
 	}
 	//
 	// Impact damage (direct hit)
@@ -1592,6 +1584,13 @@ qboolean G_MissileImpact(gentity_t* ent, trace_t* trace)
 				gentity_t* owner = G_GetEntitySafe(ent->r.ownerNum);
 				float distance = owner ? VectorDistance(owner->r.currentOrigin,
 					other->r.currentOrigin) : 999999.0f;
+				if (level.gametype == GT_SINGLE_PLAYER && g_missionSPWeapons.integer)
+				{
+					// Missions with SP's weapon numbers (g_weapon.c WP_MissionPlayerShot): SP has no close range
+					// bonus - a shot deals its damage at any distance, a player's and an NPC's alike
+					distance = 999999.0f;
+				}
+
 
 				if (distance <= 100.0f)
 				{
@@ -1902,11 +1901,13 @@ killProj:
 				}
 
 				vec3_t dummy = { 0 };
+				g_disintegratingHit = other->s.number; // (a mission doesn't put him down: below he is gone)
 				G_Damage(other, ent, ent,
 					dummy, ent->r.currentOrigin,
 					TASER_DAMAGE,
 					DAMAGE_NO_KNOCKBACK,
 					MOD_STUN_BATON);
+				g_disintegratingHit = ENTITYNUM_NONE;
 
 				if (other->client->ps.stats[STAT_HEALTH] <= 0)
 				{
@@ -2423,7 +2424,7 @@ static void g_glance_missile_off_saber(gentity_t* blocker, gentity_t* missile, v
 	}
 }
 
-void WP_HandleBoltBlock(gentity_t* bolt, gentity_t* blocker, trace_t* trace, vec3_t fwd)
+static void WP_HandleBoltBlockLegacy(gentity_t* bolt, gentity_t* blocker, trace_t* trace, vec3_t fwd)
 {
 	// Safety: validate pointers (bug fix – previously could crash on NULL)
 	if (!bolt || !blocker || !blocker->client || !trace)
@@ -2795,6 +2796,361 @@ void WP_HandleBoltBlock(gentity_t* bolt, gentity_t* blocker, trace_t* trace, vec
 	// Remember original owner for damage credit (may be NULL)
 	bolt->activator = prev_owner;
 
-	// Manual missile‑blocking cooldown
+	// Manual missile-blocking cooldown
 	blocker->client->ps.ManualMBlockingTime = level.time + (600 - blocker->client->ps.fd.forcePowerLevel[FP_SABER_DEFENSE] * 200);
+}
+
+static gentity_t* G_BoltShooter(const gentity_t* bolt)
+{
+	const int owner_num = bolt->r.ownerNum;
+	return owner_num >= 0 && owner_num < ENTITYNUM_WORLD && g_entities[owner_num].inuse
+		? &g_entities[owner_num] : NULL;
+}
+
+static gentity_t* G_BoltBlockEnemyInCone(const gentity_t* self, gentity_t* fallback, const float min_dot)
+{
+	static int entity_list[MAX_GENTITIES];
+	vec3_t forward = { 0 }, mins = { 0 }, maxs = { 0 };
+	gentity_t* best_enemy = fallback;
+	float best_dist = 999999.0f;
+
+	if (!self || !self->client)
+	{
+		return fallback;
+	}
+	AngleVectors(self->client->ps.viewangles, forward, NULL, NULL);
+	for (int i = 0; i < 3; i++)
+	{
+		mins[i] = self->r.currentOrigin[i] - 1024.0f;
+		maxs[i] = self->r.currentOrigin[i] + 1024.0f;
+	}
+	const int count = trap->EntitiesInBox(mins, maxs, entity_list, MAX_GENTITIES);
+	for (int i = 0; i < count; i++)
+	{
+		gentity_t* check = &g_entities[entity_list[i]];
+		vec3_t dir = { 0 };
+		trace_t tr = { 0 };
+		if (check == self || !check->inuse || !check->client || check->health <= 0
+			|| check->client->playerTeam != self->client->enemyTeam)
+		{
+			continue;
+		}
+		if (check->s.number < MAX_CLIENTS && (check->client->pers.connected != CON_CONNECTED
+			|| check->client->sess.sessionTeam == TEAM_SPECTATOR))
+		{
+			continue;
+		}
+		if (!trap->InPVS(check->r.currentOrigin, self->r.currentOrigin))
+		{
+			continue;
+		}
+		VectorSubtract(check->r.currentOrigin, self->r.currentOrigin, dir);
+		const float dist = VectorNormalize(dir);
+		if (DotProduct(dir, forward) < min_dot)
+		{
+			continue;
+		}
+		trap->Trace(&tr, self->r.currentOrigin, vec3_origin, vec3_origin, check->r.currentOrigin,
+			self->s.number, MASK_SHOT, qfalse, 0, 0);
+		if (tr.fraction < 1.0f && tr.entityNum != check->s.number)
+		{
+			continue;
+		}
+		if (dist < best_dist)
+		{
+			best_dist = dist;
+			best_enemy = check;
+		}
+	}
+	return best_enemy;
+}
+
+static gentity_t* G_BoltBlockTarget(gentity_t* blocker, const gentity_t* bolt)
+{
+	gentity_t* enemy = blocker->enemy && blocker->enemy->inuse && blocker->enemy->health > 0
+		? blocker->enemy : NULL;
+	gentity_t* target = enemy && Q_irand(0, 3) ? enemy : G_BoltBlockEnemyInCone(blocker, enemy, 0.3f);
+	gentity_t* shooter = G_BoltShooter(bolt);
+	if (!target && shooter && shooter != blocker && shooter->health > 0)
+	{
+		target = shooter;
+	}
+	return target;
+}
+
+static void G_BoltBlockAimAt(const gentity_t* target, const gentity_t* bolt, vec3_t direction)
+{
+	vec3_t bullseye = { 0 };
+	if (target->client)
+	{
+		CalcEntitySpot(target, SPOT_CHEST, bullseye);
+	}
+	else
+	{
+		VectorCopy(target->r.currentOrigin, bullseye);
+	}
+	bullseye[0] += Q_irand(-4, 4);
+	bullseye[1] += Q_irand(-4, 4);
+	bullseye[2] += Q_irand(-16, 4);
+	VectorSubtract(bullseye, bolt->r.currentOrigin, direction);
+	VectorNormalize(direction);
+}
+
+static void WP_BoltBlockPay(gentity_t* blocker, int cost)
+{
+	cost = WP_ClassBlockPointCost(blocker, cost, qtrue);
+	if (G_GetBlockPoints(blocker) < cost)
+	{
+		blocker->client->ps.fd.blockPoints = 0;
+	}
+	else
+	{
+		WP_BlockPointsDrain(blocker, cost);
+	}
+}
+
+void WP_HandleBoltBlock(gentity_t* bolt, gentity_t* blocker, trace_t* trace, vec3_t fwd)
+{
+	// (2026-12-17) SJE SP's bolt block (code/game/g_missile.cpp WP_HandleBoltBlock), the SJE SP rules in MP:
+	//  - block held, no attack: the bolt goes to the crosshair - exact for 3 s after the block started, then with slop
+	//    (more when walking forward); a good block plays the non-random missile block, a weak one the fatigued parry
+	//  - block + attack: the bolt goes to the enemy (75 %) or an enemy in front, else the shooter; the bolt block pose
+	//  - a computer saberist blocking (MBF_NPCBLOCKING): to its enemy, the non-random missile block pose
+	//  - less than 15 block points: a broken block (stagger / stumble, at 10 or less the saber flies)
+	//  - no block: the player's bolt goes roughly where he looks (closer with more saber defense), a computer's back
+	//    off the blade; block fatigue and the low block point knockback
+	if (!bolt || !blocker || !blocker->client || !trace)
+	{
+		WP_HandleBoltBlockLegacy(bolt, blocker, trace, fwd);
+		return;
+	}
+
+	vec3_t bounce_dir = { 0 };
+	qboolean saber_reflection = qfalse;
+	qboolean bolt_reflection = qfalse;
+	qboolean npc_reflection = qfalse;
+	qboolean reflected = qfalse;
+	const int punish = BLOCKPOINTS_TEN;
+	const qboolean computer = (blocker->r.svFlags & SVF_BOT)
+		|| (blocker->s.number >= MAX_CLIENTS && !G_ControlledByPlayer(blocker));
+	const qboolean manual_blocking = !computer
+		&& (blocker->client->ps.ManualBlockingFlags & (1 << MBF_HOLDINGBLOCK)) != 0;
+	const qboolean manual_proj_blocking = !computer
+		&& (blocker->client->ps.ManualBlockingFlags & (1 << MBF_HOLDINGBLOCKANDATTACK)) != 0;
+	const qboolean accurate = !computer
+		&& (blocker->client->ps.ManualBlockingFlags & (1 << MBF_ACCURATEMISSILEBLOCKING)) != 0;
+	const qboolean npc_is_blocking = WP_ComputerSaberistBlocking(blocker);
+	// a bolt that meets the blade in a swing is deflected, the swing goes on; a player holding attack (not block) too
+	const qboolean keep_swing = PM_SaberInAttack(blocker->client->ps.saberMove)
+		|| PM_SaberInTransitionAny(blocker->client->ps.saberMove)
+		|| PM_SaberInSpecialAttack(blocker->client->ps.torsoAnim)
+		|| (!manual_blocking && !computer && (blocker->client->pers.cmd.buttons & BUTTON_ATTACK));
+	// aim slop: 0 at saber defense 3, up to 1 degree below it
+	float slop = (float)(FORCE_LEVEL_3 - G_GetDefenseLevel(blocker)) / (float)FORCE_LEVEL_3;
+	const float speed = VectorNormalize(bolt->s.pos.trDelta);
+
+	AngleVectors(blocker->client->ps.viewangles, fwd, NULL, NULL);
+
+	if (manual_blocking && !manual_proj_blocking)
+	{
+		saber_reflection = qtrue;
+	}
+	if (manual_blocking && manual_proj_blocking)
+	{
+		bolt_reflection = qtrue;
+	}
+	if (accurate)
+	{
+		if (level.time - blocker->client->ps.ManualblockStartTime < 1500)
+		{
+			saber_reflection = qfalse;
+			bolt_reflection = qtrue;
+		}
+		else
+		{
+			saber_reflection = qtrue;
+			bolt_reflection = qfalse;
+		}
+	}
+	if (npc_is_blocking)
+	{
+		npc_reflection = qtrue;
+	}
+	// the saber in the hand and saber defense 1 or more
+	if (blocker->client->ps.saberInFlight || G_GetDefenseLevel(blocker) < FORCE_LEVEL_1)
+	{
+		saber_reflection = bolt_reflection = npc_reflection = qfalse;
+	}
+
+	if (saber_reflection && !npc_reflection)
+	{
+		// MANUAL SABER BLOCK: GOES TO THE CROSSHAIR
+		vec3_t angs = { 0 };
+
+		if (level.time - blocker->client->ps.ManualblockStartTime < 3000)
+		{
+			VectorCopy(fwd, bounce_dir);
+		}
+		else
+		{
+			slop += blocker->client->pers.cmd.forwardmove > 0 ? (float)Q_irand(2, 5) : Q_flrand(0.5f, 1.5f);
+			vectoangles(fwd, angs);
+			angs[PITCH] += Q_flrand(-slop, slop);
+			angs[YAW] += Q_flrand(-slop, slop);
+			AngleVectors(angs, bounce_dir, NULL, NULL);
+		}
+		if (G_GetBlockPoints(blocker) < BLOCKPOINTS_FIFTEEN)
+		{
+			WP_BrokenBoltBlockKnockBack(blocker);
+			blocker->client->ps.saberBlocked = BLOCKED_NONE;
+			blocker->client->ps.saberBounceMove = LS_NONE;
+		}
+		else if (!keep_swing)
+		{
+			if (G_GetBlockPoints(blocker) < BLOCKPOINTS_TWENTYFIVE)
+			{
+				WP_SaberFatiguedParryDirection(blocker, bolt->r.currentOrigin, qtrue);
+			}
+			else
+			{
+				wp_saber_block_non_random_missile(blocker, bolt->r.currentOrigin, qtrue);
+			}
+		}
+		WP_BoltBlockPay(blocker, accurate ? 2 : WP_SaberBlockCost(blocker, bolt, bolt->r.currentOrigin));
+		reflected = qtrue;
+	}
+	else if (bolt_reflection && !npc_reflection)
+	{
+		// MANUAL BOLT BLOCK: GOES TO THE ENEMY
+		gentity_t* target = G_BoltBlockTarget(blocker, bolt);
+
+		if (target)
+		{
+			G_BoltBlockAimAt(target, bolt, bounce_dir);
+			if (!PM_SaberInIdle(blocker->client->ps.saberMove))
+			{
+				G_AddWildness(bounce_dir, PM_SaberInAttack(blocker->client->ps.saberMove)
+					|| PM_SaberInTransitionAny(blocker->client->ps.saberMove)
+					|| PM_SaberInSpecialAttack(blocker->client->ps.torsoAnim)
+					|| G_GetBlockPoints(blocker) < BLOCKPOINTS_KNOCKAWAY ? 0.3f : 0.1f);
+			}
+			VectorNormalize(bounce_dir);
+			if (G_GetBlockPoints(blocker) < BLOCKPOINTS_FIFTEEN)
+			{
+				WP_BrokenBoltBlockKnockBack(blocker);
+				blocker->client->ps.saberBlocked = BLOCKED_NONE;
+				blocker->client->ps.saberBounceMove = LS_NONE;
+			}
+			else if (!keep_swing)
+			{
+				if (G_GetBlockPoints(blocker) < BLOCKPOINTS_TWENTYFIVE)
+				{
+					WP_SaberFatiguedParryDirection(blocker, bolt->r.currentOrigin, qtrue);
+				}
+				else
+				{
+					WP_SaberBlockBolt(blocker, bolt->r.currentOrigin, qtrue);
+				}
+			}
+			WP_BoltBlockPay(blocker, WP_SaberBlockCost(blocker, bolt, bolt->r.currentOrigin) * 2);
+			reflected = qtrue;
+		}
+	}
+	else if (npc_reflection && !saber_reflection && !bolt_reflection)
+	{
+		// A COMPUTER SABERIST BLOCKING: GOES TO ITS ENEMY
+		gentity_t* target = G_BoltBlockTarget(blocker, bolt);
+
+		if (target)
+		{
+			G_BoltBlockAimAt(target, bolt, bounce_dir);
+			if (!PM_SaberInParry(blocker->client->ps.saberMove) && !PM_SaberInReflect(blocker->client->ps.saberMove)
+				&& !PM_SaberInIdle(blocker->client->ps.saberMove))
+			{
+				G_AddWildness(bounce_dir, PM_SaberInAttack(blocker->client->ps.saberMove)
+					|| PM_SaberInTransitionAny(blocker->client->ps.saberMove)
+					|| PM_SaberInSpecialAttack(blocker->client->ps.torsoAnim) ? 0.2f : 0.1f);
+			}
+			VectorNormalize(bounce_dir);
+			if (G_GetBlockPoints(blocker) < BLOCKPOINTS_FIFTEEN)
+			{
+				WP_BrokenBoltBlockKnockBack(blocker);
+				blocker->client->ps.saberBlocked = BLOCKED_NONE;
+				blocker->client->ps.saberBounceMove = LS_NONE;
+			}
+			else if (!keep_swing)
+			{
+				if (G_GetBlockPoints(blocker) < BLOCKPOINTS_TWENTYFIVE)
+				{
+					WP_SaberFatiguedParryDirection(blocker, bolt->r.currentOrigin, qtrue);
+				}
+				else
+				{
+					wp_saber_block_non_random_missile(blocker, bolt->r.currentOrigin, qtrue);
+				}
+			}
+			WP_BoltBlockPay(blocker, accurate ? 2 : WP_SaberBlockCost(blocker, bolt, bolt->r.currentOrigin));
+			reflected = qtrue;
+		}
+	}
+
+	if (!reflected)
+	{
+		// NO BLOCK: THE BOLT ONLY GLANCES OFF THE BLADE
+		if (!computer)
+		{
+			// the player: roughly where he looks, the closer the higher his saber defense (SP)
+			vec3_t missile_dir = { 0 };
+			const float aim_factor = G_GetDefenseLevel(blocker) >= FORCE_LEVEL_3 ? 10.0f
+				: G_GetDefenseLevel(blocker) == FORCE_LEVEL_2 ? 3.0f : 2.0f;
+
+			VectorCopy(bolt->s.pos.trDelta, missile_dir);
+			VectorMA(missile_dir, aim_factor, fwd, bounce_dir);
+			VectorNormalize(bounce_dir);
+			G_AddWildness(bounce_dir, blocker->client->ps.saberInFlight ? 0.8f : 0.4f);
+		}
+		else
+		{
+			// a computer: back off the blade (SP's saber bounce: towards the shooter, else back the way it came)
+			gentity_t* shooter = G_BoltShooter(bolt);
+
+			if (shooter && shooter != blocker && bolt->s.weapon != WP_SABER)
+			{
+				VectorSubtract(shooter->r.currentOrigin, bolt->r.currentOrigin, bounce_dir);
+			}
+			else
+			{
+				VectorScale(bolt->s.pos.trDelta, -1.0f, bounce_dir);
+			}
+			VectorNormalize(bounce_dir);
+			G_AddWildness(bounce_dir, blocker->client->ps.saberInFlight ? 0.8f : 0.4f);
+		}
+		// the block points first, then the knockback looks at what is left (it reacts to low block points only)
+		PM_AddBlockFatigue(&blocker->client->ps, WP_ClassBlockPointCost(blocker, punish, qtrue));
+		WP_BrokenBoltBlockKnockBack(blocker);
+		if ((d_blockinfo.integer || g_DebugSaberCombat.integer) && !(blocker->r.svFlags & SVF_BOT))
+		{
+			Com_Printf(S_COLOR_YELLOW "only randomly deflect away the bolt\n");
+		}
+	}
+	else if ((d_blockinfo.integer || g_DebugSaberCombat.integer) && !(blocker->r.svFlags & SVF_BOT))
+	{
+		Com_Printf(S_COLOR_YELLOW "%s\n", saber_reflection ? "GOES TO CROSSHAIR" : "GOES TO ENEMY");
+	}
+
+	VectorNormalize(bounce_dir);
+	VectorScale(bounce_dir, speed, bolt->s.pos.trDelta);
+	bolt->s.pos.trTime = level.time - 10;
+	VectorCopy(bolt->r.currentOrigin, bolt->s.pos.trBase);
+	if (bolt->s.weapon != WP_SABER && bolt->s.weapon != G2_MODEL_PART)
+	{
+		bolt->r.ownerNum = blocker->s.number;
+	}
+	if (bolt->s.weapon == WP_ROCKET_LAUNCHER)
+	{
+		bolt->think = NULL;
+		bolt->nextthink = 0;
+	}
+	G_MissileReflectEffect(bolt, bounce_dir);
+	blocker->client->ps.saberEventFlags |= SEF_DEFLECTED;
 }

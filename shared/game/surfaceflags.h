@@ -53,8 +53,10 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define CONTENTS_TELEPORTER		(0x00080000u) // ""
 #define CONTENTS_ITEM			(0x00100000u) // ""
 #define CONTENTS_NOSHOT			(0x00200000u) // shots pass through me
-#define CONTENTS_UNUSED00400000	(0x00400000u) //
-#define CONTENTS_UNUSED00800000	(0x00800000u) //
+#define CONTENTS_THINGBOX		(0x00400000u) // trace-mask only: collide with solid non-figure entity bounds
+#define CONTENTS_UNUSED00400000	CONTENTS_THINGBOX
+#define CONTENTS_FIGUREMOVE		(0x00800000u) // trace-mask only: separate living-figure movement from bodies
+#define CONTENTS_UNUSED00800000	CONTENTS_FIGUREMOVE
 #define CONTENTS_UNUSED01000000	(0x01000000u) //
 #define CONTENTS_UNUSED02000000	(0x02000000u) //
 #define CONTENTS_UNUSED04000000	(0x04000000u) //

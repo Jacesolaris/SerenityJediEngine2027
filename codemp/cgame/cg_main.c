@@ -337,7 +337,7 @@ static int CG_RagCallback(const int callType)
 		ragCallbackTraceLine_t* callData = &cg.sharedBuffer.rcbTraceLine;
 
 		CG_Trace(&callData->tr, callData->start, callData->mins, callData->maxs,
-			callData->end, callData->ignore, callData->mask);
+			callData->end, callData->ignore, callData->mask | CONTENTS_THINGBOX);
 	}
 	break;
 	default:
@@ -1511,7 +1511,9 @@ static void CG_RegisterGraphics(void)
 
 	CG_LoadingString(cgs.mapname);
 
+	CG_CratesBeforeWorld(); // (the map's big crates of brushes: cg_mapcrates.c)
 	trap->R_LoadWorld(cgs.mapname);
+	CG_CratesAfterWorld();
 
 	// precache status bar pics
 	//	CG_LoadingString( "game media" );
@@ -1595,9 +1597,10 @@ static void CG_RegisterGraphics(void)
 	cgs.effects.mSaberBodyHit = trap->FX_RegisterEffect("saber/saber_bodyhit.efx");
 	cgs.effects.mSaberlimb_Bolton = trap->FX_RegisterEffect("saber/limb_bolton.efx");
 
-	cgs.effects.mSaberBloodSparks = trap->FX_RegisterEffect("saber/blood_sparks_mp.efx");
+	cgs.effects.mSaberBloodSparks = trap->FX_RegisterEffect("sparks/blood_sparks.efx");
 	cgs.effects.mSaberBloodSparksSmall = trap->FX_RegisterEffect("saber/blood_sparks_25_mp.efx");
 	cgs.effects.mSaberBloodSparksMid = trap->FX_RegisterEffect("saber/blood_sparks_50_mp.efx");
+	cgs.effects.mSaberBloodSparks2 = trap->FX_RegisterEffect("sparks/blood_sparks2");
 
 	cgs.effects.mSpawn = trap->FX_RegisterEffect("mp/spawn.efx");
 	cgs.effects.mJediSpawn = trap->FX_RegisterEffect("mp/jedispawn.efx");
@@ -1606,7 +1609,7 @@ static void CG_RegisterGraphics(void)
 	cgs.effects.mBlasterSmoke = trap->FX_RegisterEffect("blaster/smoke_bolton");
 	cgs.effects.mForceConfustionOld = trap->FX_RegisterEffect("force/confusion_old.efx");
 	cgs.effects.mSaberFriction = trap->FX_RegisterEffect("saber/saber_friction.efx");
-	cgs.effects.mSaberLock = trap->FX_RegisterEffect("saber/saber_lock2.efx");
+	cgs.effects.mSaberLock = trap->FX_RegisterEffect("saber/saber_lock.efx");
 
 	cgs.effects.forceLightning = trap->FX_RegisterEffect("effects/force/lightning.efx");
 	cgs.effects.forceLightningWide = trap->FX_RegisterEffect("effects/force/lightningwide.efx");
@@ -1896,6 +1899,7 @@ static void CG_RegisterGraphics(void)
 		if (modelName[0] != '$' && modelName[0] != '@')
 		{
 			//don't register vehicle names and saber names as models.
+			CG_ClosedModelMake(modelName); // (one the server draws closed: made first)
 			cgs.game_models[i] = trap->R_RegisterModel(modelName);
 		}
 		else
@@ -3272,6 +3276,8 @@ void CG_Init(const int serverMessageNum, const int serverCommandSequence, const 
 	cg.distanceCull = trap->R_GetDistanceCull();
 
 	CG_ParseEntitiesFromString();
+	CG_MapStaticsUpdate(); // (those the server made things of before this client came)
+	CG_MapCratesUpdate(); // (... and its big crates of brushes)
 }
 
 //makes sure returned string is in localized format
@@ -3338,6 +3344,8 @@ Called before every level change or subsystem restart
 void CG_Shutdown(void)
 {
 	CG_MDWheel_Reset();
+	CG_MapStaticsRestore(); // (the brushes of the map's crates this client took out come back)
+	CG_MapCratesRestore(); // (... and of its big crates of brushes)
 	BG_ClearAnimsets(); //free all dynamic allocations made through the engine
 
 	CG_DestroyAllGhoul2();

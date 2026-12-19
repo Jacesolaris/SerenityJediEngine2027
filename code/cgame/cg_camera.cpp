@@ -77,6 +77,8 @@ CGCam_Enable
 */
 extern void CG_CalcVrect();
 
+extern void WP_ForcePowerStop(gentity_t * self, forcePowers_t forcePower);
+
 void CGCam_Enable()
 {
 	client_camera.bar_alpha = 0.0f;
@@ -141,7 +143,6 @@ void CGCam_Enable()
 		{
 			//deactivate any active force powers
 			g_entities[0].client->ps.forcePowerDuration[i] = 0;
-			extern void WP_ForcePowerStop(gentity_t * self, forcePowers_t forcePower);
 			if (g_entities[0].client->ps.forcePowerDuration[i] || g_entities[0].client->ps.forcePowersActive & 1 <<
 				i)
 			{

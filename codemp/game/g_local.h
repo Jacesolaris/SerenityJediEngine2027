@@ -1228,6 +1228,8 @@ struct gclient_s
 	usercmd_t viewEntityCmd;	// his keys and mouse of this move: they are the entity's, he himself stands still
 	vec3_t viewEntityAngles;	// where he looked when it began: his body keeps that, and he looks there again afterwards
 	int viewEntityKeysHeld;		// the key he left it with is still down (1 jump, 2 block, 4 use): it does nothing until he lets go
+	qboolean viewEntityGhost; // (2026-12-17) his body stands there walk-through and cloaked while he steers an NPC (g_active.c G_ViewEntityGhostStart)
+	qboolean viewEntityGhostCloak; // ... and the cloak is ours (he was not cloaked himself)
 
 	// g_missionSPFall: a fall hurts as in SP (bg_pmove.c PM_SPFallDamage)
 	int spFallDamage;			// what the landing of this move costs by SP's rule; ClientEvents deals it in place of MP's own
@@ -1653,6 +1655,8 @@ void G_SetAnim(gentity_t* ent, usercmd_t* ucmd, int setAnimParts, int anim, int 
 // Ragnos' scepter for the Possessed Tavion bot (ai_main.c): EF2_SCEPTER and her attack timers, at each spawn
 void G_ScepterSpawnCheck(gentity_t* ent);
 void G_ScepterShutdown(void); // G_ShutdownGame: frees the scepter model
+void G_ScepterNPCSetup(gentity_t* ent);
+qboolean G_ScepterBolt(gentity_t* self, int time, qboolean tip, vec3_t org, vec3_t dir);
 gentity_t* G_PickTarget(char* targetname);
 void GlobalUse(gentity_t* self, gentity_t* other, gentity_t* activator);
 void G_UseTargets2(gentity_t* ent, gentity_t* activator, const char* string);
@@ -1679,6 +1683,7 @@ void G_FreeEntity(gentity_t* ed);
 qboolean G_EntitiesFree(void);
 
 qboolean G_ActivateBehavior(gentity_t* self, int bset);
+const char* G_ScriptFileName(const char* name); // g_ICARUScb.c: the scriptsmp/ file of a script name, as SP (2026-12-15)
 void G_EmplacedChairThink(gentity_t* ent); // g_weapon.c: SP emplaced gun chairs (2026-11-18)
 qboolean G_IsOutcastSPMap(const char* mapname); // g_main.c: a Jedi Outcast SP map (2026-11-18)
 qboolean G_IsOutcastMap(const char* mapname); // g_main.c: a Jedi Outcast map, SP or MP: played as JKO (2026-12-12)
@@ -1803,6 +1808,16 @@ void Rail_UnLockCenterOfTrack(const char* trackName);
 //
 void trigger_teleporter_touch(const gentity_t* self, gentity_t* other, trace_t* trace);
 void G_ClothWindZones(void);	// the map's pushers as wind for mesh cloth (CS_CLOTH_ZONES; G_RunFrame)
+void G_ResetMatrixEffect(void);
+void G_StopMatrixEffectFor(const gentity_t* ent);
+void G_RunMatrixEffect(void);
+void G_StartMatrixEffect(const gentity_t* ent, const int me_flags, const int length, const float time_scale,
+	const int spin_time);
+void G_StartStasisEffect_FORCE_LEVEL_1(const gentity_t* ent, const int me_flags, const int length,
+	const float time_scale, const int spin_time);
+void G_StartStasisEffect_FORCE_LEVEL_2(const gentity_t* ent, const int me_flags, const int length,
+	const float time_scale, const int spin_time);
+qboolean G_SlowMoPlayer(const gentity_t* ent);
 
 //
 // g_misc.c
@@ -1879,10 +1894,13 @@ void ClientSpawn(gentity_t* ent);
 void player_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker, const int damage, const int means_of_death);
 // Missions downed / revive (g_target.c)
 qboolean G_MissionDownPlayer(gentity_t* targ, const int mod);
+extern int g_disintegratingHit;	// set around a G_Damage that disintegrates this entity if it kills him (g_target.c)
 qboolean G_MissionIsDowned(int clientNum);
 qboolean G_PlayerAimsAt(int entNum); // g_utils.c: a player's crosshair is on it (SP's g_crosshairEntNum)
 void G_MissionClearDown(int clientNum);
 void G_MissionDownThink(gentity_t* ent, usercmd_t* ucmd);
+void G_MissionForgetDown(int entNum); // (G_FreeEntity: a mission NPC that goes, 2026-12-17)
+qboolean G_MissionDownNPCThink(gentity_t* self); // (NPC_Think: a downed mission NPC lies there)
 void G_DroidVanishThink(gentity_t* ent);
 // wampa / rancor players and bots grab, hold and eat like the SP AI (NPC_AI_Wampa.c)
 int G_MonsterPlayerClass(const gentity_t* ent);
@@ -1893,6 +1911,11 @@ qboolean G_CorpsePushable(const gentity_t* ent);
 qboolean G_SaberBlasterKyleModel(const gentity_t* ent);	// g_cmds.c: SS_BLASTER is Kyle Katarn's style only
 void G_PushCorpse(gentity_t* ent, const vec3_t push);
 void G_CorpseTouchPush(gentity_t* corpse);
+void G_RagFallClear(void);
+qboolean G_RagFalling(const gentity_t* ent);
+qboolean G_RagFallStart(gentity_t* ent);
+void G_RagFallFrame(gentity_t* ent);
+void Cmd_RagRest_f(gentity_t* ent);
 void G_ForceThrowCorpses(gentity_t* self, qboolean pull, int radius, float arc);
 void AddScore(const gentity_t* ent, const int score);
 void CalculateRanks(void);

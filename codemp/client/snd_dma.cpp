@@ -987,6 +987,20 @@ void S_BeginRegistration(void)
 		S_RegisterSound("sound/null.wav");
 #endif
 	}
+
+	// (2026-12-11) Jedi Academy and Jedi Outcast have different sounds under the same names (files.cpp
+	// FS_OtherGameSound): after a change of game the sounds in memory are the other game's - they load again
+	static int s_lastOutcastData = -1;
+	const int outcastData = FS_OutcastData() ? 1 : 0;
+	if (s_lastOutcastData != -1 && outcastData != s_lastOutcastData && s_numSfx > 0)
+	{
+		S_StopAllSounds();
+		S_FreeAllSFXMem();
+		S_UnCacheDynamicMusic();
+		Com_Printf("Sounds of %s from now on: the sounds in memory load again\n",
+			outcastData ? "Jedi Outcast" : "Jedi Academy");
+	}
+	s_lastOutcastData = outcastData;
 }
 
 #ifdef USE_OPENAL
@@ -3321,6 +3335,10 @@ void S_Update_(void)
 		SNDDMA_BeginPainting();
 
 		S_PaintChannels(endtime);
+		// (a video being recorded reads the ring after the device has played it: keep it then - sdl_sound.cpp)
+		extern void SNDDMA_KeepPlayed(qboolean keep);
+		SNDDMA_KeepPlayed(CL_VideoRecording() ? qtrue : qfalse);
+
 
 		SNDDMA_Submit();
 
@@ -4388,7 +4406,9 @@ static qboolean S_StartBackgroundTrack_Actual(MusicInfo_t* pMusicInfo, const qbo
 				pMusicInfo->pLoadedData = static_cast<byte*>(Z_Malloc(pMusicInfo->iLoadedDataLen, TAG_SND_DYNAMICMUSIC,
 					qfalse));
 
-				S_ClearSoundBuffer();
+				// (no S_ClearSoundBuffer before this read any more, 2026-12-16: it cut the sound mixed ahead - the music
+				// changing to its action part went silent for a moment; the sound device no longer plays old sound in a
+				// stall, sdl_sound.cpp SNDDMA_AudioCallback)
 				FS_Read(pMusicInfo->pLoadedData, pMusicInfo->iLoadedDataLen, pMusicInfo->s_backgroundFile);
 				Q_strncpyz(pMusicInfo->sLoadedDataName, name, sizeof pMusicInfo->sLoadedDataName);
 			}

@@ -962,6 +962,19 @@ static void UI_LoadSingleMenuFile(const char* menuFile)
 	trap->PC_RemoveAllGlobalDefines(); //Close globaldefines.
 }
 
+// a SOLO cutscene skip runs the game fast (g_ICARUScb.c G_CameraSkip: timescale above 1 until the cutscene's camera
+// goes off). The in-game menu pauses a solo game, so the camera could not go off and the game stayed fast behind the
+// menu - its videos (gfx/menus/tutorial) ran fast too, and the engine's video player crashed (Jace 2026-12-19,
+// kejim_post). So a menu that pauses the game puts it back to normal speed; the skipped cutscene goes on unseen and
+// unheard at normal speed when the game goes on. Only in a game on this machine (a remote server's timescale is its own)
+static void UI_PauseNormalSpeed(void)
+{
+	if (trap->Cvar_VariableValue("sv_running") && trap->Cvar_VariableValue("timescale") > 1.0f)
+	{
+		trap->Cvar_Set("timescale", "1");
+	}
+}
+
 static void UI_SetActiveMenu(uiMenuCommand_t menu)
 {
 	// this should be the ONLY way the menu system is brought up
@@ -1020,6 +1033,7 @@ static void UI_SetActiveMenu(uiMenuCommand_t menu)
 			Menus_ActivateByName("endofgame");
 			return;
 		case UIMENU_INGAME:
+			UI_PauseNormalSpeed();
 			trap->Cvar_Set("cl_paused", "1");
 			trap->Key_SetCatcher(KEYCATCH_UI);
 			UI_BuildPlayerList();
@@ -1601,7 +1615,7 @@ void UI_LoadMenus(const char* menuFile, const qboolean reset)
 	Com_Printf("--------------------- Client Initialization ---------------------\n");
 	Com_Printf("-----------------------------------------------------------------\n");
 	Com_Printf("---------- genuine SerenityJediEngine-(Solaris Edition)MP--------\n");
-	Com_Printf("---------------------Build date 15/12/2026-----------------------\n"); // build date
+	Com_Printf("---------------------Build date 19/12/2026-----------------------\n"); // build date
 	Com_Printf("---------------------------Build 01------------------------------\n");
 	Com_Printf("-----------------------------------------------------------------\n");
 	Com_Printf("------------------------LightSaber-------------------------------\n");
@@ -7320,6 +7334,7 @@ static void UI_RunMenuScript(char** args)
 		}
 		else if (Q_stricmp(name, "Controls") == 0)
 		{
+			UI_PauseNormalSpeed();
 			trap->Cvar_Set("cl_paused", "1");
 			trap->Key_SetCatcher(KEYCATCH_UI);
 			Menus_CloseAll();
@@ -10950,6 +10965,7 @@ static void UI_Pause(qboolean b)
 	if (b)
 	{
 		// pause the game and set the ui keycatcher
+		UI_PauseNormalSpeed();
 		trap->Cvar_Set("cl_paused", "1");
 		trap->Key_SetCatcher(KEYCATCH_UI);
 	}

@@ -349,6 +349,7 @@ static int cmdcmp(const void* a, const void* b)
 }
 
 extern void CG_MissionObjectives_f(void); // (cg_servercmds.c: Missions, the objective list)
+extern void CG_VehicleCam_f(void); // (2026-12-14) cg_view.c
 
 static consoleCommand_t commands[] = {
 	{ "missionobjectives", CG_MissionObjectives_f },
@@ -382,6 +383,7 @@ static consoleCommand_t commands[] = {
 	{ "testgun", CG_TestGun_f },
 	{ "testmodel", CG_TestModel_f },
 	{ "trueview_save", CG_TrueViewSave_f }, // saves the player's model with cg_trueeyeposition in trueview.cfg
+	{ "vehcam", CG_VehicleCam_f }, // (2026-12-14) the vehicle camera's distance: normal, far, very far, close
 	{ "viewpos", CG_Viewpos_f },
 	{ "weapnext", CG_NextWeapon_f },
 	{ "weapon", CG_Weapon_f },

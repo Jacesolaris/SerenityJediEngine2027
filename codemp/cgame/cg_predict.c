@@ -27,6 +27,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 // It also handles local physics interaction, like fragments bouncing off walls
 
 #include "cg_local.h"
+#include "qcommon/q_turnedbox.h"
 
 static pmove_t cg_pmove;
 
@@ -251,6 +252,29 @@ extern void bg_vehicle_adjust_b_box_for_orientation(const Vehicle_t* veh, vec3_t
 		int passEntityNum,
 		int content_mask)); // bg_pmove.c
 
+// Read the actual bounds of a turned physics crate from the fields packed by the server.
+static qboolean CG_ThingBox(const entityState_t* s, vec3_t bmins, vec3_t bmaxs)
+{
+	if (s->eType != ET_GENERAL || s->origin2[0] >= s->angles2[0] || s->origin2[1] >= s->angles2[1]
+		|| s->origin2[2] >= s->angles2[2])
+	{
+		return qfalse;
+	}
+	int x = (int)s->angles2[0];
+	int zd = (int)-s->origin2[2];
+	int zu = (int)(s->angles2[2] + 32);
+	x = x < 1 ? 1 : x > 255 ? 255 : x;
+	zd = zd < 1 ? 1 : zd > 255 ? 255 : zd;
+	zu = zu < 1 ? 1 : zu > 255 ? 255 : zu;
+	if ((zu << 16 | zd << 8 | x) != s->solid && (zu << 16 | zd << 8 | (x - 1)) != s->solid)
+	{
+		return qfalse;
+	}
+	VectorCopy(s->origin2, bmins);
+	VectorCopy(s->angles2, bmaxs);
+	return qtrue;
+}
+
 static void CG_ClipMoveToEntities(const vec3_t start, const vec3_t mins, const vec3_t maxs, const vec3_t end,
 	int skip_number, int mask, trace_t* tr, qboolean g2_check)
 {
@@ -282,6 +306,8 @@ static void CG_ClipMoveToEntities(const vec3_t start, const vec3_t mins, const v
 	{
 		vec3_t angles = { 0 };
 		vec3_t origin = { 0 };
+		turnedBox_t turned;
+		qboolean is_turned = qfalse;
 		cent = cg_solidEntities[i];
 		ent = &cent->currentState;
 
@@ -317,6 +343,10 @@ static void CG_ClipMoveToEntities(const vec3_t start, const vec3_t mins, const v
 			bmaxs[0] = bmaxs[1] = x;
 			bmins[2] = -zd;
 			bmaxs[2] = zu;
+			if (CG_ThingBox(ent, bmins, bmaxs))
+			{
+				is_turned = TB_Make(&turned, cent->lerpOrigin, bmins, bmaxs, ent->userVec1, ent->userVec2);
+			}
 
 			if (ent->eType == ET_NPC && ent->NPC_class == CLASS_VEHICLE &&
 				cent->m_pVehicle)
@@ -346,7 +376,18 @@ static void CG_ClipMoveToEntities(const vec3_t start, const vec3_t mins, const v
 			VectorCopy(cent->lerpOrigin, origin);
 		}
 
-		trap->CM_TransformedTrace(&trace, start, end, mins, maxs, cmodel, mask, origin, angles, 0);
+		const int box_mask = mask & CONTENTS_THINGBOX && ent->solid != SOLID_BMODEL && ent->eType == ET_GENERAL
+			? mask | CONTENTS_BODY : mask;
+		if (is_turned)
+		{
+			memset(&trace, 0, sizeof trace);
+			TB_Trace(&trace, start, end, mins ? mins : vec3_origin, maxs ? maxs : vec3_origin,
+				&turned, CONTENTS_BODY, box_mask);
+		}
+		else
+		{
+			trap->CM_TransformedTrace(&trace, start, end, mins, maxs, cmodel, box_mask, origin, angles, 0);
+		}
 		trace.entityNum = trace.fraction != 1.0 ? ent->number : ENTITYNUM_NONE;
 
 		if (g2_check || ignored && ignored->currentState.m_iVehicleNum)
@@ -961,6 +1002,9 @@ pmove_t cg_vehPmove;
 qboolean cg_vehPmoveSet = qfalse;
 
 extern qboolean CG_InServerCamera(void);
+
+extern int CG_JoltRagState(const centity_t* cent);
+
 void CG_PredictPlayerState(void)
 {
 	int i = 0;
@@ -997,6 +1041,16 @@ void CG_PredictPlayerState(void)
 		}
 		return;
 	}
+	// dead, his body moved by the server's physics (g_ragphys.c, DH 2026-12-12): where it lies is the server's, not predicted
+	{
+		if (cg.snap->ps.stats[STAT_HEALTH] <= 0 && cg.snap->ps.clientNum >= 0 && cg.snap->ps.clientNum < MAX_CLIENTS
+			&& CG_JoltRagState(&cg_entities[cg.snap->ps.clientNum]) == 1)
+		{
+			CG_InterpolatePlayerState(qtrue);
+			return;
+		}
+	}
+
 
 	// non-predicting local movement will grab the latest angles
 	if (cg_noPredict.integer || g_synchronousClients.integer || CG_UsingEWeb())

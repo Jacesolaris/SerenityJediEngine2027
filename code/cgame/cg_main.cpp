@@ -31,6 +31,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "qcommon/sstring.h"
 #include "qcommon/ojk_saved_game_helper.h"
 #include "../game/wp_saber.h"
+#include "../../shared/game/md_brushcrates.h"
+#include "../../shared/game/md_closedmodel.h"
 #include <map>
 #include <g_shared.h>
 #include <qcommon\q_math.h>
@@ -455,6 +457,11 @@ vmCvar_t cg_vehicleStickYaw;
 vmCvar_t cg_vehicleStickPitch;
 vmCvar_t cg_vehicleStickEaseIn;
 vmCvar_t cg_fighterCamTight; // (2026-10-13)
+vmCvar_t cg_vehCamPreset; // (2026-12-14) the vehicle camera (cg_view.cpp)
+vmCvar_t cg_vehCamDistance;
+vmCvar_t cg_vehCamFx;
+vmCvar_t cg_vehCamShake;
+vmCvar_t cg_vehCamRoll;
 
 vmCvar_t cg_SaberInnonblockableAttackWarning;
 vmCvar_t cg_IsSaberDoingAttackDamage;
@@ -716,6 +723,16 @@ static cvarTable_t cvarTable[] = {
 	{ &cg_vehicleStickEaseIn, "cg_vehicleStickEaseIn", "400", CVAR_ARCHIVE },
 	//(2026-10-13) fighters: 1 = closer chase camera (x 0.8 of the vehicle cameraRange), 0 = the old camera
 	{ &cg_fighterCamTight, "cg_fighterCamTight", "1", CVAR_ARCHIVE },
+	//(2026-12-14) the vehicle camera (cg_view.cpp, the same in MP): 1 = the player's camera preset shapes it, 0 = the vehicle's camera alone
+	{ &cg_vehCamPreset, "cg_vehCamPreset", "1", CVAR_ARCHIVE },
+	// x its range, 0.5 .. 3 (the "vehcam" command steps it: normal, far, very far, close)
+	{ &cg_vehCamDistance, "cg_vehCamDistance", "1", CVAR_ARCHIVE },
+	// the pilot's speed effects (pulls back, wider view, kick, shake, lean): 0 = off .. 2
+	{ &cg_vehCamFx, "cg_vehCamFx", "1", CVAR_ARCHIVE },
+	// the shake in a boost: 0 = none .. 2
+	{ &cg_vehCamShake, "cg_vehCamShake", "1", CVAR_ARCHIVE },
+	// the part of the vehicle's bank the camera leans with: 0 = none
+	{ &cg_vehCamRoll, "cg_vehCamRoll", "0.25", CVAR_ARCHIVE },
 
 	{ &cg_trueguns, "cg_trueguns", "1", CVAR_ARCHIVE },
 	{ &cg_holsteredweapons, "cg_holsteredweapons", "2", CVAR_ARCHIVE },
@@ -839,7 +856,7 @@ int CG_CrosshairPlayer()
 	return cg.crosshairclientNum;
 }
 
-int CG_GetCameraPos(vec3_t camerapos)
+static int CG_GetCameraPosAsIs(vec3_t camerapos)
 {
 	if (in_camera)
 	{
@@ -893,6 +910,76 @@ int CG_GetCameraPos(vec3_t camerapos)
 		//FIXME: what about hacks that render in third person regardless of this value?
 		VectorCopy(cg.refdef.vieworg, camerapos);
 		return 1;
+	}
+	return 0;
+}
+
+static qboolean CG_PointInLevel(const vec3_t point)
+{
+	return gi.inPVS(point, point);
+}
+
+static void CG_ViewPointInLevel(vec3_t point)
+{
+	static vec3_t last_in = { 0.0f, 0.0f, 0.0f }, last_out = { 0.0f, 0.0f, 0.0f };
+	static qboolean last_moved = qfalse;
+	if (last_moved && VectorCompare(point, last_in))
+	{
+		VectorCopy(last_out, point);
+		return;
+	}
+	last_moved = qfalse;
+	if (CG_PointInLevel(point) || (cgi_CM_PointContents(point, 0) & MASK_SOLID))
+	{
+		return;
+	}
+	static const float ring[] = { 16.0f, 32.0f, 48.0f, 64.0f, 96.0f, 128.0f, 192.0f, 256.0f };
+	static const float dirs[10][3] = {
+		{ 1.0f, 0.0f, 0.0f },{ -1.0f, 0.0f, 0.0f },{ 0.0f, 1.0f, 0.0f },{ 0.0f, -1.0f, 0.0f },
+		{ 0.707f, 0.707f, 0.0f },{ -0.707f, 0.707f, 0.0f },{ 0.707f, -0.707f, 0.0f },{ -0.707f, -0.707f, 0.0f },
+		{ 0.0f, 0.0f, 1.0f },{ 0.0f, 0.0f, -1.0f } };
+	for (const float radius : ring)
+	{
+		for (const auto& dir : dirs)
+		{
+			vec3_t test;
+			VectorMA(point, radius, dir, test);
+			if (!CG_PointInLevel(test))
+			{
+				continue;
+			}
+			trace_t trace;
+			cgi_CM_BoxTrace(&trace, point, test, vec3_origin, vec3_origin, 0, MASK_SOLID);
+			if (trace.startsolid || trace.fraction < 1.0f)
+			{
+				continue;
+			}
+			VectorCopy(point, last_in);
+			VectorCopy(test, point);
+			VectorCopy(test, last_out);
+			last_moved = qtrue;
+			return;
+		}
+	}
+}
+
+int CG_GetCameraPos(vec3_t camerapos)
+{
+	if (CG_GetCameraPosAsIs(camerapos))
+	{
+		CG_ViewPointInLevel(camerapos);
+		return 1;
+	}
+	const gentity_t* player = cg_entities[0].gent;
+	if (player && player->client)
+	{
+		VectorCopy(player->client->ps.origin, camerapos);
+		camerapos[2] += player->client->ps.viewheight;
+		if (!CG_PointInLevel(camerapos))
+		{
+			CG_ViewPointInLevel(camerapos);
+			return 1;
+		}
 	}
 	return 0;
 }
@@ -1818,6 +1905,8 @@ This function may execute for a couple of minutes with a slow disk.
 =================
 */
 void CG_CreateMiscEnts();
+static void CG_CratesBeforeWorld(); // (the map's big crates of brushes, below)
+static void CG_CratesAfterWorld();
 
 static void CG_RegisterGraphics()
 {
@@ -1877,7 +1966,9 @@ static void CG_RegisterGraphics()
 	cg.loadLCARSStage = 3;
 	CG_LoadingString(cgs.mapname);
 
+	CG_CratesBeforeWorld();
 	cgi_R_LoadWorldMap(cgs.mapname);
+	CG_CratesAfterWorld();
 
 	cg.loadLCARSStage = 4;
 	CG_LoadingString("game media shaders");
@@ -2266,6 +2357,7 @@ static void CG_RegisterGraphics()
 		{
 			break;
 		}
+		CG_ClosedModelMake(modelName); // (one the game draws closed: made first)
 		cgs.model_draw[i] = cgi_R_RegisterModel(modelName);
 		//		OutputDebugString(va("### CG_RegisterGraphics(): cgs.model_draw[%d] = \"%s\"\n",i,modelName));
 	}
@@ -2680,12 +2772,17 @@ using cgMiscEntData_t = struct cgMiscEntData_s
 	vec3_t scale;
 	float radius;
 	float zOffset; //some models need a z offset for culling, because of stupid wrong model origins
+	qboolean hidden; // taken by the game: an entity of its own now (g_things.cpp, a crate one lifts - DH 2026-12-12)
+	int hideFor; // ... from when that entity (its number + 1; 0: none) is drawn - hidden at once, none of the two was drawn
+	int hideBy; // ... till it came in the next snapshot, the crate blinked out as it was taken; or by this time at the latest
+	qboolean boundsRead; // its model's box, read once (CG_MiscEntBounds)
+	vec3_t modelLo, modelHi;
 };
 
 static cgMiscEntData_t MiscEnts[MAX_MISC_ENTS]; //statically allocated for now.
 static int NumMiscEnts = 0;
 
-void CG_CreateMiscEntFromGent(const gentity_t* ent, const vec3_t scale, const float zOff)
+int CG_CreateMiscEntFromGent(const gentity_t* ent, const vec3_t scale, const float zOff)
 {
 	//store the model data
 	if (NumMiscEnts == MAX_MISC_ENTS)
@@ -2710,6 +2807,141 @@ void CG_CreateMiscEntFromGent(const gentity_t* ent, const vec3_t scale, const fl
 	VectorCopy(scale, MiscEnt->scale);
 	VectorCopy(ent->s.origin, MiscEnt->origin);
 	MiscEnt->zOffset = zOff;
+	return NumMiscEnts - 1;
+}
+
+// the game took it: drawn no more (or again)
+void CG_MiscEntHide(const int index, const qboolean hide)
+{
+	if (index >= 0 && index < NumMiscEnts)
+	{
+		MiscEnts[index].hidden = hide;
+		MiscEnts[index].hideFor = 0;
+	}
+}
+
+// the game took it as entity 'entnum': drawn no more once that is
+constexpr int MISC_HIDE_LATEST = 500; // ms
+
+void CG_MiscEntHideFor(const int index, const int entnum)
+{
+	if (index >= 0 && index < NumMiscEnts && entnum >= 0 && entnum < MAX_GENTITIES)
+	{
+		MiscEnts[index].hidden = qfalse;
+		MiscEnts[index].hideFor = entnum + 1;
+		MiscEnts[index].hideBy = cg.time + MISC_HIDE_LATEST;
+	}
+}
+
+// the box of an md3's own vertices in its first frame. (Some models carry a frame box of -512 .. 512 - Movie Duels' own of
+// models/map_objects/imperial/crate_01, cairn/cargo_big and more -; the renderer's box of them is that one.)
+static qboolean CG_MD3VertexBounds(const char* name, vec3_t lo, vec3_t hi)
+{
+	unsigned char* buf = nullptr;
+	const long len = gi.FS_ReadFile(name, reinterpret_cast<void**>(&buf));
+	if (len <= 0 || !buf)
+	{
+		return qfalse;
+	}
+	const auto read_int = [&](const long at) -> int
+		{
+			int v = 0;
+			if (at >= 0 && at + 4 <= len)
+			{
+				memcpy(&v, buf + at, 4);
+			}
+			return v;
+		};
+	qboolean any = qfalse;
+	if (len >= 108 && memcmp(buf, "IDP3", 4) == 0)
+	{
+		const int num_surfaces = read_int(84);
+		long surface = read_int(100);
+		for (int i = 0; i < num_surfaces && surface > 0 && surface + 108 <= len; i++)
+		{
+			const int num_verts = read_int(surface + 80);
+			const long xyz = surface + read_int(surface + 100);
+			if (num_verts > 0 && xyz > surface && xyz + num_verts * 8L <= len)
+			{
+				for (int v = 0; v < num_verts; v++)
+				{
+					short c[3];
+					memcpy(c, buf + xyz + v * 8L, sizeof c);
+					for (int k = 0; k < 3; k++)
+					{
+						const float at = c[k] * (1.0f / 64.0f);
+						if (!any)
+						{
+							lo[k] = hi[k] = at;
+						}
+						else
+						{
+							lo[k] = at < lo[k] ? at : lo[k];
+							hi[k] = at > hi[k] ? at : hi[k];
+						}
+					}
+					any = qtrue;
+				}
+			}
+			const int next = read_int(surface + 104);
+			if (next <= 0)
+			{
+				break;
+			}
+			surface += next;
+		}
+	}
+	gi.FS_FreeFile(buf);
+	return any;
+}
+
+// the box round its model as the map put it down (scaled, turned; in the world). qfalse: its model is not loaded (yet)
+qboolean CG_MiscEntBounds(const int index, vec3_t mins, vec3_t maxs)
+{
+	if (index < 0 || index >= NumMiscEnts || !MiscEnts[index].hModel)
+	{
+		return qfalse;
+	}
+	cgMiscEntData_t* misc = &MiscEnts[index];
+	if (!misc->boundsRead)
+	{
+		cgi_R_ModelBounds(misc->hModel, misc->modelLo, misc->modelHi);
+		qboolean wrong = qfalse; // (the frame box of -512 .. 512: its vertices' instead)
+		for (int k = 0; k < 3; k++)
+		{
+			wrong = wrong || misc->modelHi[k] - misc->modelLo[k] >= 1000.0f ? qtrue : qfalse;
+		}
+		if (wrong)
+		{
+			CG_MD3VertexBounds(misc->model, misc->modelLo, misc->modelHi);
+		}
+		misc->boundsRead = qtrue;
+	}
+	vec3_t lo = {}, hi = {}, axis[3] = {};
+	VectorCopy(misc->modelLo, lo);
+	VectorCopy(misc->modelHi, hi);
+	AnglesToAxis(misc->angles, axis);
+	VectorCopy(misc->origin, mins);
+	VectorCopy(misc->origin, maxs);
+	for (int corner = 0; corner < 8; corner++)
+	{
+		const float local[3] = { (corner & 1 ? hi[0] : lo[0]) * misc->scale[0], (corner & 2 ? hi[1] : lo[1]) * misc->scale[1],
+			(corner & 4 ? hi[2] : lo[2]) * misc->scale[2] };
+		for (int i = 0; i < 3; i++)
+		{
+			const float at = misc->origin[i] + local[0] * axis[0][i] + local[1] * axis[1][i] + local[2] * axis[2][i];
+			if (!corner)
+			{
+				mins[i] = maxs[i] = at;
+			}
+			else
+			{
+				mins[i] = at < mins[i] ? at : mins[i];
+				maxs[i] = at > maxs[i] ? at : maxs[i];
+			}
+		}
+	}
+	return qtrue;
 }
 
 #define VectorScaleVector(a,b,c)		(((c)[0]=(a)[0]*(b)[0]),((c)[1]=(a)[1]*(b)[1]),((c)[2]=(a)[2]*(b)[2]))
@@ -2736,6 +2968,8 @@ void CG_CreateMiscEnts()
 	}
 }
 
+extern void CG_DrawCrates();
+
 void CG_DrawMiscEnts()
 {
 	cgMiscEntData_t* MiscEnt = MiscEnts;
@@ -2748,6 +2982,16 @@ void CG_DrawMiscEnts()
 	refEnt.renderfx = RF_LIGHTING_ORIGIN;
 	for (int i = 0; i < NumMiscEnts; i++)
 	{
+		if (MiscEnt->hideFor && (cg_entities[MiscEnt->hideFor - 1].currentValid || cg.time >= MiscEnt->hideBy))
+		{
+			MiscEnt->hidden = qtrue; // (the game's entity of it is drawn now)
+			MiscEnt->hideFor = 0;
+		}
+		if (MiscEnt->hidden)
+		{
+			MiscEnt++;
+			continue;
+		}
 		VectorCopy(MiscEnt->origin, cullOrigin);
 		cullOrigin[2] += MiscEnt->zOffset + 1.0f;
 
@@ -2768,6 +3012,249 @@ void CG_DrawMiscEnts()
 			}
 		}
 		MiscEnt++;
+	}
+	CG_DrawCrates();
+}
+
+// ===========================================================================
+// The map's big crates of brushes (g_things.cpp, shared/game/md_brushcrates.h - DH 2026-12-12: "das auch bei uns die
+// grossen kisten gehen / kann man was machen das die eine Unterseite haben? so das es nicht leer ist? und durchsichtig?").
+// They are surfaces of the world, as the map compiler left them: no side under them, none against the next crate. One the
+// game makes a thing is drawn as its entity, with a model made here of the crate - a closed box, its textures on all six
+// sides -, and its surfaces of the world are hidden (the renderer's HideWorldSurface). So are those of the crates that
+// share a surface with it (the map compiler joined their sides into one) and of those it touches (their side against it
+// has no surface): those are drawn here as such models, where they stand. A crate is so:
+//   WORLD - drawn by the renderer as the world's surfaces (as the map is)
+//   MODEL - drawn here as its model, where it stands (its brush is still the world's)
+//   THING - an entity of the game, drawn as one (CG_CrateHideFor: from when that entity is drawn)
+// ===========================================================================
+enum cgCrateState_t : byte
+{
+	CRATE_WORLD,
+	CRATE_MODEL,
+	CRATE_THING
+};
+
+struct cgCrate_t
+{
+	byte state;
+	int hideFor; // a thing from when that entity (its number + 1; 0: none) is drawn ...
+	int hideBy; // ... or by this time at the latest
+	qhandle_t hModel; // (CRATE_MODEL: registered when it becomes one)
+};
+
+static cgCrate_t s_cgCrates[MDC_MOST];
+static qboolean s_cratesWorld = qfalse; // the renderer has the world they are of: its surfaces can be hidden
+
+static long CG_CrateReadFile(const char* path, void** buffer)
+{
+	return static_cast<long>(gi.FS_ReadFile(path, buffer));
+}
+
+static void CG_CrateFreeFile(void* buffer)
+{
+	gi.FS_FreeFile(buffer);
+}
+
+// A model the game draws closed - one of the map's it made a thing of (g_things.cpp Thing_StaticWake; DH 2026-12-12: "die
+// anderen map objekte sind unten auch ohne texturen"): made from the map's model, a file in memory under its own name,
+// before the renderer reads it. (Again for each name the game gives: the same bytes.)
+void CG_ClosedModelMake(const char* name)
+{
+	char model[MAX_QPATH];
+	if (!name || !MDM_OpenName(name, model, sizeof model))
+	{
+		return;
+	}
+	void* buffer = nullptr;
+	const long len = CG_CrateReadFile(model, &buffer);
+	if (len <= 0 || !buffer)
+	{
+		return;
+	}
+	const unsigned char* closed = nullptr;
+	int caps = 0;
+	const int closed_len = MDM_Close(static_cast<const unsigned char*>(buffer), static_cast<int>(len), &closed, &caps);
+	if (closed_len > 0 && closed)
+	{
+		cgi_FS_VirtualFile(name, closed, closed_len);
+	}
+	CG_CrateFreeFile(buffer);
+}
+
+// a new map, a loaded game (G_ThingsReset): all are the world's again (the renderer reads the world anew)
+void CG_CratesReset()
+{
+	memset(s_cgCrates, 0, sizeof s_cgCrates);
+	s_cratesWorld = qfalse;
+}
+
+// can the game make it a thing now (the world is read here with it, and its surfaces can be hidden)?
+qboolean CG_CrateReady(const int crate)
+{
+	return s_cratesWorld && crate >= 0 && crate < MDC_Count() ? qtrue : qfalse;
+}
+
+// its surfaces of the world as its state has them
+static void CG_CrateSurfaces(const int crate)
+{
+	if (!s_cratesWorld)
+	{
+		return; // (CG_CratesAfterWorld)
+	}
+	const mdCrate_t* c = MDC_Crate(crate);
+	for (int s = 0; s < c->numSurfaces; s++)
+	{
+		cgi_R_HideWorldSurface(c->surfaces[s], s_cgCrates[crate].state != CRATE_WORLD ? qtrue : qfalse);
+	}
+}
+
+// drawn as its model from now on (the world's crate no more), and so are those that share a surface with it
+static void CG_CrateModel(const int crate)
+{
+	const int count = MDC_Count();
+	const int group = MDC_Crate(crate)->group;
+	for (int o = 0; o < count; o++)
+	{
+		if (s_cgCrates[o].state != CRATE_WORLD || MDC_Crate(o)->group != group)
+		{
+			continue;
+		}
+		char name[MAX_QPATH];
+		MDC_ModelName(o, name, sizeof name);
+		s_cgCrates[o].hModel = cgi_R_RegisterModel(name);
+		s_cgCrates[o].state = CRATE_MODEL;
+		CG_CrateSurfaces(o);
+	}
+}
+
+// it is a thing: the entity of the game draws it; those it touches, and those that share a surface with it, are models now
+static void CG_CrateThing(const int crate)
+{
+	CG_CrateModel(crate);
+	s_cgCrates[crate].state = CRATE_THING;
+	s_cgCrates[crate].hideFor = 0;
+	const int count = MDC_Count();
+	for (int o = 0; o < count; o++)
+	{
+		if (o != crate && s_cgCrates[o].state == CRATE_WORLD && MDC_Touch(crate, o))
+		{
+			CG_CrateModel(o);
+		}
+	}
+}
+
+// the game made it a thing (a loaded game's): at once
+void CG_CrateHide(const int crate)
+{
+	if (crate >= 0 && crate < MDC_Count())
+	{
+		CG_CrateThing(crate);
+	}
+}
+
+// the game made it the thing 'entnum': once that entity is drawn (at once, the crate blinked out till the next snapshot
+// brought it)
+void CG_CrateHideFor(const int crate, const int entnum)
+{
+	if (crate >= 0 && crate < MDC_Count() && entnum >= 0 && entnum < MAX_GENTITIES && s_cgCrates[crate].state != CRATE_THING)
+	{
+		s_cgCrates[crate].hideFor = entnum + 1;
+		s_cgCrates[crate].hideBy = cg.time + MISC_HIDE_LATEST;
+	}
+}
+
+extern qboolean G_ThingCratesOn(); // g_things.cpp
+
+// CG_RegisterGraphics, before the renderer reads the world: its surfaces of crates are to be kept apart (rend2 joins
+// surfaces of one leaf into one - a crate's could be hidden no more)
+static void CG_CratesBeforeWorld()
+{
+	s_cratesWorld = qfalse;
+	if (!G_ThingCratesOn() || !cgi_R_HideWorldSurface(-1, qfalse))
+	{
+		return; // (off, or a renderer that cannot hide them: none becomes a thing - CG_CrateReady)
+	}
+	const int count = MDC_Load(Info_ValueForKey(CG_ConfigString(CS_SERVERINFO), "mapname"), CG_CrateReadFile, CG_CrateFreeFile);
+	static int surfaces[MDC_MOST * MDC_MOST_SURFACES];
+	int n = 0;
+	for (int c = 0; c < count; c++)
+	{
+		const mdCrate_t* crate = MDC_Crate(c);
+		for (int s = 0; s < crate->numSurfaces; s++)
+		{
+			surfaces[n++] = crate->surfaces[s];
+		}
+	}
+	if (n)
+	{
+		cgi_R_WorldSurfacesApart(surfaces, n);
+	}
+}
+
+// ... and after it: their models to be read as files (for the entities, for here), and what the game made things already
+// (a loaded game's) hidden
+static void CG_CratesAfterWorld()
+{
+	const char* map = Info_ValueForKey(CG_ConfigString(CS_SERVERINFO), "mapname");
+	if (!G_ThingCratesOn() || !cgi_R_HideWorldSurface(-1, qfalse) || Q_stricmp(MDC_Map(), map) != 0)
+	{
+		return;
+	}
+	static unsigned char md3[MDC_MODEL_MOST];
+	const int count = MDC_Count();
+	for (int c = 0; c < count; c++)
+	{
+		char name[MAX_QPATH];
+		MDC_ModelName(c, name, sizeof name);
+		const int len = MDC_Model(c, md3, sizeof md3);
+		if (len > 0)
+		{
+			cgi_FS_VirtualFile(name, md3, len);
+		}
+	}
+	s_cratesWorld = qtrue;
+	for (int c = 0; c < count; c++)
+	{
+		if (s_cgCrates[c].state != CRATE_WORLD)
+		{
+			char name[MAX_QPATH];
+			MDC_ModelName(c, name, sizeof name);
+			s_cgCrates[c].hModel = cgi_R_RegisterModel(name);
+			CG_CrateSurfaces(c);
+		}
+	}
+}
+
+// each frame: those to be things once their entity is drawn; those drawn as models here
+void CG_DrawCrates()
+{
+	if (!s_cratesWorld)
+	{
+		return;
+	}
+	const int count = MDC_Count();
+	refEntity_t ref = {};
+	ref.reType = RT_MODEL;
+	ref.renderfx = RF_LIGHTING_ORIGIN;
+	for (int c = 0; c < count; c++)
+	{
+		cgCrate_t* crate = &s_cgCrates[c];
+		if (crate->hideFor && (cg_entities[crate->hideFor - 1].currentValid || cg.time >= crate->hideBy))
+		{
+			CG_CrateThing(c); // (the game's entity of it is drawn now)
+		}
+		if (crate->state != CRATE_MODEL || !crate->hModel)
+		{
+			continue;
+		}
+		const mdCrate_t* box = MDC_Crate(c);
+		const vec3_t angles = { 0.0f, box->yaw, 0.0f };
+		ref.hModel = crate->hModel;
+		AnglesToAxis(angles, ref.axis);
+		VectorCopy(box->origin, ref.origin);
+		VectorCopy(box->origin, ref.lightingOrigin);
+		cgi_R_AddRefEntityToScene(&ref);
 	}
 }
 

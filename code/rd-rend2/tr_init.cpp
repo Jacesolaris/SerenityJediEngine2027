@@ -336,6 +336,7 @@ cvar_t* com_outcast;
 static qboolean gbAllowScreenDissolve = qtrue;
 extern qboolean RE_InitDissolve(const qboolean bForceCircularExtroWipe);
 extern qboolean RE_ProcessDissolve(void);
+extern void R_ShutdownDissolve(void);
 #endif // REND2_SP
 
 // STUBS, REPLACEME
@@ -2450,6 +2451,9 @@ void RE_Shutdown(qboolean destroyWindow, qboolean restarting)
 	{
 		R_ShutDownQueries();
 		FBO_Shutdown();
+#ifdef REND2_SP
+		R_ShutdownDissolve();
+#endif
 		R_DeleteTextures();
 		R_DestroyGPUBuffers();
 
@@ -2506,6 +2510,8 @@ static void G2API_BoltMatrixSPMethod(qboolean spMethod) { gG2_GBMUseSPMethod = s
 static float GetDistanceCull(void) { return tr.distanceCull; }
 
 extern void R_SVModelInit(void); //tr_model.cpp
+void RE_WorldSurfacesApart(const int* surfaces, int count);
+void RE_HideWorldSurface(int surface, qboolean hide);
 
 static void GetRealRes(int* w, int* h) {
 	*w = glConfig.vidWidth;
@@ -2736,6 +2742,8 @@ extern "C" {
 		re.IsOutsideCausingPain = R_IsOutsideCausingPain;
 		re.GetChanceOfSaberFizz = R_GetChanceOfSaberFizz;
 		re.IsShaking = R_IsShaking;
+		re.WorldSurfacesApart = RE_WorldSurfacesApart;
+		re.HideWorldSurface = RE_HideWorldSurface;
 		re.AddWeatherZone = stub_RE_AddWeatherZone;
 		re.SetTempGlobalFogColor = stub_R_SetTempGlobalFogColor;
 

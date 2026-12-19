@@ -627,6 +627,12 @@ qboolean G2_Set_Bone_Anim_Index(boneInfo_v& blist, const int index, const int st
 {
 	int modFlags = flags;
 
+	if (numFrames <= 0 || startFrame < 0 || startFrame >= numFrames || endFrame <= 0 || endFrame > numFrames)
+	{
+		Com_Printf("WARNING: Ignoring Ghoul2 animation range [%d, %d] for model with %d frames\n", startFrame, endFrame, numFrames);
+		return qfalse;
+	}
+
 	if (index >= static_cast<int>(blist.size()) || blist[index].boneNumber == -1)
 	{
 		// we are attempting to set a bone override that doesn't exist
@@ -870,8 +876,10 @@ qboolean G2_Get_Bone_Anim_Index(boneInfo_v& blist, const int index, const int cu
 	// did we find it?
 	if (index >= 0 && !(index >= static_cast<int>(blist.size()) || blist[index].boneNumber == -1))
 	{
-		// are we an animating bone?
-		if (blist[index].flags & (BONE_ANIM_OVERRIDE_LOOP | BONE_ANIM_OVERRIDE))
+		// are we an animating bone with a valid frame range?
+		if ((blist[index].flags & (BONE_ANIM_OVERRIDE_LOOP | BONE_ANIM_OVERRIDE))
+			&& blist[index].startFrame >= 0 && blist[index].startFrame < numFrames
+			&& blist[index].endFrame > 0 && blist[index].endFrame <= numFrames)
 		{
 			int lcurrent_frame = 0, newFrame = 0;
 			float lerp = 0.0f;

@@ -114,6 +114,164 @@ extern int BG_GetTime(void);
 constexpr auto STRAFERAM_DURATION = 8;
 constexpr auto STRAFERAM_ANGLE = 8;
 
+extern cvar_t* g_vehicleModernControls;
+extern cvar_t* g_speederTurnScale;
+constexpr float SPEEDER_MODERN_TURN_FACTOR = 48.0f;
+constexpr float SPEEDER_MODERN_SLOW_TURN = 2.0f;
+constexpr float SPEEDER_MODERN_MAX_TURN = 360.0f;
+constexpr float SPEEDER_MODERN_TURN_GAIN = 10.0f;
+constexpr float SPEEDER_MODERN_TOP_TAPER = 0.5f;
+constexpr float SPEEDER_MODERN_BRAKE = 1.5f;
+constexpr float SPEEDER_MODERN_BOOST_ACCEL = 3.0f;
+constexpr float SPEEDER_MODERN_BOOST_EASE = 1.0f;
+
+qboolean BG_VehicleModern(const Vehicle_t* p_veh)
+{
+	return static_cast<qboolean>(g_vehicleModernControls && g_vehicleModernControls->integer && p_veh
+		&& p_veh->m_pVehicleInfo
+		&& (p_veh->m_pVehicleInfo->type == VH_SPEEDER || p_veh->m_pVehicleInfo->type == VH_WALKER
+			|| p_veh->m_pVehicleInfo->type == VH_ANIMAL || p_veh->m_pVehicleInfo->type == VH_FIGHTER)
+		&& p_veh->m_pPilot && p_veh->m_pPilot->s.number < MAX_CLIENTS);
+}
+
+qboolean BG_SpeederModern(const Vehicle_t* p_veh)
+{
+	return static_cast<qboolean>(BG_VehicleModern(p_veh) && p_veh->m_pVehicleInfo->type == VH_SPEEDER);
+}
+
+float BG_VehApproachAngle(const float cur, const float target, const float maxRate, const float gain, const float dt)
+{
+	const float dif = AngleSubtract(target, cur);
+	float step = fabsf(dif) * (1.0f - expf(-gain * dt));
+	const float maxStep = maxRate * dt;
+
+	if (step > maxStep)
+	{
+		step = maxStep;
+	}
+	if (step < 0.01f)
+	{
+		step = fabsf(dif) < 0.01f ? fabsf(dif) : 0.01f;
+	}
+	return AngleNormalize180(cur + (dif > 0.0f ? step : -step));
+}
+
+float BG_VehModernTurnRate(const Vehicle_t* p_veh, const float speed, const float topRate, const float slowFactor)
+{
+	const float speedMax = p_veh->m_pVehicleInfo->speedMax > 1.0f ? p_veh->m_pVehicleInfo->speedMax : 1.0f;
+	const float s = fabsf(speed);
+	float frac = s / speedMax;
+
+	if (frac > 1.0f)
+	{
+		frac = 1.0f;
+	}
+	float rate = topRate * (slowFactor + (1.0f - slowFactor) * frac);
+	if (s > speedMax)
+	{
+		rate *= sqrtf(speedMax / s);
+	}
+	if (rate > SPEEDER_MODERN_MAX_TURN)
+	{
+		rate = SPEEDER_MODERN_MAX_TURN;
+	}
+	return rate > 0.0f ? rate : 0.0f;
+}
+
+float BG_SpeederModernTurnRate(const Vehicle_t* p_veh, const float speed)
+{
+	return BG_VehModernTurnRate(p_veh, speed, p_veh->m_pVehicleInfo->turningSpeed * SPEEDER_MODERN_TURN_FACTOR
+		* (g_speederTurnScale ? g_speederTurnScale->value : 1.0f), SPEEDER_MODERN_SLOW_TURN);
+}
+
+extern float BG_WalkerModernTurnRate(const Vehicle_t* p_veh);
+extern float BG_AnimalModernTurnRate(const Vehicle_t* p_veh, float speed);
+extern float BG_FighterArcadeTurnRate(const Vehicle_t* p_veh);
+float BG_VehicleModernTurnRate(const Vehicle_t* p_veh, const float speed)
+{
+	if (!BG_VehicleModern(p_veh))
+	{
+		return 0.0f;
+	}
+	switch (p_veh->m_pVehicleInfo->type)
+	{
+	case VH_SPEEDER: return BG_SpeederModernTurnRate(p_veh, speed);
+	case VH_WALKER: return BG_WalkerModernTurnRate(p_veh);
+	case VH_ANIMAL: return BG_AnimalModernTurnRate(p_veh, speed);
+	case VH_FIGHTER: return BG_FighterArcadeTurnRate(p_veh);
+	default: return 0.0f;
+	}
+}
+
+void BG_VehModernThrottle(const Vehicle_t* p_veh, playerState_t* ps, const float speedInc, const float speedIdleDec,
+	const float speedIdle, const float speedMin, const qboolean boosting, float* speedMax)
+{
+	const float topSpeed = p_veh->m_pVehicleInfo->speedMax;
+	float frac = topSpeed > 0.0f ? ps->speed / topSpeed : 1.0f;
+	frac = Com_Clamp(0.0f, 1.0f, frac);
+
+	if (boosting && p_veh->m_ucmd.forwardmove >= 0 && speedInc)
+	{
+		ps->speed += speedInc * SPEEDER_MODERN_BOOST_ACCEL;
+	}
+	else if (p_veh->m_ucmd.forwardmove > 0 && speedInc)
+	{
+		const float want = p_veh->m_ucmd.forwardmove >= 127 ? topSpeed : topSpeed * p_veh->m_ucmd.forwardmove / 127.0f;
+		if (ps->speed < want)
+		{
+			ps->speed += speedInc * (1.0f - (1.0f - SPEEDER_MODERN_TOP_TAPER) * frac * frac);
+			if (ps->speed > want) ps->speed = want;
+		}
+		else if (ps->speed > want && ps->speed <= topSpeed)
+		{
+			ps->speed -= speedIdleDec;
+			if (ps->speed < want) ps->speed = want;
+		}
+	}
+	else if (p_veh->m_ucmd.forwardmove < 0)
+	{
+		if (ps->speed > speedIdle)
+		{
+			ps->speed -= speedInc * SPEEDER_MODERN_BRAKE * -p_veh->m_ucmd.forwardmove / 127.0f;
+			if (ps->speed < speedIdle) ps->speed = speedIdle;
+		}
+		else if (ps->speed > speedMin) ps->speed -= speedIdleDec;
+	}
+	else if (ps->speed > 0.0f)
+	{
+		ps->speed -= speedIdleDec;
+		if (ps->speed < 0.0f) ps->speed = 0.0f;
+	}
+	else if (ps->speed < 0.0f)
+	{
+		ps->speed += speedIdleDec;
+		if (ps->speed > 0.0f) ps->speed = 0.0f;
+	}
+
+	if (!boosting && ps->speed > topSpeed)
+	{
+		ps->speed -= p_veh->m_pVehicleInfo->acceleration * p_veh->m_fTimeModifier * SPEEDER_MODERN_BOOST_EASE;
+		if (ps->speed < topSpeed) ps->speed = topSpeed;
+		if (speedMax && *speedMax < ps->speed) *speedMax = ps->speed;
+	}
+}
+
+float BG_SpeederModernTurnFrac(const Vehicle_t* p_veh, const float speed)
+{
+	const float turnRate = BG_SpeederModernTurnRate(p_veh, speed);
+	if (turnRate <= 0.0f || !p_veh->m_pPilot || !p_veh->m_pPilot->client) return 0.0f;
+	float rate = AngleSubtract(p_veh->m_pPilot->client->ps.viewangles[YAW], p_veh->m_vOrientation[YAW])
+		* SPEEDER_MODERN_TURN_GAIN;
+	rate = Com_Clamp(-turnRate, turnRate, rate);
+	return rate / turnRate;
+}
+
+float BG_SpeederModernStrafeSpeed(const Vehicle_t* p_veh)
+{
+	const float perc = Com_Clamp(0.0f, 0.4f, p_veh->m_pVehicleInfo->strafePerc * 0.6f);
+	return perc * p_veh->m_pVehicleInfo->speedMax;
+}
+
 #ifndef _JK2MP
 bool VEH_StartStrafeRam(Vehicle_t* p_veh, const bool Right)
 {
@@ -208,7 +366,12 @@ static bool update(Vehicle_t* p_veh, const usercmd_t* p_ucmd)
 
 	// Check For A Strafe Ram
 	//------------------------
-	if (!(p_veh->m_ulFlags & VEH_STRAFERAM) && !(p_veh->m_ulFlags & VEH_FLYING))
+	if (BG_SpeederModern(p_veh))
+	{
+		p_veh->m_fStrafeTime = 0;
+		p_veh->m_ulFlags &= ~VEH_STRAFERAM;
+	}
+	else if (!(p_veh->m_ulFlags & VEH_STRAFERAM) && !(p_veh->m_ulFlags & VEH_FLYING))
 	{
 		// Started A Strafe
 		//------------------
@@ -388,6 +551,11 @@ static void ProcessMoveCommands(Vehicle_t* p_veh)
 	//FIXME: pass in ucmd?  Not sure if this is reliable...
 	curTime = pm->cmd.serverTime;
 #endif
+	const qboolean modern = BG_SpeederModern(p_veh);
+	if (modern)
+	{
+		curTime = p_veh->m_ucmd.serverTime;
+	}
 
 	if (p_veh->m_pPilot && p_veh->m_ucmd.buttons & BUTTON_ALT_ATTACK && p_veh->m_pVehicleInfo->turboSpeed
 #ifdef _JK2MP
@@ -452,7 +620,10 @@ static void ProcessMoveCommands(Vehicle_t* p_veh)
 					G_SoundIndexOnEnt(p_veh->m_pParentEntity, CHAN_AUTO, p_veh->m_pVehicleInfo->soundTurbo);
 				}
 #endif
-				parent_ps->speed = p_veh->m_pVehicleInfo->turboSpeed; // Instantly Jump To Turbo Speed
+				if (!modern)
+				{
+					parent_ps->speed = p_veh->m_pVehicleInfo->turboSpeed;
+				}
 			}
 #ifdef _JK2MP
 		}
@@ -460,7 +631,11 @@ static void ProcessMoveCommands(Vehicle_t* p_veh)
 	}
 
 	// Slide Breaking
-	if (p_veh->m_ulFlags & VEH_SLIDEBREAKING)
+	if (modern)
+	{
+		p_veh->m_ulFlags &= ~VEH_SLIDEBREAKING;
+	}
+	else if (p_veh->m_ulFlags & VEH_SLIDEBREAKING)
 	{
 		if (p_veh->m_ucmd.forwardmove >= 0
 #ifndef _JK2MP
@@ -502,7 +677,13 @@ static void ProcessMoveCommands(Vehicle_t* p_veh)
 	//speedIdleAccel = p_veh->m_pVehicleInfo->accelIdle * p_veh->m_fTimeModifier;
 	speedMin = p_veh->m_pVehicleInfo->speedMin;
 
-	if (parent_ps->speed || parent_ps->groundEntityNum == ENTITYNUM_NONE ||
+	if (modern && (parent_ps->speed || parent_ps->groundEntityNum == ENTITYNUM_NONE ||
+		p_veh->m_ucmd.forwardmove || p_veh->m_ucmd.upmove > 0))
+	{
+		BG_VehModernThrottle(p_veh, parent_ps, speedInc, speedIdleDec, speedIdle, speedMin,
+			static_cast<qboolean>(curTime < p_veh->m_iTurboTime), &speedMax);
+	}
+	else if (parent_ps->speed || parent_ps->groundEntityNum == ENTITYNUM_NONE ||
 		p_veh->m_ucmd.forwardmove || p_veh->m_ucmd.upmove > 0)
 	{
 		if (p_veh->m_ucmd.forwardmove > 0 && speedInc)
@@ -646,7 +827,17 @@ static void ProcessOrientCommands(Vehicle_t* p_veh)
 	}
 	//parent_ps = &p_veh->m_pParentEntity->client->ps;
 
-	if (p_veh->m_ulFlags & VEH_FLYING)
+	if (BG_SpeederModern(p_veh) && !(p_veh->m_ulFlags & VEH_OUTOFCONTROL))
+	{
+		const float dt = p_veh->m_fTimeModifier / 60.0f;
+		if (dt > 0.0f)
+		{
+			const playerState_t* parent_ps = &p_veh->m_pParentEntity->client->ps;
+			p_veh->m_vOrientation[YAW] = BG_VehApproachAngle(p_veh->m_vOrientation[YAW], rider_ps->viewangles[YAW],
+				BG_SpeederModernTurnRate(p_veh, parent_ps->speed), SPEEDER_MODERN_TURN_GAIN, dt);
+		}
+	}
+	else if (p_veh->m_ulFlags & VEH_FLYING)
 	{
 		p_veh->m_vOrientation[YAW] += p_veh->m_vAngularVelocity;
 	}

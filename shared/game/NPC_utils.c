@@ -2532,9 +2532,6 @@ qboolean G_ActivateBehavior(gentity_t* self, const int bset)
 		// Keep behavior scripts in the same game-specific folder used by the other ICARUS entry points.
 #ifdef SP_GAME
 		const char* scriptDir = Q3_SCRIPT_DIR_FOR_OUTCAST(com_outcast ? com_outcast->integer : 0);
-#else
-		const char* scriptDir = Q3_SCRIPT_DIR_FOR_GAME(level.gametype, com_outcast.integer);
-#endif
 		if (!Q_stricmpn(bs_name, va("%s/", scriptDir), strlen(scriptDir) + 1))
 		{
 			trap->ICARUS_RunScript((sharedEntity_t*)self, bs_name);
@@ -2543,6 +2540,10 @@ qboolean G_ActivateBehavior(gentity_t* self, const int bset)
 		{
 			trap->ICARUS_RunScript((sharedEntity_t*)self, va("%s/%s", scriptDir, bs_name));
 		}
+#else
+		//make the code handle the case of the scripts directory already being given (MP's or SP's, g_ICARUScb.c)
+		trap->ICARUS_RunScript((sharedEntity_t*)self, G_ScriptFileName(bs_name));
+#endif
 	}
 	return qtrue;
 }

@@ -25,7 +25,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define __G_PUBLIC_H__
 // g_public.h -- game module information visible to server
 
-constexpr auto GAME_API_VERSION = 10;
+constexpr auto GAME_API_VERSION = 11; // 11: CM_BrushContents
 
 // entity->svFlags
 // the server does not know how to interpret most of the values
@@ -396,6 +396,10 @@ using game_import_t = struct
 	bool (*WE_IsShaking)(vec3_t pos);
 	void (*WE_AddWeatherZone)(vec3_t mins, vec3_t maxs);
 	bool (*WE_SetTempGlobalFogColor)(vec3_t color);
+
+	// a brush of the world: its contents set; the contents it had, -1: none (the game takes a thing the map put down - a
+	// misc_model_static crate - out of the world when it becomes one of its own: g_things.cpp)
+	int (*CM_BrushContents)(int brushNum, int contents);
 
 	/*
 	Ghoul2 Insert End

@@ -1395,6 +1395,26 @@ qboolean G_LimbBodyHas(const gentity_t* ent)
 {
 	return g_limbBody.integer && g_limbPhysics.integer && LB_Of(ent) ? qtrue : qfalse;
 }
+// DH 2026-12-15 (as single player g_limbbody.h G_LimbBodyPoints, g_gripCutBodies): where the points of the part's body are
+// now, for Force Grip's and Force Grasp's search near the aim (w_force.c WP_GripFindNearMP) - a part is found wherever on
+// it he aims, not only at its cut end. 0: not a body, or one that has been moved since its last think (held: it is where
+// the grip has it, and the points are not).
+int G_LimbBodyPointsMP(const gentity_t* ent, vec3_t* out, const int most)
+{
+	const lbBody_t* b = g_limbBody.integer && g_limbPhysics.integer ? LB_Of(ent) : NULL;
+	int n = 0;
+	if (!b || !b->placed || !VectorCompare(ent->r.currentOrigin, b->drawOrg))
+	{
+		return 0;
+	}
+	for (int i = 0; i < b->count && n < most; i++)
+	{
+		VectorCopy(b->pos[i], out[n]);
+		n++;
+	}
+	return n;
+}
+
 
 // the old code's hooks have given the part a speed (epVelocity: kicked, pushed, let go). qtrue: the body takes it at its
 // next think - a body that flies gets the change of its speed, one that lies is set going.

@@ -727,6 +727,15 @@ typedef struct cgameImport_s {
 	// BOTH_WIND (bg_pmove.c PM_TorsoAgainstWind): qtrue when a strong gust blows at pos and pos is outside,
 	// dir = where it blows to. qfalse when the renderer has no wind. Kept last: the engine fills it in.
 	qboolean(*WE_GetWindGust)							(vec3_t pos, vec3_t dir);
+	// a brush of the world: its contents set (below 0: back to the map's); the contents it had, -1: no such brush. The
+	// map's crates the server made things of (CS_MAP_STATICS; DH 2026-12-12). Kept last.
+	int (*CM_BrushContents)								(int brushNum, int contents);
+	// the map's big crates of brushes (cg_mapcrates.c, md_brushcrates.h; DH 2026-12-12): their draw surfaces kept apart
+	// before the world is loaded, hidden while drawn as models (qfalse: the renderer cannot); their models made in memory,
+	// read as files (FS_VirtualFile). Kept last.
+	void (*R_WorldSurfacesApart)							(const int* surfaces, int count);
+	qboolean(*R_HideWorldSurface)							(int surface, qboolean hide);
+	void (*FS_VirtualFile)								(const char* qpath, const void* data, int len);
 } cgameImport_t;
 
 typedef struct cgameExport_s {

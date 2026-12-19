@@ -45,6 +45,8 @@ XCVAR_DEF(com_optvehtrace, "0", NULL, CVAR_NONE, qtrue)
 XCVAR_DEF(d_altRoutes, "0", NULL, CVAR_CHEAT, qfalse)
 XCVAR_DEF(d_asynchronousGroupAI, "1", NULL, CVAR_CHEAT, qfalse)
 XCVAR_DEF(d_break, "0", NULL, CVAR_CHEAT, qfalse)
+XCVAR_DEF(d_slowmodeath, "0", NULL, CVAR_ARCHIVE, qfalse)
+XCVAR_DEF(d_slowmoaction, "0", NULL, CVAR_ARCHIVE, qfalse)
 XCVAR_DEF(d_JediAI, "0", NULL, CVAR_CHEAT, qfalse)
 XCVAR_DEF(d_noGroupAI, "0", NULL, CVAR_CHEAT, qfalse)
 XCVAR_DEF(d_noroam, "0", NULL, CVAR_CHEAT, qfalse)
@@ -107,6 +109,7 @@ XCVAR_DEF(g_saberSlice, "1", NULL, CVAR_ARCHIVE, qtrue) // saber kills cut at th
 XCVAR_DEF(g_limbPhysics, "1", NULL, CVAR_ARCHIVE, qtrue) // cut-off body parts land, slide and lie like things, Force push / pull moves them; 0 = the old ExPhys hop
 XCVAR_DEF(g_limbEffects, "1", NULL, CVAR_ARCHIVE, qtrue) // a cut-off body part that lands hard thuds and leaves a blood mark; 0 = silent, no marks
 XCVAR_DEF(g_limbBody, "1", NULL, CVAR_ARCHIVE, qtrue) // DH 2026-12-04: a cut-off part moves as a body with its real shape (g_limbbody.c, as single player); 0 = as one point, laid flat (needs g_limbPhysics)
+XCVAR_DEF(g_gripCutBodies, "1", NULL, CVAR_ARCHIVE, qtrue) // DH 2026-12-15, as single player: that search finds a part wherever on it he aims, a dead body of the physics at its pelvis, legs, chest and head as they lie; 0 = a part at its cut end, a body round its middle, as before
 XCVAR_DEF(g_gripParts, "1", NULL, CVAR_ARCHIVE, qtrue) // Force Grip / Grasp take a cut-off body part or a dead body near the aim; 0 = parts not, a body only straight ahead
 XCVAR_DEF(g_gripKeepsTop, "1", NULL, CVAR_ARCHIVE, qtrue) // a held body cut through the trunk: the upper half stays in the grip, the legs fall; 0 = the legs stay
 XCVAR_DEF(g_ragGripHang, "1", NULL, CVAR_ARCHIVE, qtrue) // a dead body held by Force Grip / Grasp is held up by its head (it hangs and swings on the clients); 0 = its origin at the view's spot, as before
@@ -211,6 +214,16 @@ XCVAR_DEF(g_stepSlideFix, "1", NULL, CVAR_SERVERINFO, qtrue)
 XCVAR_DEF(g_synchronousClients, "0", NULL, CVAR_SYSTEMINFO, qfalse)
 XCVAR_DEF(g_teamAutoJoin, "0", NULL, CVAR_ARCHIVE, qfalse)
 XCVAR_DEF(g_teamForceBalance, "0", NULL, CVAR_ARCHIVE, qfalse)
+XCVAR_DEF(g_thingMapModels, "1", NULL, CVAR_ARCHIVE, qfalse)
+XCVAR_DEF(g_thingMaxSize, "96", NULL, CVAR_ARCHIVE, qfalse)
+XCVAR_DEF(g_thingPhysics, "2", NULL, CVAR_ARCHIVE, qfalse)
+XCVAR_DEF(g_thingProps, "1", NULL, CVAR_ARCHIVE, qfalse)
+XCVAR_DEF(g_thingRagFall, "1", NULL, CVAR_ARCHIVE, qfalse)
+XCVAR_DEF(g_joltRag, "1", NULL, CVAR_ARCHIVE, qfalse)
+XCVAR_DEF(g_joltRagDying, "0.4", NULL, CVAR_ARCHIVE, qfalse)
+XCVAR_DEF(g_joltRagKnock, "0.35", NULL, CVAR_ARCHIVE, qfalse)
+XCVAR_DEF(g_joltRagKnockRest, "0.12", NULL, CVAR_ARCHIVE, qfalse)
+XCVAR_DEF(g_ragKnockdown, "0", NULL, CVAR_ARCHIVE, qfalse)
 XCVAR_DEF(g_timeouttospec, "70", NULL, CVAR_ARCHIVE, qfalse)
 XCVAR_DEF(g_userinfoValidate, "25165823", NULL, CVAR_ARCHIVE, qfalse)
 XCVAR_DEF(g_useWhileThrowing, "1", NULL, CVAR_NONE, qtrue)
@@ -302,6 +315,8 @@ XCVAR_DEF(g_remove_unused_weapons, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(com_outcast, "0", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // (systeminfo, 2026-12-12: set by the map, G_InitGame - every client draws its HUD by the server's)
 XCVAR_DEF(g_AllowLedgeGrab, "1", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue)
 XCVAR_DEF(g_ledgeGrabMinAir, "16", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // a ledge is grabbed only with the feet this high off the floor (DH 2026-10-26; 0 = old)
+XCVAR_DEF(g_ledgeGrabModern, "1", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // 1 = the modern ledge grab (smooth, lands on the top, shimmy stops at the end; DH 2026-12-12) with the mantle (low tops are climbed straight onto, 2026-12-13), 2 = without the mantle, 0 = the old one
+XCVAR_DEF(g_ledgeGrabBigSpeed, "200", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // modern ledge grab: he meets the ledge this fast or faster (speed into the wall + fall) -> the big grab clip, slower -> the small one; 0 = never the big one
 XCVAR_DEF(g_attackskill, "3", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_saberLockCinematicCamera, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_saberdebug, "0", NULL, CVAR_ARCHIVE, qtrue)
@@ -321,12 +336,11 @@ XCVAR_DEF(g_missionStartOnJoin, "1", NULL, CVAR_ARCHIVE, qfalse) // a mission ma
 XCVAR_DEF(g_missionCheckpointState, "1", NULL, CVAR_ARCHIVE, qfalse) // Missions (DH 2026-12-12): 1 = a map that goes back to a checkpoint (mission failed, team down restart, continue) keeps the checkpoints reached before it done, so walking over one of them does not move the save back (g_target.c G_MissionCheckpointLevelStart); 0 = as before
 XCVAR_DEF(g_missionSPFall, "2", NULL, CVAR_ARCHIVE, qfalse) // a player's fall hurts as in SP (a quarter of what SP counts, nothing under 50): 1 in missions, 2 in any game, 0 never - MP's own, much harder rule (bg_pmove.c PM_SPFallDamage)
 XCVAR_DEF(g_missionSPShield, "1", NULL, CVAR_ARCHIVE, qfalse) // shields stop damage as in SP (at half shield or less 40 % of a hit, MP's own rule half of it; above half both stop all of it): 1 in missions, 2 in any game, 0 never (g_combat.c CheckArmor)
-XCVAR_DEF(g_missionStoryGear, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions: 1 = story gear on every map; 0 = automatic JKO story gear (g_missionStoryGearAuto) plus t2_dpred; -1 = none. Weapon/Force selection cvars override independently (g_ICARUScb.c)
-XCVAR_DEF(g_missionStoryGearAuto, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions: 1 = JKO maps automatically use story gear; 0 = keep player/class weapons and player Force powers unless g_missionStoryGear explicitly enables story gear
-XCVAR_DEF(g_missionPlayerWeapons, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions: 1 = keep the player's/class's weapon loadout and ignore script weapon changes; 0 = follow the map's story gear setting
-XCVAR_DEF(g_missionPlayerForce, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions: 1 = keep the player's menu-selected force powers and ignore script/character force overrides; 0 = follow the map's story force setting
-XCVAR_DEF(g_missionCharForce, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions (DH 2026-12-10): 1 = a player's force powers and their levels are those of the character he plays, from its NPC file as SP gives them (g_client.c G_MissionCharacterForce); 0 = his own force setup. Not with g_missionStoryGear 1 (the scripts give them)
-XCVAR_DEF(g_missionSPWeapons, "0", NULL, CVAR_ARCHIVE | CVAR_SERVERINFO | CVAR_LATCH, qfalse) // Missions (DH 2026-12-13): 1 = a player's weapons deal SP's damage and splash, fly at SP's speed and fire at SP's pace and ammo cost, and no missile has MP's close range bonus (g_weapon.c WP_MissionPlayerShot, bg_weapons.c BG_MissionWeaponData, g_missile.c); 0 = MP's own numbers. Latched: the players' games read it from the server info, both sides change with the next map
+XCVAR_DEF(g_missionReviveMax, "3", NULL, CVAR_ARCHIVE, qfalse) // Missions: revives allowed in one life (0 = unlimited)
+XCVAR_DEF(g_missionStoryGearAuto, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions, the menus' "Story Gear" (Jace 2026-12-17: the one switch, g_missionStoryGear is gone): 1 = Jedi Outcast's maps and t2_dpred go as SP's story for every player (the scripts give and take weapons and items; the force powers too with g_missionPlayerForce 0; a saber picked up is every player's), 0 = no map does - each keeps his own picks (g_ICARUScb.c G_MissionStoryGear)
+XCVAR_DEF(g_missionPlayerWeapons, "1", NULL, CVAR_ARCHIVE, qfalse) // Missions: 1 = keep the player's/class's weapon loadout and ignore script weapon changes; 0 = follow the map's story gear setting
+XCVAR_DEF(g_missionPlayerForce, "1", NULL, CVAR_ARCHIVE, qfalse) // Missions: 1 = keep the player's menu-selected force powers and ignore script/character force overrides; 0 = the map's story force powers on the maps that go as SP's story (g_missionStoryGear / g_missionStoryGearAuto), the force powers of the character he plays (g_client.c G_MissionCharacterForce) on every other mission map (Jace 2026-12-17: this replaces g_missionCharForce)
+XCVAR_DEF(g_missionSPWeapons, "1", NULL, CVAR_ARCHIVE | CVAR_SERVERINFO | CVAR_LATCH, qfalse) // Missions (DH 2026-12-13): 1 = a player's weapons deal SP's damage and splash, fly at SP's speed and fire at SP's pace and ammo cost, and no missile has MP's close range bonus (g_weapon.c WP_MissionPlayerShot, bg_weapons.c BG_MissionWeaponData, g_missile.c); 0 = MP's own numbers. Latched: the players' games read it from the server info, both sides change with the next map
 XCVAR_DEF(g_emplacedChair, "1", NULL, CVAR_ARCHIVE, qfalse) // emplaced_gun is SP's chair: 1 on SP maps (no "mp/" in the name) and missions, 2 everywhere, 0 never (2026-11-18)
 XCVAR_DEF(g_AllowWeather, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(com_rend2, "0", NULL, CVAR_ARCHIVE, qtrue)
@@ -336,7 +350,6 @@ XCVAR_DEF(g_holocronDuration, "30", NULL, CVAR_LATCH, qtrue)
 XCVAR_DEF(g_holocronCooldown, "60", NULL, CVAR_LATCH, qtrue)
 XCVAR_DEF(g_maxHolocronGift, "1", NULL, CVAR_LATCH, qtrue)
 XCVAR_DEF(g_debugHolocron, "0", NULL, CVAR_ARCHIVE, qtrue)
-XCVAR_DEF(g_overpoweredsaberthrow, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_sabermustreturn, "0", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_SaberBounceOnWalls, "0", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_saberPerfectParry, "1", NULL, CVAR_ARCHIVE, qtrue) // perfect parry: heavy swing cost, guard break, riposte (SJE SP item 287, 2026-11-09)
@@ -377,6 +390,7 @@ XCVAR_DEF(g_tuskenWeapons, "1", NULL, CVAR_ARCHIVE, qfalse) // tusken raiders ge
 XCVAR_DEF(g_awardStreaks, "1", NULL, CVAR_ARCHIVE, qfalse) // award sounds for kill / death / saber-3 kill streaks of 4 (0: the old awards) (DH 2026-10-25)
 XCVAR_DEF(g_duelWinSound, "1", NULL, CVAR_ARCHIVE, qfalse) // play sound/player/Quin.mp3 to the winner of a private duel (DH 2026-10-25)
 XCVAR_DEF(g_Advancedaitalk, "1", NULL, CVAR_ARCHIVE, qfalse) // NPCs taunt/talk in combat (SP g_Advancedaitalk) (DH 2026-10-24 SP NPC port)
+XCVAR_DEF(g_allowattackorder, "1", NULL, CVAR_ARCHIVE, qfalse) // the use button orders a nearby ally to attack the enemy under the crosshair
 
 XCVAR_DEF(g_weaponVariants, "1", NULL, CVAR_ARCHIVE, qtrue) // gunner bots and NPCs each get their own gun: a weapon variant (SJE guns, ext_data/sje_weaponvariants.dat) of their weapon, the least used one; saber users never (0: the stock guns) (DH 2026-10-31)
 XCVAR_DEF(g_aiReload, "1", NULL, CVAR_ARCHIVE, qtrue) // gunner bots and NPCs count their shots and stop to reload when the clip is empty: reload anim + sound, NPCs duck or run to cover and call out (clip sizes from the weapon variants / the gun data) (DH 2026-10-31); 0 = the old endless fire

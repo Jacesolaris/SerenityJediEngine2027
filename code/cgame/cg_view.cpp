@@ -71,6 +71,277 @@ extern Vehicle_t* G_IsRidingVehicle(const gentity_t* pEnt);
 
 extern int g_crosshairSameEntTime;
 extern int g_crosshairEntNum;
+extern cvar_t* g_vehicleModernControls;
+extern cvar_t* g_speederTurnScale;
+extern cvar_t* g_fighterTurnScale;
+
+// (2026-12-14) The vehicle camera, the same in MP (cg_view.c). The vehicle's own camera (.veh cameraRange,
+// cameraVertOffset, cameraPitchOffset, cameraHorzOffset) stays the base, and on top of it:
+//  - cg_vehCamPreset 1: the player's camera preset - its range against the normal one (80 .. 90 = the vehicle's range),
+//    its height, pitch and side offset against the normal camera's; 0 = the vehicle's camera alone
+//  - cg_vehCamDistance (the "vehcam" command steps it): x the range, 0.5 .. 3
+//  - for the pilot (every vehicle with a speed, any controls): the chase camera pulls back and widens its view with speed,
+//    more in a boost, with a short kick when the speed jumps (a spring arm), a small shake in a boost and a lean into
+//    the vehicle's bank. cg_vehCamFx x all of it (0 = a still camera), cg_vehCamShake, cg_vehCamRoll (part of the bank).
+// Per type: x cameraRange further back at top speed, + at boost speed, + kick; then degrees wider the same way.
+// Walkers: none (slow, no boost).
+static constexpr float vehCamSpeederScales[6] = { 0.12f, 0.25f, 0.20f, 6.0f, 10.0f, 5.0f };
+static constexpr float vehCamAnimalScales[6] = { 0.08f, 0.15f, 0.12f, 4.0f, 8.0f, 3.0f };
+static constexpr float vehCamFighterScales[6] = { 0.10f, 0.25f, 0.20f, 4.0f, 10.0f, 5.0f };
+constexpr float VEH_CAM_SPEED_EASE = 0.45f; // s: about how long the camera takes to follow a change of speed
+constexpr float VEH_CAM_BOOST_EASE = 0.35f; // s: the same for the boost
+constexpr float VEH_CAM_ROLL_EASE = 0.2f; // s: the same for the lean
+static float vehCamSpeed = 0.0f, vehCamSpeedRate = 0.0f; // 0 .. 1: eased part of the top speed, and its rate (1/s)
+static float vehCamBoost = 0.0f, vehCamBoostRate = 0.0f; // 0 .. 1: eased part of the way from top to boost speed
+static float vehCamRoll = 0.0f, vehCamRollRate = 0.0f; // degrees: the eased lean
+static int vehCamTime = 0;
+
+// the vehicle the player rides, if it sets the camera (cameraOverride)
+static const Vehicle_t* CG_VehCamRide()
+{
+	if (!g_entities[0].client)
+	{
+		return nullptr;
+	}
+	const Vehicle_t* p_veh = G_IsRidingVehicle(&g_entities[0]);
+	if (!p_veh || !p_veh->m_pVehicleInfo || !p_veh->m_pVehicleInfo->cameraOverride || !p_veh->m_pParentEntity)
+	{
+		return nullptr;
+	}
+	return p_veh;
+}
+
+static const float* CG_VehCamScales(const vehicleInfo_t* info)
+{
+	switch (info->type)
+	{
+	case VH_SPEEDER:
+		return vehCamSpeederScales;
+	case VH_ANIMAL:
+		return vehCamAnimalScales;
+	case VH_FIGHTER:
+		return vehCamFighterScales;
+	default:
+		return nullptr;
+	}
+}
+
+// the speed effects' scales while the player pilots the vehicle, else none
+static const float* CG_VehCamPilotScales()
+{
+	const Vehicle_t* p_veh = CG_VehCamRide();
+	if (!p_veh || p_veh->m_pPilot != &g_entities[0])
+	{
+		return nullptr;
+	}
+	return CG_VehCamScales(p_veh->m_pVehicleInfo);
+}
+
+// a critically damped spring toward the target (no overshoot of its own); ease = about the time it takes
+static float CG_VehCamEase(const float cur, const float target, float* rate, const float ease, const float dt)
+{
+	const float omega = 2.0f / ease;
+	const float x = omega * dt;
+	const float e = 1.0f / (1.0f + x + 0.48f * x * x + 0.235f * x * x * x);
+	const float change = cur - target;
+	const float step = (*rate + omega * change) * dt;
+	*rate = (*rate - omega * step) * e;
+	return target + (change + step) * e;
+}
+
+static void CG_VehCamUpdate()
+{
+	if (cg.time == vehCamTime)
+	{
+		return;
+	}
+	const float dt = vehCamTime && cg.time > vehCamTime ? (cg.time - vehCamTime) * 0.001f : 0.0f;
+	vehCamTime = cg.time;
+	const Vehicle_t* p_veh = CG_VehCamRide();
+	float speed_frac = 0.0f, boost_frac = 0.0f, roll = 0.0f;
+	if (p_veh)
+	{
+		const vehicleInfo_t* info = p_veh->m_pVehicleInfo;
+		if (CG_VehCamPilotScales() && p_veh->m_pParentEntity->client)
+		{
+			const float speed = p_veh->m_pParentEntity->client->ps.speed;
+			if (info->speedMax > 0.0f)
+			{
+				speed_frac = Com_Clamp(0.0f, 1.0f, speed / info->speedMax);
+			}
+			if (info->turboSpeed > info->speedMax)
+			{
+				boost_frac = Com_Clamp(0.0f, 1.0f, (speed - info->speedMax) / (info->turboSpeed - info->speedMax));
+			}
+		}
+		// a part of the bank, by its sine: a ship on its side or upside down never turns the picture over
+		roll = cg_vehCamRoll.value * RAD2DEG(sinf(DEG2RAD(cg_entities[p_veh->m_pParentEntity->s.number].lerpAngles[ROLL])));
+	}
+	if (dt > 0.0f && dt < 0.5f)
+	{
+		vehCamSpeed = CG_VehCamEase(vehCamSpeed, speed_frac, &vehCamSpeedRate, VEH_CAM_SPEED_EASE, dt);
+		vehCamBoost = CG_VehCamEase(vehCamBoost, boost_frac, &vehCamBoostRate, VEH_CAM_BOOST_EASE, dt);
+		vehCamRoll = CG_VehCamEase(vehCamRoll, roll, &vehCamRollRate, VEH_CAM_ROLL_EASE, dt);
+	}
+	else
+	{
+		vehCamSpeed = speed_frac;
+		vehCamBoost = boost_frac;
+		vehCamRoll = roll;
+		vehCamSpeedRate = vehCamBoostRate = vehCamRollRate = 0.0f;
+	}
+}
+
+// the kick: from the springs' rate, so a jump of speed (a boost) pulls the camera out a little further at first
+static float CG_VehCamPunch()
+{
+	return Com_Clamp(-0.5f, 1.0f, (vehCamSpeedRate + vehCamBoostRate) * 0.5f);
+}
+
+static float CG_VehCamFxScale()
+{
+	return Com_Clamp(0.0f, 2.0f, cg_vehCamFx.value);
+}
+
+// how far the player's preset moves a vehicle's camera: by its range against a normal 80 (x 1 .. 3)
+static float CG_VehCamSizeScale(const Vehicle_t* p_veh)
+{
+	return Com_Clamp(1.0f, 3.0f, p_veh->m_pVehicleInfo->cameraRange / 80.0f);
+}
+
+// x the vehicle's camera range: the player's preset and vehcam distance, the pilot's speed
+static float CG_VehCamRangeScale()
+{
+	CG_VehCamUpdate();
+	if (!CG_VehCamRide())
+	{
+		return 1.0f;
+	}
+	float scale = Com_Clamp(0.5f, 3.0f, cg_vehCamDistance.value);
+	if (cg_vehCamPreset.integer)
+	{
+		// the preset's range against the normal one (80 .. 90 = x 1): Far 150 = x 1.36, Very Far 250 = x 1.85
+		const float range = cg_thirdPersonRange.value;
+		const float ratio = range > 90.0f ? range / 90.0f : range < 80.0f ? (range > 1.0f ? range / 80.0f : 0.0125f) : 1.0f;
+		scale *= Com_Clamp(0.5f, 2.5f, powf(ratio, 0.6f));
+	}
+	const float* k = CG_VehCamPilotScales();
+	if (k)
+	{
+		scale *= 1.0f + CG_VehCamFxScale() * (k[0] * vehCamSpeed + k[1] * vehCamBoost + k[2] * CG_VehCamPunch());
+	}
+	return scale;
+}
+
+// degrees wider for the pilot's speed
+static float CG_VehCamFov()
+{
+	CG_VehCamUpdate();
+	const float* k = CG_VehCamPilotScales();
+	if (!k)
+	{
+		return 0.0f;
+	}
+	return CG_VehCamFxScale() * (k[3] * vehCamSpeed + k[4] * vehCamBoost + k[5] * CG_VehCamPunch());
+}
+
+// the player's preset on the vehicle camera's height, side offset and pitch (cg_vehCamPreset)
+static float CG_VehCamVertAdd()
+{
+	const Vehicle_t* p_veh = CG_VehCamRide();
+	if (!p_veh || !cg_vehCamPreset.integer)
+	{
+		return 0.0f;
+	}
+	return Com_Clamp(-80.0f, 80.0f, (cg_thirdPersonVertOffset.value - 16.0f) * CG_VehCamSizeScale(p_veh));
+}
+
+static float CG_VehCamHorzAdd()
+{
+	const Vehicle_t* p_veh = CG_VehCamRide();
+	if (!p_veh || !cg_vehCamPreset.integer)
+	{
+		return 0.0f;
+	}
+	return Com_Clamp(-80.0f, 80.0f, cg_thirdPersonHorzOffset.value * CG_VehCamSizeScale(p_veh));
+}
+
+static float CG_VehCamPitchAdd()
+{
+	if (!CG_VehCamRide() || !cg_vehCamPreset.integer)
+	{
+		return 0.0f;
+	}
+	return Com_Clamp(-20.0f, 20.0f, cg_thirdPersonPitchOffset.value);
+}
+
+// about -1 .. 1 from three sines (6.8, 11.3, 18 Hz): no beat the eye picks up
+static float CG_VehCamWobble(const float t, const float seed)
+{
+	return 0.5f * sinf(t * 71.0f + seed) + 0.3f * sinf(t * 113.1f + seed * 2.3f) + 0.2f * sinf(t * 42.7f + seed * 0.7f);
+}
+
+// the lean into the bank and the boost's shake, on the final view angles (only the picture: the aim does not use them)
+static void CG_VehCamTilt(vec3_t angles)
+{
+	CG_VehCamUpdate();
+	const float fx = CG_VehCamFxScale();
+	if (!CG_VehCamRide() || fx <= 0.0f)
+	{
+		return;
+	}
+	angles[ROLL] += fx * vehCamRoll;
+	if (CG_VehCamPilotScales())
+	{
+		const float punch = CG_VehCamPunch();
+		const float amp = Com_Clamp(0.0f, 2.0f, cg_vehCamShake.value) * fx
+			* (0.25f * vehCamBoost + 0.6f * (punch > 0.0f ? punch : 0.0f)); // degrees
+		if (amp > 0.001f)
+		{
+			const float t = (cg.time % 100000) * 0.001f;
+			angles[PITCH] += amp * CG_VehCamWobble(t, 0.0f);
+			angles[YAW] += 0.6f * amp * CG_VehCamWobble(t, 1.7f);
+			angles[ROLL] += 1.2f * amp * CG_VehCamWobble(t, 3.1f);
+		}
+	}
+}
+
+// (2026-12-14) "vehcam": the vehicle camera's distance (cg_vehCamDistance) - steps normal, far, very far, close; or
+// "vehcam <0.5 .. 3>". For a key: bind <key> vehcam
+void CG_VehicleCam_f()
+{
+	static constexpr float steps[4] = { 1.0f, 1.35f, 1.75f, 0.8f };
+	static const char* names[4] = { "normal", "far", "very far", "close" };
+	float value;
+	if (cgi_Argc() > 1)
+	{
+		value = Com_Clamp(0.5f, 3.0f, static_cast<float>(atof(CG_Argv(1))));
+	}
+	else
+	{
+		int nearest = 0;
+		for (int i = 1; i < 4; i++)
+		{
+			if (fabsf(steps[i] - cg_vehCamDistance.value) < fabsf(steps[nearest] - cg_vehCamDistance.value))
+			{
+				nearest = i;
+			}
+		}
+		value = steps[(nearest + 1) % 4];
+	}
+	const char* name = "custom";
+	for (int i = 0; i < 4; i++)
+	{
+		if (fabsf(steps[i] - value) < 0.001f)
+		{
+			name = names[i];
+		}
+	}
+	cgi_Cvar_Set("cg_vehCamDistance", va("%.2f", value));
+	cgi_Cvar_Update(&cg_vehCamDistance); // (a second "vehcam" in the same frame steps on from here)
+	CG_Printf("Vehicle camera: %s (x%.2f)\n", name, value);
+	CG_CenterPrint(va("Vehicle camera: %s", name), static_cast<int>(SCREEN_HEIGHT * 0.3f));
+}
 
 /*
 =============================================================================
@@ -558,7 +829,8 @@ static void CG_CalcIdealThirdPersonViewTarget()
 	{
 		// Add in a vertical offset from the viewpoint, which puts the actual target above the head, regardless of angle.
 		VectorCopy(cameraFocusLoc, cameraIdealTarget);
-		cameraIdealTarget[2] += cg.overrides.thirdPersonVertOffset;
+		//(2026-12-14) + the player's camera preset in a vehicle (cg_vehCamPreset)
+		cameraIdealTarget[2] += cg.overrides.thirdPersonVertOffset + CG_VehCamVertAdd();
 	}
 	else if (cg.renderingThirdPerson && cg.predictedPlayerState.communicatingflags & (1 << CF_SABERLOCKING) && cg_saberLockCinematicCamera.integer && !CG_InCutscene())
 	{
@@ -647,7 +919,8 @@ static void CG_CalcIdealThirdPersonViewLocation()
 	// Override: explicit range
 	if (cg.overrides.active & CG_OVERRIDE_3RD_PERSON_RNG)
 	{
-		VectorMA(cameraIdealTarget, -cg.overrides.thirdPersonRange, camerafwd, cameraIdealLoc);
+		//(2026-12-14) a vehicle: x the player's preset and vehcam distance, the pilot's chase camera pulls back with speed
+		VectorMA(cameraIdealTarget, -cg.overrides.thirdPersonRange * CG_VehCamRangeScale(), camerafwd, cameraIdealLoc);
 	}
 	// Held by rancor
 	else if ((cg.snap->ps.eFlags & EF_HELD_BY_RANCOR) &&
@@ -1378,6 +1651,11 @@ static void CG_OffsetThirdPersonView()
 		cameraFocusAngles[YAW] =
 			cg_entities[g_entities[0].owner->s.number].lerpAngles[YAW];
 
+		if (!(cg.snap->ps.eFlags & EF_NODRAW))
+		{
+			//(2026-12-14) open vehicle: follow the interpolated view yaw rather than the vehicle's turning lag
+			cameraFocusAngles[YAW] = cg.predictedPlayerState.viewangles[YAW];
+		}
 		if (cg.overrides.active & CG_OVERRIDE_3RD_PERSON_ANG)
 		{
 			cameraFocusAngles[YAW] += cg.overrides.thirdPersonAngle;
@@ -1386,6 +1664,11 @@ static void CG_OffsetThirdPersonView()
 		{
 			cameraFocusAngles[YAW] += cg_thirdPersonAngle.value;
 		}
+		if (cg.overrides.active & CG_OVERRIDE_3RD_PERSON_POF)
+		{
+			cameraFocusAngles[PITCH] += cg.overrides.thirdPersonPitchOffset;
+		}
+		cameraFocusAngles[PITCH] += CG_VehCamPitchAdd();
 	}
 	// Dead
 	else if (cg.predictedPlayerState.stats[STAT_HEALTH] <= 0)
@@ -1520,6 +1803,11 @@ static void CG_OffsetThirdPersonView()
 	{
 		horz = cg.overrides.thirdPersonHorzOffset;
 	}
+	else if (CG_VehCamRide())
+	{
+		//(2026-12-14) a vehicle: its own side offset (.veh cameraHorzOffset) and the player's preset
+		horz = CG_VehCamRide()->m_pVehicleInfo->cameraHorzOffset + CG_VehCamHorzAdd();
+	}
 	else
 	{
 		horz = cg_thirdPersonHorzOffset.value;
@@ -1549,6 +1837,30 @@ static void CG_OffsetThirdPersonView()
 			// clear path — use desired location
 			VectorCopy(desiredCamLoc, cameraCurLoc);
 		}
+	}
+
+	// Pull the third-person camera back from open BSP space sealed off as outside the level.
+	if (!gi.inPVS(cameraCurLoc, cameraCurTarget) && gi.inPVS(cameraCurTarget, cameraCurTarget))
+	{
+		vec3_t in_level = {}, cut_off = {}, mid = {}, back = {};
+		VectorCopy(cameraCurTarget, in_level);
+		VectorCopy(cameraCurLoc, cut_off);
+		for (int i = 0; i < 10; i++)
+		{
+			VectorAdd(in_level, cut_off, mid);
+			VectorScale(mid, 0.5f, mid);
+			if (gi.inPVS(mid, cameraCurTarget))
+			{
+				VectorCopy(mid, in_level);
+			}
+			else
+			{
+				VectorCopy(mid, cut_off);
+			}
+		}
+		VectorSubtract(cameraCurTarget, in_level, back);
+		const float room = VectorNormalize(back);
+		VectorMA(in_level, room < CAMERA_SIZE ? room : static_cast<float>(CAMERA_SIZE), back, cameraCurLoc);
 	}
 
 	// Copy final camera position
@@ -2072,7 +2384,7 @@ static qboolean CG_CalcFov()
 		}
 		else
 		{
-			fov_x = cg_fov.value;
+			fov_x = cg_fov.value + CG_VehCamFov();
 		}
 		if (fov_x < 1)
 		{
@@ -2440,7 +2752,8 @@ static qboolean CG_CalcViewValues()
 		{
 			//riding it, not *inside* it
 			//let us look up & down
-			cg.refdefViewAngles[PITCH] = cg_entities[ps->clientNum].lerpAngles[PITCH] * 0.2f;
+			// (2026-12-14) fully, as MP (was * 0.2f: SP's camera followed the look up / down only by a fifth)
+			cg.refdefViewAngles[PITCH] = cg_entities[ps->clientNum].lerpAngles[PITCH];
 		}
 	}
 	else if (cg.snap->ps.viewEntity > 0 && cg.snap->ps.viewEntity < ENTITYNUM_WORLD)
@@ -2581,6 +2894,11 @@ static qboolean CG_CalcViewValues()
 		}
 	}
 
+	//(2026-12-14) a vehicle: the lean into its bank and the boost's shake (cg_vehCamFx, cg_vehCamRoll, cg_vehCamShake)
+	if (cg.renderingThirdPerson)
+	{
+		CG_VehCamTilt(cg.refdefViewAngles);
+	}
 	AnglesToAxis(cg.refdefViewAngles, cg.refdef.viewaxis);
 
 	if (cg.hyperspace)
@@ -3149,6 +3467,57 @@ void CG_DrawActiveFrame(const int serverTime, const stereoFrame_t stereoView)
 			cgi_Cvar_Set("cl_speederPilot", speederPilot ? "1" : "0");
 			lastSpeederPilot = speederPilot;
 		}
+
+		float rate = 0.0f;
+		int flags = 0;
+		if (g_vehicleModernControls && g_vehicleModernControls->integer && pilotVeh && pilotVeh->m_pPilot == &g_entities[0]
+			&& pilotVeh->m_pParentEntity && pilotVeh->m_pParentEntity->client && pilotVeh->m_pVehicleInfo)
+		{
+			const vehicleInfo_t* info = pilotVeh->m_pVehicleInfo;
+			const float speed = static_cast<float>(pilotVeh->m_pParentEntity->client->ps.speed);
+			const float speedMax = info->speedMax > 1.0f ? info->speedMax : 1.0f;
+			float topRate = 0.0f;
+			float slowFactor = 1.0f;
+			qboolean speedScaled = qfalse;
+			switch (info->type)
+			{
+			case VH_SPEEDER:
+				topRate = info->turningSpeed * 48.0f * (g_speederTurnScale ? g_speederTurnScale->value : 1.0f);
+				slowFactor = 2.0f;
+				speedScaled = qtrue;
+				break;
+			case VH_ANIMAL:
+				topRate = info->turningSpeed * 32.0f;
+				slowFactor = 1.5f;
+				speedScaled = qtrue;
+				break;
+			case VH_WALKER:
+				topRate = info->turningSpeed * 24.0f;
+				break;
+			case VH_FIGHTER:
+				if (g_fighterArcade && g_fighterArcade->integer)
+				{
+					topRate = info->turningSpeed * (g_fighterTurnScale ? g_fighterTurnScale->value : 1.0f) * 12.0f;
+					flags |= 2;
+				}
+				break;
+			default:
+				break;
+			}
+			if (info->turboSpeed > info->speedMax)
+			{
+				flags |= 1;
+			}
+			if (topRate > 0.0f)
+			{
+				float frac = fabsf(speed) / speedMax;
+				if (frac > 1.0f) frac = 1.0f;
+				rate = speedScaled ? topRate * (slowFactor + (1.0f - slowFactor) * frac) : topRate;
+				if (speedScaled && fabsf(speed) > speedMax) rate *= sqrtf(speedMax / fabsf(speed));
+				if (rate > 360.0f) rate = 360.0f;
+			}
+		}
+		cgi_Cvar_Set("cl_vehiclePilot", va("%.2f %d", rate, flags));
 	}
 
 	// the weapon / force wheel: the mouse turn moves its pointer (a slower turn while it is open)

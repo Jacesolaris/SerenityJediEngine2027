@@ -547,3 +547,125 @@ void CG_ParseEntitiesFromString(void)
 
 	cg.spawning = qfalse; // any future calls to CG_Spawn*() will be errors
 }
+
+/*
+===============================================================================
+The map's crates the server made things of (g_things.c, DH 2026-12-12): CS_MAP_STATICS lists them by their number in
+cgs.miscStaticModels (the server counts them as this file does), the entity each is now and their clip brushes -
+"<number>:<entity> <brush> ...;" each. They are drawn no more once their entity is (at once, none of the two was drawn
+till a snapshot brought the entity: the crate blinked out) and their brushes are out of this client's collision (its predicted
+movement would run into them). What the string has no more - a map_restart - comes back; and all of it when the
+client game ends (the collision map can outlive it).
+===============================================================================
+*/
+#define CG_STATIC_MOST_BRUSHES 8 // (as many as the server gives one, STATIC_MOST_BRUSHES in g_things.c)
+static byte cg_staticGone[MAX_STATIC_MODELS];
+static int cg_staticBrushes[MAX_STATIC_MODELS][CG_STATIC_MOST_BRUSHES];
+static int cg_staticNumBrushes[MAX_STATIC_MODELS];
+#define CG_STATIC_HIDE_LATEST 500 // ms: hidden by then, whether its entity came or not
+
+static void CG_MapStaticBrushes(const int number, const int contents)
+{
+	for (int b = 0; b < cg_staticNumBrushes[number]; b++)
+	{
+		if (trap->CM_BrushContents)
+		{
+			trap->CM_BrushContents(cg_staticBrushes[number][b], contents);
+		}
+	}
+}
+
+void CG_MapStaticsUpdate(void)
+{
+	static byte now[MAX_STATIC_MODELS];
+	static int now_brushes[MAX_STATIC_MODELS][CG_STATIC_MOST_BRUSHES];
+	static int now_num[MAX_STATIC_MODELS];
+	static int now_ent[MAX_STATIC_MODELS];
+	const char* s = CG_ConfigString(CS_MAP_STATICS);
+	memset(now, 0, sizeof now);
+	while (s && *s)
+	{
+		char* end = NULL;
+		const long number = strtol(s, &end, 10);
+		long entnum = -1;
+		int count = 0;
+		if (end == s)
+		{
+			break; // (not a number: the rest is not read)
+		}
+		s = end;
+		if (*s == ':')
+		{
+			entnum = strtol(s + 1, &end, 10);
+			s = end;
+		}
+		while (*s == ' ')
+		{
+			const long brush = strtol(s, &end, 10);
+			if (end == s)
+			{
+				break;
+			}
+			if (number >= 0 && number < MAX_STATIC_MODELS && count < CG_STATIC_MOST_BRUSHES)
+			{
+				now_brushes[number][count++] = (int)brush;
+			}
+			s = end;
+		}
+		if (number >= 0 && number < MAX_STATIC_MODELS)
+		{
+			now[number] = 1;
+			now_num[number] = count;
+			now_ent[number] = entnum >= 0 && entnum < MAX_GENTITIES ? (int)entnum : -1;
+		}
+		while (*s && *s != ';')
+		{
+			s++;
+		}
+		if (*s == ';')
+		{
+			s++;
+		}
+	}
+	for (int i = 0; i < MAX_STATIC_MODELS; i++)
+	{
+		if (cg_staticGone[i] && !now[i])
+		{
+			CG_MapStaticBrushes(i, -1); // (back as the map has them)
+			cg_staticGone[i] = 0;
+			if (i < cgs.numMiscStaticModels)
+			{
+				cgs.miscStaticModels[i].hidden = qfalse;
+				cgs.miscStaticModels[i].hideFor = 0;
+			}
+		}
+		else if (!cg_staticGone[i] && now[i])
+		{
+			cg_staticGone[i] = 1;
+			cg_staticNumBrushes[i] = now_num[i];
+			memcpy(cg_staticBrushes[i], now_brushes[i], sizeof cg_staticBrushes[i]);
+			CG_MapStaticBrushes(i, 0);
+			if (i < cgs.numMiscStaticModels && now_ent[i] >= 0)
+			{
+				cgs.miscStaticModels[i].hideFor = now_ent[i] + 1; // (cg_draw.c hides it when that is drawn)
+				cgs.miscStaticModels[i].hideBy = cg.time + CG_STATIC_HIDE_LATEST;
+			}
+			else if (i < cgs.numMiscStaticModels)
+			{
+				cgs.miscStaticModels[i].hidden = qtrue;
+			}
+		}
+	}
+}
+
+void CG_MapStaticsRestore(void)
+{
+	for (int i = 0; i < MAX_STATIC_MODELS; i++)
+	{
+		if (cg_staticGone[i])
+		{
+			CG_MapStaticBrushes(i, -1);
+			cg_staticGone[i] = 0;
+		}
+	}
+}

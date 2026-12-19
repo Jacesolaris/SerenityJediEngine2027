@@ -756,6 +756,10 @@ void SV_SpawnServer(char* server, const qboolean killBots, const ForceReload_e e
 	Cvar_Set("sv_referencedPaks", p);
 	p = FS_ReferencedPakNames();
 	Cvar_Set("sv_referencedPakNames", p);
+	// (2026-12-11) the game module has set com_outcast from the map name (G_InitGame): the clients take the sounds of
+	// that game (files.cpp FS_OutcastData)
+	Cvar_Set("sv_outcast", va("%i", Cvar_VariableIntegerValue("com_outcast")));
+
 
 	// save systeminfo and serverinfo strings
 	Q_strncpyz(sv_systemInfoBuffer, Cvar_InfoString_Big(CVAR_SYSTEMINFO), sizeof(sv_systemInfoBuffer));

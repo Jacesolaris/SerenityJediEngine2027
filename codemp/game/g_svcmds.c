@@ -1290,11 +1290,12 @@ static int svcmdcmp(const void* a, const void* b)
 
 extern void G_FighterTest_f(void); // (2026-10-13) g_vehicles.c, developer test (sv_cheats 1)
 
+extern void G_WP_AutoGridServer(float spacing, qboolean force);
+
 // "wp_autogrid <spacing> [force]": bot_wp_autogrid from the server console, for a dedicated server (ai_wpnav.c
 // G_WP_AutoGridServer; DH 2026-11-02, the bot routes of the campaign maps)
 static void Svcmd_WPAutoGrid_f(void)
 {
-	extern void G_WP_AutoGridServer(float spacing, qboolean force);
 	char arg[MAX_TOKEN_CHARS] = { 0 };
 
 	trap->Argv(1, arg, sizeof arg);

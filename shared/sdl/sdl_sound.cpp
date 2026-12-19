@@ -42,6 +42,18 @@ cvar_t* s_sdlMixSamps;
 /* The audio callback. All the magic happens here. */
 static int dmapos = 0;
 static int dmasize = 0;
+// (2026-12-16) the sound is mixed on the main thread, about 0.2 s ahead into a ring of about 0.37 s. When the main thread
+// stalled longer (a model, sound or menu loading), this callback went on round the ring and played the old sound again -
+// a stutter. Against that, every file read in SP cleared the whole ring first (FS_ReadFile), which cut the sound already
+// mixed ahead as well: each file loaded was a gap, even one read in a few milliseconds. Now the callback clears what it
+// has handed to the device: what was mixed ahead plays out over a short stall, and a long one is silent, not a stutter.
+// Kept while a video is recorded: SP's S_CaptureVideoAudio reads what was played out of the ring afterwards.
+static qboolean snd_keepPlayed = qfalse;
+
+void SNDDMA_KeepPlayed(const qboolean keep)
+{
+	snd_keepPlayed = keep;
+}
 
 /*
 ===============
@@ -75,6 +87,13 @@ static void SNDDMA_AudioCallback(void* userdata, Uint8* stream, const int len)
 	{
 		memcpy(stream + len1, dma.buffer, len2);
 		dmapos = len2 / (dma.samplebits / 8);
+	}
+	if (!snd_keepPlayed) // (played once: see snd_keepPlayed; MD9 2615d6d)
+	{
+		const int silence = dma.samplebits == 8 ? 0x80 : 0;
+		memset(dma.buffer + pos, silence, len1);
+		if (len2 > 0)
+			memset(dma.buffer, silence, len2);
 	}
 
 	if (dmapos >= dmasize)

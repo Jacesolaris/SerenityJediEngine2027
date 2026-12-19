@@ -1204,6 +1204,15 @@ static void RoQInterrupt(void)
 		return;
 	}
 
+	// a frame bigger than the buffer (a broken or out of step video: a frame size of 14 MB read from it crashed the
+	// engine on 2026-12-19, a menu video in the menu over a fast cutscene skip) ends the video, as a bad frame below does
+	if (cinTable[currentHandle].RoQFrameSize > sizeof cin.file - 8)
+	{
+		Com_DPrintf("RoQ: frame size %u too big, video stopped\n", cinTable[currentHandle].RoQFrameSize);
+		cinTable[currentHandle].status = FMV_EOF;
+		return;
+	}
+
 	FS_Read(cin.file,
 		cinTable[currentHandle].RoQFrameSize + 8,
 		cinTable[currentHandle].iFile);
@@ -1365,6 +1374,11 @@ redump:
 	}
 
 	framedata += cinTable[currentHandle].RoQFrameSize;
+	if (framedata < cin.file || framedata + 8 > cin.file + sizeof cin.file) // (the next frame's header is not in the buffer)
+	{
+		cinTable[currentHandle].status = FMV_EOF;
+		return;
+	}
 
 	cinTable[currentHandle].roq_id =
 		framedata[0] + framedata[1] * 256;
@@ -1378,7 +1392,7 @@ redump:
 	cinTable[currentHandle].roqF0 = (signed char)framedata[7];
 	cinTable[currentHandle].roqF1 = (signed char)framedata[6];
 
-	if (cinTable[currentHandle].RoQFrameSize > 65536 ||
+	if (cinTable[currentHandle].RoQFrameSize > sizeof cin.file - 8 || // (the next read is RoQFrameSize + 8 into cin.file)
 		cinTable[currentHandle].roq_id == 0x1084)
 	{
 		Com_DPrintf("roq_size>65536||roq_id==0x1084\n");

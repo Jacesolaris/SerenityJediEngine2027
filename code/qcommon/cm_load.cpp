@@ -76,6 +76,29 @@ void CM_InitBoxHull();
 void CM_FloodAreaConnections(clipMap_t& cm);
 
 clipMap_t SubBSP[MAX_SUB_BSP];
+
+int CM_BrushContents(const int brushNum, const int contents)
+{
+	if (!cmg.brushes || brushNum < 0 || brushNum >= cmg.numBrushes)
+	{
+		return -1;
+	}
+	cbrush_t* brush = &cmg.brushes[brushNum];
+	const int had = brush->contents;
+	if (contents >= 0)
+	{
+		brush->contents = contents;
+	}
+	else if (brush->shaderNum >= 0 && brush->shaderNum < cmg.numShaders)
+	{
+		brush->contents = cmg.shaders[brush->shaderNum].contentFlags; // (below 0: back to what the map has)
+		if (com_outcast && com_outcast->integer == 1 && cmg.shaders[brush->shaderNum].surfaceFlags & SURF_SLICK)
+		{
+			brush->contents &= ~CONTENTS_SOLID; // (as CMod_LoadBrushes)
+		}
+	}
+	return had;
+}
 int NumSubBSP = 0, TotalSubModels = 0;
 
 /*
@@ -720,6 +743,19 @@ static void CM_LoadMap_Actual(const char* name, const qboolean clientload, int* 
 		cm.checkcount++; // = 0;
 		memset(cm.areas, 0, cm.numAreas * sizeof * cm.areas);
 		memset(cm.areaPortals, 0, static_cast<unsigned long long>(cm.numAreas) * cm.numAreas * sizeof * cm.areaPortals);
+		// Restore BSP brush contents before rebuilding a same-map collision state.
+		for (int b = 0; b < cm.numBrushes; b++)
+		{
+			cbrush_t* brush = &cm.brushes[b];
+			if (brush->shaderNum >= 0 && brush->shaderNum < cm.numShaders)
+			{
+				brush->contents = cm.shaders[brush->shaderNum].contentFlags;
+				if (com_outcast && com_outcast->integer == 1 && (cm.shaders[brush->shaderNum].surfaceFlags & SURF_SLICK))
+				{
+					brush->contents &= ~CONTENTS_SOLID;
+				}
+			}
+		}
 	}
 	else
 	{

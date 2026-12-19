@@ -37,6 +37,9 @@ clipHandle_t CM_TempBoxModel(const vec3_t mins, const vec3_t maxs); //, const in
 int CM_ModelContents(clipHandle_t model, int sub_bsp_index);
 
 int CM_NumInlineModels();
+// a brush of the world: its contents set to 'contents' (a thing the map put down is taken out of the world: the game moves it
+// from now on - g_things.cpp, misc_model_static), or with 'contents' below 0 back to the map's; the contents it had, -1: no such brush
+int CM_BrushContents(int brushNum, int contents);
 char* CM_EntityString();
 char* CM_SubBSPEntityString(int index);
 int CM_LoadSubBSP(const char* name, qboolean clientload);

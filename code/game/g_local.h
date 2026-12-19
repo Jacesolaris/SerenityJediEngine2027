@@ -397,6 +397,8 @@ extern cvar_t* g_saberTargetLock;
 extern int g_saberTargetLockEnt; // g_active.cpp: the enemy the block target lock holds (ENTITYNUM_NONE when none), for the crosshair marker
 extern cvar_t* g_vehicleTargetLock;
 extern int g_vehicleTargetLockEnt; // g_active.cpp: the enemy the vehicle target lock holds (ENTITYNUM_NONE when none), for the crosshair marker
+extern cvar_t* g_gunTargetLock;
+extern int g_gunTargetLockEnt; // g_active.cpp: the enemy the gun target lock holds (ENTITYNUM_NONE when none), for the crosshair marker
 extern cvar_t* g_obstacleClimb; // NPC_move.cpp
 extern cvar_t* g_squadAdvancers;
 extern cvar_t* g_squadDebug;

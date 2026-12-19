@@ -400,6 +400,79 @@ static qboolean BG_ParseLiteralSilent(const char** data, const char* string)
 	return qfalse;
 }
 
+static int BG_ParseSaberColorCode(const char* p, float* color)
+{
+	char c = *p++;
+	if ((c >= 'a' && c < 'u') || (c >= 'A' && c < 'U'))
+	{
+		const int deg = ((c | 32) - 'a') * 360 / 24;
+		const float angle = DEG2RAD(deg % 120);
+		const float v = (cos(angle) / cos(M_PI / 3 - angle) + 1) / 3;
+		if (deg <= 120)
+		{
+			color[0] = v;
+			color[1] = 1 - v;
+			color[2] = 0;
+		}
+		else if (deg <= 240)
+		{
+			color[0] = 0;
+			color[1] = v;
+			color[2] = 1 - v;
+		}
+		else
+		{
+			color[0] = 1 - v;
+			color[1] = 0;
+			color[2] = v;
+		}
+		return 1;
+	}
+	if ((c >= 'u' && c <= 'z') || (c >= 'U' && c <= 'Z'))
+	{
+		int val = 0;
+		if (strlen(p) < 6)
+		{
+			color[0] = color[1] = color[2] = 1.0f;
+			return 1;
+		}
+		for (int i = 0; i < 6; i++)
+		{
+			const char hex = p[i];
+			int readHex;
+			if (hex >= '0' && hex <= '9')
+			{
+				readHex = hex - '0';
+			}
+			else if (hex >= 'a' && hex <= 'f')
+			{
+				readHex = 0xa + hex - 'a';
+			}
+			else if (hex >= 'A' && hex <= 'F')
+			{
+				readHex = 0xa + hex - 'A';
+			}
+			else
+			{
+				color[0] = color[1] = color[2] = 1.0f;
+				return 1;
+			}
+			if (i & 1)
+			{
+				val |= readHex;
+				color[i >> 1] = val * (1 / 255.0f);
+			}
+			else
+			{
+				val = readHex << 4;
+			}
+		}
+		return 7;
+	}
+	color[0] = color[1] = color[2] = 1.0f;
+	return 0;
+}
+
 saber_colors_t TranslateSaberColor(const char* name)
 {
 	if (!Q_stricmp(name, "red"))
@@ -454,7 +527,24 @@ saber_colors_t TranslateSaberColor(const char* name)
 	{
 		return Q_irand(SABER_ORANGE, SABER_PURPLE);
 	}
-	return SABER_BLUE;
+	if (!Q_stricmp(name, "custom"))
+	{
+		return SABER_CUSTOM;
+	}
+	if (!Q_stricmp(name, "prequel_random"))
+	{
+		return Q_irand(SABER_GREEN, SABER_BLUE);
+	}
+	{
+		float colors[3] = { 0 };
+		int packed[3];
+		BG_ParseSaberColorCode(name, colors);
+		for (int i = 0; i < 3; i++)
+		{
+			packed[i] = (int)(colors[i] * 255);
+		}
+		return (saber_colors_t)(packed[0] + (packed[1] << 8) + (packed[2] << 16) + (1 << 24));
+	}
 }
 
 const char* SaberColorToString(const saber_colors_t color)
@@ -3322,30 +3412,21 @@ static void WP_SaberSetColor(saberInfo_t* sabers, const int saberNum, const int 
 
 static char bgSaberParseTBuffer[MAX_SABER_DATA_SIZE];
 
-void WP_SaberLoadParms()
+static void WP_SaberLoadFolder(const char* folder, int* totallen_out)
 {
 	int saberExtFNLen = 0;
-	char saberExtensionListBuf[2048] = { 0 }; //	The list of file names read in
+	char saberExtensionListBuf[2048] = { 0 };
 	fileHandle_t f = 0;
-
 	int len = 0;
-
-	//remember where to store the next one
-	int totallen = len;
+	int totallen = *totallen_out;
 	char* marker = saberParms + totallen;
-	*marker = 0;
 
-	//now load in the extra .sab extensions
-	const int fileCnt = trap->FS_GetFileList("ext_data/sabers", ".sab", saberExtensionListBuf,
-		sizeof saberExtensionListBuf);
-
+	const int fileCnt = trap->FS_GetFileList(folder, ".sab", saberExtensionListBuf, sizeof saberExtensionListBuf);
 	char* holdChar = saberExtensionListBuf;
 	for (int i = 0; i < fileCnt; i++, holdChar += saberExtFNLen + 1)
 	{
 		saberExtFNLen = strlen(holdChar);
-
-		len = trap->FS_Open(va("ext_data/sabers/%s", holdChar), &f, FS_READ);
-
+		len = trap->FS_Open(va("%s/%s", folder, holdChar), &f, FS_READ);
 		if (!f)
 		{
 			Com_Printf("WP_SaberLoadParms: error reading file: %s\n", holdChar);
@@ -3368,20 +3449,89 @@ void WP_SaberLoadParms()
 
 		trap->FS_Read(bgSaberParseTBuffer, len, f);
 		bgSaberParseTBuffer[len] = 0;
-
 		len = COM_Compress(bgSaberParseTBuffer);
-
 		Q_strcat(marker, MAX_SABER_DATA_SIZE - totallen, bgSaberParseTBuffer);
 		trap->FS_Close(f);
-
-		//get around the stupid problem of not having an endline at the bottom
-		//of a sab file -rww
 		Q_strcat(marker, MAX_SABER_DATA_SIZE - totallen, "\n");
 		len++;
-
 		totallen += len;
 		marker = saberParms + totallen;
 	}
+	*totallen_out = totallen;
+}
+
+//static char bgSaberParseTBuffer[MAX_SABER_DATA_SIZE];
+//
+//void WP_SaberLoadParms()
+//{
+//	int saberExtFNLen = 0;
+//	char saberExtensionListBuf[2048] = { 0 }; //	The list of file names read in
+//	fileHandle_t f = 0;
+//
+//	int len = 0;
+//
+//	//remember where to store the next one
+//	int totallen = len;
+//	char* marker = saberParms + totallen;
+//	*marker = 0;
+//
+//	//now load in the extra .sab extensions
+//	const int fileCnt = trap->FS_GetFileList("ext_data/sabers", ".sab", saberExtensionListBuf,
+//		sizeof saberExtensionListBuf);
+//
+//	char* holdChar = saberExtensionListBuf;
+//	for (int i = 0; i < fileCnt; i++, holdChar += saberExtFNLen + 1)
+//	{
+//		saberExtFNLen = strlen(holdChar);
+//
+//		len = trap->FS_Open(va("ext_data/sabers/%s", holdChar), &f, FS_READ);
+//
+//		if (!f)
+//		{
+//			Com_Printf("WP_SaberLoadParms: error reading file: %s\n", holdChar);
+//			continue;
+//		}
+//
+//		if (totallen + len + 1 >= MAX_SABER_DATA_SIZE)
+//		{
+//			trap->FS_Close(f);
+//#ifdef UI_BUILD
+//			Com_Error(ERR_FATAL,
+//				"WP_SaberLoadParms: Saber extensions (*.sab) are too large!\nRan out of space before reading %s",
+//				holdChar);
+//#else
+//			Com_Error(ERR_DROP,
+//				"WP_SaberLoadParms: Saber extensions (*.sab) are too large!\nRan out of space before reading %s",
+//				holdChar);
+//#endif
+//		}
+//
+//		trap->FS_Read(bgSaberParseTBuffer, len, f);
+//		bgSaberParseTBuffer[len] = 0;
+//
+//		len = COM_Compress(bgSaberParseTBuffer);
+//
+//		Q_strcat(marker, MAX_SABER_DATA_SIZE - totallen, bgSaberParseTBuffer);
+//		trap->FS_Close(f);
+//
+//		//get around the stupid problem of not having an endline at the bottom
+//		//of a sab file -rww
+//		Q_strcat(marker, MAX_SABER_DATA_SIZE - totallen, "\n");
+//		len++;
+//
+//		totallen += len;
+//		marker = saberParms + totallen;
+//	}
+//}
+
+void WP_SaberLoadParms()
+{
+	int totallen = 0;
+	saberParms[0] = 0;
+	WP_SaberLoadFolder("ext_data/sabers", &totallen);
+#ifndef UI_BUILD
+	WP_SaberLoadFolder("ext_data/sabers", &totallen);
+#endif
 }
 
 #ifdef UI_BUILD

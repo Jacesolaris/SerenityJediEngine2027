@@ -2523,6 +2523,9 @@ static void C_LevelLoadEnd(void)
 	ri.S_RestartMusic();
 }
 
+void RE_WorldSurfacesApart(const int* surfaces, int count); // tr_world.cpp: the map's crates of brushes (C++ names: not in
+void RE_HideWorldSurface(int surface, qboolean hide); // the extern "C" block below)
+
 /*
 @@@@@@@@@@@@@@@@@@@@@
 GetRefAPI
@@ -2617,6 +2620,8 @@ extern "C" {
 		re.IsOutside = R_IsOutside;
 		re.GetChanceOfSaberFizz = R_GetChanceOfSaberFizz;
 		re.IsShaking = R_IsShaking;
+		re.WorldSurfacesApart = RE_WorldSurfacesApart;
+		re.HideWorldSurface = RE_HideWorldSurface;
 		re.AddWeatherZone = stub_RE_AddWeatherZone;
 		re.WorldEffectCommand = RE_WorldEffectCommand;
 		re.RegisterMedia_LevelLoadBegin = C_LevelLoadBegin;

@@ -31,7 +31,10 @@ qboolean g_bCollidableRoffs = qfalse;
 extern void Q3_TaskIDComplete(gentity_t* ent, taskID_t taskType);
 extern void TieBomberThink(gentity_t* self);
 
-static void G_RoffNotetrackCallback(const gentity_t* cent, const char* notetrack)
+void G_Roffs(gentity_t* ent);
+
+// a ROFF's note at its frame (as SP g_roff.cpp): effect, sound, USE (a script), loop rof / loop sfx
+static void G_RoffNotetrackCallback(gentity_t* cent, const char* notetrack)
 {
 	int i = 0, r = 0;
 	char type[256] = { 0 };
@@ -252,11 +255,70 @@ static void G_RoffNotetrackCallback(const gentity_t* cent, const char* notetrack
 			G_PlayEffect(objectID, useOrigin, useAngles);
 		}
 	}
-	/*else if (strcmp(type, "sound") == 0)
+	else if (strcmp(type, "sound") == 0)
 	{
-		objectID = G_SoundIndex(argument);
-		cgi_S_StartSound(cent->s.pos.trBase, cent->s.number, CHAN_BODY, objectID);
-	}*/
+		// (2026-12-17, as SP) e.g. "sound sound/vehicles/tie/flyby2.mp3"
+		G_Sound(cent, CHAN_BODY, G_SoundIndex(argument));
+	}
+	else if (strcmp(type, "USE") == 0)
+	{
+		// (as SP) run a script, e.g. "USE shuttlemap/shuttletakeoff" (the game's script folder, G_ScriptFileName)
+		trap->ICARUS_RunScript((sharedEntity_t*)cent, G_ScriptFileName(argument));
+	}
+	else if (strcmp(type, "loop") == 0)
+	{
+		if (strcmp(argument, "rof") == 0)
+		{
+			if (strcmp(addlArg, "absolute") == 0)
+			{
+				VectorClear(cent->pos1);
+				VectorClear(cent->pos2);
+				VectorClear(cent->r.currentOrigin);
+				VectorClear(cent->r.currentAngles);
+				VectorClear(cent->s.pos.trBase);
+				VectorClear(cent->s.apos.trBase);
+				VectorClear(cent->s.origin2);
+				VectorClear(cent->s.angles2);
+			}
+			else if (strcmp(addlArg, "relative") == 0)
+			{
+				VectorCopy(cent->s.origin2, cent->s.pos.trBase);
+				VectorCopy(cent->s.origin2, cent->r.currentOrigin);
+				VectorCopy(cent->s.angles2, cent->s.apos.trBase);
+				VectorCopy(cent->s.angles2, cent->r.currentAngles);
+			}
+			else
+			{
+				Com_sprintf(errMsg, sizeof errMsg, "Invalid additional argument <%s> for type 'loop rof'", addlArg);
+				goto functionend;
+			}
+			// the ROFF again from its start: G_Roffs counts on from here to frame 0 (it is in this frame's play)
+			cent->roff_ctr = -1;
+			trap->LinkEntity((sharedEntity_t*)cent);
+		}
+		else if (strcmp(argument, "sfx") == 0)
+		{
+			if (strstr(addlArg, "kill"))
+			{
+				cent->s.loopSound = 0;
+			}
+			else if (strstr(addlArg, "sound"))
+			{
+				cent->s.loopSound = G_SoundIndex(addlArg);
+				cent->s.loopIsSoundset = qfalse;
+			}
+			else
+			{
+				Com_sprintf(errMsg, sizeof errMsg, "Invalid additional argument <%s> for type 'loop sfx'", addlArg);
+				goto functionend;
+			}
+		}
+		else
+		{
+			Com_sprintf(errMsg, sizeof errMsg, "Invalid argument <%s> for type 'loop' notetrack.", argument);
+			goto functionend;
+		}
+	}
 	//else if ...
 	else
 	{
@@ -382,9 +444,28 @@ static qboolean G_InitRoff(char* file, unsigned char* data)
 				roffs[num_roffs].NumData++;
 			}
 
-			if (hdr->mNumNotes)
+			// the notes (null terminated strings) follow all of the file's frames (2026-12-17, as SP: they were left out
+			// with a "not implemented" warning - the intros' fly-by sounds, effects and scripts never came)
+			roffs[num_roffs].mNumNoteTracks = 0;
+			if (hdr->mNumNotes > 0)
 			{
-				Com_Printf(S_COLOR_RED"NoteTracks for ROFFs not implimented\n");
+				const char* p = (const char*)&roff_data[hdr->mCount];
+				const char* end = (const char*)data + ROFF_INFO_SIZENEW;
+				int n;
+
+				for (n = 0; n < hdr->mNumNotes && n < MAXNOTETRACKSNEW && p < end; n++)
+				{
+					const size_t left = (size_t)(end - p);
+					const size_t len = strnlen(p, left);
+					Q_strncpyz(roffs[num_roffs].mNoteTrackIndexes[n], p, NOTETRACKSSIZENEW);
+					roffs[num_roffs].mNumNoteTracks = n + 1;
+					p += len + 1;
+				}
+				if (hdr->mNumNotes > MAXNOTETRACKSNEW)
+				{
+					Com_Printf(S_COLOR_YELLOW "ROFF file: %s has %d notes, the first %d are kept\n", file, hdr->mNumNotes,
+						MAXNOTETRACKSNEW);
+				}
 			}
 			return qtrue;
 		}
@@ -516,13 +597,16 @@ void G_Roffs(gentity_t* ent)
 		VectorCopy(data->origin_delta, org);
 		VectorCopy(data->rotate_delta, ang);
 
-		// Safely access note track index: valid start note, within bounds, and table exists
-		if (data->mStartNote >= 0 &&
-			data->mNumNotes > 0 &&
-			roff->mNoteTrackIndexes &&
-			data->mStartNote < data->mNumNotes)
+		// all of this frame's notes, as SP (it played the first only, and only where mStartNote < mNumNotes)
+		if (data->mStartNote >= 0)
 		{
-			G_RoffNotetrackCallback(ent, roff->mNoteTrackIndexes[data->mStartNote]);
+			for (int n = 0; n < data->mNumNotes; n++)
+			{
+				if (data->mStartNote + n < roff->mNumNoteTracks)
+				{
+					G_RoffNotetrackCallback(ent, roff->mNoteTrackIndexes[data->mStartNote + n]);
+				}
+			}
 		}
 	}
 	else

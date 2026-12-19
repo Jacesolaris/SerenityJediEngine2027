@@ -700,7 +700,7 @@ void G_SetEnemy(gentity_t* self, gentity_t* enemy)
 		if (Q_stricmp("STCommander", self->NPC_type) != 0 && Q_stricmp("ImpCommander", self->NPC_type) != 0)
 		{
 			//special enemies exception
-			if (!(self->client->ps.eFlags & EF_FORCE_GRIPPED) && !(self->client->ps.eFlags & EF_FORCE_GRABBED))
+			if (!(self->client->ps.eFlags & EF_FORCE_GRIPPED) && !(self->client->ps.eFlags & EF_FORCE_GRASPED))
 			{
 				//gripped people can't call for help
 				G_AngerAlert(self);
@@ -5169,6 +5169,8 @@ float NPC_MaxDistSquaredForWeapon(void)
 	}
 }
 
+extern qboolean G_IsForceProjection(const gentity_t * ent); // w_force.c
+
 //This replaces ValidEnemy.
 qboolean G_ValidEnemy(const gentity_t* self, const gentity_t* enemy)
 {
@@ -5215,7 +5217,6 @@ qboolean G_ValidEnemy(const gentity_t* self, const gentity_t* enemy)
 	{
 		return qfalse;
 	}
-	extern qboolean G_IsForceProjection(const gentity_t * ent); // w_force.c
 	if (enemy->client && self->client->leader && self->client->leader->client && enemy->s.number < MAX_CLIENTS
 		&& level.gametype >= GT_TEAM && G_IsForceProjection(self) && OnSameTeam(self->client->leader, enemy))
 	{

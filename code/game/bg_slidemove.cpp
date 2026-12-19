@@ -64,7 +64,7 @@ qboolean PM_SlideMove(const float gravity)
 			|| pm->ps->groundEntityNum != ENTITYNUM_NONE //in air
 			&& PM_InSpecialJump(pm->ps->legsAnim) //in a special jump
 			&& !(pm->ps->eFlags & EF_FORCE_GRIPPED) //not being gripped
-			&& !(pm->ps->eFlags & EF_FORCE_GRABBED) //not being gripped
+			&& !(pm->ps->eFlags & EF_FORCE_GRASPED) //not being gripped
 			&& !(pm->ps->pm_flags & PMF_TIME_KNOCKBACK)
 			&& pm->gent
 			&& pm->gent->forcePushTime < level.time) //not being pushed
@@ -92,7 +92,7 @@ qboolean PM_SlideMove(const float gravity)
 	if (gravity)
 	{
 		if (!(pm->ps->eFlags & EF_FORCE_GRIPPED) && !(pm->ps->eFlags & EF_FORCE_DRAINED) && !(pm->ps->eFlags &
-			EF_FORCE_GRABBED))
+			EF_FORCE_GRASPED))
 		{
 			end_velocity[2] -= pm->ps->gravity * pml.frametime * gravity;
 		}

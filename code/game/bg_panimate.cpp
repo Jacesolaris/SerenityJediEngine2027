@@ -6584,6 +6584,15 @@ static int PM_RightFootStepFrame(const gentity_t* gent, const int first, const i
 static int pm_legsBlendEnd[MAX_GENTITIES];
 static int pm_torsoBlendEnd[MAX_GENTITIES];
 
+// Modern ledge grab, the mantle (bg_pmove.cpp PM_CheckMantle): the pull up is entered part way through its clip. Set
+// to 0..1 around the PM_SetAnim call, the anim starts that far through; -1 (always, but for that call): from its start.
+float pm_setAnimStartQ = -1.0f;
+
+extern qboolean BG_InDeathAnim(int anim);
+extern qboolean BG_LedgePullAnim(int anim);
+extern qboolean BG_LedgeSetClimbAnim(int anim);
+extern int BG_LedgeSetBlend(int old_anim, int new_anim);
+
 void PM_SetAnimFinal(int* torso_anim, int* legs_anim, const int setAnimParts, int anim, const int setAnimFlags,
 	int* torso_anim_timer,
 	int* legs_anim_timer, gentity_t* gent, int blendTime) // default blendTime=350
@@ -6678,7 +6687,6 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim, const int setAnimParts, in
 	PM_SaberStartTransAnim(gent->client->ps.saberAnimLevel, anim, &time_scale_mod, gent, gent->userInt3);
 
 	// dying in water: the death anim plays 25% slower, then the body ragdolls and floats (DH 2026-10-25)
-	extern qboolean BG_InDeathAnim(int anim);
 	if (gent->health <= 0 && gent->waterlevel >= 2 && BG_InDeathAnim(anim))
 	{
 		time_scale_mod *= 0.75f;
@@ -6705,6 +6713,22 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim, const int setAnimParts, in
 	int anim_flags = cur_anim.loopFrames != -1 ? BONE_ANIM_OVERRIDE_LOOP : BONE_ANIM_OVERRIDE_FREEZE;
 	int anim_start = cur_anim.firstFrame;
 	int anim_end = cur_anim.firstFrame + animations[anim].numFrames;
+
+	// modern ledge grab: the pull up's last frame is drawn where the next stand pose is (cg_players.cpp
+	// CG_LedgeClimbOffset), a blend from it would slide the body back over the ledge (MD9 f0b67d6 / 47294ae)
+	extern cvar_t* g_ledgeGrabModern;
+	// (a climb of the two ledge sets ends on its origin, crouched or standing: that one blends)
+	if (g_ledgeGrabModern && g_ledgeGrabModern->integer && setAnimParts & SETANIM_LEGS && BG_LedgePullAnim(*legs_anim)
+		&& !BG_LedgeSetClimbAnim(*legs_anim) && !BG_LedgePullAnim(anim))
+	{
+		blendTime = 0;
+	}
+	// the two ledge sets: longer blends where 100 msec show a jump (the old grab's end to the WALL hang pose, the FREE
+	// set's clips, out of a climb)
+	if (setAnimParts & SETANIM_LEGS && blendTime > 0 && BG_LedgeSetBlend(*legs_anim, anim) > blendTime)
+	{
+		blendTime = BG_LedgeSetBlend(*legs_anim, anim);
+	}
 
 	// If We Have A Blend Timer, Add The Blend Flag
 	//----------------------------------------------
@@ -6969,6 +6993,16 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim, const int setAnimParts, in
 			body_play && tors_play ? "BOTH" : body_play ? "LEGS" : "TORSO", anim, animTable[anim].name);
 	}
 #endif
+
+	// the mantle: this anim starts part way through its clip (pm_setAnimStartQ)
+	if (pm_setAnimStartQ >= 0.0f)
+	{
+		if (animSpeed > 0.0f && anim_end - anim_start > 1)
+		{
+			anim_current = static_cast<float>(anim_start) + pm_setAnimStartQ * static_cast<float>(anim_end - anim_start - 1);
+		}
+		pm_setAnimStartQ = -1.0f;
+	}
 
 	bool tors_blend_running = false, legs_blend_running = false;
 	// PLAY ON THE TORSO
@@ -8219,6 +8253,12 @@ void PM_TorsoAnimation()
 	if (PM_InKnockDown(pm->ps) || PM_InRoll(pm->ps))
 	{
 		//in knockdown
+		return;
+	}
+
+	if (pm->ps->pm_flags & PMF_STUCK_TO_WALL && PM_InLedgeMove(pm->ps->legsAnim) && PM_InLedgeMove(pm->ps->torsoAnim))
+	{
+		// on a ledge with a gun in his hand (the mantle keeps it): its ready and aim poses stay off the ledge clip
 		return;
 	}
 

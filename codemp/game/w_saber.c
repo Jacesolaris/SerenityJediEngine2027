@@ -32,10 +32,13 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 /// /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////// ///
 
 #include "g_local.h"
+#include "g_things.h"
 #include "bg_local.h"
 #include "w_saber.h"
 #include "ai_main.h"
 extern qboolean WP_SaberLockChance(qboolean fake_lock);
+extern qboolean BG_VehicleModern(const Vehicle_t* p_veh); // (2026-12-12) g_vehicleModernControls (SpeederNPC.c)
+extern float BG_WalkerHeadYaw(const vehicleInfo_t* info, float viewYaw, float bodyYaw); // (WalkerNPC.c)
 extern void G_SaberSliceSetHit(const gentity_t* victim, const vec3_t point, const vec3_t swing_dir, const vec3_t blade_dir);
 #include <string.h>
 #include <qcommon\q_platform.h>
@@ -460,6 +463,7 @@ void BG_ReduceSaberMishapLevel(playerState_t* ps)
 		}
 	}
 
+
 	// If somehow below NONE, clamp
 	ps->saberFatigueChainCount = MISHAPLEVEL_NONE;
 }
@@ -627,7 +631,7 @@ static QINLINE int g_saber_attack_power(gentity_t* ent, const qboolean attacking
 #ifndef FINAL_BUILD
 		if (g_saberDebugPrint.integer > 1)
 		{
-			Com_Printf("Client %i: ATT STR: %i\n", ent->s.number, baseLevel);
+			Com_Printf("Client %i: ATT STR: %i\n", ent->s.number, base_level);
 		}
 #endif
 	}
@@ -1466,6 +1470,13 @@ static QINLINE void G_G2PlayerAngles(gentity_t* ent, matrix3_t legs, vec3_t legs
 
 		VectorCopy(ent->client->ps.viewangles, look_angles);
 		look_angles[YAW] = look_angles[ROLL] = 0;
+		if (BG_VehicleModern(ent->m_pVehicle) && ent->m_pVehicle->m_pPilot && ent->m_pVehicle->m_pPilot->playerState)
+		{
+			//(2026-12-12) g_vehicleModernControls: the head also turns toward the pilot's view, as far as lookYaw - the
+			//muzzles go with it (WalkerNPC.c; the cgame turns the head it draws the same way, cg_players.c)
+			look_angles[YAW] = BG_WalkerHeadYaw(ent->m_pVehicle->m_pVehicleInfo,
+				ent->m_pVehicle->m_pPilot->playerState->viewangles[YAW], ent->client->ps.viewangles[YAW]);
+		}
 
 		BG_G2ATSTAngles(ent->ghoul2, level.time, look_angles);
 	}
@@ -2976,34 +2987,6 @@ int WP_SaberBlockCost(gentity_t* defender, const gentity_t* attacker, vec3_t hit
 			saber_block_cost += 2.0f;
 		}
 
-		// Defender movement / stance modifiers
-		if (defender->client->ps.weapon == WP_SABER)
-		{
-			// Force speed active
-			if ((defender->client->ps.fd.forcePowersActive & (1 << FP_SPEED)) != 0)
-			{
-				saber_block_cost += 10.0f;
-			}
-
-			// Running
-			if (PM_RunningAnim(defender->client->ps.legsAnim))
-			{
-				saber_block_cost += 5.0f;
-			}
-
-			// Airborne
-			if (defender->client->ps.groundEntityNum == ENTITYNUM_NONE)
-			{
-				saber_block_cost += 10.0f;
-			}
-
-			// Walking + moving
-			if (WalkCheck(defender) && IsMoving(defender))
-			{
-				saber_block_cost += 2.0f;
-			}
-		}
-
 		//===========================================================
 		// Projectile weapon‑specific logic
 		//===========================================================
@@ -3102,6 +3085,27 @@ int WP_SaberBlockCost(gentity_t* defender, const gentity_t* attacker, vec3_t hit
 			if (defender->client->ps.saberAnimLevel == SS_FAST)
 			{
 				saber_block_cost -= 1.0f;
+			}
+		}
+
+		// Defender movement / stance modifiers, applied after weapon-specific cost selection.
+		if (defender->client->ps.weapon == WP_SABER)
+		{
+			if (defender->client->ps.fd.forcePowersActive & (1 << FP_SPEED))
+			{
+				saber_block_cost += 10.0f;
+			}
+			if (PM_RunningAnim(defender->client->ps.legsAnim))
+			{
+				saber_block_cost += 5.0f;
+			}
+			if (defender->client->ps.groundEntityNum == ENTITYNUM_NONE)
+			{
+				saber_block_cost += 10.0f;
+			}
+			if (WalkCheck(defender) && IsMoving(defender))
+			{
+				saber_block_cost += 2.0f;
 			}
 		}
 	}
@@ -3772,6 +3776,44 @@ int wp_player_must_dodge(const gentity_t* self, const gentity_t* shooter)
 	}
 
 	return qtrue;
+}
+
+// Beam weapons use the SP rule: NPCs with a ready saber block without a block key; players must hold block.
+int WP_SaberMustDisruptorBlock(gentity_t* self, const gentity_t* atk, const qboolean check_b_box_block, vec3_t point,
+	const int rSaberNum, const int rBladeNum)
+{
+	const qboolean computer = self && self->client && ((self->s.number >= MAX_CLIENTS && !G_ControlledByPlayer(self))
+		|| (self->r.svFlags & SVF_BOT)) ? qtrue : qfalse;
+	const qboolean saber_ready = self && self->client && self->client->ps.weapon == WP_SABER
+		&& !BG_SabersOff(&self->client->ps) && !self->client->ps.saberInFlight ? qtrue : qfalse;
+
+	if (!self || !self->client || !atk)
+	{
+		return 0;
+	}
+	if (atk->s.eType == ET_MISSILE
+		&& (atk->s.weapon == WP_ROCKET_LAUNCHER || atk->s.weapon == WP_THERMAL
+			|| atk->s.weapon == WP_TRIP_MINE || atk->s.weapon == WP_DET_PACK
+			|| atk->methodOfDeath == MOD_CONC || atk->methodOfDeath == MOD_CONC_ALT
+			|| atk->methodOfDeath == MOD_REPEATER_ALT || atk->methodOfDeath == MOD_FLECHETTE_ALT_SPLASH))
+	{
+		return 0;
+	}
+	if (!(self->client->ps.ManualBlockingFlags & (1 << MBF_HOLDINGBLOCK)))
+	{
+		return computer && saber_ready ? 1 : 0;
+	}
+	if (PM_SaberInBrokenParry(self->client->ps.saberMove) || PM_InGrappleMove(self->client->ps.torsoAnim)
+		|| PM_KickMove(self->client->ps.saberMove) || self->client->ps.weapon != WP_SABER
+		|| self->client->ps.saberInFlight || PM_InKnockDown(&self->client->ps))
+	{
+		return 0;
+	}
+	if (self->client->ps.fd.blockPoints < WP_SaberBlockCost(self, atk, point))
+	{
+		return computer && saber_ready ? 1 : 0;
+	}
+	return 1;
 }
 
 int WP_SaberMustBoltBlock(gentity_t* self, const gentity_t* atk, const qboolean check_b_box_block, vec3_t point,
@@ -4638,7 +4680,7 @@ static QINLINE void G_SetViewLock(const gentity_t* self, vec3_t impact_pos, vec3
 	//Since this is the only function that sets/unsets these flags.  We need to clear them
 	//all before messing with them.  Otherwise we end up with all the flags piling up until
 	//they are cleared.
-	self->client->ps.userInt1 = 0;
+	self->client->ps.userInt1 &= USERINT1_KEEP; // (the view lock bits; the trigger push and downed bits stay)
 
 	if (VectorCompare(impact_normal, vec3_origin)
 		|| self->client->ps.saberInFlight)
@@ -4828,6 +4870,33 @@ static void WP_BoltBlockStaggerOrStumble(gentity_t* victim)
 	}
 }
 
+static void WP_BoltBlockDisarm(gentity_t* victim)
+{
+	const int saber_ent_num = victim->client->ps.saberEntityNum;
+	if (saber_ent_num > 0 && saber_ent_num < ENTITYNUM_WORLD)
+	{
+		vec3_t throw_dir = { 0, 0, 350 };
+		// (2026-12-17) as SJE SP (saberShotOutOfHand): the saber is shot up out of the hand, at every skill level
+		WP_saberKnockOutOfHand(&g_entities[saber_ent_num], victim, throw_dir);
+	}
+}
+
+qboolean WP_BoltBlockVictimFatigued(gentity_t* victim)
+{
+	if (!victim || !victim->client)
+	{
+		return qfalse;
+	}
+	if (victim->s.weapon == WP_SABER && !BG_SabersOff(&victim->client->ps)
+		&& victim->client->ps.fd.blockPoints <= BLOCKPOINTS_TEN)
+	{
+		WP_BoltBlockStaggerOrStumble(victim);
+		WP_BoltBlockDisarm(victim);
+		G_AddEvent(victim, EV_PAIN, victim->health);
+	}
+	return qtrue;
+}
+
 qboolean WP_BrokenBoltBlockKnockBack(gentity_t* victim)
 {
 	if (!victim || !victim->client)
@@ -4845,27 +4914,10 @@ qboolean WP_BrokenBoltBlockKnockBack(gentity_t* victim)
 
 	WP_BoltBlockStaggerOrStumble(victim);
 
-	// Very low block points: the saber goes too
+	// Very low block points: the saber goes too, with the SP skill-specific outcome.
 	if (victim->client->ps.fd.blockPoints <= BLOCKPOINTS_TEN)
 	{
-		// Knock the saber out of their hand
-		const int saberEntNum = victim->client->ps.saberEntityNum;
-
-		if (saberEntNum > 0 && saberEntNum < ENTITYNUM_WORLD)
-		{
-			vec3_t throw_dir = { 0, 0, 350 };
-
-			if (Q_irand(0, 3))
-			{// 75% chance
-				WP_saberKnockOutOfHand(&g_entities[saberEntNum], victim, throw_dir);
-			}
-			else
-			{
-				WP_SaberDisarmed(&g_entities[saberEntNum], victim, throw_dir);
-			}
-		}
-
-		// Pain event
+		WP_BoltBlockDisarm(victim);
 		G_AddEvent(victim, EV_PAIN, victim->health);
 	}
 
@@ -6748,6 +6800,12 @@ static void WP_SwingAddHit(const gentity_t* ent, const gentity_t* victim)
 	}
 }
 
+static qboolean WP_HeldByVictim(const gentity_t* self, const gentity_t* victim)
+{
+	return self->client && victim && (self->client->ps.eFlags2 & EF2_HELD_BY_MONSTER)
+		&& self->client->ps.hasLookTarget && self->client->ps.lookTarget == victim->s.number ? qtrue : qfalse;
+}
+
 static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, const int rBladeNum, vec3_t saber_start, vec3_t saber_end, const int trMask)
 {
 	trace_t tr = { 0 };
@@ -7178,6 +7236,22 @@ static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, c
 		}
 	}
 
+	// A damaging saber swing knocks the nearest physics thing along the blade's travel - not a thrown saber (Jace
+	// 2026-12-18: it bounces off a crate, sticks in it or breaks it as before the physics)
+	if (dmg > SABER_NONATTACK_DAMAGE && !self->client->ps.saberInFlight)
+	{
+		const bladeInfo_t* swung = &self->client->saber[rSaberNum].blade[rBladeNum];
+		vec3_t tip_now = { 0 }, tip_before = { 0 }, swing = { 0 };
+		VectorMA(swung->muzzlePoint, swung->lengthMax, swung->muzzleDir, tip_now);
+		VectorMA(swung->muzzlePointOld, swung->lengthMax, swung->muzzleDirOld, tip_before);
+		VectorSubtract(tip_now, tip_before, swing);
+		if (VectorLengthSquared(swing) < 1.0f)
+		{
+			VectorCopy(dir, swing);
+		}
+		G_ThingSaberBlade(self, saber_start, saber_end, swing);
+	}
+
 	// ------------------------------------------------------------
 	// CASE 1 — Hit a damageable entity (player or NPC)
 	// ------------------------------------------------------------
@@ -7380,7 +7454,7 @@ static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, c
 		// --------------------------------------------------------
 		// Checked first (bug fix 2026-11-10, as SP): the dodge, beskar bounce, hit-confirm and interrupt rules below must
 		// happen once per victim per swing. They ran before this check, i.e. on every frame of contact.
-		if (WP_SwingAlreadyHit(self, victim))
+		if (WP_SwingAlreadyHit(self, victim) && !WP_HeldByVictim(self, victim))
 		{
 			if (!PM_SaberInKata(self->client->ps.saberMove) &&
 				!PM_SaberInKillMove(self->client->ps.saberMove) &&
@@ -7549,6 +7623,11 @@ static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, c
 			}
 			G_SaberSliceSetHit(victim, tr.endpos, swing, dir);
 		}
+		if (WP_HeldByVictim(self, victim) && victim->s.number >= MAX_CLIENTS && victim->client
+			&& victim->client->NPC_class == CLASS_WAMPA && !(dflags & DAMAGE_NO_DAMAGE))
+		{
+			dmg = 1731;
+		}
 		G_Damage(victim, self, self, dir, tr.endpos, dmg, dflags, MOD_SABER);
 
 		if (vic_was_alive && rSaberNum == 0 && self->client->ps.saberInFlight && self->client->ps.saberEntityNum
@@ -7709,6 +7788,254 @@ evasionType_t jedi_saber_block_go(gentity_t* self, usercmd_t* cmd, vec3_t p_hitl
 void NPC_SetLookTarget(const gentity_t* self, int entNum, int clear_time);
 int blockedfor_quad(int quad);
 int invert_quad(int quad);
+extern qboolean Rosh_BeingHealed(const gentity_t* self);
+extern qboolean WP_ComputerSaberistBlocking(const gentity_t* ent);
+
+static qboolean wp_npc_in_normal_ai(const gentity_t* ent)
+{
+	if (!ent->NPC)
+	{
+		return qfalse;
+	}
+	const bState_t state = ent->NPC->tempBehavior != BS_DEFAULT ? ent->NPC->tempBehavior
+		: ent->NPC->behaviorState == BS_DEFAULT ? ent->NPC->defaultBehavior : ent->NPC->behaviorState;
+	switch (state)
+	{
+	case BS_STAND_GUARD:
+	case BS_PATROL:
+	case BS_STAND_AND_SHOOT:
+	case BS_HUNT_AND_KILL:
+	case BS_INVESTIGATE:
+	case BS_DEFAULT:
+	case BS_FOLLOW_LEADER:
+	case BS_FOLLOW_OVERRIDE:
+		return qtrue;
+	default:
+		return qfalse;
+	}
+}
+
+qboolean WP_NPCCinematicNoBlock(const gentity_t* ent)
+{
+	if (!ent || !ent->client || !ent->NPC || ent->s.number < MAX_CLIENTS || G_ControlledByPlayer(ent))
+	{
+		return qfalse;
+	}
+	return in_camera || ent->NPC->behaviorState == BS_CINEMATIC ? qtrue : qfalse;
+}
+
+static qboolean wp_npc_thrown_saber(const gentity_t* ent, const gentity_t* owner)
+{
+	return !ent->client && !(ent->s.eFlags & EF_NODRAW) && owner && owner->inuse && owner->client
+		&& owner->client->ps.saberEntityNum == ent->s.number && owner->client->ps.saberInFlight
+		&& !BG_SabersOff(&owner->client->ps) && (owner->health > 0 || g_saberRealisticCombat.integer >= 2)
+		? qtrue : qfalse;
+}
+
+static qboolean wp_npc_not_ally(const gentity_t* self, const gentity_t* owner)
+{
+	return !owner || !owner->client || owner->client->playerTeam != self->client->playerTeam ? qtrue : qfalse;
+}
+
+static void wp_saber_start_missile_block_check_npc(gentity_t* self)
+{
+	static int entity_list[MAX_GENTITIES];
+	vec3_t mins = { 0 }, maxs = { 0 }, forward = { 0 }, trace_to = { 0 }, ent_dir = { 0 };
+	trace_t tr = { 0 };
+	gentity_t* incoming = NULL;
+	const float radius = 256.0f;
+	const int npc_class = self->client->NPC_class;
+	const qboolean boba_like = npc_class == CLASS_BOBAFETT || npc_class == CLASS_MANDO
+		|| npc_class == CLASS_JANGO || npc_class == CLASS_JANGODUAL;
+	qboolean dodge_only_sabers = qfalse;
+	float closest_dist = radius;
+
+	if ((self->NPC->scriptFlags & SCF_IGNORE_ALERTS) || self->health <= 0 || PM_InKnockDown(&self->client->ps)
+		|| PM_SuperBreakLoseAnim(self->client->ps.torsoAnim) || PM_SuperBreakWinAnim(self->client->ps.torsoAnim)
+		|| Rosh_BeingHealed(self))
+	{
+		return;
+	}
+	if (npc_class == CLASS_ROCKETTROOPER)
+	{
+		if (self->client->ps.groundEntityNum != ENTITYNUM_NONE || Q_irand(0, 4 - g_npcspskill.integer))
+		{
+			return;
+		}
+		dodge_only_sabers = Q_irand(0, 1) ? qtrue : qfalse;
+	}
+	if (boba_like && Q_irand(0, 2 - g_npcspskill.integer))
+	{
+		return;
+	}
+	if (!boba_like && (npc_class != CLASS_REBORN || self->s.weapon == WP_SABER)
+		&& (npc_class != CLASS_ROCKETTROOPER || self->NPC->rank < RANK_LT))
+	{
+		if (self->client->ps.weapon != WP_SABER || self->client->ps.saberInFlight
+			|| (self->client->saber[0].saberFlags & SFL_NOT_ACTIVE_BLOCKING)
+			|| self->client->ps.fd.forcePowerLevel[FP_SABER_DEFENSE] < FORCE_LEVEL_1
+			|| self->client->ps.fd.forcePowerDebounce[FP_SABER_DEFENSE] > level.time
+			|| self->client->ps.fd.forcePowersActive & ((1 << FP_LIGHTNING) | (1 << FP_LIGHTNING_STRIKE)
+				| (1 << FP_DRAIN) | (1 << FP_PUSH) | (1 << FP_GRIP) | (1 << FP_GRASP)))
+		{
+			return;
+		}
+	}
+	vec3_t yaw_angles = { 0, self->client->ps.viewangles[YAW], 0 };
+	AngleVectors(yaw_angles, forward, NULL, NULL);
+	for (int i = 0; i < 3; i++)
+	{
+		mins[i] = self->r.currentOrigin[i] - radius;
+		maxs[i] = self->r.currentOrigin[i] + radius;
+	}
+	const int count = trap->EntitiesInBox(mins, maxs, entity_list, MAX_GENTITIES);
+	for (int i = 0; i < count; i++)
+	{
+		gentity_t* missile = &g_entities[entity_list[i]];
+		gentity_t* owner;
+		vec3_t dir = { 0 }, missile_dir = { 0 };
+		if (missile == self || !missile->inuse || missile->r.ownerNum == self->s.number)
+		{
+			continue;
+		}
+		owner = missile->r.ownerNum >= 0 && missile->r.ownerNum < ENTITYNUM_WORLD
+			? &g_entities[missile->r.ownerNum] : NULL;
+		const qboolean thrown_saber = wp_npc_thrown_saber(missile, owner);
+		if (dodge_only_sabers && !thrown_saber)
+		{
+			continue;
+		}
+		if (missile->s.eType != ET_MISSILE && !(missile->s.eFlags & EF_MISSILE_STICK) && !thrown_saber)
+		{
+			continue;
+		}
+		VectorSubtract(missile->r.currentOrigin, self->r.currentOrigin, dir);
+		const float dist = VectorNormalize(dir);
+		if (missile->s.weapon == WP_THERMAL)
+		{
+			if (dist < missile->splashRadius && missile->nextthink < level.time + 600 && missile->count
+				&& self->client->ps.groundEntityNum != ENTITYNUM_NONE
+				&& (missile->s.pos.trType == TR_STATIONARY || missile->s.pos.trType == TR_INTERPOLATE
+					|| DotProduct(dir, forward) < SABER_REFLECT_MISSILE_CONE || !WP_ForcePowerUsable(self, FP_PUSH)))
+			{
+				self->client->ps.fd.forceJumpCharge = 480;
+			}
+			else if (!boba_like && (npc_class != CLASS_REBORN || self->s.weapon == WP_SABER)
+				&& npc_class != CLASS_ROCKETTROOPER && npc_class != CLASS_GUARD && wp_npc_not_ally(self, owner))
+			{
+				ForceThrow(self, qfalse);
+			}
+			continue;
+		}
+		if (missile->splashDamage && missile->splashRadius && !(missile->s.powerups & (1 << PW_FORCE_PROJECTILE))
+			&& Q_stricmp(missile->classname ? missile->classname : "", "turret_proj")
+			&& !boba_like && npc_class != CLASS_ROCKETTROOPER)
+		{
+			if (missile->s.pos.trType == TR_STATIONARY && (missile->s.eFlags & EF_MISSILE_STICK)
+				&& (npc_class != CLASS_REBORN || self->s.weapon == WP_SABER)
+				&& InFOV3(missile->r.currentOrigin, self->client->renderInfo.eyePoint, self->client->ps.viewangles, 90, 90)
+				&& G_ClearLOS4(self, missile))
+			{
+				vec3_t throw_dir = { 0 };
+				ForceThrow(self, qfalse);
+				missile->s.pos.trType = TR_GRAVITY;
+				missile->s.eType = ET_MISSILE;
+				missile->s.eFlags &= ~EF_MISSILE_STICK;
+				missile->flags |= FL_BOUNCE_HALF;
+				AngleVectors(missile->r.currentAngles, throw_dir, NULL, NULL);
+				VectorMA(missile->r.currentOrigin, missile->r.maxs[0] + 4, throw_dir, missile->r.currentOrigin);
+				VectorCopy(missile->r.currentOrigin, missile->s.pos.trBase);
+				VectorScale(throw_dir, 300, missile->s.pos.trDelta);
+				missile->s.pos.trDelta[2] += 150;
+				VectorMA(missile->s.pos.trDelta, 800, dir, missile->s.pos.trDelta);
+				missile->s.pos.trTime = level.time;
+				missile->r.ownerNum = self->s.number;
+				missile->splashDamage /= 3;
+				missile->splashRadius /= 3;
+				missile->nextthink = level.time + Q_irand(500, 3000);
+			}
+			else if (dist < missile->splashRadius && self->client->ps.groundEntityNum != ENTITYNUM_NONE
+				&& (DotProduct(dir, forward) < SABER_REFLECT_MISSILE_CONE || !WP_ForcePowerUsable(self, FP_PUSH)))
+			{
+				self->client->ps.fd.forceJumpCharge = 480;
+			}
+			else if ((npc_class != CLASS_REBORN || self->s.weapon == WP_SABER)
+				&& npc_class != CLASS_GUARD && wp_npc_not_ally(self, owner))
+			{
+				ForceThrow(self, qfalse);
+			}
+			continue;
+		}
+		if (missile->s.weapon != WP_SABER && DotProduct(dir, forward) < SABER_REFLECT_MISSILE_CONE)
+		{
+			continue;
+		}
+		VectorCopy(missile->s.pos.trDelta, missile_dir);
+		VectorNormalize(missile_dir);
+		if (DotProduct(dir, missile_dir) > 0 || dist >= closest_dist)
+		{
+			continue;
+		}
+		VectorCopy(self->r.currentOrigin, trace_to);
+		trace_to[2] = self->r.absmax[2] - 4;
+		trap->Trace(&tr, missile->r.currentOrigin, missile->r.mins, missile->r.maxs, trace_to,
+			missile->s.number, missile->clipmask, qfalse, 0, 0);
+		if ((tr.allsolid || tr.startsolid || (tr.fraction < 1.0f && tr.entityNum != self->s.number
+			&& tr.entityNum != self->client->ps.saberEntityNum)))
+		{
+			VectorNormalize2(missile->s.pos.trDelta, ent_dir);
+			VectorMA(missile->r.currentOrigin, radius, ent_dir, trace_to);
+			trap->Trace(&tr, missile->r.currentOrigin, missile->r.mins, missile->r.maxs, trace_to,
+				missile->s.number, missile->clipmask, qfalse, 0, 0);
+			if (tr.allsolid || tr.startsolid || (tr.fraction < 1.0f && tr.entityNum != self->s.number
+				&& tr.entityNum != self->client->ps.saberEntityNum))
+			{
+				continue;
+			}
+		}
+		if (!self->enemy && owner && owner->inuse && owner->health >= 0
+			&& (!owner->client || owner->client->playerTeam != self->client->playerTeam))
+		{
+			G_SetEnemy(self, owner);
+		}
+		closest_dist = dist;
+		incoming = missile;
+	}
+	if (!incoming)
+	{
+		return;
+	}
+	SaveNPCGlobals();
+	SetNPCGlobals(self);
+	if (Jedi_WaitingAmbush(self))
+	{
+		Jedi_Ambush(self);
+	}
+	if ((boba_like || npc_class == CLASS_ROCKETTROOPER) && (self->client->ps.eFlags2 & EF2_FLYING)
+		&& incoming->methodOfDeath != MOD_ROCKET_HOMING)
+	{
+		if (!Q_irand(0, 1))
+		{
+			self->NPC->standTime = 0;
+			self->client->ps.fd.forcePowerDebounce[FP_SABER_DEFENSE] = level.time + Q_irand(1000, 2000);
+		}
+		if (!Q_irand(0, 1))
+		{
+			TIMER_Set(self, "heightChange", Q_irand(1000, 3000));
+			self->client->ps.fd.forcePowerDebounce[FP_SABER_DEFENSE] = level.time + Q_irand(1000, 2000);
+		}
+	}
+	else if (npc_class != CLASS_ROCKETTROOPER
+		&& jedi_saber_block_go(self, &self->NPC->last_ucmd, NULL, NULL, incoming, 0.0f) != EVASION_NONE)
+	{
+		if (!boba_like && (npc_class != CLASS_REBORN || self->s.weapon == WP_SABER)
+			&& npc_class != CLASS_GROGU && self->s.weapon == WP_SABER)
+		{
+			WP_ActivateSaber(self);
+		}
+	}
+	RestoreNPCGlobals();
+}
 
 void wp_saber_start_missile_block_check(gentity_t* self, usercmd_t* ucmd)
 {
@@ -7729,6 +8056,11 @@ void wp_saber_start_missile_block_check(gentity_t* self, usercmd_t* ucmd)
 	float look_t_dist = -1;
 	gentity_t* look_t = NULL;
 	qboolean do_full_routine = qtrue;
+	if (!self || !self->client)
+	{
+		return;
+	}
+
 
 	//keep this updated even if we don't get below
 	if (!(self->client->ps.eFlags2 & EF2_HELD_BY_MONSTER))
@@ -7752,6 +8084,16 @@ void wp_saber_start_missile_block_check(gentity_t* self, usercmd_t* ucmd)
 				self->client->ps.lookTarget = look_ent->s.number;
 			}
 		}
+	}
+
+	if (self->s.eType == ET_NPC && self->NPC && !G_ControlledByPlayer(self)
+		&& !(self->r.svFlags & SVF_BOT))
+	{
+		if (wp_npc_in_normal_ai(self) && !WP_NPCCinematicNoBlock(self))
+		{
+			wp_saber_start_missile_block_check_npc(self);
+		}
+		return;
 	}
 
 	if (self->client->ps.weapon != WP_SABER) //saber not here
@@ -7834,16 +8176,10 @@ void wp_saber_start_missile_block_check(gentity_t* self, usercmd_t* ucmd)
 		return;
 	}
 
-	if (BG_SabersOff(&self->client->ps) && self->client->NPC_class != CLASS_BOBAFETT
-		|| self->client->pers.botclass != BCLASS_BOBAFETT
-		|| self->client->pers.botclass != BCLASS_MANDOLORIAN1
-		|| self->client->pers.botclass != BCLASS_MANDOLORIAN2)
+	if (self->s.eType != ET_NPC && BG_SabersOff(&self->client->ps))
 	{
-		if (self->s.eType != ET_NPC)
-		{
-			//player doesn't auto-activate
-			do_full_routine = qfalse;
-		}
+		// Players do not auto-activate an inactive saber for pre-blocking.
+		do_full_routine = qfalse;
 	}
 
 	if (self->s.eType == ET_PLAYER)
@@ -8000,8 +8336,9 @@ void wp_saber_start_missile_block_check(gentity_t* self, usercmd_t* ucmd)
 		//handle detpacks, proximity mines and tripmines
 		if (ent->s.weapon == WP_THERMAL)
 		{
-			//thermal detonator!
-			if (dist < ent->splashRadius && !OnSameTeam(&g_entities[ent->r.ownerNum], self))
+			// Human players do not push thermals away; only bots retain that behavior.
+			if ((self->r.svFlags & SVF_BOT) && dist < ent->splashRadius
+				&& !OnSameTeam(&g_entities[ent->r.ownerNum], self))
 			{
 				if (dist < ent->splashRadius &&
 					ent->nextthink < level.time + 600 &&
@@ -8258,40 +8595,44 @@ void wp_saber_start_missile_block_check(gentity_t* self, usercmd_t* ucmd)
 				}
 			}
 		}
-		else //player
+		else // player
 		{
-			gentity_t* blocker = &g_entities[incoming->r.ownerNum];
+			gentity_t* blocker = self;
+			gentity_t* shooter = incoming->r.ownerNum >= 0 && incoming->r.ownerNum < ENTITYNUM_WORLD
+				? &g_entities[incoming->r.ownerNum] : NULL;
 
-			if (self->client && self->client->ps.saberHolstered == 2)
+			if (blocker->client->ps.saberHolstered == 2)
 			{
-				WP_ActivateSaber(self);
+				WP_ActivateSaber(blocker);
 			}
 			if (closest_swing_block && blocker->health > 0)
 			{
 				blocker->client->ps.saberBlocked = blockedfor_quad(closest_swing_quad);
 				blocker->client->ps.userInt3 |= 1 << FLAG_PREBLOCK;
 			}
-			else if (blocker->health > 0 && (((blocker->client->ps.ManualBlockingFlags & 1 << MBF_HOLDINGBLOCK) != 0) || ((blocker->client->ps.ManualBlockingFlags & 1 << MBF_NPCBLOCKING) != 0)))
+			else if (blocker->health > 0 && ((blocker->client->ps.ManualBlockingFlags & (1 << MBF_HOLDINGBLOCK))
+				|| ((blocker->r.svFlags & SVF_BOT) ? WP_ComputerSaberistBlocking(blocker)
+					: (blocker->client->ps.ManualBlockingFlags & (1 << MBF_NPCBLOCKING)) != 0)))
 			{
 				wp_saber_block_non_random_missile(blocker, incoming->r.currentOrigin, qtrue);
 			}
 			else
 			{
-				vec3_t diff = { 0 }, start = { 0 }, end = { 0 };
-				VectorSubtract(incoming->r.currentOrigin, self->r.currentOrigin, diff);
-				float scale = VectorLength(diff);
+				vec3_t start = { 0 }, end = { 0 }, diff = { 0 };
 				VectorNormalize2(incoming->s.pos.trDelta, ent_dir);
+				VectorSubtract(incoming->r.currentOrigin, blocker->r.currentOrigin, diff);
+				const float scale = VectorLength(diff);
 				VectorMA(incoming->r.currentOrigin, scale, ent_dir, start);
-				VectorCopy(self->r.currentOrigin, end);
-				end[2] += self->maxs[2] * 0.75f;
-				trap->Trace(&trace, start, incoming->mins, incoming->maxs, end, incoming->s.number, MASK_SHOT, qfalse, 0, 0);
-
-				jedi_dodge_evasion(self, incoming->owner, &trace, HL_NONE);
+				VectorCopy(blocker->r.currentOrigin, end);
+				end[2] += blocker->maxs[2] * 0.75f;
+				trap->Trace(&trace, start, incoming->mins, incoming->maxs, end, incoming->s.number, MASK_SHOT,
+					qfalse, 0, 0);
+				jedi_dodge_evasion(blocker, shooter, &trace, HL_NONE);
 			}
-			if (incoming->owner && incoming->owner->client && (!self->enemy || self->enemy->s.weapon != WP_SABER))
+			if (shooter && shooter->inuse && shooter->client && (!blocker->enemy || blocker->enemy->s.weapon != WP_SABER))
 			{
-				self->enemy = incoming->owner;
-				NPC_SetLookTarget(self, incoming->owner->s.number, level.time + 1000);
+				blocker->enemy = shooter;
+				NPC_SetLookTarget(blocker, shooter->s.number, level.time + 1000);
 			}
 		}
 	}
@@ -9618,6 +9959,38 @@ qboolean WP_saberCheckKnockdown_Thrown(gentity_t* saberent, gentity_t* saberOwne
 	return qfalse;
 }
 
+// The speed a returning thrown saber flies at, by how far it still is from its owner's hand (Jace 2026-12-17; the same
+// in SJE + MD9, SP + MP, for players, bots and NPCs): 700, then it slows down step by step as it comes in - 600, 500,
+// 400, 300, 200 - to 100 for the last metre before the catch
+static float WP_SaberReturnSpeed(const float dist)
+{
+	if (dist > 320.0f)
+	{
+		return 600.0f;
+	}
+	if (dist > 272.0f)
+	{
+		return 550.0f;
+	}
+	if (dist > 224.0f)
+	{
+		return 500.0f;
+	}
+	if (dist > 176.0f)
+	{
+		return 450.0f;
+	}
+	if (dist > 128.0f)
+	{
+		return 400.0f;
+	}
+	if (dist > 80.0f)
+	{
+		return 350.0f;
+	}
+	return 300.0f; // the last metre
+}
+
 void WP_saberBackToOwner(gentity_t* saberent)
 {
 	gentity_t* saber_owner = &g_entities[saberent->r.ownerNum];
@@ -9695,25 +10068,10 @@ void WP_saberBackToOwner(gentity_t* saberent)
 		WP_saberMoveBack(saberent);
 		VectorCopy(saberent->r.currentOrigin, saberent->s.pos.trBase);
 
-		if (saber_owner->client->ps.fd.forcePowerLevel[FP_SABERTHROW] >= FORCE_LEVEL_3)
-		{
-			base_speed = 900;
-			saberent->speed = level.time;
-		}
-		else
-		{
-			base_speed = 700;
-			saberent->speed = level.time + 50;
-		}
-
-		if (owner_len < 64)
-			VectorScale(dir, base_speed - 200, saberent->s.pos.trDelta);
-		else if (owner_len < 128)
-			VectorScale(dir, base_speed - 150, saberent->s.pos.trDelta);
-		else if (owner_len < 256)
-			VectorScale(dir, base_speed - 100, saberent->s.pos.trDelta);
-		else
-			VectorScale(dir, base_speed, saberent->s.pos.trDelta);
+		// (Jace 2026-12-17) 700, slowing down to 100 for the last metre (WP_SaberReturnSpeed) - everyone the same, each frame
+		base_speed = WP_SaberReturnSpeed(owner_len);
+		saberent->speed = level.time;
+		VectorScale(dir, base_speed, saberent->s.pos.trDelta);
 
 		saberent->s.pos.trTime = level.time;
 	}
@@ -9889,29 +10247,38 @@ void WP_thrownSaberTouch(gentity_t* saberent, gentity_t* other, const trace_t* t
 
 #define SABER_MAX_THROW_DISTANCE 1000
 
-// The saber throw release rule, as SP (WP_SaberReleaseThrow): letting go of the throw button while the saber is still
-// flying free (hits are handled by the impact code), saber throw level 1 always comes back (its throw is so short it's
-// past the drop distance almost at once); at levels 2 and 3 it falls to the ground if it has flown more than
-// SABER_THROW_DROP_FRACTION (85%) of SP's max throw distance (400, so 340) from where it left the hand, otherwise it
-// comes back. Bots keep their own retrieve rules.
-#define SABER_THROW_DROP_FRACTION	0.85f
-#define SABER_THROW_SP_DIST			400.0f	// SP saberThrowDist at saber throw levels 2 and 3
+// Players use SP's held-flight timing and steering; bots keep MP's normal retrieval rules.
+#define SABER_THROW_SP_DIST			400.0f
+#define SABER_THROW_SP_DIST1		256.0f
+#define SABER_THROW_SP_MIN_OUT		1000
+#define SABER_THROW_SP_MAX_OUT		3000
 
-static vec3_t s_saberThrowOrigin[MAX_GENTITIES]; // where each thrown saber left its owner's hand
+static vec3_t s_saberThrowOrigin[MAX_GENTITIES];
+static int s_saberThrowTime[MAX_GENTITIES];
+static int s_saberThrowDrain[MAX_GENTITIES];
 
-static qboolean WP_SaberThrowShouldDrop(const gentity_t* saberent, const gentity_t* saber_own)
+// Send the thrown saber back to its owner's hand (as the bots' release below, without their retrieve delay).
+// (Jace 2026-12-17, as MD9 SP WP_SaberReturn in its modes 1 and 2) with g_sabermustreturn 0 a player can't call his
+// thrown saber back while his Force is under 5, his block points under 12, or he holds block: it flies on (and ends
+// on the floor) until he can
+static qboolean WP_SaberThrowCantComeBack(const gentity_t* saber_own)
 {
-	if (saber_own->client->ps.fd.forcePowerLevel[FP_SABERTHROW] <= FORCE_LEVEL_1)
+	const playerState_t* ps = &saber_own->client->ps;
+
+	if (g_sabermustreturn.integer || saber_own->r.svFlags & SVF_BOT)
 	{
 		return qfalse;
 	}
-	return Distance(saberent->r.currentOrigin, s_saberThrowOrigin[saber_own->s.number])
-		> SABER_THROW_SP_DIST * SABER_THROW_DROP_FRACTION ? qtrue : qfalse;
+	return ps->fd.forcePower < 5 || ps->fd.blockPoints < 12
+		|| ps->ManualBlockingFlags & (1 << MBF_HOLDINGBLOCK | 1 << MBF_HOLDINGBLOCKANDATTACK) ? qtrue : qfalse;
 }
 
-// Send the thrown saber back to its owner's hand (as the bots' release below, without their retrieve delay).
 static void WP_SaberThrowComeBack(gentity_t* saberent, gentity_t* saber_own)
 {
+	if (WP_SaberThrowCantComeBack(saber_own))
+	{
+		return; // (it flies on)
+	}
 	saberent->s.eFlags &= ~EF_MISSILE_STICK;
 	WP_saberReactivate(saberent, saber_own);
 	saberent->touch = WP_SaberGotHit;
@@ -9957,6 +10324,40 @@ static qboolean WP_SaberThrowGripAim(const gentity_t* self, const vec3_t from, v
 	VectorCopy(dir, dir_out);
 	return qtrue;
 }
+
+// WP_SaberThrowShouldDrop (Jace 2026-12-17): a player's thrown saber flies by MP's own rules again (SP's flight,
+// WP_SaberThrowSPFlight, is gone). Where it ends - let go, level 3 out of Force, as far as its level throws - with
+// g_sabermustreturn 0 at saber throw 2 and 3 it falls to the ground, but only once it is past where saber throw 1
+// turns back (256 from the eyes): closer, it comes back. Level 1 and g_sabermustreturn 1: it comes back. Players
+// only - bots keep their own rules. The same in SJE + MD9, SP + MP.
+static qboolean WP_SaberThrowShouldDrop(const gentity_t* saberent, const gentity_t* saber_own)
+{
+	vec3_t eye = { 0 };
+
+	if (g_sabermustreturn.integer || !saber_own->client
+		|| saber_own->client->ps.fd.forcePowerLevel[FP_SABERTHROW] < FORCE_LEVEL_2)
+	{
+		return qfalse;
+	}
+	VectorCopy(saber_own->client->ps.origin, eye);
+	eye[2] += saber_own->client->ps.viewheight;
+	return Distance(eye, saberent->r.currentOrigin) >= SABER_THROW_SP_DIST1 ? qtrue : qfalse;
+}
+
+// the end of a player's throw: it falls, or comes back to his hand (WP_SaberThrowShouldDrop)
+static void WP_SaberThrowPlayerEnd(gentity_t* saberent, gentity_t* saber_own)
+{
+	if (WP_SaberThrowShouldDrop(saberent, saber_own))
+	{
+		G_RunObject(saberent);
+		WP_thrownSaberBallistics(saberent, saber_own, qfalse);
+	}
+	else
+	{
+		WP_SaberThrowComeBack(saberent, saber_own);
+	}
+}
+
 
 static void WP_saberFirstThrown(gentity_t* saberent)
 {
@@ -10033,7 +10434,7 @@ static void WP_saberFirstThrown(gentity_t* saberent)
 	{
 		if (!(saber_own->r.svFlags & SVF_BOT))
 		{
-			// saber throw level 1 at its full distance: it comes back (as SP)
+			// saber throw level 1 at its full distance: a player's comes back (as SP)
 			WP_SaberThrowComeBack(saberent, saber_own);
 			goto runMin;
 		}
@@ -10043,47 +10444,41 @@ static void WP_saberFirstThrown(gentity_t* saberent)
 
 	if (v_len >= SABER_MAX_THROW_DISTANCE * saber_own->client->ps.fd.forcePowerLevel[FP_SABERTHROW])
 	{
+		if (!(saber_own->r.svFlags & SVF_BOT))
+		{
+			WP_SaberThrowPlayerEnd(saberent, saber_own); // as far as its level throws: falls or comes back (2026-12-17)
+			goto runMin;
+		}
 		WP_thrownSaberBallistics(saberent, saber_own, qfalse);
 		goto runMin;
 	}
 
+	if (!(saber_own->client->pers.cmd.buttons & BUTTON_ALT_ATTACK) && !(saber_own->r.svFlags & SVF_BOT))
+	{
+		// a player let go: falls or comes back (WP_SaberThrowShouldDrop, 2026-12-17)
+		WP_SaberThrowPlayerEnd(saberent, saber_own);
+		goto runMin;
+	}
 	if (!(saber_own->client->pers.cmd.buttons & BUTTON_ALT_ATTACK))
 	{
 		//we want to pull the saber back.
-		if (saber_own->r.svFlags & SVF_BOT)
+		saberent->s.eFlags &= ~EF_MISSILE_STICK;
+		WP_saberReactivate(saberent, saber_own);
+		saberent->touch = WP_SaberGotHit;
+
+		if (level.time - saber_own->client->saberKnockedTime > SABER_BOTRETRIEVE_DELAY)
 		{
-			saberent->s.eFlags &= ~EF_MISSILE_STICK;
-
-			WP_saberReactivate(saberent, saber_own);
-
-			saberent->touch = WP_SaberGotHit;
-
-			if (level.time - saber_own->client->saberKnockedTime > SABER_BOTRETRIEVE_DELAY)
-			{
-				saberent->think = WP_saberBackToOwner;
-			}
-			else
-			{
-				G_RunObject(saberent);
-				WP_thrownSaberBallistics(saberent, saber_own, qfalse);
-			}
-			saberent->speed = 0;
-			saberent->genericValue5 = 0;
-			saberent->nextthink = level.time;
-
-			saberent->r.contents = CONTENTS_LIGHTSABER;
-		}
-		else if (WP_SaberThrowShouldDrop(saberent, saber_own))
-		{
-			// let go past 85% of the max throw distance: it falls to the ground
-			G_RunObject(saberent);
-			WP_thrownSaberBallistics(saberent, saber_own, qfalse);
+			saberent->think = WP_saberBackToOwner;
 		}
 		else
 		{
-			// let go closer than that (or saber throw level 1): it comes back
-			WP_SaberThrowComeBack(saberent, saber_own);
+			G_RunObject(saberent);
+			WP_thrownSaberBallistics(saberent, saber_own, qfalse);
 		}
+		saberent->speed = 0;
+		saberent->genericValue5 = 0;
+		saberent->nextthink = level.time;
+		saberent->r.contents = CONTENTS_LIGHTSABER;
 	}
 
 	if (saber_own->client->ps.fd.forcePowerDebounce[FP_SABERTHROW] < level.time
@@ -10093,6 +10488,13 @@ static void WP_saberFirstThrown(gentity_t* saberent)
 		if (saber_own->client->ps.fd.forcePower < 1)
 		{
 			WP_ForcePowerStop(saber_own, FP_SABERTHROW);
+			if (!(saber_own->r.svFlags & SVF_BOT))
+			{
+				// a player's level 3 throw out of Force: falls or comes back (WP_SaberThrowShouldDrop, 2026-12-17)
+				saber_own->client->ps.fd.forcePowerDebounce[FP_SABERTHROW] = level.time + 1000;
+				WP_SaberThrowPlayerEnd(saberent, saber_own);
+				goto runMin;
+			}
 		}
 
 		saber_own->client->ps.fd.forcePowerDebounce[FP_SABERTHROW] = level.time + 1000;
@@ -10634,6 +11036,14 @@ qboolean WP_AbsorbKick(gentity_t* hitEnt, gentity_t* pusher, vec3_t push_dir)
 	if (pusher->client->ps.legsAnim == BOTH_A7_KICK_B3)
 	{
 		WP_KnockdownAndDrain(hitEnt, pusher, BOTH_KNOCKDOWN4, BOTH_KNOCKDOWN4, qtrue, qfalse);
+		G_Knockdown(hitEnt, pusher, push_dir, 2, qtrue);
+		return qtrue;
+	}
+
+	// Vader's sweep kick knocks down like SP's version.
+	if (pusher->client->ps.legsAnim == BOTH_SWEEP_KICK || pusher->client->ps.legsAnim == BOTH_SWEEP_KICK_GALEN)
+	{
+		WP_KnockdownAndDrain(hitEnt, pusher, BOTH_KNOCKDOWN3, BOTH_KNOCKDOWN3, qtrue, qfalse);
 		G_Knockdown(hitEnt, pusher, push_dir, 2, qtrue);
 		return qtrue;
 	}
@@ -12008,6 +12418,26 @@ static void G_KickSomeMofos(gentity_t* ent)
 				}
 			}
 			break;
+		case BOTH_SWEEP_KICK:
+			kick_sound_on_walls = qtrue;
+			if (elapsed_time >= 250 && remaining_time >= 250)
+			{
+				do_kick = qtrue;
+				if (ri->footRBolt != -1)
+				{
+					G_GetBoltPosition(ent, ri->footRBolt, kick_end, 0);
+					VectorSubtract(kick_end, ent->r.currentOrigin, kick_dir);
+					kick_dir[2] = 0;
+					VectorNormalize(kick_dir);
+					VectorMA(kick_end, 16.0f, kick_dir, kick_end);
+				}
+				else
+				{
+					AngleVectors(fwd_angs, kick_dir, NULL, NULL);
+					VectorScale(kick_dir, -1.0f, kick_dir);
+				}
+			}
+			break;
 		case BOTH_A7_KICK_RL:
 			kick_sound_on_walls = qtrue;
 			kick_push = flrand(150.0f, 250.0f);
@@ -12195,6 +12625,8 @@ static void G_GrabSomeMofos(gentity_t* self)
 		}
 	}
 }
+
+extern void G_LimbSaberSweep(const gentity_t * owner, const vec3_t base, const vec3_t tip, const vec3_t tip_old, float dt);
 
 void WP_SaberPositionUpdate(gentity_t* self, usercmd_t* ucmd)
 {
@@ -12767,8 +13199,9 @@ nextStep:
 
 	UpdateClientRenderinfo(self, properOrigin, properAngles);
 
-	if (!clientOverride)
+	if (!clientOverride && !G_JoltRagged(self))
 	{ //if we get the client instance we don't need to do this
+		// (DH 2026-12-12: not on a ragdoll of the physics - g_ragphys.c turns its spine as its parts lie)
 		G_G2PlayerAngles(self, legAxis, properAngles);
 	}
 
@@ -12856,7 +13289,9 @@ nextStep:
 				saberent->r.svFlags &= ~SVF_NOCLIENT;
 				VectorCopy(startorg, saberent->s.pos.trBase);
 				VectorCopy(startang, saberent->s.apos.trBase);
-				VectorCopy(startorg, s_saberThrowOrigin[self->s.number]); // where the throw started
+				VectorCopy(startorg, s_saberThrowOrigin[self->s.number]);
+				s_saberThrowTime[self->s.number] = level.time;
+				s_saberThrowDrain[self->s.number] = level.time;
 
 				VectorCopy(startorg, saberent->s.origin);
 				VectorCopy(startang, saberent->s.angles);
@@ -13070,6 +13505,12 @@ nextStep:
 				//don't to saber 1 if the left arm is broken
 				break;
 			}
+			if (rSaberNum == 1 && self->client->ps.m_iVehicleNum)
+			{
+				// (2026-12-14) as SP: a rider has no second saber (cg_players.c CG_RiderSecondSaber): its
+				// blades do nothing while he rides
+				break;
+			}
 			if (rSaberNum > 0
 				&& self->client->saber[1].model
 				&& self->client->saber[1].model[0]
@@ -13149,7 +13590,6 @@ nextStep:
 				if (self->client->ps.saberHolstered != 2)
 				{
 					// DH 2026-12-03 (as single player): a swung blade throws the cut-off body parts it goes through (g_limbPhysics)
-					extern void G_LimbSaberSweep(const gentity_t * owner, const vec3_t base, const vec3_t tip, const vec3_t tip_old, float dt);
 					const bladeInfo_t* sweep_blade = &self->client->saber[rSaberNum].blade[rBladeNum];
 					const int sweep_ms = level.time - sweep_blade->storageTime;
 					if (sweep_ms > 0 && sweep_ms <= 100 && sweep_blade->lengthMax > 0.0f)
@@ -13412,7 +13852,7 @@ finalUpdate:
 
 	if (self->client->viewLockTime < level.time)
 	{
-		self->client->ps.userInt1 = 0;
+		self->client->ps.userInt1 &= USERINT1_KEEP; // (the view lock bits; the trigger push and downed bits stay)
 	}
 
 	if (clientOverride)
@@ -13790,8 +14230,50 @@ qboolean manual_melee_dodging(const gentity_t* defender) //Is this guy dodgeing 
 	return qfalse;
 }
 
+static qboolean wp_npc_saber_blocking(const gentity_t* defender)
+{
+	const playerState_t* ps = &defender->client->ps;
+	if (ps->weapon != WP_SABER || BG_SabersOff(ps) || ps->saberInFlight
+		|| BG_IsAlreadyinTauntAnim(ps->torsoAnim) || ps->fd.forceGripBeingGripped > level.time
+		|| PM_SaberInKata(ps->saberMove) || defender->client->NPC_class == CLASS_GUARD || in_camera)
+	{
+		return qfalse;
+	}
+	if (defender->health <= 1 || BG_InKnockDown(ps->legsAnim) || BG_InKnockDown(ps->torsoAnim)
+		|| PM_InRoll(ps) || PM_SuperBreakLoseAnim(ps->torsoAnim) || PM_SuperBreakWinAnim(ps->torsoAnim)
+		|| PM_SaberInSpecialAttack(ps->torsoAnim) || PM_SaberInMassiveBounce(ps->torsoAnim)
+		|| PM_SaberInBashedAnim(ps->torsoAnim) || PM_InSpecialJump(ps->torsoAnim)
+		|| ps->groundEntityNum == ENTITYNUM_NONE)
+	{
+		return qfalse;
+	}
+	return qtrue;
+}
+
+qboolean WP_ComputerSaberistBlocking(const gentity_t* ent)
+{
+	if (!ent || !ent->client)
+	{
+		return qfalse;
+	}
+	if (ent->r.svFlags & SVF_BOT)
+	{
+		return wp_npc_saber_blocking(ent);
+	}
+	return (ent->client->ps.ManualBlockingFlags & (1 << MBF_NPCBLOCKING)) != 0 ? qtrue : qfalse;
+}
+
 float manual_npc_saberblocking(const gentity_t* defender)
 {
+	if (!defender || !defender->client)
+	{
+		return 0.0f;
+	}
+	if (defender->s.eType == ET_NPC && defender->NPC && !(defender->r.svFlags & SVF_BOT)
+		&& !G_ControlledByPlayer(defender))
+	{
+		return wp_npc_saber_blocking(defender) ? 1.0f : 0.0f;
+	}
 	if (!(defender->r.svFlags & SVF_BOT))
 	{
 		return 0.0f;
@@ -15862,54 +16344,28 @@ qboolean WP_SaberBlockBolt(gentity_t* self, vec3_t hitloc, const qboolean missil
 	diff[2] = 0;
 	VectorNormalize(diff);
 	fwdangles[1] = self->client->ps.viewangles[1];
-	// Ultimately we might care if the shot was ahead or behind, but for now, just quadrant is fine.
 	AngleVectors(fwdangles, NULL, right, NULL);
 	const float rightdot = DotProduct(right, diff);
 	const float zdiff = hitloc[2] - cl_eye[2];
 
-	if (self->client->ps.weaponstate == WEAPON_DROPPING ||
-		self->client->ps.weaponstate == WEAPON_RAISING)
+	if (self->client->ps.weaponstate == WEAPON_DROPPING || self->client->ps.weaponstate == WEAPON_RAISING)
 	{
-		//don't block
-		if (self->health > 0
-			&& self->r.svFlags & SVF_BOT
-			&& self->client->ps.weapon == WP_SABER)
-		{
-			return qtrue;
-		}
+		return self->health > 0 && (self->r.svFlags & SVF_BOT || self->s.eType == ET_NPC)
+			&& self->client->ps.weapon == WP_SABER ? qtrue : qfalse;
+	}
+	if (PM_SaberInAttack(self->client->ps.saberMove) || PM_SuperBreakLoseAnim(self->client->ps.torsoAnim)
+		|| PM_SuperBreakWinAnim(self->client->ps.torsoAnim) || PM_SaberInBrokenParry(self->client->ps.saberMove)
+		|| PM_SaberInKnockaway(self->client->ps.saberMove) || BG_InRoll(&self->client->ps, self->client->ps.legsAnim)
+		|| BG_InKnockDown(self->client->ps.legsAnim) || BG_InKnockDown(self->client->ps.torsoAnim)
+		|| PM_InKnockDown(&self->client->ps))
+	{
 		return qfalse;
 	}
-
-	if (PM_SaberInAttack(self->client->ps.saberMove) ||
-		PM_SuperBreakLoseAnim(self->client->ps.torsoAnim) ||
-		PM_SuperBreakWinAnim(self->client->ps.torsoAnim) ||
-		PM_SaberInBrokenParry(self->client->ps.saberMove) ||
-		PM_SaberInKnockaway(self->client->ps.saberMove) ||
-		BG_InRoll(&self->client->ps, self->client->ps.legsAnim))
-	{
-		//don't block
-		if (self->health > 0
-			&& self->r.svFlags & SVF_BOT
-			&& self->client->ps.weapon == WP_SABER)
-		{
-			return qtrue;
-		}
-		return qfalse;
-	}
-
 	if (PM_SaberInMassiveBounce(self->client->ps.torsoAnim) || PM_SaberInBashedAnim(self->client->ps.torsoAnim))
 	{
-		// can't block in a stagger animation
-		if (self->health > 0
-			&& self->r.svFlags & SVF_BOT
-			&& self->client->ps.weapon == WP_SABER)
-		{
-			return qtrue;
-		}
 		return qfalse;
 	}
-
-	if (self->client->ps.fd.blockPoints <= BLOCKPOINTS_FAIL || self->client->ps.fd.forcePower <= BLOCKPOINTS_DANGER)
+	if (self->client->ps.fd.blockPoints <= BLOCKPOINTS_FAIL)
 	{
 		return qfalse;
 	}
@@ -15927,7 +16383,8 @@ qboolean WP_SaberBlockBolt(gentity_t* self, vec3_t hitloc, const qboolean missil
 		self->client->ps.weaponTime = Q_irand(300, 600);
 	}
 
-	if (self->r.svFlags & SVF_BOT && self->client->ps.saberBlocked != BLOCKED_NONE)
+	if ((self->r.svFlags & SVF_BOT || (self->s.number >= MAX_CLIENTS && !G_ControlledByPlayer(self)))
+		&& self->client->ps.saberBlocked != BLOCKED_NONE)
 	{
 		const int parryReCalcTime = Jedi_ReCalcParryTime(self, EVASION_PARRY);
 		if (self->client->ps.fd.forcePowerDebounce[FP_SABER_DEFENSE] < level.time + parryReCalcTime)
@@ -16039,7 +16496,7 @@ qboolean HasSetSaberOnly(void)
 extern float G_GroundDistance(const gentity_t* self);
 extern qboolean G_CheckEnemyPresence(int dir, float radius);
 
-saberMoveName_t G_PickAutoKick(gentity_t* self, const gentity_t* enemy)
+static saberMoveName_t G_ChooseAutoKick(const gentity_t* self, const gentity_t* enemy, const qboolean inAir)
 {
 	vec3_t v_fwd = { 0 };
 	vec3_t v_rt = { 0 };
@@ -16125,7 +16582,7 @@ saberMoveName_t G_PickAutoKick(gentity_t* self, const gentity_t* enemy)
 	{
 		//diagonal to us, kick would miss
 	}
-	if (kick_move != LS_NONE)
+	if (kick_move != LS_NONE && inAir)
 	{
 		//have a valid one to do
 		if (self->client->ps.groundEntityNum == ENTITYNUM_NONE)
@@ -16191,18 +16648,215 @@ saberMoveName_t G_PickAutoKick(gentity_t* self, const gentity_t* enemy)
 			}
 		}
 	}
+	return kick_move;
+}
+
+static void G_StartAutoKick(gentity_t* self, const saberMoveName_t kick_move)
+{
+	const int kick_anim = saberMoveData[kick_move].animToUse;
+	if (kick_anim != -1)
+	{
+		G_SetAnim(self, NULL, SETANIM_BOTH, kick_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD, 0);
+		self->client->ps.weaponTime = self->client->ps.legsTimer;
+		self->client->ps.saberMove = kick_move;
+	}
+}
+
+saberMoveName_t G_PickAutoKick(gentity_t* self, const gentity_t* enemy)
+{
+	const saberMoveName_t kick_move = G_ChooseAutoKick(self, enemy, qtrue);
 	if (kick_move != LS_NONE)
 	{
-		//we have a kick_move, do it!
-		const int kick_anim = saberMoveData[kick_move].animToUse;
-		if (kick_anim != -1)
-		{
-			G_SetAnim(self, NULL, SETANIM_BOTH, kick_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD, 0);
-			self->client->ps.weaponTime = self->client->ps.legsTimer;
-			self->client->ps.saberMove = kick_move;
-		}
+		G_StartAutoKick(self, kick_move);
 	}
 	return kick_move;
+}
+
+static qboolean G_KickFoe(const gentity_t* self, const gentity_t* ent)
+{
+	if (ent->s.number < MAX_CLIENTS && self->s.number < MAX_CLIENTS)
+	{
+		return ent->client->sess.sessionTeam == TEAM_SPECTATOR || level.gametype >= GT_TEAM && OnSameTeam(self, ent)
+			? qfalse
+			: qtrue;
+	}
+	return ent->client->playerTeam == self->client->playerTeam ? qfalse : qtrue;
+}
+
+saberMoveName_t G_PickAutoMultiKick(gentity_t* self, const qboolean allowSingles, const qboolean storeMove)
+{
+	static int entity_list[MAX_GENTITIES];
+
+	if (!self || !self->client)
+	{
+		return LS_NONE;
+	}
+	if (PM_SaberInMassiveBounce(self->client->ps.torsoAnim) || PM_SaberInBashedAnim(self->client->ps.torsoAnim))
+	{
+		return LS_NONE;
+	}
+
+	const float half_width = self->r.maxs[0] * 1.5f;
+	const float radius = half_width * 2.0f + STAFF_KICK_RANGE + 24.0f;
+	vec3_t mins, maxs;
+	for (int i = 0; i < 3; i++)
+	{
+		mins[i] = self->r.currentOrigin[i] - radius;
+		maxs[i] = self->r.currentOrigin[i] + radius;
+	}
+	const int num_listed_entities = trap->EntitiesInBox(mins, maxs, entity_list, MAX_GENTITIES);
+
+	saberMoveName_t best_kick = LS_NONE;
+	float best_dist_to_ent = Q3_INFINITE;
+	int enemies_front = 0, enemies_back = 0, enemies_right = 0, enemies_left = 0, enemies_spin = 0;
+
+	for (int e = 0; e < num_listed_entities; e++)
+	{
+		const gentity_t* ent = &g_entities[entity_list[e]];
+		if (ent == self || !ent->inuse || !ent->client || ent->health <= 0 || ent->r.ownerNum == self->s.number
+			|| !G_KickFoe(self, ent))
+		{
+			continue;
+		}
+
+		const float dist_to_ent = DistanceSquared(ent->r.currentOrigin, self->r.currentOrigin);
+		if (dist_to_ent > radius * radius)
+		{
+			continue;
+		}
+
+		const saberMoveName_t selected_kick = G_ChooseAutoKick(self, ent, qfalse);
+		switch (selected_kick)
+		{
+		case LS_KICK_F:
+		case LS_KICK_F2:
+			enemies_front++;
+			break;
+		case LS_KICK_B:
+		case LS_KICK_B3:
+			enemies_back++;
+			break;
+		case LS_KICK_R:
+			enemies_right++;
+			break;
+		case LS_KICK_L:
+			enemies_left++;
+			break;
+		default:
+			if (selected_kick != LS_NONE)
+			{
+				enemies_spin++;
+			}
+			break;
+		}
+		if (allowSingles && selected_kick != LS_NONE && dist_to_ent < best_dist_to_ent)
+		{
+			best_dist_to_ent = dist_to_ent;
+			best_kick = selected_kick;
+		}
+	}
+
+	const qboolean vader = self->s.eType == ET_NPC || self->NPC ? self->client->NPC_class == CLASS_VADER
+		: self->client->pers.botclass == BCLASS_VADER;
+	saberMoveName_t kick_move = LS_NONE;
+	if (self->client->ps.groundEntityNum != ENTITYNUM_NONE)
+	{
+		if (enemies_front && enemies_back && enemies_front + enemies_back - (enemies_right + enemies_left) > 1)
+		{
+			kick_move = vader ? LS_KICK_F : LS_KICK_BF;
+		}
+		else if (enemies_right && enemies_left && enemies_right + enemies_left - (enemies_front + enemies_back) > 1)
+		{
+			kick_move = vader ? LS_KICK_R : LS_KICK_RL;
+		}
+		else if ((enemies_front || enemies_back) && (enemies_right || enemies_left) || enemies_spin > 1)
+		{
+			kick_move = vader ? LS_KICK_SWEEP : LS_KICK_S;
+		}
+	}
+	if (kick_move == LS_NONE)
+	{
+		kick_move = best_kick;
+	}
+	if (kick_move != LS_NONE && storeMove)
+	{
+		G_StartAutoKick(self, kick_move);
+	}
+	return kick_move;
+}
+
+void G_AdjustAnglesForBFKick(gentity_t* self)
+{
+	static int entity_list[MAX_GENTITIES];
+	if (!self || !self->client || self->health <= 0 || self->client->ps.legsAnim != BOTH_A7_KICK_BF)
+	{
+		return;
+	}
+	const float elapsed_time = BG_AnimLength(self->localAnimIndex, self->client->ps.legsAnim) - self->client->ps.legsTimer;
+	if (elapsed_time >= 1500)
+	{
+		return;
+	}
+	const qboolean aim_front = elapsed_time < 850 ? qtrue : qfalse;
+	const float radius = self->r.maxs[0] * 3.0f + STAFF_KICK_RANGE + 24.0f;
+	vec3_t mins, maxs, fwd_angs, v_fwd;
+	float best_dist = Q3_INFINITE, best_dot = -1.1f, best_yaw = Q3_INFINITE;
+
+	VectorSet(fwd_angs, 0.0f, self->client->ps.viewangles[YAW], 0.0f);
+	AngleVectors(fwd_angs, v_fwd, NULL, NULL);
+	for (int i = 0; i < 3; i++)
+	{
+		mins[i] = self->r.currentOrigin[i] - radius;
+		maxs[i] = self->r.currentOrigin[i] + radius;
+	}
+	const int num_listed = trap->EntitiesInBox(mins, maxs, entity_list, MAX_GENTITIES);
+	for (int e = 0; e < num_listed; e++)
+	{
+		const gentity_t* ent = &g_entities[entity_list[e]];
+		vec3_t to_ent;
+		if (ent == self || !ent->inuse || !ent->client || ent->health <= 0 || ent->r.ownerNum == self->s.number
+			|| !G_KickFoe(self, ent) || PM_InKnockDown(&ent->client->ps))
+		{
+			continue;
+		}
+		VectorSubtract(ent->r.currentOrigin, self->r.currentOrigin, to_ent);
+		const float dist = VectorNormalize(to_ent);
+		if (dist > radius)
+		{
+			continue;
+		}
+		if (!aim_front)
+		{
+			VectorScale(to_ent, -1.0f, to_ent);
+		}
+		const float dot = DotProduct(to_ent, v_fwd);
+		if (dot < 0.0f)
+		{
+			continue;
+		}
+		if (dot > best_dot || best_dot - dot < 0.25f && dist < best_dist - 8.0f)
+		{
+			best_dot = dot;
+			best_dist = dist;
+			best_yaw = vectoyaw(to_ent);
+		}
+	}
+
+	vec3_t angles;
+	VectorCopy(self->client->ps.viewangles, angles);
+	if (best_yaw != Q3_INFINITE && best_yaw != fwd_angs[YAW])
+	{
+		const float ang_diff = AngleNormalize180(AngleSubtract(best_yaw, fwd_angs[YAW]));
+		if (fabs(ang_diff) <= 3.0f)
+		{
+			angles[YAW] = best_yaw;
+		}
+		else
+		{
+			angles[YAW] += ang_diff > 0.0f ? 3.0f : -3.0f;
+		}
+	}
+	SetClientViewAngle(self, angles);
 }
 
 static qboolean G_EnemyInKickRange(const gentity_t* self, const gentity_t* enemy)
@@ -16585,11 +17239,28 @@ static void WP_SaberBallisticsThink(gentity_t* saberEnt)
 	else
 	{
 		//flying thru the air
+		gentity_t* saberOwn = &g_entities[saberEnt->r.ownerNum];
 		if (saberEnt->bounceCount != BALLISTICSABER_BOUNCECOUNT)
 		{
 			//we've hit an object and bounced off it, go to dead saber mode
-			gentity_t* saberOwn = &g_entities[saberEnt->r.ownerNum];
 			WP_saberKnockDown(saberEnt, saberOwn, saberOwn);
+		}
+		else if (!(saberOwn->r.svFlags & SVF_BOT) && saberOwn->health > 0 && saberOwn->client->ps.saberInFlight
+			&& saberOwn->client->ps.fd.forcePowerLevel[FP_SABERTHROW] >= FORCE_LEVEL_2
+			&& saberOwn->client->pers.cmd.buttons & BUTTON_ATTACK && !(saberOwn->client->pers.cmd.buttons & BUTTON_BLOCK)
+			&& !BG_HasYsalamiri(level.gametype, &saberOwn->client->ps)
+			&& BG_CanUseFPNow(level.gametype, &saberOwn->client->ps, level.time, FP_SABERTHROW)
+			&& !WP_SaberThrowCantComeBack(saberOwn))
+		{
+			// (Jace 2026-12-18) a player's saber throw 2 / 3 that fell past the point of return: attack before it reaches
+			// the floor calls it back to his hand
+			WP_saberReactivate(saberEnt, saberOwn);
+			saberEnt->touch = WP_SaberGotHit;
+			saberEnt->think = WP_saberBackToOwner;
+			saberEnt->speed = 0;
+			saberEnt->genericValue5 = 0;
+			saberEnt->nextthink = level.time;
+			saberEnt->r.contents = CONTENTS_LIGHTSABER;
 		}
 		else
 		{
@@ -17099,6 +17770,24 @@ qboolean WP_BlockMasterClass(const gentity_t* self)
 	if (!self || !self->client)
 	{
 		return qfalse;
+	}
+
+	if (self->s.eType == ET_NPC && !(self->r.svFlags & SVF_BOT))
+	{
+		switch (self->client->NPC_class)
+		{
+		case CLASS_SITHLORD:
+		case CLASS_DESANN:
+		case CLASS_VADER:
+		case CLASS_KYLE:
+		case CLASS_GALEN:
+		case CLASS_TAVION:
+		case CLASS_YODA:
+		case CLASS_LUKE:
+			return qtrue;
+		default:
+			return qfalse;
+		}
 	}
 
 	switch (self->client->pers.botclass)

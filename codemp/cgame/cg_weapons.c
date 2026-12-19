@@ -3262,7 +3262,8 @@ CG_MissileHitWall
 Caused by an EV_MISSILE_MISS event, or directly by local bullet tracing
 =================
 */
-void cg_missile_hit_wall(const int weapon, vec3_t origin, vec3_t dir, const qboolean alt_fire, const int charge)
+void cg_missile_hit_wall(const int weapon, vec3_t origin, vec3_t dir, const qboolean alt_fire, const int charge,
+	const int powerups)
 {
 	int parm = 0;
 	vec3_t up = { 0, 0, 1 };
@@ -3282,8 +3283,7 @@ void cg_missile_hit_wall(const int weapon, vec3_t origin, vec3_t dir, const qboo
 		break;
 
 	case WP_CONCUSSION:
-		if (cg.snap->ps.fd.forcePowersActive & 1 << FP_DRAIN)
-			//if (cg.snap->ps.powerups[PW_FORCE_PROJECTILE])
+		if (powerups & 1 << PW_FORCE_PROJECTILE)
 		{
 			FX_DestructionHitWall(origin, dir);
 		}
@@ -3393,7 +3393,8 @@ void cg_missile_hit_wall(const int weapon, vec3_t origin, vec3_t dir, const qboo
 cg_missile_hit_player
 =================
 */
-void cg_missile_hit_player(const int weapon, vec3_t origin, vec3_t dir, const qboolean alt_fire)
+void cg_missile_hit_player(const int weapon, vec3_t origin, vec3_t dir, const qboolean alt_fire,
+	const int powerups)
 {
 	const qboolean humanoid = qtrue;
 	vec3_t up = { 0, 0, 1 };
@@ -3414,8 +3415,7 @@ void cg_missile_hit_player(const int weapon, vec3_t origin, vec3_t dir, const qb
 		break;
 
 	case WP_CONCUSSION:
-		if (cg.snap->ps.fd.forcePowersActive & 1 << FP_DRAIN)
-			//if (cg.snap->ps.powerups[PW_FORCE_PROJECTILE])
+		if (powerups & 1 << PW_FORCE_PROJECTILE)
 		{
 			FX_DestructionHitPlayer(origin, dir, humanoid);
 		}

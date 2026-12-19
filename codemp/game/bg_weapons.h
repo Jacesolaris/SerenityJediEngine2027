@@ -144,6 +144,8 @@ typedef struct ammoData_s
 
 extern weaponData_t weaponData[WP_NUM_WEAPONS];
 extern ammoData_t ammoData[AMMO_MAX];
+int BG_MissionWeaponsSP(void);
+void BG_MissionWeaponData(int sp);
 
 // Specific weapon information
 

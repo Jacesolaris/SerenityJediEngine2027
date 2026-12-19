@@ -1841,6 +1841,25 @@ qboolean G2API_SetBoneIKState(CGhoul2Info_v& ghoul2, const int time, const char*
 		}
 		return G2API_SetBoneAnglesMatrix(&ghoul2[0], boneName, matrix, BONE_FOOT_IK, nullptr, 0, time);
 	}
+	if (ikState == IKS_BONE_MATRIX)
+	{
+		// Apply a server-provided physics-ragdoll bone matrix in the model's own axes.
+		if (!boneName || !params || !ghoul2.size() || !ghoul2[0].mFileName[0])
+		{
+			return qfalse;
+		}
+		if (!params->pcjOverrides)
+		{
+			return G2API_StopBoneAngles(&ghoul2[0], boneName);
+		}
+		const float* from[4] = { params->pcjMins, params->pcjMaxs, params->origin, params->angles };
+		mdxaBone_t matrix;
+		for (int k = 0; k < 12; k++)
+		{
+			matrix.matrix[k / 4][k % 4] = from[k / 3][k % 3];
+		}
+		return G2API_SetBoneAnglesMatrix(&ghoul2[0], boneName, matrix, params->pcjOverrides, nullptr, params->blendTime, time);
+	}
 	return G2_SetBoneIKState(ghoul2, time, boneName, ikState, params);
 }
 

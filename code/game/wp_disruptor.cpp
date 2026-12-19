@@ -21,6 +21,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "g_local.h"
+#include "g_things.h"
 #include "b_local.h"
 #include "g_functions.h"
 #include "wp_saber.h"
@@ -123,6 +124,7 @@ static void WP_DisruptorMainFire(gentity_t* ent)
 
 	if (render_impact)
 	{
+		G_ThingShot(traceEnt, tr.endpos, tr.plane.normal, forward_vec, static_cast<float>(damage));
 		if (tr.entityNum < ENTITYNUM_WORLD && traceEnt->takedamage)
 		{
 			// Create a simple impact type mark that doesn't last long in the world
@@ -297,6 +299,7 @@ void WP_DisruptorAltFire(gentity_t* ent)
 		{
 			if (render_impact)
 			{
+				G_ThingShot(traceEnt, tr.endpos, tr.plane.normal, forward_vec, static_cast<float>(damage));
 				if (tr.entityNum < ENTITYNUM_WORLD && traceEnt->takedamage
 					|| !Q_stricmp(traceEnt->classname, "misc_model_breakable")
 					|| traceEnt->s.eType == ET_MOVER)

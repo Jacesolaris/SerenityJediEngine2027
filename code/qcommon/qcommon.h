@@ -503,6 +503,9 @@ void FS_FCloseFile(fileHandle_t f);
 // note: you can't just fclose from another DLL, due to MS libc issues
 
 long FS_ReadFile(const char* qpath, void** buffer);
+// a file made in memory (the client's models of the map's crates): read as any other, before the disk and the packs.
+// data null: that one is gone; qpath null too: all are
+void FS_VirtualFile(const char* qpath, const void* data, int len);
 // returns the length of the file
 // a null buffer will just return the file length without loading
 // as a quick check for existance. -1 length == not present
@@ -542,6 +545,9 @@ int FS_Seek(fileHandle_t f, long offset, int origin);
 // seek on a file
 
 qboolean FS_FilenameCompare(const char* s1, const char* s2);
+qboolean FS_OutcastData();
+// (2026-12-11) sounds and music: Jedi Outcast's copies are in force, else Jedi Academy's (files.cpp FS_OtherGameSound)
+
 
 // These 2 are generally only used by the save games, filenames are local (eg "saves/blah.sav")
 //

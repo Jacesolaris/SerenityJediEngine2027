@@ -68,6 +68,15 @@ set(SPGameGameFiles
 	"${SPDir}/game/g_roff.cpp"
 	"${SPDir}/game/g_savegame.cpp"
 	"${SPDir}/game/g_session.cpp"
+	"${SPDir}/game/g_things.cpp"
+	"${SPDir}/game/g_things.h"
+	"${SPDir}/game/g_ragphys.cpp"
+	"${SharedDir}/game/md_physics.cpp"
+	"${SharedDir}/game/md_physics.h"
+	"${SharedDir}/game/md_brushcrates.cpp"
+	"${SharedDir}/game/md_brushcrates.h"
+	"${SharedDir}/game/md_closedmodel.cpp"
+	"${SharedDir}/game/md_closedmodel.h"
 	"${SPDir}/game/g_spawn.cpp"
 	"${SPDir}/game/g_svcmds.cpp"
 	"${SPDir}/game/g_target.cpp"
@@ -426,7 +435,8 @@ endif()
 set_target_properties(${SPGame} PROPERTIES COMPILE_DEFINITIONS "${SPGameDefines}")
 set_target_properties(${SPGame} PROPERTIES INCLUDE_DIRECTORIES "${SPGameIncludeDirectories}")
 set_target_properties(${SPGame} PROPERTIES PROJECT_LABEL "SP Game Library")
-# no libraries used
+# Jolt powers the rigid-body things and map crates.
+target_link_libraries(${SPGame} Jolt)
 if(SPGameLibraries)
 	target_link_libraries(${SPGame} ${SPGameLibraries})
 endif(SPGameLibraries)

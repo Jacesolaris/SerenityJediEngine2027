@@ -1103,11 +1103,653 @@ extern qboolean NPC_WPRoute_Direction(gentity_t* self, const vec3_t goal, vec3_t
 extern qboolean NAVNEW_AvoidCollision(gentity_t* self, gentity_t* goal, navInfo_t* info, qboolean setBlockedInfo,
 	int blockedMovesLimit);
 
+/*
+-------------------------
+NPC_EdgeEntry_Direction
+
+Missions, as SP (g_navigator.cpp NAV::GetNearestNode, phase II): an NPC that has a clear way to no waypoint node
+enters the net at the nearest point of a waypoint edge he has a clear way to. MP's net only knows nodes - such an NPC
+stood still for good. t3_stamp's intro: the cultist beside the crates sees neither a node nor his navgoal, the edge
+two steps north of him is free; played alone (the intro is watched) the intro never ended (2026-12-13).
+Called when the net gave no way (NAVNEW_MoveToGoal) and there is no bot route, on the way to a place (not after
+someone): the edges are looked through once a
+second, the nearest few inside EDGE_ENTRY_RANGE are tried with NAV_ClearPathToPoint. qtrue = dir set towards the
+point; qfalse = none (the NPC faces its goal as before), or he stands on it.
+-------------------------
+*/
+#define EDGE_ENTRY_RANGE	512.0f
+#define EDGE_ENTRY_TRIES	4
+#define EDGE_ENTRY_RETRY	1000
+
+typedef struct edgeEntry_s
+{
+	int levelStart; // the map start it was looked up in
+	int time;
+	qboolean have;
+	vec3_t point;
+} edgeEntry_t;
+
+static edgeEntry_t npc_edge_entry[MAX_GENTITIES];
+
+static qboolean NPC_EdgeEntry_Direction(gentity_t* self, vec3_t dir)
+{
+	if (level.gametype != GT_SINGLE_PLAYER || !self || !self->client || !self->NPC || self->s.number < 0
+		|| self->s.number >= MAX_GENTITIES || self->waypoint != WAYPOINT_NONE
+		|| self->client->ps.eFlags2 & EF2_FLYING)
+	{
+		return qfalse; // (he has a node: the net's own failure, a blocked or missing path. Fliers go straight.)
+	}
+	if (!self->NPC->goalEntity || self->NPC->goalEntity->client || self->NPC->goalEntity == self->enemy)
+	{
+		// Only on the way to a place (a script's navgoal, a patrol point). After someone - an enemy, a leader - the
+		// AIs have their own ways when the net gives none (straight at him, a jump ...): the rancor, sent to an edge
+		// and then straight at his enemy again, went back and forth between the two.
+		return qfalse;
+	}
+
+	edgeEntry_t* entry = &npc_edge_entry[self->s.number];
+
+	if (entry->levelStart != level.startTime || level.time < entry->time
+		|| level.time - entry->time >= EDGE_ENTRY_RETRY)
+	{
+		float best_dist[EDGE_ENTRY_TRIES] = { 0 };
+		vec3_t best_point[EDGE_ENTRY_TRIES] = { 0 };
+		int num_best = 0;
+		const int num_nodes = trap->Nav_GetNumNodes();
+
+		for (int a = 0; a < num_nodes; a++)
+		{
+			vec3_t pa = { 0 };
+			const int num_edges = trap->Nav_GetNodeNumEdges(a);
+
+			trap->Nav_GetNodePosition(a, pa);
+			for (int k = 0; k < num_edges; k++)
+			{
+				const int b = trap->Nav_GetNodeEdge(a, k);
+				vec3_t pb = { 0 }, ab = { 0 }, ap = { 0 }, point = { 0 };
+
+				if (b <= a || b >= num_nodes)
+				{
+					continue; // (each edge once)
+				}
+				trap->Nav_GetNodePosition(b, pb);
+				VectorSubtract(pb, pa, ab);
+				VectorSubtract(self->r.currentOrigin, pa, ap);
+				const float len_sq = DotProduct(ab, ab);
+				if (len_sq < 1.0f)
+				{
+					continue;
+				}
+				const float t = DotProduct(ap, ab) / len_sq;
+				if (t <= 0.0f || t >= 1.0f)
+				{
+					continue; // (as SP: only a point inside the edge - its ends are the nodes, tried before)
+				}
+				VectorMA(pa, t, ab, point);
+				const float dist = Distance(self->r.currentOrigin, point);
+				if (dist > EDGE_ENTRY_RANGE)
+				{
+					continue;
+				}
+				// keep the nearest few, nearest first
+				int at = num_best;
+				while (at > 0 && best_dist[at - 1] > dist)
+				{
+					at--;
+				}
+				if (at >= EDGE_ENTRY_TRIES)
+				{
+					continue;
+				}
+				if (num_best < EDGE_ENTRY_TRIES)
+				{
+					num_best++;
+				}
+				for (int m = num_best - 1; m > at; m--)
+				{
+					best_dist[m] = best_dist[m - 1];
+					VectorCopy(best_point[m - 1], best_point[m]);
+				}
+				best_dist[at] = dist;
+				VectorCopy(point, best_point[at]);
+			}
+		}
+
+		entry->levelStart = level.startTime;
+		entry->time = level.time;
+		entry->have = qfalse;
+		for (int i = 0; i < num_best; i++)
+		{
+			if (NAV_ClearPathToPoint(self, self->r.mins, self->r.maxs, best_point[i], self->clipmask, ENTITYNUM_NONE))
+			{
+				VectorCopy(best_point[i], entry->point);
+				entry->have = qtrue;
+				break;
+			}
+		}
+	}
+
+	if (!entry->have)
+	{
+		return qfalse;
+	}
+
+	vec3_t to = { 0 };
+
+	VectorSubtract(entry->point, self->r.currentOrigin, to);
+	to[2] = 0.0f;
+	if (VectorNormalize(to) < 8.0f)
+	{
+		return qfalse; // (he stands on it)
+	}
+	VectorCopy(to, dir);
+	return qtrue;
+}
+
+/*
+-------------------------
+NPC_BreakerRoute_Direction
+
+Missions, as SP (g_navigator.cpp): the way of an NPC that walks through breakables (NPCAI_NAV_THROUGH_BREAKABLES: the
+rancors). SP's net knows two things MP's does not: an edge has a size - a big NPC does not get the edges only a man
+fits through - and an edge blocked by a breakable is open to the one who can break it. MP's net fails every edge
+behind a breakable for everybody and sends everybody through every doorway: t3_stamp's rancor stood before his wall
+or at the players' doorway beside it (2026-12-13).
+So such an NPC gets his own route over the net's nodes: an edge counts if SP's large hull (SC_LARGE_RADIUS,
+SC_LARGE_HEIGHT) gets from node to node, or if the first thing in its way is a breakable that is his to break (SP
+TestEdge: "assume they will be cleared later"). He walks into it, NPC_Touch names it, his AI smashes it.
+He gets onto the net at a near node of that route he can walk to, then walks it edge by edge. The traces are
+kept a few seconds, the route is planned every BREAKER_PLAN ms and when he reaches a node.
+Returns 1 = dir set towards the node he walks to; 0 = not his business (the caller asks the net as before);
+-1 = he is after someone and has no such way, or stands at its end: no way (the net's is not his size) - his AI
+goes on as SP's does without a path, straight at his enemy.
+-------------------------
+*/
+#define BREAKER_MAX_NODES	1024
+#define BREAKER_MAX_EDGES	24
+#define BREAKER_RADIUS		60.0f	// SP: SC_LARGE_RADIUS
+#define BREAKER_HEIGHT		120.0f	// SP: SC_LARGE_HEIGHT
+#define BREAKER_EDGE_KEEP	3000
+#define BREAKER_PLAN		500
+#define BREAKER_START_TRIES	8
+#define BREAKER_GOAL_RANGE	512.0f
+#define BREAKER_EDGE_STRAY	256.0f
+#define BREAKER_KEEP_START	96.0f
+#define BREAKER_NO_WAY		1.0e12f
+
+typedef struct breakerEdge_s
+{
+	int time; // 0 = not traced yet
+	int hit; // ENTITYNUM_NONE = nothing in the way, ENTITYNUM_WORLD = the world, else the entity
+} breakerEdge_t;
+
+typedef struct breakerPlan_s
+{
+	int levelStart; // the map start it was planned in
+	int time;
+	qboolean have;
+	int node; // the node he walks to
+	int from; // the node he left for it (he walks that edge), or WAYPOINT_NONE
+	vec3_t point;
+} breakerPlan_t;
+
+static breakerEdge_t breaker_edges[BREAKER_MAX_NODES][BREAKER_MAX_EDGES];
+static int breaker_edges_level = -1;
+static breakerPlan_t breaker_plan[MAX_GENTITIES];
+static vec3_t breaker_pos[BREAKER_MAX_NODES];
+static float breaker_cost[BREAKER_MAX_NODES];
+static byte breaker_done[BREAKER_MAX_NODES];
+static qboolean npc_breaker_route_used = qfalse; // this move's direction came from the breaker route
+
+extern qboolean G_EntIsBreakable(int entityNum);
+
+// What stands between two points for SP's large hull: ENTITYNUM_NONE = nothing. Characters do not count (they move).
+static int NPC_BreakerTrace(const vec3_t from, const vec3_t to, const int ignore, const qboolean retryInDoNotEnter)
+{
+	const vec3_t mins = { -BREAKER_RADIUS, -BREAKER_RADIUS, 0.0f };
+	const vec3_t maxs = { BREAKER_RADIUS, BREAKER_RADIUS, BREAKER_HEIGHT };
+	int mask = (MASK_NPCSOLID | CONTENTS_BOTCLIP) & ~CONTENTS_BODY;
+	trace_t tr = { 0 };
+
+	trap->Trace(&tr, from, mins, maxs, to, ignore, mask, qfalse, 0, 0);
+	if (retryInDoNotEnter && (tr.allsolid || tr.startsolid))
+	{
+		// (SP MoveTrace: started inside a "do not enter" brush)
+		mask &= ~CONTENTS_BOTCLIP;
+		trap->Trace(&tr, from, mins, maxs, to, ignore, mask, qfalse, 0, 0);
+	}
+	if (!tr.allsolid && !tr.startsolid && tr.fraction == 1.0f)
+	{
+		return ENTITYNUM_NONE;
+	}
+	return tr.entityNum >= 0 && tr.entityNum < ENTITYNUM_WORLD ? tr.entityNum : ENTITYNUM_WORLD;
+}
+
+// SP's G_EntIsBreakable( entityNum, breaker ): a breakable with an NPC_targetname is only that NPC's to break.
+static qboolean NPC_BreakerCanBreak(const gentity_t* self, const int entNum)
+{
+	if (!G_EntIsBreakable(entNum))
+	{
+		return qfalse;
+	}
+
+	const gentity_t* ent = &g_entities[entNum];
+
+	if (!ent->inuse)
+	{
+		return qfalse;
+	}
+	if (ent->NPC_targetname && ent->NPC_targetname[0]
+		&& (!self->targetname || Q_stricmp(ent->NPC_targetname, self->targetname)))
+	{
+		return qfalse;
+	}
+	return qtrue;
+}
+
+// Can he walk straight to a point: with his own box (a node may be nearer to a wall than he is wide - near enough
+// counts, as NAV_CheckAhead has it), or with SP's hull. A breakable of his in the way does not stop him.
+static qboolean NPC_BreakerCanWalkTo(const gentity_t* self, const vec3_t point, const qboolean ownBox)
+{
+	if (!ownBox)
+	{
+		const int hit = NPC_BreakerTrace(self->r.currentOrigin, point, self->s.number, qtrue);
+
+		return hit == ENTITYNUM_NONE || hit != ENTITYNUM_WORLD && NPC_BreakerCanBreak(self, hit) ? qtrue : qfalse;
+	}
+
+	vec3_t mins = { 0 };
+	int mask = self->clipmask & ~CONTENTS_BODY | CONTENTS_BOTCLIP;
+	trace_t tr = { 0 };
+
+	VectorCopy(self->r.mins, mins);
+	mins[2] += STEPSIZE;
+	trap->Trace(&tr, self->r.currentOrigin, mins, self->r.maxs, point, self->s.number, mask, qfalse, 0, 0);
+	if (tr.allsolid || tr.startsolid)
+	{
+		mask &= ~CONTENTS_BOTCLIP;
+		trap->Trace(&tr, self->r.currentOrigin, mins, self->r.maxs, point, self->s.number, mask, qfalse, 0, 0);
+	}
+	if (tr.allsolid || tr.startsolid)
+	{
+		return qfalse;
+	}
+	if (tr.fraction == 1.0f || tr.entityNum >= 0 && tr.entityNum < ENTITYNUM_WORLD && NPC_BreakerCanBreak(self, tr.entityNum))
+	{
+		return qtrue;
+	}
+
+	const float dist = Distance(self->r.currentOrigin, point);
+
+	return dist > self->r.maxs[0] && tr.fraction >= 1.0f - self->r.maxs[0] / dist ? qtrue : qfalse;
+}
+
+// Edge number k of node a (to node b): open to him?
+static qboolean NPC_BreakerEdgeOpen(const gentity_t* self, const int a, const int k, const int b)
+{
+	breakerEdge_t* edge = &breaker_edges[a][k];
+	const int keep = BREAKER_EDGE_KEEP + (a * 7 + k * 3) % 16 * 125; // (not all of them in one frame)
+
+	if (!edge->time || level.time < edge->time || level.time - edge->time >= keep
+		|| edge->hit >= 0 && edge->hit < ENTITYNUM_WORLD
+		&& (!g_entities[edge->hit].inuse || !g_entities[edge->hit].r.linked))
+	{
+		edge->hit = NPC_BreakerTrace(breaker_pos[a], breaker_pos[b], ENTITYNUM_NONE, qfalse);
+		edge->time = level.time > 0 ? level.time : 1;
+	}
+	if (edge->hit == ENTITYNUM_NONE)
+	{
+		return qtrue;
+	}
+	if (edge->hit == ENTITYNUM_WORLD)
+	{
+		return qfalse;
+	}
+	return NPC_BreakerCanBreak(self, edge->hit);
+}
+
+// The way between two neighbouring nodes: one trace for both directions, kept with the lower node.
+static qboolean NPC_BreakerWayOpen(const gentity_t* self, const int from, const int to)
+{
+	const int a = from < to ? from : to;
+	const int b = from < to ? to : from;
+	int num_edges = trap->Nav_GetNodeNumEdges(a);
+
+	if (num_edges > BREAKER_MAX_EDGES)
+	{
+		num_edges = BREAKER_MAX_EDGES;
+	}
+	for (int k = 0; k < num_edges; k++)
+	{
+		if (trap->Nav_GetNodeEdge(a, k) == b)
+		{
+			return NPC_BreakerEdgeOpen(self, a, k, b);
+		}
+	}
+	// (listed at the higher node only)
+	num_edges = trap->Nav_GetNodeNumEdges(b);
+	if (num_edges > BREAKER_MAX_EDGES)
+	{
+		num_edges = BREAKER_MAX_EDGES;
+	}
+	for (int k = 0; k < num_edges; k++)
+	{
+		if (trap->Nav_GetNodeEdge(b, k) == a)
+		{
+			return NPC_BreakerEdgeOpen(self, b, k, a);
+		}
+	}
+	return qfalse;
+}
+
+static float NPC_BreakerDistToEdge(const vec3_t point, const vec3_t a, const vec3_t b)
+{
+	vec3_t ab = { 0 }, ap = { 0 }, on = { 0 };
+
+	VectorSubtract(b, a, ab);
+	VectorSubtract(point, a, ap);
+	ab[2] = ap[2] = 0.0f;
+
+	const float len_sq = DotProduct(ab, ab);
+	float t = len_sq > 1.0f ? DotProduct(ap, ab) / len_sq : 0.0f;
+
+	if (t < 0.0f)
+	{
+		t = 0.0f;
+	}
+	else if (t > 1.0f)
+	{
+		t = 1.0f;
+	}
+	VectorMA(a, t, ab, on);
+	return DistanceHorizontal(point, on);
+}
+
+static void NPC_BreakerPlan(const gentity_t* self, gentity_t* goal, breakerPlan_t* plan, const int num_nodes)
+{
+	const qboolean had = plan->levelStart == level.startTime && plan->have ? qtrue : qfalse;
+	const int was_node = had ? plan->node : WAYPOINT_NONE;
+	const int was_from = had ? plan->from : WAYPOINT_NONE;
+	const float arrive = self->r.maxs[0] > 32.0f ? self->r.maxs[0] : 32.0f; // (he may be wider than a node's place)
+
+	plan->levelStart = level.startTime;
+	plan->time = level.time;
+	plan->have = qfalse;
+
+	if (breaker_edges_level != level.startTime)
+	{
+		memset(breaker_edges, 0, sizeof breaker_edges);
+		breaker_edges_level = level.startTime;
+	}
+	for (int i = 0; i < num_nodes; i++)
+	{
+		trap->Nav_GetNodePosition(i, breaker_pos[i]);
+		breaker_cost[i] = BREAKER_NO_WAY;
+		breaker_done[i] = 0;
+	}
+
+	// the goal's node: the net's nearest one with a clear way (that test needs a client), else the nearest one
+	int goal_node = goal->client
+		? trap->Nav_GetNearestNode((sharedEntity_t*)goal, goal->waypoint, NF_CLEAR_PATH, WAYPOINT_NONE)
+		: WAYPOINT_NONE;
+
+	if (goal_node < 0 || goal_node >= num_nodes)
+	{
+		float best = BREAKER_GOAL_RANGE * BREAKER_GOAL_RANGE;
+
+		goal_node = WAYPOINT_NONE;
+		for (int i = 0; i < num_nodes; i++)
+		{
+			const float dist_sq = DistanceSquared(breaker_pos[i], goal->r.currentOrigin);
+
+			if (dist_sq < best)
+			{
+				best = dist_sq;
+				goal_node = i;
+			}
+		}
+		if (goal_node == WAYPOINT_NONE)
+		{
+			return;
+		}
+	}
+
+	// every node's way length to the goal's node, over the edges open to him
+	breaker_cost[goal_node] = 0.0f;
+	for (;;)
+	{
+		int at = WAYPOINT_NONE;
+
+		for (int i = 0; i < num_nodes; i++)
+		{
+			if (!breaker_done[i] && breaker_cost[i] < BREAKER_NO_WAY
+				&& (at == WAYPOINT_NONE || breaker_cost[i] < breaker_cost[at]))
+			{
+				at = i;
+			}
+		}
+		if (at == WAYPOINT_NONE)
+		{
+			break;
+		}
+		breaker_done[at] = 1;
+
+		int num_edges = trap->Nav_GetNodeNumEdges(at);
+
+		if (num_edges > BREAKER_MAX_EDGES)
+		{
+			num_edges = BREAKER_MAX_EDGES;
+		}
+		for (int k = 0; k < num_edges; k++)
+		{
+			const int to = trap->Nav_GetNodeEdge(at, k);
+
+			if (to < 0 || to >= num_nodes || to == at || breaker_done[to])
+			{
+				continue;
+			}
+
+			const float cost = breaker_cost[at] + Distance(breaker_pos[at], breaker_pos[to]);
+
+			if (cost < breaker_cost[to] && NPC_BreakerWayOpen(self, to, at))
+			{
+				breaker_cost[to] = cost;
+			}
+		}
+	}
+
+	int stand = WAYPOINT_NONE; // the node of his way he stands on
+
+	if (was_node >= 0 && was_node < num_nodes && breaker_cost[was_node] < BREAKER_NO_WAY)
+	{
+		if (DistanceHorizontal(self->r.currentOrigin, breaker_pos[was_node]) < arrive)
+		{
+			stand = was_node;
+		}
+		else if (was_from >= 0 && was_from < num_nodes && breaker_cost[was_node] < breaker_cost[was_from]
+			&& NPC_BreakerDistToEdge(self->r.currentOrigin, breaker_pos[was_from], breaker_pos[was_node])
+			< BREAKER_EDGE_STRAY
+			&& NPC_BreakerWayOpen(self, was_from, was_node))
+		{
+			// he walks an edge of his way: on with it
+			plan->node = was_node;
+			plan->from = was_from;
+			VectorCopy(breaker_pos[was_node], plan->point);
+			plan->have = qtrue;
+			return;
+		}
+	}
+
+	if (stand == WAYPOINT_NONE)
+	{
+		// onto the net: of the nearest nodes with a way, one he can walk to - with his own box, else with SP's hull
+		int near_node[BREAKER_START_TRIES] = { 0 };
+		float near_dist[BREAKER_START_TRIES] = { 0 };
+		int num_near = 0;
+		int start = WAYPOINT_NONE;
+		float start_dist = 0.0f;
+
+		for (int i = 0; i < num_nodes; i++)
+		{
+			if (breaker_cost[i] >= BREAKER_NO_WAY)
+			{
+				continue;
+			}
+
+			const float dz = fabsf(breaker_pos[i][2] - self->r.currentOrigin[2]);
+
+			if (dz > 256.0f)
+			{
+				continue; // (another floor)
+			}
+
+			const float dist = DistanceHorizontal(self->r.currentOrigin, breaker_pos[i]) + (dz > 30.0f ? dz : 0.0f);
+			int at = num_near;
+
+			while (at > 0 && near_dist[at - 1] > dist)
+			{
+				at--;
+			}
+			if (at >= BREAKER_START_TRIES)
+			{
+				continue;
+			}
+			if (num_near < BREAKER_START_TRIES)
+			{
+				num_near++;
+			}
+			for (int m = num_near - 1; m > at; m--)
+			{
+				near_dist[m] = near_dist[m - 1];
+				near_node[m] = near_node[m - 1];
+			}
+			near_dist[at] = dist;
+			near_node[at] = i;
+		}
+		for (int pass = 0; pass < 2 && start == WAYPOINT_NONE; pass++)
+		{
+			// of those, the one with the shortest way over it (the one he was walking to counts as a bit nearer:
+			// no turning back and forth between two that are as good)
+			float best_total = BREAKER_NO_WAY;
+
+			for (int n = 0; n < num_near; n++)
+			{
+				const float total = near_dist[n] + breaker_cost[near_node[n]]
+					- (near_node[n] == was_node ? BREAKER_KEEP_START : 0.0f);
+
+				if (total < best_total
+					&& NPC_BreakerCanWalkTo(self, breaker_pos[near_node[n]], pass == 0 ? qtrue : qfalse))
+				{
+					best_total = total;
+					start = near_node[n];
+					start_dist = near_dist[n];
+				}
+			}
+		}
+		if (start == WAYPOINT_NONE)
+		{
+			return;
+		}
+		if (start_dist >= arrive)
+		{
+			plan->node = start;
+			plan->from = WAYPOINT_NONE;
+			VectorCopy(breaker_pos[start], plan->point);
+			plan->have = qtrue;
+			return;
+		}
+		stand = start;
+	}
+
+	// he stands on a node of his way: on to the next one
+	if (stand == goal_node)
+	{
+		return; // (its end)
+	}
+
+	int next = WAYPOINT_NONE;
+	float best = BREAKER_NO_WAY;
+	int num_edges = trap->Nav_GetNodeNumEdges(stand);
+
+	if (num_edges > BREAKER_MAX_EDGES)
+	{
+		num_edges = BREAKER_MAX_EDGES;
+	}
+	for (int k = 0; k < num_edges; k++)
+	{
+		const int to = trap->Nav_GetNodeEdge(stand, k);
+
+		if (to < 0 || to >= num_nodes || to == stand || breaker_cost[to] >= breaker_cost[stand])
+		{
+			continue;
+		}
+
+		const float cost = breaker_cost[to] + Distance(breaker_pos[stand], breaker_pos[to]);
+
+		if (cost < best && NPC_BreakerWayOpen(self, stand, to))
+		{
+			best = cost;
+			next = to;
+		}
+	}
+	if (next == WAYPOINT_NONE)
+	{
+		return;
+	}
+	plan->node = next;
+	plan->from = stand;
+	VectorCopy(breaker_pos[next], plan->point);
+	plan->have = qtrue;
+}
+
+static int NPC_BreakerRoute_Direction(gentity_t* self, gentity_t* goal, vec3_t dir)
+{
+	if (level.gametype != GT_SINGLE_PLAYER || !self || !self->client || !self->NPC || !goal || !goal->inuse
+		|| !(self->NPC->aiFlags & NPCAI_NAV_THROUGH_BREAKABLES)
+		|| self->s.number < 0 || self->s.number >= MAX_GENTITIES
+		|| self->client->ps.eFlags2 & EF2_FLYING)
+	{
+		return 0;
+	}
+
+	const int num_nodes = trap->Nav_GetNumNodes();
+
+	if (num_nodes < 2 || num_nodes > BREAKER_MAX_NODES)
+	{
+		return 0; // (no net, or one too big for this)
+	}
+
+	breakerPlan_t* plan = &breaker_plan[self->s.number];
+	const float arrive = self->r.maxs[0] > 32.0f ? self->r.maxs[0] : 32.0f;
+
+	if (plan->levelStart != level.startTime || level.time < plan->time || level.time - plan->time >= BREAKER_PLAN
+		|| plan->have && DistanceHorizontal(self->r.currentOrigin, plan->point) < arrive)
+	{
+		NPC_BreakerPlan(self, goal, plan, num_nodes);
+	}
+
+	vec3_t to = { 0 };
+
+	if (plan->have)
+	{
+		VectorSubtract(plan->point, self->r.currentOrigin, to);
+		to[2] = 0.0f;
+	}
+	if (!plan->have || VectorNormalize(to) < 1.0f)
+	{
+		// After someone: no way. To a place (a script's navgoal): the net's, as before.
+		return goal->client || goal == self->enemy ? -1 : 0;
+	}
+	VectorCopy(to, dir);
+	return 1;
+}
+
 static qboolean NPC_GetMoveDirectionAltRoute(vec3_t out, float* distance, const qboolean tryStraight)
 {
 	vec3_t angles = { 0 };
 
 	NPCS.NPCInfo->aiFlags &= ~NPCAI_BLOCKED;
+	npc_breaker_route_used = qfalse;
 
 	//Clear the struct
 	memset(&frameNavInfo, 0, sizeof frameNavInfo);
@@ -1134,8 +1776,16 @@ static qboolean NPC_GetMoveDirectionAltRoute(vec3_t out, float* distance, const 
 	{
 		//blocked
 		//Can't get straight to goal, use macro nav
-		if (NAVNEW_MoveToGoal(NPCS.NPC, &frameNavInfo) == WAYPOINT_NONE
-			&& !NPC_WPRoute_Direction(NPCS.NPC, NPCS.NPCInfo->goalEntity->r.currentOrigin, frameNavInfo.direction))
+		//(missions: a rancor's own way over the net - SP's size and breakable rules - comes before the net's)
+		const int breaker = NPC_BreakerRoute_Direction(NPCS.NPC, NPCS.NPCInfo->goalEntity, frameNavInfo.direction);
+
+		if (breaker > 0)
+		{
+			npc_breaker_route_used = qtrue;
+		}
+		else if (breaker < 0 || NAVNEW_MoveToGoal(NPCS.NPC, &frameNavInfo) == WAYPOINT_NONE
+			&& !NPC_WPRoute_Direction(NPCS.NPC, NPCS.NPCInfo->goalEntity->r.currentOrigin, frameNavInfo.direction)
+			&& !NPC_EdgeEntry_Direction(NPCS.NPC, frameNavInfo.direction))
 		{
 			//Can't reach goal, just face
 			vectoangles(frameNavInfo.direction, angles);
@@ -1160,8 +1810,16 @@ static qboolean NPC_GetMoveDirectionAltRoute(vec3_t out, float* distance, const 
 			{
 				//revert to macro nav
 				//Can't get straight to goal, dump tempInfo and use macro nav
-				if (NAVNEW_MoveToGoal(NPCS.NPC, &frameNavInfo) == WAYPOINT_NONE
-					&& !NPC_WPRoute_Direction(NPCS.NPC, NPCS.NPCInfo->goalEntity->r.currentOrigin, frameNavInfo.direction))
+				const int breaker = NPC_BreakerRoute_Direction(NPCS.NPC, NPCS.NPCInfo->goalEntity,
+					frameNavInfo.direction);
+
+				if (breaker > 0)
+				{
+					npc_breaker_route_used = qtrue;
+				}
+				else if (breaker < 0 || NAVNEW_MoveToGoal(NPCS.NPC, &frameNavInfo) == WAYPOINT_NONE
+					&& !NPC_WPRoute_Direction(NPCS.NPC, NPCS.NPCInfo->goalEntity->r.currentOrigin, frameNavInfo.direction)
+					&& !NPC_EdgeEntry_Direction(NPCS.NPC, frameNavInfo.direction))
 				{
 					//Can't reach goal, just face
 					vectoangles(frameNavInfo.direction, angles);
@@ -1494,7 +2152,8 @@ qboolean NPC_MoveToGoal(const qboolean tryStraight)
 
 	//FIXME: still getting ping-ponging in certain cases... !!!  Nav/avoidance error?  WTF???!!!
 	//If in combat move, then move directly towards our goal
-	if (NPC_CheckCombatMove())
+	//(not on the breaker route: a rancor walks his way around the corners facing it, as SP's steering has him)
+	if (NPC_CheckCombatMove() && !npc_breaker_route_used)
 	{
 		//keep current facing
 		G_UcmdMoveForDir(NPCS.NPC, &NPCS.ucmd, dir);

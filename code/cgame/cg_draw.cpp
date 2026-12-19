@@ -4965,6 +4965,52 @@ CG_DrawPickupItem
 */
 constexpr auto PICKUP_ICON_SIZE = 22;
 
+/*
+================
+The downed symbol (2026-12-17, Jace): over every mission NPC that is down, waiting for the player's revive
+(g_combat.cpp G_NPCDownInstead), a pulsing symbol on the screen - seen through walls, smaller the farther it is.
+================
+*/
+extern int G_NPCDownedTime(int entNum);
+
+static void CG_DrawDownedNPCs()
+{
+	static qhandle_t icon = 0;
+	const float pulse = 0.7f + 0.3f * sinf(cg.time * 0.008f);
+
+	for (int n = 1; n < MAX_GENTITIES; n++)
+	{
+		const centity_t* cent = &cg_entities[n];
+		vec3_t pos = { 0 };
+		float x = 0.0f, y = 0.0f;
+
+		if (!cent->currentValid || !G_NPCDownedTime(n))
+		{
+			continue;
+		}
+		if (!icon)
+		{
+			icon = cgi_R_RegisterShaderNoMip("gfx/mp/md_downed");
+		}
+		VectorCopy(cent->lerpOrigin, pos);
+		pos[2] += 40.0f;
+		if (!CG_WorldCoordToScreenCoordFloat(pos, &x, &y))
+		{
+			continue;
+		}
+		const float dist = Distance(cg.refdef.vieworg, pos);
+		float size = dist > 1.0f ? 26.0f * 300.0f / dist : 26.0f;
+		vec4_t colour = { 1.0f, 1.0f, 1.0f, 1.0f };
+
+		size = size < 14.0f ? 14.0f : size > 34.0f ? 34.0f : size;
+		size *= pulse;
+		colour[3] = 0.6f + 0.4f * pulse;
+		cgi_R_SetColor(colour);
+		CG_DrawPic(x - size * 0.5f, y - size, size, size, icon);
+	}
+	cgi_R_SetColor(nullptr);
+}
+
 static void CG_DrawPickupItem()
 {
 	const int value = cg.itemPickup;
@@ -5518,6 +5564,16 @@ static const Vehicle_t* CG_PlayerInsideVehicle()
 	{
 		return G_IsRidingVehicle(cg_entities[0].gent);
 	}
+	//(2026-12-14) a pilot driving a swoop in the open, with no gun in hand: its guns are aimed then
+	if (cg_entities[0].gent && cg.snap && cg.snap->ps.weapon == WP_NONE)
+	{
+		const Vehicle_t* p_veh = G_IsRidingVehicle(cg_entities[0].gent);
+		if (p_veh && p_veh->m_pPilot == cg_entities[0].gent && p_veh->m_pParentEntity && p_veh->m_pVehicleInfo
+			&& p_veh->m_pVehicleInfo->weapon[0].ID > VEH_WEAPON_BASE)
+		{
+			return p_veh;
+		}
+	}
 	return nullptr;
 }
 
@@ -5552,6 +5608,7 @@ static qboolean CG_SaberBlasterAiming()
 
 static void CG_DrawSaberTargetLock(float cx, float cy, float cw, float ch);
 static void CG_DrawVehicleTargetLock(float cx, float cy, float cw, float ch);
+static void CG_DrawGunTargetLock(float cx, float cy, float cw, float ch);
 static void CG_DrawCrosshair(vec3_t world_point)
 {
 	float w = 0.0f, h = 0.0f;
@@ -5725,7 +5782,8 @@ static void CG_DrawCrosshair(vec3_t world_point)
 	}
 
 	if (g_saberTargetLockEnt >= 0 && g_saberTargetLockEnt < ENTITYNUM_WORLD
-		|| g_vehicleTargetLockEnt >= 0 && g_vehicleTargetLockEnt < ENTITYNUM_WORLD)
+		|| g_vehicleTargetLockEnt >= 0 && g_vehicleTargetLockEnt < ENTITYNUM_WORLD
+		|| g_gunTargetLockEnt >= 0 && g_gunTargetLockEnt < ENTITYNUM_WORLD)
 	{
 		//the saber block or vehicle target lock holds an enemy (g_saberTargetLock)
 		ecolor[0] = 1.0f;
@@ -5946,6 +6004,7 @@ static void CG_DrawCrosshair(vec3_t world_point)
 	chY = y + cg.refdef.y + 0.5 * (480 - h);
 	CG_DrawSaberTargetLock(chX, chY, w, h); // saber block target lock brackets
 	CG_DrawVehicleTargetLock(chX, chY, w, h); // vehicle target lock brackets
+	CG_DrawGunTargetLock(chX, chY, w, h); // gun target lock brackets
 
 	if (cg.forceCrosshairStartTime && cg_crosshairForceHint.integer) // drawing extra bits
 	{
@@ -8480,6 +8539,39 @@ static void CG_DrawVehicleTargetLock(const float cx, const float cy, const float
 
 /*
 =====================
+Gun target lock marker (g_gunTargetLock, g_active.cpp G_GunTargetLock)
+
+A small box of corner brackets around the crosshair while the gun target lock holds an enemy (as the vehicle lock's).
+=====================
+*/
+static void CG_DrawGunTargetLock(const float cx, const float cy, const float cw, const float ch)
+{
+	if (g_gunTargetLockEnt < 0 || g_gunTargetLockEnt >= ENTITYNUM_WORLD || in_camera)
+	{
+		return;
+	}
+	const gentity_t* target = &g_entities[g_gunTargetLockEnt];
+	if (!target->inuse || !target->client || target->health <= 0)
+	{
+		return;
+	}
+	const float line_length = Q_max(2.0f, cw * 0.2f);
+	const vec4_t grey = { 0.8f, 0.8f, 0.8f, 0.6f };
+
+	cgi_R_SetColor(grey);
+	CG_DrawPic(cx, cy, line_length, 1, cgs.media.whiteShader);
+	CG_DrawPic(cx, cy, 1, line_length, cgs.media.whiteShader);
+	CG_DrawPic(cx + cw - line_length, cy, line_length, 1, cgs.media.whiteShader);
+	CG_DrawPic(cx + cw - 1, cy, 1, line_length, cgs.media.whiteShader);
+	CG_DrawPic(cx, cy + ch - 1, line_length, 1, cgs.media.whiteShader);
+	CG_DrawPic(cx, cy + ch - line_length, 1, line_length, cgs.media.whiteShader);
+	CG_DrawPic(cx + cw - line_length, cy + ch - 1, line_length, 1, cgs.media.whiteShader);
+	CG_DrawPic(cx + cw - 1, cy + ch - line_length, 1, line_length, cgs.media.whiteShader);
+	cgi_R_SetColor(nullptr);
+}
+
+/*
+=====================
 Saber block target lock marker (g_saberTargetLock, g_active.cpp G_SaberTargetLock)
 
 Faint grey corner brackets around the crosshair while the lock holds an enemy, fading out like the crosshair names.
@@ -9165,6 +9257,8 @@ static void CG_Draw2D()
 		CG_DrawVehicleTargets();
 
 		CG_RunRocketLocking();
+
+		CG_DrawDownedNPCs(); // (2026-12-17: the symbol over every mission NPC that is down)
 
 		CG_DrawPickupItem();
 

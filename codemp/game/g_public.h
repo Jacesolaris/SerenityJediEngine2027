@@ -59,7 +59,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define SVF_SELF_ANIMATING   	0x100000000	// Ent will control it's animation itself in it's think func
 #define	SVF_LOCKEDENEMY			0x00080000	// keep current enemy until dead (was 0x100000000, too big for svFlags: it was 0; DH 2026-11-03)
 #define	SVF_NPC_PRECACHE		0x00100000	// Tell cgame to precache this spawner's NPC stuff (MP: marks a waiting NPC spawner, so "npc kill <name> / all" removes it as SP; was 0x100000000 = 0, DH 2026-11-03)
-#define	SVF_BROKEN      		0x200000000	// A broken misc_model_breakable
+#define	SVF_BROKEN      		0x00200000	// A broken misc_model_breakable (was 0x200000000, too big for svFlags: it was 0; MD9 e026247)
 
 //rww - ghoul2 trace flags
 #define G2TRFLAG_DOGHOULTRACE	0x00000001 //do the ghoul2 trace
@@ -1128,6 +1128,9 @@ typedef struct gameImport_s {
 	// BOTH_WIND (bg_pmove.c PM_TorsoAgainstWind): qtrue when a strong gust blows at pos and pos is outside,
 	// dir = where it blows to. qfalse on a dedicated server (no wind there). Kept last: the engine fills it in.
 	qboolean(*WE_GetWindGust)(vec3_t pos, vec3_t dir);
+	// a brush of the world: its contents set (below 0: back to the map's); the contents it had, -1: no such brush. The
+	// map's crates the game made things of (g_things.c, misc_model_static; DH 2026-12-12). Kept last.
+	int (*CM_BrushContents)(int brushNum, int contents);
 } gameImport_t;
 
 typedef struct gameExport_s {

@@ -1454,6 +1454,10 @@ static int DoorBlockingSection(const int start, const int end)
 	return 0;
 }
 
+// Set only while bot_wp_autogrid makes and saves its route.
+static qboolean agNoLengthRepair;
+static float agSeamLength;
+
 static int RepairPaths(const qboolean behind_the_scenes)
 {
 	//	int ctRet;
@@ -1486,7 +1490,7 @@ static int RepairPaths(const qboolean behind_the_scenes)
 				//don't calculate on jump points because they might not always want to be visible (in cases of force jumping)
 				!(gWPArray[i]->flags & WPFLAG_CALCULATED) && //don't calculate it again
 				!OpposingEnds(i, i + 1) &&
-				(bot_wp_distconnect.value && VectorLength(a) > max_dist_factor || !org_visible(
+				(bot_wp_distconnect.value && !agNoLengthRepair && VectorLength(a) > max_dist_factor || !org_visible(
 					gWPArray[i]->origin, gWPArray[i + 1]->origin, ENTITYNUM_NONE) && bot_wp_visconnect.value) &&
 				!DoorBlockingSection(i, i + 1))
 			{
@@ -2363,6 +2367,8 @@ static void FlagObjects(void)
 // Saves all waypoint data to a .wnt file.
 // Modernized to avoid massive stack allocation.
 // ------------------------------------------------------------
+static void AG_AddGridLinks(void);
+
 static int SavePathData(const char* filename)
 {
 	fileHandle_t f = 0;
@@ -2393,6 +2399,7 @@ static int SavePathData(const char* filename)
 	}
 
 	CalculatePaths();
+	AG_AddGridLinks();
 	FlagObjects();
 
 	// ------------------------------------------------------------
@@ -2474,6 +2481,10 @@ static int SavePathData(const char* filename)
 	{
 		fl_len = 0;
 	}
+	if (agSeamLength > 0.0f && fl_len > agSeamLength && fl_len < 1000.0f)
+	{
+		fl_len = 9999.0f;
+	}
 
 	gWPArray[0]->disttonext = fl_len;
 
@@ -2546,6 +2557,10 @@ static int SavePathData(const char* filename)
 		else
 		{
 			fl_len = 0;
+		}
+		if (agSeamLength > 0.0f && fl_len > agSeamLength && fl_len < 1000.0f)
+		{
+			fl_len = 9999.0f;
 		}
 
 		gWPArray[i]->disttonext = fl_len;
@@ -3525,14 +3540,15 @@ static gentity_t* GetNextSpawnInIndex(const gentity_t* current_spawn)
 //   w = WPFLAG_SPAWN_TEAM_BLUE
 // ------------------------------------------------------------
 // SJE: bot_wp_autogrid [spacing] [force] - a bot route for a map that has none, made from the map itself.
-// A grid (spacing 64..256, default 96: under MAX_NEIGHBOR_LINK_DISTANCE so CalculatePaths links grid neighbours) is
-// flood-filled from the spawn points and items over floor a player can stand on: player-hull traces walk there in 16
-// unit steps (18 unit step-ups, floor normal >= 0.7), else crouched (d) or with a 40 unit jump (j); drops up to 40, so
-// every link also works the other way. No points in lava / slime, on sky, movers or in a trigger_hurt. Bots follow a
-// route in index order, so the points are written as one walk over the grid (each next point a checked move from the
-// one before; a branch is walked back), then up to 12 spawn points at least 192 apart are flagged (u; v / w near red
-// / blue team spawns). Saved with SavePathData (RepairPaths, CalculatePaths, FlagObjects), like bot_wp_save.
-#define AG_MAX_NODES	1900
+// A grid (spacing 64..1024, default 96) is flood-filled from the spawn points and items over floor a player can stand
+// on: player-hull traces walk there in 16 unit steps (18 unit step-ups, floor normal >= 0.7), else crouched (d) or with
+// a 40 unit jump (j); drops up to 40, so every link also works the other way. No points in lava / slime, on sky, movers
+// or in a trigger_hurt. Bots follow a route in index order, so the points are written as one walk over the grid (each
+// next point a checked move from the one before; a branch is walked back), then up to 12 spawn points at least 192
+// apart are flagged (u; v / w near red / blue team spawns). Saved with SavePathData (RepairPaths, CalculatePaths,
+// FlagObjects), like bot_wp_save. Larger maps can use up to 3900 points and spacing up to 1024; optional door skipping,
+// one-way drops, player-position seeds, and explicit grid links make the generated routes usable across larger maps.
+#define AG_MAX_NODES	3900
 #define AG_HASH			4096
 #define AG_STEP			18.0f
 #define AG_JUMP			40.0f
@@ -3734,16 +3750,23 @@ static int AG_SeedNode(const vec3_t point, const float spacing)
 	vec3_t start = { 0 }, floorOrg = { 0 }, out = { 0 };
 	int flags = 0;
 
-	VectorCopy(point, start);
-	start[2] += 8.0f;
-	if (!AG_Floor(start, 128.0f, agMaxs, floorOrg, &tr))
+	qboolean found = qfalse;
+	for (int up = 0; up < 3 && !found; up++)
+	{
+		VectorCopy(point, start);
+		start[2] += up == 0 ? 8.0f : up == 1 ? 32.0f : 64.0f;
+		found = AG_Floor(start, 512.0f, agMaxs, floorOrg, &tr);
+	}
+	if (!found)
 	{
 		return -1;
 	}
+	static const int cells[16][2] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 }, { -1, 0 }, { -1, 1 }, { 2, 0 }, { 2, 1 },
+		{ 0, -1 }, { 1, -1 }, { 0, 2 }, { 1, 2 }, { -1, -1 }, { 2, -1 }, { -1, 2 }, { 2, 2 } };
 	const int gx0 = (int)floorf(floorOrg[0] / spacing), gy0 = (int)floorf(floorOrg[1] / spacing);
-	for (int c = 0; c < 4; c++)
+	for (int c = 0; c < 16; c++)
 	{
-		const int gx = gx0 + (c & 1), gy = gy0 + (c >> 1);
+		const int gx = gx0 + cells[c][0], gy = gy0 + cells[c][1];
 		if (AG_Move(floorOrg, gx * spacing, gy * spacing, out, &flags))
 		{
 			const int n = AG_FindNode(gx, gy, out[2]);
@@ -3751,6 +3774,125 @@ static int AG_SeedNode(const vec3_t point, const float spacing)
 		}
 	}
 	return -1;
+}
+
+#define AG_BIGDROP		192.0f
+#define AG_UPJUMP		110.0f
+#define AG_MAX_DROPS	8192
+static int agDropA[AG_MAX_DROPS], agDropB[AG_MAX_DROPS];
+static int agNumDrops;
+static qboolean agDropsOn;
+static qboolean agLinksPending;
+static float agLinkSpacing = 96.0f;
+static int agWPofNode[AG_MAX_NODES];
+
+static qboolean AG_DropMove(const vec3_t from, const float tx, const float ty, vec3_t out)
+{
+	trace_t tr = { 0 };
+	vec3_t up = { 0 }, next = { 0 };
+
+	VectorCopy(from, up);
+	up[2] += AG_STEP;
+	next[0] = tx;
+	next[1] = ty;
+	next[2] = up[2];
+	if (!AG_Clear(from, up, agMaxs) || !AG_Clear(up, next, agMaxs)
+		|| !AG_Floor(next, AG_STEP + AG_BIGDROP, agMaxs, out, &tr) || from[2] - out[2] <= AG_DROP)
+	{
+		return qfalse;
+	}
+	return AG_SpotOk(out, &tr);
+}
+
+static qboolean AG_AddNeighbour(const int from, const int to)
+{
+	if (from < 0 || from >= gWPNum || to < 0 || to >= gWPNum || !gWPArray[from] || !gWPArray[to]
+		|| !gWPArray[from]->inuse || !gWPArray[to]->inuse || gWPArray[from]->neighbornum >= MAX_NEIGHBOR_SIZE)
+	{
+		return qfalse;
+	}
+	for (int k = 0; k < gWPArray[from]->neighbornum; k++)
+	{
+		if (gWPArray[from]->neighbors[k].num == to)
+		{
+			return qfalse;
+		}
+	}
+	gWPArray[from]->neighbors[gWPArray[from]->neighbornum].num = to;
+	gWPArray[from]->neighbors[gWPArray[from]->neighbornum].forceJumpTo = 0;
+	gWPArray[from]->neighbornum++;
+	return qtrue;
+}
+
+static void AG_AddGridLinks(void)
+{
+	int added = 0, jumps = 0, missed = 0, gridLinks = 0;
+
+	if (!agLinksPending)
+	{
+		return;
+	}
+	agLinksPending = qfalse;
+	for (int n = 0; n < agNumNodes; n++)
+	{
+		agWPofNode[n] = -1;
+	}
+	for (int i = 0; i < gWPNum; i++)
+	{
+		if (!gWPArray[i] || !gWPArray[i]->inuse)
+		{
+			continue;
+		}
+		const int gx = (int)floorf(gWPArray[i]->origin[0] / agLinkSpacing + 0.5f);
+		const int gy = (int)floorf(gWPArray[i]->origin[1] / agLinkSpacing + 0.5f);
+		const int n = AG_FindNode(gx, gy, gWPArray[i]->origin[2]);
+		if (n >= 0 && agWPofNode[n] < 0 && VectorCompare(agNodes[n].org, gWPArray[i]->origin))
+		{
+			agWPofNode[n] = i;
+		}
+	}
+	for (int n = 0; n < agNumNodes; n++)
+	{
+		if (agWPofNode[n] < 0)
+		{
+			continue;
+		}
+		for (int e = 0; e < agNodes[n].numEdges; e++)
+		{
+			const int edge = agNodes[n].edge[e];
+			if (edge >= 0 && edge < agNumNodes && agWPofNode[edge] >= 0
+				&& AG_AddNeighbour(agWPofNode[n], agWPofNode[edge]))
+			{
+				gridLinks++;
+			}
+		}
+	}
+	for (int d = 0; d < agNumDrops; d++)
+	{
+		if (agDropA[d] < 0 || agDropA[d] >= agNumNodes || agDropB[d] < 0 || agDropB[d] >= agNumNodes)
+		{
+			missed++;
+			continue;
+		}
+		const int wa = agWPofNode[agDropA[d]], wb = agWPofNode[agDropB[d]];
+		if (wa < 0 || wb < 0)
+		{
+			missed++;
+			continue;
+		}
+		if (AG_AddNeighbour(wa, wb))
+		{
+			added++;
+		}
+		if (agNodes[agDropA[d]].org[2] - agNodes[agDropB[d]].org[2] <= AG_UPJUMP && AG_AddNeighbour(wb, wa))
+		{
+			gWPArray[wa]->flags |= WPFLAG_JUMP;
+			jumps++;
+		}
+	}
+	trap->Print("bot_wp_autogrid: %i grid moves linked, %i drops, %i one-way links down, %i jumps back up, %i not linked\n",
+		gridLinks, agNumDrops, added, jumps, missed);
+	agNumDrops = 0;
 }
 
 static int AG_Flood(const float spacing)
@@ -3770,6 +3912,21 @@ static int AG_Flood(const float spacing)
 
 			if (!AG_Move(agNodes[a].org, gx * spacing, gy * spacing, out, &flags))
 			{
+				if (agDropsOn && agNumDrops < AG_MAX_DROPS
+					&& AG_DropMove(agNodes[a].org, gx * spacing, gy * spacing, out))
+				{
+					int b = AG_FindNode(gx, gy, out[2]);
+					if (b < 0)
+					{
+						b = AG_AddNode(out, gx, gy, 0);
+						if (b < 0)
+						{
+							return 0;
+						}
+					}
+					agDropA[agNumDrops] = a;
+					agDropB[agNumDrops++] = b;
+				}
 				continue;
 			}
 			int b = AG_FindNode(gx, gy, out[2]);
@@ -3849,16 +4006,22 @@ static int AG_SpawnFlagFor(const gentity_t* spawn)
 	return WPFLAG_SPAWN_NEUTRAL;
 }
 
-static qboolean agSeedNav = qfalse; // (G_WP_AutoGridServer: seeds from the SP nav graph and the NPC spawners too)
+static qboolean agSeedNav = qfalse;
 
-static void AG_AutoGrid(const gentity_t* pl, const float spacingArg, const qboolean force)
+static qboolean AG_CvarOn(const char* name)
+{
+	char value[16] = { 0 };
+
+	trap->Cvar_VariableStringBuffer(name, value, sizeof value);
+	return !value[0] || atoi(value) ? qtrue : qfalse;
+}
+
+static void AG_MakeGrid(const gentity_t* pl, const float spacingArg, const qboolean force)
 {
 	vmCvar_t mapname = { 0 };
 	static int spawnEnts[MAX_GENTITIES];
 	int numSpawnEnts = 0;
-	// 64..256: over 127 the grid neighbours get no CalculatePaths links (only the walking order joins them) - for maps too
-	// big for 1900 points at 96..120 (large outdoor maps)
-	const float spacing = spacingArg >= 64.0f && spacingArg <= 256.0f ? spacingArg : 96.0f;
+	const float spacing = spacingArg >= 64.0f && spacingArg <= 1024.0f ? spacingArg : 96.0f;
 	const int startTime = trap->Milliseconds();
 
 	if (gWPNum > 0 && !force)
@@ -3870,6 +4033,8 @@ static void AG_AutoGrid(const gentity_t* pl, const float spacingArg, const qbool
 
 	agNumNodes = 0;
 	agNumHurt = 0;
+	agNumDrops = 0;
+	agDropsOn = AG_CvarOn("wp_autogrid_drops");
 	memset(agHash, -1, sizeof agHash);
 	for (int i = 0; i < level.num_entities; i++)
 	{
@@ -3901,6 +4066,14 @@ static void AG_AutoGrid(const gentity_t* pl, const float spacingArg, const qbool
 		if (g_entities[i].inuse && g_entities[i].s.eType == ET_ITEM)
 		{
 			AG_SeedNode(g_entities[i].r.currentOrigin, spacing);
+		}
+	}
+	for (int i = 0; i < MAX_CLIENTS; i++)
+	{
+		if (g_entities[i].inuse && g_entities[i].client && g_entities[i].health > 0
+			&& g_entities[i].client->sess.sessionTeam != TEAM_SPECTATOR)
+		{
+			AG_SeedNode(g_entities[i].client->ps.origin, spacing);
 		}
 	}
 	if (agSeedNav)
@@ -4015,11 +4188,44 @@ static void AG_AutoGrid(const gentity_t* pl, const float spacingArg, const qbool
 
 	trap->Cvar_Register(&mapname, "mapname", "", CVAR_SERVERINFO | CVAR_ROM);
 	gDeactivated = 0;
+	agLinkSpacing = spacing;
+	agLinksPending = qtrue;
+	agNoLengthRepair = spacing > 256.0f ? qtrue : qfalse;
+	agSeamLength = 2.0f * spacing + 8.0f;
 	const int saved = SavePathData(mapname.string);
+	agLinksPending = qfalse;
+	agNoLengthRepair = qfalse;
+	agSeamLength = 0.0f;
+	agNumDrops = 0;
 	trap->Print(S_COLOR_GREEN "bot_wp_autogrid %s: %i grid points, %i route points (%i after repair), %i spawn points, "
 		"spacing %g, %i ms - %s\n", mapname.string, agNumNodes, numOrder, gWPNum, numSpawns, spacing,
 		trap->Milliseconds() - startTime, saved ? "saved" : "NOT saved");
 	(void)pl;
+}
+
+static void AG_AutoGrid(const gentity_t* pl, const float spacingArg, const qboolean force)
+{
+	static int doorEnts[MAX_GENTITIES];
+	int numDoors = 0;
+
+	if (AG_CvarOn("wp_autogrid_doors"))
+	{
+		for (int i = MAX_CLIENTS; i < level.num_entities && numDoors < MAX_GENTITIES; i++)
+		{
+			gentity_t* ent = &g_entities[i];
+			if (ent->inuse && ent->r.linked && ent->classname && !Q_stricmpn(ent->classname, "func_door", 9))
+			{
+				trap->UnlinkEntity((sharedEntity_t*)ent);
+				doorEnts[numDoors++] = i;
+			}
+		}
+		trap->Print("bot_wp_autogrid: %i doors left out of the traces\n", numDoors);
+	}
+	AG_MakeGrid(pl, spacingArg, force);
+	for (int i = 0; i < numDoors; i++)
+	{
+		trap->LinkEntity((sharedEntity_t*)&g_entities[doorEnts[i]]);
+	}
 }
 
 // SJE: bot_wp_autogrid from the server console (wp_autogrid, g_svcmds.c): a dedicated server has no player to send the

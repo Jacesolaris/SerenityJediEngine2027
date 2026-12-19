@@ -3224,62 +3224,6 @@ qboolean NPC_ParseParms(const char* npc_name, gentity_t* npc)
 					gi.Printf(S_COLOR_YELLOW"WARNING: bad %s in NPC '%s'\n", token, npc_name);
 					continue;
 				}
-				if (Q_stricmp("rosh_penin_noforce", npc->NPC_type) == 0)
-				{
-					npc->flags |= FL_GODMODE;
-				}
-				if (Q_stricmp("chewie", npc->NPC_type) == 0)
-				{
-					npc->flags |= FL_GODMODE;
-				}
-				if (Q_stricmp("chewie2", npc->NPC_type) == 0)
-				{
-					npc->flags |= FL_GODMODE;
-				}
-				if (com_outcast && com_outcast->integer == 1) //playing outcast, so make sure the elder is elder4
-				{
-					if (Q_stricmp("Jan", npc->NPC_type) == 0)
-					{
-						npc->flags |= FL_GODMODE;
-					}
-					if (Q_stricmp("Jan2", npc->NPC_type) == 0)
-					{
-						npc->flags |= FL_GODMODE;
-					}
-					if (Q_stricmp("Lando", npc->NPC_type) == 0)
-					{
-						npc->flags |= FL_GODMODE;
-					}
-					if ((Q_stricmp("Prisoner", npc->NPC_type) == 0) ||
-						(Q_stricmp("Prisoner2", npc->NPC_type) == 0) ||
-						(Q_stricmp("Prisoner3", npc->NPC_type) == 0) ||
-						(Q_stricmp("Prisoner4", npc->NPC_type) == 0) ||
-						(Q_stricmp("Prisoner5", npc->NPC_type) == 0) ||
-						(Q_stricmp("Prisoner6", npc->NPC_type) == 0) ||
-						(Q_stricmp("Prisoner7", npc->NPC_type) == 0) ||
-						(Q_stricmp("Prisoner8", npc->NPC_type) == 0) ||
-						(Q_stricmp("Elder", npc->NPC_type) == 0) ||
-						(Q_stricmp("Elder2", npc->NPC_type) == 0) ||
-						(Q_stricmp("Elder3", npc->NPC_type) == 0) ||
-						(Q_stricmp("Elder4", npc->NPC_type) == 0) ||
-						(Q_stricmp("Elder5", npc->NPC_type) == 0) ||
-						(Q_stricmp("Elder6", npc->NPC_type) == 0) ||
-						(Q_stricmp("Elder7", npc->NPC_type) == 0) ||
-						(Q_stricmp("Elder8", npc->NPC_type) == 0))
-					{
-						npc->flags |= FL_GODMODE;
-					}
-					switch (npc->client->NPC_class)
-					{
-					case CLASS_LANDO:
-					case CLASS_JAN:
-					case CLASS_PRISONER:
-						npc->flags |= FL_GODMODE;
-						break;
-					default:
-						break;
-					}
-				}
 				if (npc->NPC)
 				{
 					stats->health = n;

@@ -398,7 +398,8 @@ void SP_misc_model(gentity_t* ent)
 
 loaded as a model in the renderer - does not take up precious bsp space!
 */
-extern void CG_CreateMiscEntFromGent(const gentity_t* ent, const vec3_t scale, float zOff); //cg_main.cpp
+extern int CG_CreateMiscEntFromGent(const gentity_t* ent, const vec3_t scale, float zOff); //cg_main.cpp
+extern void G_ThingStaticAdd(const gentity_t* ent, const vec3_t scale, int misc); // g_things.cpp
 /*
 ===========================
 SP_misc_model_static
@@ -442,7 +443,9 @@ void SP_misc_model_static(gentity_t* ent)
 	}
 
 	/* SP-only cheat: create client-side misc entity */
-	CG_CreateMiscEntFromGent(ent, scale, zOff);
+	const int misc = CG_CreateMiscEntFromGent(ent, scale, zOff);
+	// a crate, a barrel: the game takes it when one lifts or pushes it (g_things.cpp - DH 2026-12-12)
+	G_ThingStaticAdd(ent, scale, misc);
 
 	/* Remove server entity */
 	G_FreeEntity(ent);
@@ -3222,10 +3225,11 @@ void misc_atst_use(gentity_t* self, gentity_t* other, gentity_t* activator)
 	}
 }
 
+extern void NPC_ATST_Precache();
+extern void NPC_PrecacheAnimationCFG(const char* NPC_type);
+
 void SP_misc_atst_drivable(gentity_t* ent)
 {
-	extern void NPC_ATST_Precache();
-	extern void NPC_PrecacheAnimationCFG(const char* NPC_type);
 
 	ent->s.modelindex = G_ModelIndex("models/players/atst/model.glm");
 	ent->playerModel = gi.G2API_InitGhoul2Model(ent->ghoul2, "models/players/atst/model.glm", ent->s.modelindex,

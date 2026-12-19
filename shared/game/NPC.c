@@ -622,6 +622,18 @@ static int BodyRemovalPadTime(const gentity_t* ent)
 	case CLASS_INTERROGATOR:
 		time = 0;
 		break;
+	case CLASS_SBD:
+	case CLASS_BATTLEDROID:
+	case CLASS_DROIDEKA:
+		if (g_corpseRemovalTime->integer <= 0)
+		{
+			time = Q3_INFINITE;
+		}
+		else
+		{
+			time = g_corpseRemovalTime->integer * 1000;
+		}
+		break;
 	default:
 		// never go away
 		if (g_corpseRemovalTime->integer <= 0)
@@ -720,6 +732,10 @@ qboolean NPC_IsOversized(const gentity_t* self)
 	return qfalse;
 }
 
+// dead droid bodies (G_DroidCorpseDisintegrate): when the body in this slot died, and when DeadThink last ran for it
+// (a gap means a new body in the slot)
+static int droidDeadSince[MAX_GENTITIES], droidDeadLast[MAX_GENTITIES];
+
 static void CorpsePhysics(gentity_t* self)
 {
 	// run the bot through the server like it was a real client
@@ -795,6 +811,19 @@ Determines when it's ok to ditch the corpse
 
 extern float DistancetoClosestPlayer(vec3_t position, int enemy_team);
 extern qboolean InPlayersFOV(vec3_t position, int enemy_team, int h_fov, int v_fov, qboolean check_clear_los);
+
+static qboolean G_CorpseSeenByPlayer(gentity_t* ent)
+{
+	if (!ent)
+	{
+		return qfalse;
+	}
+	if (DistancetoClosestPlayer(ent->r.currentOrigin, -1) <= REMOVE_DISTANCE)
+	{
+		return qtrue;
+	}
+	return InPlayersFOV(ent->r.currentOrigin, -1, 110, 90, qtrue); // generous FOV check
+}
 
 qboolean G_OkayToRemoveCorpse(gentity_t* self)
 {
@@ -912,29 +941,15 @@ void NPC_RemoveBody(gentity_t* ent)
 			return;
 		}
 
-		//if (self->client->pers.botclass == BCLASS_GALAKMECH)
-		//{//never disappears
-		//	return;
-		//}
 		if (ent->NPC && ent->NPC->timeOfDeath <= level.time)
 		{
 			ent->NPC->timeOfDeath = level.time + 1000;
-			if (ent->client->playerTeam == NPCTEAM_ENEMY || ent->client->NPC_class == CLASS_PROTOCOL)
+			ent->nextthink = level.time + FRAMETIME;
+			if (G_CorpseSeenByPlayer(ent))
 			{
-				ent->nextthink = level.time + FRAMETIME; // try back in a second
-
-				if (DistancetoClosestPlayer(ent->r.currentOrigin, -1) <= REMOVE_DISTANCE)
-				{
-					return;
-				}
-
-				if (InPlayersFOV(ent->r.currentOrigin, -1, 110, 90, qtrue))
-				{
-					//a player sees the body, delay removal.
-					return;
-				}
+				return;
 			}
-			//if ( self->enemy )
+			
 			{
 				if (ent->client && ent->client->ps.saberEntityNum > 0 && ent->client->ps.saberEntityNum <
 					ENTITYNUM_WORLD)
@@ -1028,11 +1043,12 @@ static void NPC_RemoveBodyEffect(void)
 	case CLASS_GONK:
 	case CLASS_R2D2:
 	case CLASS_R5D2:
-		//case CLASS_PROTOCOL:
 	case CLASS_MARK1:
 	case CLASS_MARK2:
 	case CLASS_INTERROGATOR:
 	case CLASS_ATST:
+	case CLASS_SBD:
+	case CLASS_BATTLEDROID:
 		break;
 	default:
 		break;
@@ -1389,99 +1405,6 @@ void NPC_PostDeathThink( void )
 */
 
 /*
-----------------------------------------
-DeadThink
-----------------------------------------
-*/
-static void DeadThink()
-{
-	trace_t trace = { qfalse };
-	const float old_maxs2 = NPC->maxs[2];
-
-	NPC->maxs[2] = NPC->client->renderInfo.eyePoint[2] - NPC->currentOrigin[2] + 4;
-
-	if (NPC->maxs[2] < -8)
-	{
-		NPC->maxs[2] = -8;
-	}
-	if (NPC->maxs[2] > old_maxs2)
-	{
-		//inflating maxs, make sure we're not inflating into solid
-		gi.trace(&trace, NPC->currentOrigin, NPC->mins, NPC->maxs, NPC->currentOrigin, NPC->s.number, NPC->clipmask,
-			static_cast<EG2_Collision>(0), 0);
-		if (trace.allsolid)
-		{
-			//must be inflating
-			NPC->maxs[2] = old_maxs2;
-		}
-	}
-
-	if (level.time >= NPCInfo->timeOfDeath + BodyRemovalPadTime(NPC))
-	{
-		if (NPC->client->ps.eFlags & EF_NODRAW)
-		{
-			if (!IIcarusInterface::GetIcarus()->IsRunning(NPC->m_iIcarusID))
-			{
-				NPC->e_ThinkFunc = thinkF_G_FreeEntity;
-				NPC->nextthink = level.time + FRAMETIME;
-			}
-		}
-		else
-		{
-			if (G_CorpseSeenByPlayer(NPC))
-			{
-				// the player can see the body: check again in half a second (droids would vanish in view)
-				NPCInfo->timeOfDeath = level.time + 500 - BodyRemovalPadTime(NPC);
-				CorpsePhysics(NPC);
-				return;
-			}
-			// Start the body effect first, then delay 400ms before ditching the corpse
-			NPC_RemoveBodyEffect();
-
-			//FIXME: keep it running through physics somehow?
-			NPC->e_ThinkFunc = thinkF_NPC_RemoveBody;
-			NPC->nextthink = level.time + FRAMETIME / 2;
-
-			const class_t npc_class = NPC->client->NPC_class;
-			// check for droids
-			if (npc_class == CLASS_ATST || npc_class == CLASS_GONK ||
-				npc_class == CLASS_INTERROGATOR || npc_class == CLASS_MARK1 ||
-				npc_class == CLASS_MARK2 || npc_class == CLASS_MOUSE ||
-				npc_class == CLASS_PROBE || npc_class == CLASS_PROTOCOL ||
-				npc_class == CLASS_R2D2 || npc_class == CLASS_R5D2 ||
-				npc_class == CLASS_SEEKER || npc_class == CLASS_SENTRY ||
-				npc_class == CLASS_SBD || npc_class == CLASS_BATTLEDROID ||
-				npc_class == CLASS_DROIDEKA || npc_class == CLASS_OBJECT ||
-				npc_class == CLASS_ASSASSIN_DROID || npc_class == CLASS_SABER_DROID)
-			{
-				// special droid only behaviors
-				NPC->client->ps.eFlags |= EF_NODRAW;
-				NPCInfo->timeOfDeath = level.time + FRAMETIME * 8;
-			}
-			else
-			{
-				NPCInfo->timeOfDeath = level.time + FRAMETIME * 4;
-			}
-		}
-		return;
-	}
-
-	// If the player is on the ground and the resting position contents haven't been set yet...(BounceCount tracks the contents)
-	if (NPC->bounceCount < 0 && NPC->s.groundEntityNum >= 0)
-	{
-		// if client is in a nodrop area, make him/her nodraw
-		const int contents = NPC->bounceCount = gi.pointcontents(NPC->currentOrigin, -1);
-
-		if (contents & CONTENTS_NODROP)
-		{
-			NPC->client->ps.eFlags |= EF_NODRAW;
-		}
-	}
-
-	CorpsePhysics(NPC);
-}
-
-/*
 ===============
 SetNPCGlobals
 
@@ -1604,6 +1527,263 @@ void pitch_roll_for_slope(gentity_t* forwhom, vec3_t pass_slope)
 		forwhom->r.currentAngles[ROLL] = (1 - Q_fabs(dot)) * pitch * mod;
 	}
 }
+#endif
+
+/*
+----------------------------------------
+Dead droids (DH 2026-11-16): a droid body the player keeps looking at disintegrates (disruptor effect) about
+2-3 s after it died; out of view it is still removed as before. Galak's mech and placed/scripted bodies are left.
+----------------------------------------
+*/
+qboolean G_IsDroidClass(const int npc_class)
+{
+	switch (npc_class)
+	{
+	case CLASS_GONK:
+	case CLASS_INTERROGATOR:
+	case CLASS_MARK1:
+	case CLASS_MARK2:
+	case CLASS_MOUSE:
+	case CLASS_PROBE:
+	case CLASS_PROTOCOL:
+	case CLASS_R2D2:
+	case CLASS_R5D2:
+	case CLASS_REMOTE:
+	case CLASS_SEEKER:
+	case CLASS_SENTRY:
+	case CLASS_SABER_DROID:
+	case CLASS_ASSASSIN_DROID:
+	case CLASS_SBD:
+	case CLASS_BATTLEDROID:
+	case CLASS_DROIDEKA:
+		return qtrue;
+	default:
+		return qfalse;
+	}
+}
+#ifdef SP_GAME
+
+static void G_FreeDroidCorpse(gentity_t* ent)
+{
+	if (ent->client)
+	{
+		if (ent->client->ps.saberEntityNum > 0 && ent->client->ps.saberEntityNum < ENTITYNUM_WORLD)
+		{
+			G_FreeEntity(&g_entities[ent->client->ps.saberEntityNum]);
+			ent->client->ps.saberEntityNum = ENTITYNUM_NONE;
+		}
+		ent->client->ps.eFlags |= EF_NODRAW; // (no client: nothing to hide, C6011)
+	}
+	// freed on its next think, as DeadThink's own removal does (NPC_Think still uses the NPC data this frame)
+	ent->e_ThinkFunc = thinkF_G_FreeEntity;
+	ent->nextthink = level.time + FRAMETIME;
+}
+
+// true when the body is being removed (skip the rest of DeadThink)
+static qboolean G_DroidCorpseDisintegrate(gentity_t* ent)
+{
+	if (!ent->client || !ent->NPC || !G_IsDroidClass(ent->client->NPC_class) || ent->client->ps.eFlags & EF_NODRAW)
+	{
+		return qfalse;
+	}
+	if (G_DroidCutStays(ent) && !(ent->flags & FL_DISINTEGRATED))
+	{
+		return qfalse; // cut apart by a saber: its halves lie, it is removed like any other body (DH 2026-12-02)
+	}
+	if (ent->flags & FL_DISINTEGRATED)
+	{
+		// the disintegration has played (2 s): remove the body even if the player still looks at that spot
+		if (level.time >= ent->NPC->timeOfDeath && G_OkayToRemoveCorpse(ent))
+		{
+			G_FreeDroidCorpse(ent);
+			return qtrue;
+		}
+		return qfalse;
+	}
+	// 2-3 s after death, a little different per body so a row of droids doesn't go all at once
+	const int delay = 2000 + ent->s.number * 397 % 1001;
+	if (level.time - ent->s.time < delay || ent->NPC->aiFlags & NPCAI_HEAL_ROSH || !G_OkayToRemoveCorpse(ent)
+		|| !G_CorpseSeenByPlayer(ent))
+	{
+		return qfalse;
+	}
+
+	ent->flags |= FL_DISINTEGRATED;
+	ent->svFlags |= SVF_BROADCAST;
+	gentity_t* tent = G_TempEntity(ent->currentOrigin, EV_DISINTEGRATION);
+	tent->s.eventParm = PW_DISRUPTION;
+	tent->svFlags |= SVF_BROADCAST;
+	tent->owner = ent;
+	if (ent->playerModel >= 0)
+	{
+		gi.G2API_PauseBoneAnimIndex(&ent->ghoul2[ent->playerModel], ent->rootBone, cg.time);
+		gi.G2API_PauseBoneAnimIndex(&ent->ghoul2[ent->playerModel], ent->motionBone, cg.time);
+		gi.G2API_PauseBoneAnimIndex(&ent->ghoul2[ent->playerModel], ent->lowerLumbarBone, cg.time);
+	}
+	ent->contents = 0;
+	ent->maxs[2] = -8;
+	ent->NPC->timeOfDeath = level.time + 2000; // the cgame's disruptor effect length
+	return qfalse;
+}
+
+/*
+----------------------------------------
+DeadThink
+----------------------------------------
+*/
+static void DeadThink(void)
+{
+	if (G_DroidCorpseDisintegrate(NPC))
+	{
+		return;
+	}
+	trace_t trace = { qfalse };
+	//HACKHACKHACKHACKHACK
+	//We should really have a seperate G2 bounding box (seperate from the physics bbox) for G2 collisions only
+	//FIXME: don't ever inflate back up?
+	//GAH!  With Ragdoll, they get stuck in the ceiling
+	const float old_maxs2 = NPC->maxs[2];
+	NPC->maxs[2] = NPC->client->renderInfo.eyePoint[2] - NPC->currentOrigin[2] + 4;
+	if (NPC->maxs[2] < -8)
+	{
+		NPC->maxs[2] = -8;
+	}
+	if (NPC->maxs[2] > old_maxs2)
+	{
+		//inflating maxs, make sure we're not inflating into solid
+		gi.trace(&trace, NPC->currentOrigin, NPC->mins, NPC->maxs, NPC->currentOrigin, NPC->s.number, NPC->clipmask,
+			static_cast<EG2_Collision>(0), 0);
+		if (trace.allsolid)
+		{
+			//must be inflating
+			NPC->maxs[2] = old_maxs2;
+		}
+	}
+
+	if (level.time >= NPCInfo->timeOfDeath + BodyRemovalPadTime(NPC))
+	{
+		if (NPC->client->ps.eFlags & EF_NODRAW)
+		{
+			if (!IIcarusInterface::GetIcarus()->IsRunning(NPC->m_iIcarusID))
+			{
+				NPC->e_ThinkFunc = thinkF_G_FreeEntity;
+				NPC->nextthink = level.time + FRAMETIME;
+			}
+		}
+		else
+		{
+			if (G_CorpseSeenByPlayer(NPC))
+			{
+				// the player can see the body: check again in half a second (droids would vanish in view)
+				NPCInfo->timeOfDeath = level.time + 500 - BodyRemovalPadTime(NPC);
+				CorpsePhysics(NPC);
+				return;
+			}
+			// Start the body effect first, then delay 400ms before ditching the corpse
+			NPC_RemoveBodyEffect();
+
+			NPC->e_ThinkFunc = thinkF_NPC_RemoveBody;
+			NPC->nextthink = level.time + FRAMETIME / 2;
+
+			const class_t npc_class = NPC->client->NPC_class;
+			// check for droids
+			if (npc_class == CLASS_ATST || npc_class == CLASS_GONK ||
+				npc_class == CLASS_INTERROGATOR || npc_class == CLASS_MARK1 ||
+				npc_class == CLASS_MARK2 || npc_class == CLASS_MOUSE ||
+				npc_class == CLASS_PROBE || npc_class == CLASS_PROTOCOL ||
+				npc_class == CLASS_R2D2 || npc_class == CLASS_R5D2 ||
+				npc_class == CLASS_SEEKER || npc_class == CLASS_SENTRY ||
+				npc_class == CLASS_SBD || npc_class == CLASS_BATTLEDROID ||
+				npc_class == CLASS_DROIDEKA || npc_class == CLASS_OBJECT ||
+				npc_class == CLASS_ASSASSIN_DROID || npc_class == CLASS_SABER_DROID)
+			{
+				NPC->client->ps.eFlags |= EF_NODRAW;
+				NPCInfo->timeOfDeath = level.time + FRAMETIME * 8;
+			}
+			else
+			{
+				NPCInfo->timeOfDeath = level.time + FRAMETIME * 4;
+			}
+		}
+		return;
+	}
+
+	// If the player is on the ground and the resting position contents haven't been set yet...(BounceCount tracks the contents)
+	if (NPC->bounceCount < 0 && NPC->s.groundEntityNum >= 0)
+	{
+		// if client is in a nodrop area, make him/her nodraw
+		const int contents = NPC->bounceCount = gi.pointcontents(NPC->currentOrigin, -1);
+
+		if (contents & CONTENTS_NODROP)
+		{
+			NPC->client->ps.eFlags |= EF_NODRAW;
+		}
+	}
+
+	CorpsePhysics(NPC);
+}
+
+#else // MP game
+
+#define DROID_CORPSE_NONE 0 // not a droid body we handle: DeadThink as before
+#define DROID_CORPSE_GONE 1 // being removed: skip the rest of DeadThink
+#define DROID_CORPSE_HOLD 2 // keep the body for now: skip DeadThink's own removal
+
+static int G_DroidCorpseDisintegrate(gentity_t* ent)
+{
+	int* deadSince = droidDeadSince;
+	int* deadLast = droidDeadLast;
+	const int num = ent->s.number;
+
+	if (num < 0 || num >= MAX_GENTITIES || !ent->client || !ent->NPC || !G_IsDroidClass(ent->client->NPC_class)
+		|| ent->client->ps.eFlags & EF_NODRAW)
+	{
+		return DROID_CORPSE_NONE;
+	}
+	if (g_droidCutStays.integer && ent->saberSliceCount > 0 && !(ent->client->ps.eFlags & EF_DISINTEGRATION))
+	{
+		return DROID_CORPSE_NONE; // cut apart by a saber: its halves lie, it is removed like any other body (DH 2026-12-02)
+	}
+	if (!deadSince[num] || deadLast[num] < level.time - 1000 || deadSince[num] > level.time)
+	{
+		deadSince[num] = level.time;
+	}
+	deadLast[num] = level.time;
+
+	if (ent->client->ps.eFlags & EF_DISINTEGRATION)
+	{
+		// the cgame shows the disintegration for 1.5 s, then the body goes
+		if (level.time >= ent->NPC->timeOfDeath && G_OkayToRemoveCorpse(ent))
+		{
+			if (ent->client->ps.saberEntityNum > 0 && ent->client->ps.saberEntityNum < ENTITYNUM_WORLD)
+			{
+				G_FreeEntity(&g_entities[ent->client->ps.saberEntityNum]);
+				ent->client->ps.saberEntityNum = ENTITYNUM_NONE;
+			}
+			deadSince[num] = 0;
+			ent->client->ps.eFlags |= EF_NODRAW;
+			ent->think = G_FreeEntity;
+			ent->nextthink = level.time + FRAMETIME;
+			return DROID_CORPSE_GONE;
+		}
+		return DROID_CORPSE_HOLD;
+	}
+	if (ent->NPC->aiFlags & NPCAI_HEAL_ROSH || !G_OkayToRemoveCorpse(ent))
+	{
+		return DROID_CORPSE_NONE;
+	}
+	// 2-3 s after death, a little different per body so a row of droids doesn't go all at once
+	if (level.time - deadSince[num] < 2000 + num * 397 % 1001)
+	{
+		return DROID_CORPSE_HOLD;
+	}
+	ent->client->ps.eFlags |= EF_DISINTEGRATION;
+	VectorCopy(ent->client->ps.origin, ent->client->ps.lastHitLoc);
+	VectorClear(ent->client->ps.velocity);
+	ent->r.contents = 0;
+	ent->NPC->timeOfDeath = level.time + 1500;
+	return DROID_CORPSE_HOLD;
+}
 
 /*
 ----------------------------------------
@@ -1613,6 +1793,11 @@ DeadThink
 static void DeadThink(void)
 {
 	trace_t trace = { 0 };
+
+	const int droid_corpse = G_DroidCorpseDisintegrate(NPCS.NPC);	if (droid_corpse == DROID_CORPSE_GONE)
+	{
+		return;
+	}
 
 	const float oldMaxs2 = NPCS.NPC->r.maxs[2];
 
@@ -1634,7 +1819,7 @@ static void DeadThink(void)
 		}
 	}
 	//death anim done (or were given a specific amount of time to wait before removal), wait the requisite amount of time them remove
-	if (level.time >= NPCS.NPCInfo->timeOfDeath + BodyRemovalPadTime(NPCS.NPC))
+	if (droid_corpse != DROID_CORPSE_HOLD && level.time >= NPCS.NPCInfo->timeOfDeath + BodyRemovalPadTime(NPCS.NPC))
 	{
 		if (NPCS.NPC->client->ps.eFlags & EF_NODRAW)
 		{
@@ -1646,6 +1831,13 @@ static void DeadThink(void)
 		}
 		else
 		{
+			if (G_CorpseSeenByPlayer(NPCS.NPC))
+			{
+				// a player can see the body: check again in half a second (as SP's DeadThink, 2026-12-16)
+				NPCS.NPCInfo->timeOfDeath = level.time + 500 - BodyRemovalPadTime(NPCS.NPC);
+				CorpsePhysics(NPCS.NPC);
+				return;
+			}
 			// Start the body effect first, then delay 400ms before ditching the corpse
 			NPC_RemoveBodyEffect();
 			NPCS.NPC->think = NPC_RemoveBody;
@@ -1685,6 +1877,9 @@ static void DeadThink(void)
 	CorpsePhysics(NPCS.NPC);
 }
 
+#endif
+
+#ifndef SP_GAME // MP globals implementation
 /*
 ===============
 SetNPCGlobals
@@ -2244,7 +2439,7 @@ static void NPC_CheckAttackHold(void)
 }
 #ifndef SP_GAME // MP only
 
-qboolean NPC_CanUseAdvancedFighting()
+static qboolean NPC_CanUseAdvancedFighting()
 {
 	// Evasion/Weapon Switching/etc...
 	switch (NPCS.NPC->client->NPC_class)
@@ -4582,6 +4777,8 @@ void NPC_ChatterReset(void)
 }
 #ifdef SP_GAME
 
+extern qboolean PM_GunStanceStanding(const gentity_t * ent, const usercmd_t * cmd, int* gun_class); // bg_pmove.cpp
+
 static void NPC_ExecuteBState(const gentity_t* self) //, int msec )
 {
 	NPC_HandleAIFlags();
@@ -4656,7 +4853,6 @@ static void NPC_ExecuteBState(const gentity_t* self) //, int msec )
 		}
 	}
 
-	extern qboolean PM_GunStanceStanding(const gentity_t * ent, const usercmd_t * cmd, int* gun_class); // bg_pmove.cpp
 	// (not in a gun stance: it holds both halves - g_gunStance)
 	if (!(ucmd.buttons & BUTTON_ATTACK) && NPC->attackDebounceTime > level.time && !PM_GunStanceStanding(NPC, &ucmd, nullptr))
 	{
@@ -4858,68 +5054,78 @@ static int NPC_ThinkLodDelay(const gentity_t* npc)
 #if	AI_TIMERS
 extern int AITime;
 #endif//	AI_TIMERS
-void NPC_Think(gentity_t* self)
+extern qboolean G_NPCDownThink(gentity_t* npc); // g_combat.cpp (2026-12-17)
+
+void NPC_Think(gentity_t* ent) //, int msec )
 {
 	PROFILE_ZONE("NPC_Think");
 	vec3_t old_move_dir = { 0 };
 
-	self->nextthink = level.time + FRAMETIME / 2;
+	ent->nextthink = level.time + FRAMETIME / 2;
 
-	SetNPCGlobals(self);
+	SetNPCGlobals(ent);
 
 	memset(&ucmd, 0, sizeof ucmd);
 
-	VectorCopy(self->client->ps.moveDir, old_move_dir);
-	VectorClear(self->client->ps.moveDir);
+	VectorCopy(ent->client->ps.moveDir, old_move_dir);
+	VectorClear(ent->client->ps.moveDir);
 
-	if (self->client->playerTeam == g_entities[0].client->playerTeam &&
-		Distance(self->currentOrigin, g_entities[0].currentOrigin) <= 1024.0f)
+	if (ent->client->playerTeam == g_entities[0].client->playerTeam &&
+		Distance(ent->currentOrigin, g_entities[0].currentOrigin) <= 1024.0f)
 	{
-		g_entities[0].nearAllies = self->s.number;
+		g_entities[0].nearAllies = ent->s.number;
+	}
+
+	// (2026-12-17) a mission NPC that is down lies there until the player revives it (g_combat.cpp G_NPCDownThink)
+	if (G_NPCDownThink(ent))
+	{
+		ClientThink(ent->s.number, &ucmd);
+		VectorCopy(ent->s.origin, ent->s.origin2);
+		return;
 	}
 
 	// see if NPC ai is frozen
-	if (debugNPCFreeze->integer || NPC->svFlags & SVF_ICARUS_FREEZE || self->client->ps.
+	if (debugNPCFreeze->integer || NPC->svFlags & SVF_ICARUS_FREEZE || ent->client->ps.
 		stasisTime > level.time)
 	{
 		NPC_UpdateAngles(qtrue, qtrue);
-		ClientThink(self->s.number, &ucmd);
-		VectorCopy(self->s.origin, self->s.origin2);
+		ClientThink(ent->s.number, &ucmd);
+		VectorCopy(ent->s.origin, ent->s.origin2);
 		return;
 	}
-	if (debugNPCFreeze->integer || NPC->svFlags & SVF_ICARUS_FREEZE || self->client->ps.
+	if (debugNPCFreeze->integer || NPC->svFlags & SVF_ICARUS_FREEZE || ent->client->ps.
 		stasisJediTime > level.time)
 	{
 		NPC_UpdateAngles(qtrue, qtrue);
-		ClientThink(self->s.number, &ucmd);
-		VectorCopy(self->s.origin, self->s.origin2);
+		ClientThink(ent->s.number, &ucmd);
+		VectorCopy(ent->s.origin, ent->s.origin2);
 		return;
 	}
 
 	// sits at a Pazaak match with the player (g_pazaak.cpp): his AI and scripts rest, he keeps facing the player
-	if (G_Pazaak_IsNPCPlaying(self))
+	if (G_Pazaak_IsNPCPlaying(ent))
 	{
 		NPC_UpdateAngles(qtrue, qtrue);
-		ClientThink(self->s.number, &ucmd);
-		VectorCopy(self->s.origin, self->s.origin2);
+		ClientThink(ent->s.number, &ucmd);
+		VectorCopy(ent->s.origin, ent->s.origin2);
 		return;
 	}
 
-	if (!self || !self->NPC || !self->client)
+	if (!ent || !ent->NPC || !ent->client)
 	{
 		return;
 	}
 
 	// dead NPCs have a special think, don't run scripts (for now)
 	//FIXME: this breaks deathscripts
-	if (self->health <= 0)
+	if (ent->health <= 0)
 	{
 		DeadThink();
 		if (NPCInfo->nextBStateThink <= level.time)
 		{
-			if (self->m_iIcarusID != IIcarusInterface::ICARUS_INVALID && !stop_icarus)
+			if (ent->m_iIcarusID != IIcarusInterface::ICARUS_INVALID && !stop_icarus)
 			{
-				IIcarusInterface::GetIcarus()->Update(self->m_iIcarusID);
+				IIcarusInterface::GetIcarus()->Update(ent->m_iIcarusID);
 			}
 		}
 		return;
@@ -4927,65 +5133,66 @@ void NPC_Think(gentity_t* self)
 
 	// TODO! Tauntaun's (and other creature vehicles?) think, we'll need to make an exception here to allow that.
 
-	if (self->client
-		&& self->client->NPC_class == CLASS_VEHICLE
-		&& self->NPC_type
-		&& !self->m_pVehicle->m_pVehicleInfo->Inhabited(self->m_pVehicle))
+	if (ent->client
+		&& ent->client->NPC_class == CLASS_VEHICLE
+		//&& self->m_pVehicle->m_pVehicleInfo->type != VH_FIGHTER && self->m_pVehicle->m_pVehicleInfo->type != VH_WALKER && self->m_pVehicle->m_pVehicleInfo->type != VH_ANIMAL
+		&& ent->NPC_type
+		&& !ent->m_pVehicle->m_pVehicleInfo->Inhabited(ent->m_pVehicle))
 	{
 		//empty swoop logic
-		if (self->owner)
+		if (ent->owner)
 		{
 			//still have attached owner, check and see if can forget him (so he can use me later)
 			vec3_t dir2_owner = { 0 };
-			VectorSubtract(self->owner->currentOrigin, self->currentOrigin, dir2_owner);
+			VectorSubtract(ent->owner->currentOrigin, ent->currentOrigin, dir2_owner);
 
-			gentity_t* old_owner = self->owner;
-			self->owner = nullptr; //clear here for that SpotWouldTelefrag check...?
+			gentity_t* old_owner = ent->owner;
+			ent->owner = nullptr; //clear here for that SpotWouldTelefrag check...?
 
 			if (VectorLengthSquared(dir2_owner) > 128 * 128
-				|| !(self->clipmask & old_owner->clipmask)
-				|| DotProduct(self->client->ps.velocity, old_owner->client->ps.velocity) < -200.0f && !
-				G_BoundsOverlap(self->absmin, self->absmin, old_owner->absmin, old_owner->absmax))
+				|| !(ent->clipmask & old_owner->clipmask)
+				|| DotProduct(ent->client->ps.velocity, old_owner->client->ps.velocity) < -200.0f && !G_BoundsOverlap(
+					ent->absmin, ent->absmin, old_owner->absmin, old_owner->absmax))
 			{
 				//all clear, become solid to our owner now
-				gi.linkentity(self);
+				gi.linkentity(ent);
 			}
 			else
 			{
 				//blocked, retain owner
-				self->owner = old_owner;
+				ent->owner = old_owner;
 			}
 		}
 	}
-	if (player->client->ps.viewEntity == self->s.number)
+	if (player->client->ps.viewEntity == ent->s.number)
 	{
 		//being controlled by player
-		if (self->client)
+		if (ent->client)
 		{
 			//make the noises
-			if (TIMER_Done(self, "patrolNoise") && !Q_irand(0, 20))
+			if (TIMER_Done(ent, "patrolNoise") && !Q_irand(0, 20))
 			{
-				switch (self->client->NPC_class)
+				switch (ent->client->NPC_class)
 				{
 				case CLASS_R2D2: // droid
-					G_SoundOnEnt(self, CHAN_AUTO, va("sound/chars/r2d2/misc/r2d2talk0%d.wav", Q_irand(1, 3)));
+					G_SoundOnEnt(ent, CHAN_AUTO, va("sound/chars/r2d2/misc/r2d2talk0%d.wav", Q_irand(1, 3)));
 					break;
 				case CLASS_R5D2: // droid
-					G_SoundOnEnt(self, CHAN_AUTO, va("sound/chars/r5d2/misc/r5talk%d.wav", Q_irand(1, 4)));
+					G_SoundOnEnt(ent, CHAN_AUTO, va("sound/chars/r5d2/misc/r5talk%d.wav", Q_irand(1, 4)));
 					break;
 				case CLASS_PROBE: // droid
-					G_SoundOnEnt(self, CHAN_AUTO, va("sound/chars/probe/misc/probetalk%d.wav", Q_irand(1, 3)));
+					G_SoundOnEnt(ent, CHAN_AUTO, va("sound/chars/probe/misc/probetalk%d.wav", Q_irand(1, 3)));
 					break;
 				case CLASS_MOUSE: // droid
-					G_SoundOnEnt(self, CHAN_AUTO, va("sound/chars/mouse/misc/mousego%d.wav", Q_irand(1, 3)));
+					G_SoundOnEnt(ent, CHAN_AUTO, va("sound/chars/mouse/misc/mousego%d.wav", Q_irand(1, 3)));
 					break;
 				case CLASS_GONK: // droid
-					G_SoundOnEnt(self, CHAN_AUTO, va("sound/chars/gonk/misc/gonktalk%d.wav", Q_irand(1, 2)));
+					G_SoundOnEnt(ent, CHAN_AUTO, va("sound/chars/gonk/misc/gonktalk%d.wav", Q_irand(1, 2)));
 					break;
 				default:
 					break;
 				}
-				TIMER_Set(self, "patrolNoise", Q_irand(2000, 4000));
+				TIMER_Set(ent, "patrolNoise", Q_irand(2000, 4000));
 			}
 		}
 		//FIXME: might want to at least make sounds or something?
@@ -4993,7 +5200,7 @@ void NPC_Think(gentity_t* self)
 		//Which ucmd should we send?  Does it matter, since it gets overridden anyway?
 		NPCInfo->last_ucmd.serverTime = level.time - 50;
 		ClientThink(NPC->s.number, &ucmd);
-		VectorCopy(self->s.origin, self->s.origin2);
+		VectorCopy(ent->s.origin, ent->s.origin2);
 		return;
 	}
 
@@ -5011,7 +5218,7 @@ void NPC_Think(gentity_t* self)
 		if (NPC->s.weapon == WP_SABER && NPC->client->ps.SaberActive())
 		{
 			//Jedi think faster
-			NPCInfo->nextBStateThink = level.time + FRAMETIME / 2;
+			NPCInfo->nextBStateThink = level.time + FRAMETIME / 4;
 		}
 		else
 		{
@@ -5019,11 +5226,15 @@ void NPC_Think(gentity_t* self)
 			//NPCInfo->nextBStateThink = level.time + FRAMETIME;
 			NPCInfo->nextBStateThink = level.time + FRAMETIME / 2;
 		}
-		NPCInfo->nextBStateThink += NPC_ThinkLodDelay(NPC);
+		const int lodDelay = NPC_ThinkLodDelay(NPC);
+		if (lodDelay)
+		{
+			NPCInfo->nextBStateThink = level.time + FRAMETIME / 2 + lodDelay;
+		}
 
 		//nextthink is set before this so something in here can override it
-		NPC_ExecuteBState(self);
-		NPC_ChatterThink(self); // NPC chatter (2026-11-16)
+		NPC_ExecuteBState(ent);
+		NPC_ChatterThink(ent); // NPC chatter (2026-11-16)
 
 #if	AI_TIMERS
 		int addTime = GetTime(startTime);
@@ -5038,14 +5249,14 @@ void NPC_Think(gentity_t* self)
 	{
 		if (NPC->client
 			&& NPC->client->NPC_class == CLASS_ROCKETTROOPER
-			&& (NPC->client->ps.eFlags & EF_FORCE_GRIPPED || NPC->client->ps.eFlags & EF_FORCE_GRABBED)
+			&& (NPC->client->ps.eFlags & EF_FORCE_GRIPPED || NPC->client->ps.eFlags & EF_FORCE_GRASPED)
 			&& NPC->client->moveType == MT_FLYSWIM
 			&& NPC->client->ps.groundEntityNum == ENTITYNUM_NONE)
 		{
 			//reduce velocity
 			VectorScale(NPC->client->ps.velocity, 0.75f, NPC->client->ps.velocity);
 		}
-		VectorCopy(old_move_dir, self->client->ps.moveDir);
+		VectorCopy(old_move_dir, ent->client->ps.moveDir);
 		//or use client->pers.lastCommand?
 		NPCInfo->last_ucmd.serverTime = level.time - 50;
 		if (!NPC->next_roff_time || NPC->next_roff_time < level.time)
@@ -5054,19 +5265,19 @@ void NPC_Think(gentity_t* self)
 			//FIXME: firing angles (no aim offset) or regular angles?
 			NPC_UpdateAngles(qtrue, qtrue);
 			memcpy(&ucmd, &NPCInfo->last_ucmd, sizeof(usercmd_t));
-			NPC_SaberBlaster(&ucmd); // SS_BLASTER (2026-10-24): the left hand pistol out of saber reach
+			NPC_SaberBlaster(&ucmd); // SS_BLASTER: the left hand pistol out of saber reach
 			ClientThink(NPC->s.number, &ucmd);
 		}
 		else
 		{
 			NPC_ApplyRoff();
 		}
-		VectorCopy(self->s.origin, self->s.origin2);
+		VectorCopy(ent->s.origin, ent->s.origin2);
 	}
 	//must update icarus *every* frame because of certain animation completions in the pmove stuff that can leave a 50ms gap between ICARUS animation commands
-	if (self->m_iIcarusID != IIcarusInterface::ICARUS_INVALID && !stop_icarus)
+	if (ent->m_iIcarusID != IIcarusInterface::ICARUS_INVALID && !stop_icarus)
 	{
-		IIcarusInterface::GetIcarus()->Update(self->m_iIcarusID);
+		IIcarusInterface::GetIcarus()->Update(ent->m_iIcarusID);
 	}
 }
 
@@ -5092,7 +5303,7 @@ static void NPC_InitAI()
 
 	d_saberCombat = gi.cvar("d_saberCombat", "0", CVAR_CHEAT);
 
-	d_slowmoaction = gi.cvar("d_slowmoaction", "1", CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+	d_slowmoaction = gi.cvar("d_slowmoaction", "0", CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
 	//save this setting
 
 	d_saberInfo = gi.cvar("d_saberInfo", "0", CVAR_ARCHIVE);
@@ -5608,7 +5819,9 @@ void NPC_Think(gentity_t* self)
 	}
 
 	// (DH 2026-12-10) a SOLO game's intro is on the screen: an NPC that is not in it holds still until it ends
-	if (d_npcfreeze.value || NPCS.NPC->r.svFlags & SVF_ICARUS_FREEZE || G_MissionIntroHoldsEnt(self))
+	// (2026-12-17) a mission NPC that is down lies there until revived (g_target.c G_MissionDownNPCThink)
+	if (d_npcfreeze.value || NPCS.NPC->r.svFlags & SVF_ICARUS_FREEZE || G_MissionIntroHoldsEnt(self)
+		|| G_MissionDownNPCThink(self))
 	{
 		//our AI is frozen.
 		NPC_UpdateAngles(qtrue, qtrue);

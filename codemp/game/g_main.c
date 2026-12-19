@@ -23,6 +23,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "g_local.h"
+#include "g_things.h"
+#include "../../shared/game/md_physics.h"
 #include "g_pazaak.h"
 #include "g_ICARUScb.h"
 #include "g_nav.h"
@@ -47,10 +49,12 @@ qboolean gDuelExit = qfalse;
 
 void G_InitGame(int levelTime, int randomSeed, int restart);
 extern void G_LimbBodyReset(void); // g_limbbody.c
+extern void G_ThingsReset(void); // g_things.c
+extern qboolean G_ThingRun(gentity_t* ent);
 extern void G_CivilianThink(void);
 extern void G_CivilianReset(void);
 void G_RunFrame(const int levelTime);
-extern void G_NPCWorldEffects(gentity_t* ent); // (2026-12-14) drowning, lava / slime for NPCs (g_active.c)
+extern void G_NPCWorldEffects(gentity_t* ent); // drowning, poison, stun, bleeding, and space effects for NPCs (g_active.c)
 void G_ShutdownGame(int restart);
 void CheckExitRules(void);
 void G_ROFF_NotetrackCallback(gentity_t* cent, const char* notetrack);
@@ -76,6 +80,7 @@ extern void G_CheckSpecialPersistentEvents(gentity_t* ent);
 extern qboolean PM_RestAnim(int anim);
 extern qboolean PM_CrouchAnim(int anim);
 extern void WP_BlockPointsUpdate(const gentity_t* self);
+extern void WP_NPCBlockPointsRegen(const gentity_t* ent);
 
 /*
 ================
@@ -167,6 +172,8 @@ static void G_CacheGametype(void)
 		level.gametype = atoi(g_gametype.string);
 
 	bg_shotClip = level.gametype == GT_SINGLE_PLAYER ? CONTENTS_SHOTCLIP : 0; // SP's MASK_SHOT (bg_public.h)
+	// SP's shot delays and shot costs for the weapons (bg_weapons.c; the players' games do the same from the server info)
+	BG_MissionWeaponData(level.gametype == GT_SINGLE_PLAYER && g_missionSPWeapons.integer ? qtrue : qfalse);
 	bg_opaqueMask = level.gametype == GT_SINGLE_PLAYER ? MASK_OPAQUE_SP : MASK_OPAQUE_BASE; // SP's MASK_OPAQUE
 
 	trap->Cvar_Set("g_gametype", va("%i", level.gametype));
@@ -293,7 +300,7 @@ qboolean G_IsOutcastSPMap(const char* mapname)
 		"yavin_trial", "ns_streets", "ns_hideout", "ns_starpad", "bespin_undercity", "bespin_streets", "bespin_platform",
 		"cairn_bay", "cairn_assembly", "cairn_reactor", "cairn_dock1", "doom_comm", "doom_detention", "doom_shields",
 		"yavin_swamp", "yavin_canyon", "yavin_courtyard", "yavin_final", "dtention", "fuelstat", "gromas", "jabship",
-		"narshada", "robotics", "secbase", "sewers", "talay", "testbase"
+		"narshada", "robotics", "secbase", "sewers", "talay", "testbase", "jodemo", "demo"
 	};
 	int i = 0;
 
@@ -355,6 +362,8 @@ qboolean G_OutcastMapNow(void)
 extern void G_FighterRoute_Load(void);
 extern void Pilot_Reset(void);
 extern qboolean G_MissionCheckpointLevelStart(void);
+extern qboolean G_MPEntsExist(const char* mapname); // g_spawn.c: ext_data/mp_ents/<map>.ent for FFA / TEAM
+
 void G_InitGame(int levelTime, int randomSeed, int restart)
 {
 	int i = 0;
@@ -392,6 +401,7 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 	srand(randomSeed);
 
 	G_RegisterCvars();
+	G_RagFallClear(); // clear knocked-down ragdolls from the previous level
 
 	G_ProcessIPBans();
 
@@ -483,6 +493,7 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 
 	NPC_InitGame();
 	G_LimbBodyReset(); // (no part of the last level is a body: g_limbbody.c)
+	G_ThingsReset(); // clear held and moving things from the previous map
 
 	TIMER_Clear();
 
@@ -612,6 +623,7 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 		Q_stricmp(sje_mapname, "narshada") == 0 || Q_stricmp(sje_mapname, "robotics") == 0 ||
 		Q_stricmp(sje_mapname, "secbase") == 0 || Q_stricmp(sje_mapname, "sewers") == 0 ||
 		Q_stricmp(sje_mapname, "talay") == 0 || Q_stricmp(sje_mapname, "testbase") == 0 ||
+		Q_stricmp(sje_mapname, "demo") == 0 ||
 		// MD's own missions (2026-12-07): every md_ map is one (MD_Missions_*.pk3, 127 maps, all with only an
 		// info_player_start); mission script paths are selected by com_outcast in GT_SINGLE_PLAYER.
 		Q_stricmpn(sje_mapname, "md_", 3) == 0)
@@ -628,7 +640,9 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 		char tried[MAX_QPATH] = { 0 };
 
 		trap->Cvar_VariableStringBuffer("g_missionGametypeFix", tried, sizeof tried);
-		if (level.gametype != GT_SINGLE_PLAYER && (level.sp_map || G_IsOutcastSPMap(sje_mapname) || academy))
+		// (not one with ext_data/mp_ents/<map>.ent in FFA / TEAM: its entities are made for them, g_spawn.c)
+		if (level.gametype != GT_SINGLE_PLAYER && (level.sp_map || G_IsOutcastSPMap(sje_mapname) || academy)
+			&& !G_MPEntsExist(sje_mapname))
 		{
 			if (Q_stricmp(tried, sje_mapname))
 			{
@@ -1801,11 +1815,18 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 G_ShutdownGame
 =================
 */
+extern void G_CameraSkipShutdown(void); // (g_ICARUScb.c: a solo cutscene skip's timescale)
+
 void G_ShutdownGame(const int restart)
 {
 	int i = 0;
 
+	G_CameraSkipShutdown();
+
+	G_ResetMatrixEffect();
 	G_CleanAllFakeClients(); //get rid of dynamically allocated fake client structs.
+	G_ThingsShutdown(); // (the brushes of the map's crates that were taken out come back: g_things.c)
+	MDP_Stop(); // (the things' physics world: shared/game/md_physics.cpp)
 
 	G_Pazaak_Shutdown();
 
@@ -4620,6 +4641,8 @@ void G_RunFrame(const int levelTime)
 		g_ffaRespawnTimerCheck = level.time + Q_irand(5000, 15000);
 	}
 
+	G_RunMatrixEffect();
+
 	if (gDoSlowMoDuel)
 	{
 		if (level.restarted)
@@ -4828,9 +4851,17 @@ void G_RunFrame(const int levelTime)
 
 		G_CheckSpecialPersistentEvents(ent);
 
-		if (ent->corpsePushUntil)
-		{// ragdoll: walking into the body pushes it (any time, Jace 2026-11-04)
+		if (ent->client && ent->health > 0)
+		{
+			G_RagFallFrame(ent);
+		}
+		if (ent->corpsePushUntil || G_RagFalling(ent))
+		{// ragdoll: walking into the body pushes it (any time)
 			G_CorpseTouchPush(ent);
+		}
+		if (G_ThingRun(ent))
+		{
+			continue;
 		}
 
 		if (ent->s.eType == ET_MISSILE)
@@ -5104,7 +5135,7 @@ void G_RunFrame(const int levelTime)
 				}
 			}
 
-			if (ent->client->ps.powerups[PW_CLOAKED])
+			if (ent->client->ps.powerups[PW_CLOAKED] && !ent->client->viewEntityGhostCloak) // (not the cloak of a body left standing while he steers an NPC, 2026-12-17)
 			{
 				//using cloak, drain battery
 				if (ent->client->cloakDebReduce < level.time)
@@ -5204,14 +5235,12 @@ void G_RunFrame(const int levelTime)
 			WP_SaberPositionUpdate(ent, &ent->client->pers.cmd);
 			wp_saber_start_missile_block_check(ent, &ent->client->pers.cmd);
 
-			if (ent->client->ps.fd.blockPoints < BLOCK_POINTS_MAX)
-			{
-				WP_BlockPointsUpdate(ent);
-			}
+			// NPC block points regenerate at the SP rate: one point every two seconds.
+			WP_NPCBlockPointsRegen(ent);
 
-			// acid rain / lava weather damage (players get it in P_WorldEffects, NPCs only its water part)
+			// Weather damage is handled here for NPCs; their remaining world effects run here too.
 			G_WeatherDamageCheck(ent);
-			G_NPCWorldEffects(ent); // (2026-12-14) as SP: an NPC drowns in deep water (it never did in MP)
+			G_NPCWorldEffects(ent); // drowning, poison, stun, bleeding, and space effects
 		}
 
 		G_RunThink(ent);
@@ -5221,6 +5250,7 @@ void G_RunFrame(const int levelTime)
 			ClearNPCGlobals();
 		}
 	}
+
 #ifdef _G_FRAME_PERFANAL
 	iTimer_ItemRun = trap->PrecisionTimer_End(timer_ItemRun);
 #endif

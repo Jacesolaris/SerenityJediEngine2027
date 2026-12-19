@@ -32,6 +32,41 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include <qcommon\q_math.h>
 #include "bg_weapons.h"
 
+extern qboolean BG_VehicleModern(const Vehicle_t* p_veh);
+extern float BG_VehApproachAngle(float cur, float target, float maxRate, float gain, float dt);
+extern void BG_VehModernThrottle(const Vehicle_t* p_veh, playerState_t* ps, float speedInc, float speedIdleDec,
+	float speedIdle, float speedMin, qboolean boosting, float* speedMax);
+#define WALKER_MODERN_TURN_FACTOR 24.0f
+#define WALKER_MODERN_TURN_GAIN 10.0f
+
+float BG_WalkerModernTurnRate(const Vehicle_t* p_veh)
+{
+	return p_veh->m_pVehicleInfo->turningSpeed * WALKER_MODERN_TURN_FACTOR;
+}
+
+float BG_WalkerHeadYaw(const vehicleInfo_t* info, const float viewYaw, const float bodyYaw)
+{
+	const float lookYaw = info && info->lookYaw > 0.0f ? info->lookYaw : 0.0f;
+	return Com_Clamp(-lookYaw, lookYaw, AngleSubtract(viewYaw, bodyYaw));
+}
+
+static void WalkerModernYaw(const Vehicle_t* p_veh, const playerState_t* rider_ps, const playerState_t* parent_ps)
+{
+	const float dt = p_veh->m_fTimeModifier / 60.0f;
+	const float rate = BG_WalkerModernTurnRate(p_veh);
+	float target = rider_ps->viewangles[YAW];
+	if (dt <= 0.0f || rate <= 0.0f || !parent_ps)
+	{
+		return;
+	}
+	if (!p_veh->m_pVehicleInfo->turnWhenStopped && fabsf(parent_ps->speed) < 1.0f)
+	{
+		target = AngleNormalize180(target - BG_WalkerHeadYaw(p_veh->m_pVehicleInfo, target, p_veh->m_vOrientation[YAW]));
+	}
+	p_veh->m_vOrientation[YAW] = BG_VehApproachAngle(p_veh->m_vOrientation[YAW], target, rate, WALKER_MODERN_TURN_GAIN,
+		dt);
+}
+
 #ifdef _GAME //we only want a few of these functions for BG
 extern vec3_t playerMins;
 extern vec3_t playerMaxs;
@@ -116,7 +151,11 @@ static void ProcessMoveCommands(Vehicle_t* p_veh)
 		p_veh->m_ucmd.forwardmove ||
 		p_veh->m_ucmd.upmove > 0)
 	{
-		if (p_veh->m_ucmd.forwardmove > 0 && speedInc > 0.0f)
+		if (BG_VehicleModern(p_veh))
+		{
+			BG_VehModernThrottle(p_veh, parent_ps, speedInc, speedIdleDec, speedIdle, speedMin, qfalse, NULL);
+		}
+		else if (p_veh->m_ucmd.forwardmove > 0 && speedInc > 0.0f)
 		{
 			parent_ps->speed += speedInc;
 		}
@@ -286,8 +325,14 @@ static void ProcessOrientCommands(const Vehicle_t* p_veh)
 	// If the player is the rider...
 	if (rider->s.number < MAX_CLIENTS)
 	{
-		//FIXME: use the vehicle's turning stat in this calc
-		WalkerYawAdjust(p_veh, rider_ps, parent_ps);
+		if (BG_VehicleModern(p_veh))
+		{
+			WalkerModernYaw(p_veh, rider_ps, parent_ps);
+		}
+		else
+		{
+			WalkerYawAdjust(p_veh, rider_ps, parent_ps);
+		}
 		//FighterPitchAdjust(p_veh, rider_ps, parent_ps);
 		p_veh->m_vOrientation[PITCH] = rider_ps->viewangles[PITCH];
 	}

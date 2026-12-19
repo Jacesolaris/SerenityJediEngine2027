@@ -1197,7 +1197,7 @@ struct SRagEffector
 	float		weight;
 };
 
-#define RAG_MASK (CONTENTS_SOLID|CONTENTS_TERRAIN)//|CONTENTS_SHOTCLIP|CONTENTS_TERRAIN//(/*MASK_SOLID|*/CONTENTS_SOLID|CONTENTS_PLAYERCLIP|CONTENTS_SHOTCLIP|CONTENTS_TERRAIN|CONTENTS_BODY)
+#define RAG_MASK (CONTENTS_SOLID|CONTENTS_TERRAIN|CONTENTS_THINGBOX)//|CONTENTS_SHOTCLIP|CONTENTS_TERRAIN//(/*MASK_SOLID|*/CONTENTS_SOLID|CONTENTS_PLAYERCLIP|CONTENTS_SHOTCLIP|CONTENTS_TERRAIN|CONTENTS_BODY)
 
 extern cvar_t* broadsword;
 extern cvar_t* broadsword_kickbones;
@@ -1735,6 +1735,44 @@ void G2_SetRagDoll(CGhoul2Info_v& ghoul2_v, CRagDollParams* parms)
 			}
 		}
 		return;
+	case CRagDollParams::RP_END_RAGDOLL:
+	{
+		if (!(ghoul2.mFlags & GHOUL2_RAG_STARTED))
+		{
+			return;
+		}
+		static const char* const frozen[] = { "upper_lumbar", "lower_lumbar", "Motion", "lfemurYZ", "rfemurYZ", "rhumerus",
+			"lhumerus" };
+		const auto skel_offsets = reinterpret_cast<const mdxaSkelOffsets_t*>(reinterpret_cast<const byte*>(mod_a) + sizeof(mdxaHeader_t));
+		for (auto& rag_bone : blist)
+		{
+			if (rag_bone.boneNumber < 0 || rag_bone.boneNumber >= mod_a->numBones)
+			{
+				continue;
+			}
+			if (rag_bone.flags & (BONE_ANGLES_RAGDOLL | BONE_ANGLES_IK))
+			{
+				rag_bone.flags &= ~(BONE_ANGLES_RAGDOLL | BONE_ANGLES_IK | BONE_ANGLES_TOTAL);
+				rag_bone.RagFlags = 0;
+				rag_bone.hasOverGoal = false;
+				rag_bone.overGradSpeed = 0.0f;
+				rag_bone.lastTimeUpdated = 0;
+			}
+			const auto skel_bone = reinterpret_cast<const mdxaSkel_t*>(reinterpret_cast<const byte*>(mod_a) + sizeof(mdxaHeader_t)
+				+ skel_offsets->offsets[rag_bone.boneNumber]);
+			for (const char* name : frozen)
+			{
+				if (Q_stricmp(skel_bone->name, name) == 0)
+				{
+					rag_bone.flags &= ~BONE_ANIM_TOTAL;
+					break;
+				}
+			}
+		}
+		ghoul2.mFlags &= ~(GHOUL2_RAG_PENDING | GHOUL2_RAG_DONE | GHOUL2_RAG_STARTED | GHOUL2_RAG_COLLISION_DURING_DEATH
+			| GHOUL2_RAG_COLLISION_SLIDE | GHOUL2_RAG_FORCESOLVE);
+		return;
+	}
 	case CRagDollParams::RP_DISABLE_EFFECTORS:
 	{
 		// DH 2026-11-30: the collision points (effectors) named in effectorsToTurnOff are effectors no more. The game names

@@ -587,7 +587,17 @@ void CL_SystemInfoChanged(void)
 			gameSet = qtrue;
 		}
 
+		if (com_sv_running && com_sv_running->integer && !Q_stricmp(key, "timescale"))
+		{
+			continue;
+		}
+
 		Cvar_Server_Set(key, value);
+	}
+	// (2026-12-11, MD9 3295c91) a server without sv_outcast (an older program): its maps are taken for Jedi Academy's (FS_OutcastData)
+	if (!Info_ValueForKey(systemInfo, "sv_outcast")[0])
+	{
+		Cvar_Server_Set("sv_outcast", "0");
 	}
 
 	// ----------------------------------------------------------------------

@@ -395,6 +395,12 @@ using refexport_t = struct
 	// video recording (as MP)
 	void (*TakeVideoFrame)(int width, int height, byte* captureBuffer, byte* encodeBuffer, qboolean motionJpeg);
 	void (*FlushVideoFrames)(void); // writes the frames still being compressed (before the AVI file is closed)
+
+	// the map's crates of brushes the game makes things (shared/game/md_brushcrates.cpp): their draw surfaces of the world,
+	// kept out of those the renderer joins (told before the world is loaded) and hidden while the client draws them as
+	// models
+	void (*WorldSurfacesApart)(const int* surfaces, int count);
+	void (*HideWorldSurface)(int surface, qboolean hide);
 };
 
 // this is the only function actually exported at the linker level

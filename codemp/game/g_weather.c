@@ -617,7 +617,7 @@ void G_WeatherDamageCheck(gentity_t* ent)
 		|| ent->client->ps.pm_type == PM_INTERMISSION
 		|| ent->client->NPC_class == CLASS_VEHICLE // a parked vehicle doesn't melt
 		|| ent->client->NPC_class == CLASS_HAZARD_TROOPER // as SP: "Hazard Troopers Don't Mind Acid Rain"
-		|| ent->client->ps.powerups[PW_BATTLESUIT] > level.time) // as the lava / slime liquid damage
+		|| (ent->client->ps.powerups[PW_BATTLESUIT] > level.time && level.gametype != GT_SINGLE_PLAYER)) // as the lava / slime liquid damage (the suit: not in a mission)
 	{
 		return;
 	}

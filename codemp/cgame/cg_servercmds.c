@@ -146,6 +146,9 @@ void CG_ParseServerinfo(void)
 
 	cgs.gametype = atoi(Info_ValueForKey(info, "g_gametype"));
 	bg_shotClip = cgs.gametype == GT_SINGLE_PLAYER ? CONTENTS_SHOTCLIP : 0; // SP's MASK_SHOT (bg_public.h)
+	// SP's shot delays and shot costs for the weapons, as the server has them (bg_weapons.c; without the cvar: MP's)
+	BG_MissionWeaponData(cgs.gametype == GT_SINGLE_PLAYER && atoi(Info_ValueForKey(info, "g_missionSPWeapons"))
+		? qtrue : qfalse);
 	bg_opaqueMask = cgs.gametype == GT_SINGLE_PLAYER ? MASK_OPAQUE_SP : MASK_OPAQUE_BASE; // SP's MASK_OPAQUE
 	trap->Cvar_Set("g_gametype", va("%i", cgs.gametype));
 	cgs.needpass = atoi(Info_ValueForKey(info, "g_needpass"));
@@ -915,6 +918,7 @@ static void CG_ConfigStringModified(void)
 		if (modelName[0] != '$' && modelName[0] != '@')
 		{
 			//don't register vehicle names and saber names as models.
+			CG_ClosedModelMake(modelName);
 			cgs.game_models[num - CS_MODELS] = trap->R_RegisterModel(modelName);
 		}
 		else
@@ -1010,6 +1014,14 @@ static void CG_ConfigStringModified(void)
 	else if (num == CS_CLOTH_ZONES)
 	{
 		CG_ClothWindZones();	// a pusher was switched on or off (cg_clothFans)
+	}
+	else if (num == CS_MAP_STATICS)
+	{
+		CG_MapStaticsUpdate();	// a crate of the map became a thing (g_things.c), or the list began anew
+	}
+	else if (num == CS_MAP_CRATES)
+	{
+		CG_MapCratesUpdate();	// a big crate of the map's brushes became a thing (g_things.c), or the list began anew
 	}
 }
 
@@ -1685,6 +1697,8 @@ static void CG_RestoreClientGhoul_f(void)
 		CG_SaberSliceClear(clent);
 	}
 
+	CG_JoltRagUndraw(clent); // restore animation-owned bones after transferring or discarding the death pose
+
 	//reattach any missing limbs
 	if (clent->torsoBolt)
 		CG_ReattachLimb(clent);
@@ -1759,6 +1773,43 @@ static qboolean CG_CenterPrintKey(const char* str, char* out, const int outSize)
 }
 
 extern void CG_MissionRevive_f(void); // cg_draw.c
+extern void CG_MissionDowned_f(void); // cg_draw.c (the downed symbols, 2026-12-17)
+
+// (2026-12-19) a cutscene was skipped (game g_ICARUScb.c G_CameraSkip): the actors' lines still playing stop - on the
+// voice channels of every body still talking (its lip sync's voice volume) and of every player and NPC in the snapshot.
+// The lines its script goes on to start are not sent any more (G_MissionCutsceneMutesVoice)
+static void CG_CutsceneSkipMute_f(void)
+{
+	static char mute[MAX_GENTITIES];
+	int i;
+	memset(mute, 0, sizeof mute);
+	for (i = 0; i < MAX_GENTITIES; i++)
+	{
+		if (trap->S_GetVoiceVolume(i) > 0)
+		{
+			mute[i] = 1;
+		}
+	}
+	if (cg.snap)
+	{
+		for (i = 0; i < cg.snap->numEntities; i++)
+		{
+			const entityState_t* es = &cg.snap->entities[i];
+			if ((es->eType == ET_PLAYER || es->eType == ET_NPC) && es->number >= 0 && es->number < MAX_GENTITIES)
+			{
+				mute[es->number] = 1;
+			}
+		}
+	}
+	for (i = 0; i < MAX_GENTITIES; i++)
+	{
+		if (mute[i])
+		{
+			trap->S_MuteSound(i, CHAN_VOICE);
+			trap->S_MuteSound(i, CHAN_VOICE_GLOBAL);
+		}
+	}
+}
 static void CG_CenterPrint_f(void) {
 	char strEd[MAX_STRINGED_SV_STRING] = { 0 };
 
@@ -2089,16 +2140,33 @@ static void CG_LAGoggles_f(void)
 	trap->S_StartSound(NULL, cg.snap->ps.clientNum, CHAN_AUTO, cg.laGoggles ? cgs.media.zoomStart : cgs.media.zoomEnd);
 }
 
+int cg_allyMarkTime[MAX_GENTITIES];
+
+static void CG_AllyMark_f(void)
+{
+	const int entNum = atoi(CG_Argv(1));
+	const int duration = atoi(CG_Argv(2));
+
+	if (entNum < 0 || entNum >= MAX_GENTITIES || duration <= 0 || duration > 10000)
+	{
+		return;
+	}
+	cg_allyMarkTime[entNum] = cg.time + duration;
+}
+
 static serverCommand_t commands[] = {
 	{ "chat",            CG_Chat_f },
 	{ "mobj",            CG_MissionObjective_f },
 	{ "mobjclear",       CG_MissionObjectiveClear_f },
 	{ "mcredits",        CG_MissionCredits_f },
+	{ "allymark",         CG_AllyMark_f },
 	{ "mdark",           CG_MissionDarkSide_f },
 	{ "mdweapon",		 CG_MDScriptWeapon_f }, // a script switched my weapon (g_ICARUScb.c, 2026-12-12)
 	{ "lagoggles",		 CG_LAGoggles_f }, // Missions: my light amp goggles on / off (2026-12-13)
 	{ "clientLevelShot", CG_ClientLevelShot_f },
 	{ "mdrevive",        CG_MissionRevive_f }, // Missions: the revive bar (cg_draw.c, 2026-12-12)
+	{ "mddowned",        CG_MissionDowned_f }, // Missions: who is down, for the symbols over them (cg_draw.c, 2026-12-17)
+	{ "cutsceneskip",    CG_CutsceneSkipMute_f }, // a skipped cutscene: its lines still playing stop (2026-12-19)
 	{ "cp",              CG_CenterPrint_f },
 	{ "cps",             CG_CenterPrintSE_f },
 	{ "cs",              CG_ConfigStringModified },

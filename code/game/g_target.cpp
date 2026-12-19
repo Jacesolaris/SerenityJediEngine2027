@@ -529,6 +529,8 @@ void SP_target_relay(gentity_t* self)
 
 //==========================================================
 
+extern void CGCam_Fade(vec4_t source, vec4_t dest, float duration);
+
 /*QUAKED target_kill (.5 .5 .5) (-8 -8 -8) (8 8 8) FALLING ELECTRICAL
 Kills the activator.
 */
@@ -543,7 +545,6 @@ void target_kill_use(gentity_t* self, gentity_t* other, gentity_t* activator)
 
 		if (!activator->s.number && activator->health <= 0)
 		{
-			extern void CGCam_Fade(vec4_t source, vec4_t dest, float duration);
 			float src[4] = { 0, 0, 0, 0 }, dst[4] = { 0, 0, 0, 1 };
 			CGCam_Fade(src, dst, 10000);
 		}

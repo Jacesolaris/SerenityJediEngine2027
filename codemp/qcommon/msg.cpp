@@ -1108,18 +1108,18 @@ netField_t entityStateFields[] =
 	{ NETF(boneAngles4[2]), 0 },
 
 	//rww - for use by mod authors only
-	{ NETF(userInt1), 1 },
+	{ NETF(userInt1), 32 }, // lock and mission state bits
 	{ NETF(userInt2), 8 }, // was 1: saber fatigue, for the bars over the heads (BG_PlayerStateToEntityState)
 	{ NETF(userInt3), 32 }, // was 1: the FLAG_* bits (q_shared.h, up to bit 22) go to the clients
 	{ NETF(userFloat1), 1 },
 	{ NETF(userFloat2), 0 }, // was 1: script anim speed of the torso (SET_ANIM_SPEED_UPPER_FORCED)
 	{ NETF(userFloat3), 0 }, // was 1: script anim speed of the legs (SET_ANIM_SPEED_LOWER_FORCED)
-	{ NETF(userVec1[0]), 1 },
-	{ NETF(userVec1[1]), 1 },
-	{ NETF(userVec1[2]), 1 },
-	{ NETF(userVec2[0]), 1 },
-	{ NETF(userVec2[1]), 1 },
-	{ NETF(userVec2[2]), 1 },
+	{ NETF(userVec1[0]), 0 }, // was 1 (all six): a thing the physics turned - how its box is turned and half its size, for
+	{ NETF(userVec1[1]), 0 }, // the client's prediction to stand on it as the server does (qcommon/q_turnedbox.h; MD9 9c1b7a5)
+	{ NETF(userVec1[2]), 0 },
+	{ NETF(userVec2[0]), 0 },
+	{ NETF(userVec2[1]), 0 },
+	{ NETF(userVec2[2]), 0 },
 
 	{ NETF(botclass), 8 },
 	{ NETF(nextbotclass), 8 },
@@ -1667,7 +1667,7 @@ netField_t playerStateFields[] =
 	//{ PSF(hyperSpaceAngles[0]), 0 },//only used by vehicle?
 
 	//rww - for use by mod authors only
-	{ PSF(userInt1), 4 }, // was 1: the LOCK_* view / move lock bits (4) go to the clients for their prediction (MD9 8b89db8 put them in a stat; SJE has no free stat)
+	{ PSF(userInt1), 32 }, // lock and mission state bits
 	{ PSF(userInt2), 1 },
 	{ PSF(userInt3), 32 }, // was 1: the FLAG_* bits (q_shared.h, up to bit 22)
 	{ PSF(userFloat1), 1 },
@@ -1903,7 +1903,7 @@ netField_t pilotPlayerStateFields[] =
 	//{ PSF(hyperSpaceAngles[2]), 0 },//only used by vehicle?
 
 	//rww - for use by mod authors only
-	{ PSF(userInt1), 4 }, // was 1: the LOCK_* view / move lock bits (4) go to the clients for their prediction (MD9 8b89db8 put them in a stat; SJE has no free stat)
+	{ PSF(userInt1), 32 }, // lock and mission state bits
 	{ PSF(userInt2), 1 },
 	{ PSF(userInt3), 32 }, // was 1: the FLAG_* bits (q_shared.h, up to bit 22)
 	{ PSF(userFloat1), 1 },
@@ -2047,7 +2047,7 @@ netField_t vehPlayerStateFields[] =
 	{ PSF(hyperSpaceAngles[2]), 0 },
 
 	//rww - for use by mod authors only
-	{ PSF(userInt1), 4 }, // was 1: the LOCK_* view / move lock bits (4) go to the clients for their prediction (MD9 8b89db8 put them in a stat; SJE has no free stat)
+	{ PSF(userInt1), 32 }, // lock and mission state bits
 	{ PSF(userInt2), 1 },
 	{ PSF(userInt3), 32 }, // was 1: the FLAG_* bits (q_shared.h, up to bit 22)
 	{ PSF(userFloat1), 1 },
@@ -2268,7 +2268,7 @@ netField_t	playerStateFields[] =
 { PSF(hyperSpaceAngles[2]), 0 },
 
 //rww - for use by mod authors only
-{ PSF(userInt1), 4 }, // was 1: the LOCK_* view / move lock bits (4) go to the clients for their prediction (MD9 8b89db8 put them in a stat; SJE has no free stat)
+{ PSF(userInt1), 32 }, // lock and mission state bits
 { PSF(userInt2), 1 },
 { PSF(userInt3), 32 }, // was 1: the FLAG_* bits (q_shared.h, up to bit 22)
 { PSF(userFloat1), 1 },

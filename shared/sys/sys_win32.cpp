@@ -949,7 +949,7 @@ void Sys_BugReport_f(void)
 		static const char* const cvars[] = {
 			"version", "arch", "fs_game", "mapname", "sv_mapname", "cl_renderer", "r_mode", "r_customwidth",
 			"r_customheight", "r_fullscreen", "r_noborder", "com_maxfps", "r_swapInterval", "r_threads", "r_smp",
-			"g_SerenityJediEngineMode", "g_char_model", "sv_running", "cl_running", "fs_homepath", "fs_basepath" };
+			"g_char_model", "sv_running", "cl_running", "fs_homepath", "fs_basepath" };
 		Q_strcat(sys, sizeof sys, va("Bug report %s\r\nscreenshot: screenshots/bugreport_%s.png in your game folder\r\n\r\n", stamp, stamp));
 		for (const char* name : cvars)
 		{

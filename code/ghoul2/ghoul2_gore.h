@@ -150,7 +150,8 @@ public:
 		RP_CORPSE_SHOT,
 		RP_GET_PELVIS_OFFSET,  // this actually does nothing but set the pelvisAnglesOffset, and pelvisPositionOffset
 		RP_SET_PELVIS_OFFSET,  // this actually does nothing but set the pelvisAnglesOffset, and pelvisPositionOffset
-		RP_DISABLE_EFFECTORS  // this removes effectors given by the effectorsToTurnOff member
+		RP_DISABLE_EFFECTORS, // this removes effectors given by the effectorsToTurnOff member
+		RP_END_RAGDOLL
 	};
 	vec3_t angles;
 	vec3_t position;

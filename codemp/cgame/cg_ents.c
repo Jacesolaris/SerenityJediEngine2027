@@ -858,6 +858,11 @@ static fxHandle_t CG_LimbCutEffect(const centity_t* owner)
 	}
 	return cgs.effects.mBlasterSmoke;
 }
+// DH 2026-12-12: a player's body the server's physics moves (cg_joltrag.c; game g_ragphys.c G_JoltRagToBody)
+int CG_JoltRagState(const centity_t* cent);
+qboolean CG_JoltRagPlace(const centity_t* cent, vec3_t origin);
+qboolean CG_JoltRagDrawn(const centity_t* cent);
+
 
 static void CG_General(centity_t* cent)
 {
@@ -1075,7 +1080,7 @@ static void CG_General(centity_t* cent)
 	{
 		if (!(cent->currentState.eFlags & EF_NODRAW) &&
 			!(cent->currentState.eFlags & EF_DISINTEGRATION) &&
-			cent->bodyFadeTime <= cg.time)
+			(CG_JoltRagState(cent) == 1 || cent->bodyFadeTime <= cg.time))
 		{
 			vec3_t forced_angles = { 0 };
 
@@ -1087,6 +1092,7 @@ static void CG_General(centity_t* cent)
 	}
 	else if (cent->isRagging)
 	{
+		CG_JoltRagUndraw(cent);
 		cent->isRagging = qfalse;
 
 		if (cent->ghoul2 && trap->G2_HaveWeGhoul2Models(cent->ghoul2))
@@ -1554,6 +1560,10 @@ static void CG_General(centity_t* cent)
 	*/
 	VectorCopy(cent->lerpOrigin, ent.origin);
 	VectorCopy(cent->lerpOrigin, ent.oldorigin);
+	if (CG_JoltRagPlace(cent, ent.origin))
+	{
+		VectorCopy(ent.origin, ent.oldorigin);
+	}
 
 	if (cent->currentState.modelGhoul2)
 	{
@@ -1605,7 +1615,7 @@ static void CG_General(centity_t* cent)
 		//bodies should have a radius as well
 		ent.radius = cent->currentState.g2radius;
 
-		if (cent->ghoul2)
+		if (cent->ghoul2 && !CG_JoltRagDrawn(cent))
 		{
 			//all bodies should already have a ghoul2 instance. Use it to set the torso/head angles to 0.
 			cent->lerpAngles[PITCH] = 0;

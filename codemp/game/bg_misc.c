@@ -957,7 +957,8 @@ qboolean BG_LegalizedForcePowers(
 	// ----------------------------------------------------------------------
 	// Non-team gametypes: remove team powers
 	// ----------------------------------------------------------------------
-	if (gametype < GT_TEAM)
+	// (a mission is a team game for them: who has one revives a downed teammate faster - Team Revive, g_target.c)
+	if (gametype < GT_TEAM && gametype != GT_SINGLE_PLAYER)
 	{
 		final_powers[FP_TEAM_HEAL] = 0;
 		final_powers[FP_TEAM_FORCE] = 0;
@@ -2623,8 +2624,13 @@ qboolean BG_CanUseFPNow(const int gametype, const playerState_t* ps, const int t
 		return qfalse;
 	}
 
-	if (BG_IsUsingHeavyWeap(ps) //heavy weapons
+	// Not in a Mission (DH 2026-12-13): SP has every force power with any weapon in hand, and the campaign needs its
+	// mind trick to go on (the officer of cairn_assembly, the jailer of doom_detention, the ugnaught of
+	// bespin_undercity - every player gets it, g_ICARUScb.c G_MissionGiveMindTrick): a player with a rifle out, or a
+	// figure that carries nothing else (Jango, Boba, a trooper), could not trick them and the map went no further
+	if ((BG_IsUsingHeavyWeap(ps) //heavy weapons
 		|| BG_IsUsingMediumWeap(ps)) //medium weapons
+		&& gametype != GT_SINGLE_PLAYER)
 	{
 		//can't use offensive powers while holding medium/heavy weapons
 		switch (power)
@@ -3666,6 +3672,7 @@ void BG_TouchJumpPad(playerState_t* ps, const entityState_t* jumppad)
 	ps->jumppad_frame = ps->pmove_framecount;
 	// give the player the velocity from the jumppad
 	VectorCopy(jumppad->origin2, ps->velocity);
+	ps->userInt1 |= USERINT1_TRIGGERPUSHED; // (until he is back on the ground: bg_pmove.c PmoveSingle)
 	// fix: no more force draining after bouncing the jumppad
 	ps->fd.forcePowersActive &= ~(1 << FP_LEVITATION);
 }

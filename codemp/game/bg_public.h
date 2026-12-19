@@ -81,7 +81,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define DEFAULT_REDTEAM_NAME	"Empire"
 #define DEFAULT_BLUETEAM_NAME	"Rebellion"
 
-#define CURRENT_SJE_CLIENTVERSION		"Day-15,Month-12,Year-26,BuildNum-01" // build date
+#define CURRENT_SJE_CLIENTVERSION		"Day-19,Month-12,Year-26,BuildNum-01" // build date
 
 #define	STEPSIZE		18
 
@@ -213,7 +213,9 @@ Ghoul2 Insert End
 #define CS_CAMERA				(CS_BSP_MODELS + MAX_SUB_BSP)
 #define CS_CLOTH_ZONES			(CS_CAMERA + 1)	// the map's active pushers as boxes of moving air for mesh cloth (cg_clothFans)
 #define CS_BREATH				(CS_CLOTH_ZONES + 1)	// an SP map's "breath" (worldspawn): 0 none, 1 cold breath + bubbles under water, 2 cold breath, 3 bubbles
-#define CS_MAX					(CS_BREATH + 1)
+#define CS_MAP_STATICS			(CS_BREATH + 1)	// the map's crates (misc_model_static) the server made things of: "<number> <brush> ..." each, ';' between (g_things.c)
+#define CS_MAP_CRATES			(CS_MAP_STATICS + 1)	// the map's big crates of brushes (md_brushcrates.h): "" off; "+" on, then "<crate>:<entity>;" each the server made a thing of (g_things.c)
+#define CS_MAX					(CS_MAP_CRATES + 1)
 
 #if (CS_MAX) > MAX_CONFIGSTRINGS
 #error overflow: (CS_MAX) > MAX_CONFIGSTRINGS
@@ -1205,7 +1207,25 @@ typedef enum {
 	EV_SABERBLASTER, // SS_BLASTER (2026-10-14): left hand pistol fire / empty / reload / lock shot (parm saberBlasterEvent_t)
 	EV_CLOTH_BLAST,	// a map explosion blows mesh cloth (cg_clothMapExplosion): origin2[0] damage, origin2[1] radius (MD9 PR #27)
 	EV_LIMB_MARK, // a cut-off body part landed hard: a blood mark (origin2 = the surface's normal, parm = its radius)
+	EV_MATRIX_EFFECT, // SP slow motion: the cgame camera effect; time2 0 ends it
+	EV_LEDGE_MANTLE, // modern ledge grab: a mantle starts - the pull up, entered parm / 255 through its clip (PM_CheckMantle)
 } entity_event_t;			// There is a maximum of 256 events (8 bits transmission, 2 high bits for uniqueness)
+
+#define MEF_NO_TIMESCALE	0x000001
+#define MEF_NO_VERTBOB		0x000002
+#define MEF_NO_SPIN			0x000004
+#define MEF_NO_RANGEVAR		0x000008
+#define MEF_HIT_GROUND_STOP	0x000010
+#define MEF_REVERSE_SPIN	0x000020
+#define MEF_MULTI_SPIN		0x000040
+#define MEF_LOOK_AT_ENEMY	0x000200
+
+typedef enum
+{
+	MATRIX_KIND_MATRIX,
+	MATRIX_KIND_STASIS,
+	MATRIX_KIND_STASIS_LONG
+} matrixKind_t;
 
 typedef enum {
 	GTS_RED_CAPTURE,
@@ -1734,6 +1754,7 @@ typedef enum {
 	LS_KNOCK_LEFT,
 
 	LS_JUMPDASH_ATTACK, // the force jump dash's attack (BOTH_FORCEJUMPDASH_ATTACK)
+	LS_KICK_SWEEP, // SP's sweep kick (BOTH_SWEEP_KICK): Vader's multi-kick
 
 	LS_MOVE_MAX
 } saberMoveName_t;
@@ -2118,6 +2139,10 @@ qboolean PM_InSpecialJump(int anim);
 qboolean PM_InSaberStandAnim(int anim);
 qboolean PM_InReboundJump(int anim);
 qboolean PM_InReboundHold(int anim);
+qboolean BG_LedgePullAnim(int anim); // modern ledge grab (g_ledgeGrabModern): a pull up with its own root motion
+void BG_LedgeClimbDrawOffset(int anim, float q, float scale, float* up, float* fwd);
+qboolean BG_LedgeSetClimbAnim(int anim); // a climb of the two ledge sets (it ends on its origin)
+int BG_LedgeSetBlend(int old_anim, int new_anim); // msec to blend into a clip of the ledge sets (0: the usual)
 qboolean PM_InReboundRelease(int anim);
 qboolean PM_InLedgeMove(int anim);
 qboolean In_LedgeIdle(int anim);

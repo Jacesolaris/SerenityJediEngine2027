@@ -740,6 +740,11 @@ extern vmCvar_t cg_vehicleStickYaw;
 extern vmCvar_t cg_vehicleStickPitch;
 extern vmCvar_t cg_vehicleStickEaseIn;
 extern vmCvar_t cg_fighterCamTight; // (2026-10-13)
+extern vmCvar_t cg_vehCamPreset; // (2026-12-14) the vehicle camera
+extern vmCvar_t cg_vehCamDistance;
+extern vmCvar_t cg_vehCamFx;
+extern vmCvar_t cg_vehCamShake;
+extern vmCvar_t cg_vehCamRoll;
 extern vmCvar_t cg_drawRadar;
 extern vmCvar_t cg_dynamicHud;
 extern vmCvar_t cg_dynamicHudTime;
@@ -1163,6 +1168,11 @@ void cgi_S_StartBackgroundTrack(const char* intro, const char* loop, qboolean bF
 float cgi_S_GetSampleLength(sfxHandle_t sfx);
 
 void cgi_R_LoadWorldMap(const char* mapname);
+void cgi_R_WorldSurfacesApart(const int* surfaces, int count);
+qboolean cgi_R_HideWorldSurface(int surface, qboolean hide);
+void cgi_FS_VirtualFile(const char* qpath, const void* data, int len);
+// a model the game draws closed (shared/game/md_closedmodel.h): made from the map's one before the renderer reads it
+void CG_ClosedModelMake(const char* name);
 
 // all media should be registered during level startup to prevent
 // hitches during gameplay

@@ -307,6 +307,11 @@ static void RE_KillDissolve(void)
 {
 	Dissolve.iStartTime = 0;
 }
+
+void R_ShutdownDissolve(void)
+{
+	memset(&Dissolve, 0, sizeof(Dissolve));
+}
 // Draw the dissolve pic to the screen, over the top of what's already been rendered.
 //
 // return = qtrue while still processing, for those interested...

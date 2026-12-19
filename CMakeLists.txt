@@ -438,6 +438,12 @@ if(BuildMPEngine)
 	add_subdirectory(lib/speexdsp)
 endif()
 
+# Jolt Physics (DH 2026-12-10): the rigid body physics of the things - crates that tip, roll and lie aslant
+# (g_thingPhysics 2). Built static into the SP and MP game modules; see lib/JoltPhysics/CMakeLists.txt.
+if(BuildSPGame OR BuildMPGame)
+	add_subdirectory(lib/JoltPhysics)
+endif()
+
 # No code analysis for the bundled third-party libraries (jpeg-9a, zlib, libpng, minizip).
 if(MSVC)
 	foreach(BundledLib bundled_libjpeg bundled_zlib bundled_libpng bundled_minizip)

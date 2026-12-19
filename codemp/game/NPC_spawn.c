@@ -485,6 +485,10 @@ static void NPC_SetMiscDefaultData(gentity_t* ent)
 		//FIXME: extern this into NPC.cfg?
 		ent->NPC->scriptFlags |= SCF_DONT_FIRE; //so he uses only force powers
 	}
+	if (ent->NPC->aiFlags2 & NPCAI2_FORCE_USER)
+	{
+		ent->NPC->scriptFlags |= SCF_NO_FORCE | SCF_DONT_FIRE;
+	}
 	if (!Q_stricmp("cultist_destroyer", ent->NPC_type))
 	{
 		ent->splashDamage = 1000;
@@ -532,6 +536,14 @@ static void NPC_SetMiscDefaultData(gentity_t* ent)
 	if (ent->client->ps.weapon == WP_BRYAR_PISTOL || ent->client->ps.weapon == WP_BRYAR_OLD)
 	{
 		ent->client->skillLevel[SK_PISTOL] = FORCE_LEVEL_3;
+	}
+	if (ent->NPC->aiFlags2 & NPCAI2_DUAL_PISTOLS)
+	{
+		ent->client->skillLevel[SK_PISTOL] = FORCE_LEVEL_3;
+		if (ent->client->ps.weapon == WP_BRYAR_PISTOL)
+		{
+			ent->client->ps.eFlags |= EF3_DUAL_WEAPONS;
+		}
 	}
 	if (ent->client->ps.fd.forcePowerLevel[FP_SABER_OFFENSE] > 0)
 	{
@@ -936,6 +948,10 @@ static void NPC_SetMiscDefaultData(gentity_t* ent)
 		ent->behaviorSet[BSET_FLEE] = NULL;
 		ent->flags |= FL_SABERDAMAGE_RESIST; //Partially resistant to sabers
 	}
+	if (ent->NPC->aiFlags2 & NPCAI2_BESKAR)
+	{
+		ent->flags |= FL_DINDJARIN | FL_SABERDAMAGE_RESIST;
+	}
 	if (!Q_stricmp("Ep7_Snoke", ent->NPC_type) || !Q_stricmp("Ep8_Snoke", ent->NPC_type)
 		|| !Q_stricmp("Emperor_Palpatine", ent->NPC_type))
 	{
@@ -1336,6 +1352,8 @@ static qboolean NPC_SpotWouldTelefrag(const gentity_t* npc)
 	return qfalse;
 }
 
+extern qboolean G_MissionSkipsCutscenes(void);
+
 /*
 Missions, co-op (2026-12-14): a script's stand-in for the player (NPC_type "player") does not wait for a player to
 leave its spot, and it kills nobody there. In SP the player is not solid while a cutscene runs (cg_camera.cpp
@@ -1348,7 +1366,6 @@ nothing changes there.
 */
 static qboolean NPC_MissionStandInUnseen(const gentity_t* ent)
 {
-	extern qboolean G_MissionSkipsCutscenes(void);
 	return ent->NPC_type && !Q_stricmp(ent->NPC_type, "player") && G_MissionSkipsCutscenes() ? qtrue : qfalse;
 }
 
@@ -1656,6 +1673,7 @@ void NPC_Begin(gentity_t* ent)
 	ent->nextthink = level.time + FRAMETIME + Q_irand(0, 100);
 
 	NPC_SetMiscDefaultData(ent);
+	G_ScepterNPCSetup(ent);
 	if (ent->health <= 0)
 	{
 		//ORIGINAL ID: health will count down towards max_health
@@ -2596,7 +2614,7 @@ extern void Precashe_Key(void);
 -------------------------
 Missions: cutscene-only actors never spawn (DH 2026-11-03)
 
-A cutscene in a mission is not shown (g_ICARUScb.c), so the NPCs that only play in a map's start cutscene (Kyle and the
+A cutscene in a mission is not shown in co-op (g_ICARUScb.c), so the NPCs that only play in a map's start cutscene (Kyle and the
 masters at academy1, the fake players...) would just stand there. ext_data/mission_cutscene_actors.dat lists them per
 map: <map> NPC_targetname ... (built from the campaign scripts: named by the start cutscene's scripts only, targeted by
 no entity, their killing fires nothing; only maps whose start cutscene has a skip script). A listed spawner whose killing
@@ -2606,6 +2624,8 @@ fires something is kept all the same.
 #define MISSION_ACTORS_FILE		"ext_data/mission_cutscene_actors.dat"
 #define MISSION_ACTORS_MAXSIZE	16384
 extern qboolean G_MissionShowsCutscenes(void);
+
+extern qboolean G_MissionSolo(void);
 
 static qboolean NPC_MissionCutsceneActor(const gentity_t* self)
 {
@@ -2618,7 +2638,9 @@ static qboolean NPC_MissionCutsceneActor(const gentity_t* self)
 	{
 		return qfalse;
 	}
-	if (G_MissionShowsCutscenes() || md_soloGame.integer)
+	// (Jace 2026-12-17: a SOLO game only - G_MissionSolo, not md_soloGame: a server made in the menu or the launcher with
+	// only the host in it was taken as solo, its cutscenes and their actors were on)
+	if (G_MissionShowsCutscenes() || G_MissionSolo())
 	{
 		return qfalse; // (2026-12-12: the cutscenes are watched - g_missionCutscenes 1, g_mdMapCutscenes on an md_ map, a solo game: G_MissionSoloThink -
 		// so they have their actors; without them the start cutscene's camera never went off)
@@ -3688,7 +3710,9 @@ void SP_NPC_Jedi(gentity_t* self)
 		}
 		else if (self->spawnflags & 1)
 		{
-			switch (Q_irand(0, 3))
+			// Missions: as SP, the trainer only (2026-12-13). MP's other three are no SP types, and jeditrainer4's
+			// model (t_yoda) is in no package.
+			switch (level.gametype == GT_SINGLE_PLAYER ? 0 : Q_irand(0, 3))
 			{
 			case 0:
 				self->NPC_type = "jeditrainer";
@@ -3707,7 +3731,9 @@ void SP_NPC_Jedi(gentity_t* self)
 		}
 		else
 		{
-			switch (Q_irand(0, 3))
+			// Missions: as SP, "Jedi" or "Jedi2" (2026-12-13; yavin_courtyard had a white Jedi: Jedi3's skin parts,
+			// head_if5|torso_if4|lower_if1, are in no package. SP's spawner picks neither Jedi3 nor JediF.)
+			switch (level.gametype == GT_SINGLE_PLAYER ? Q_irand(1, 2) : Q_irand(0, 3))
 			{
 			case 0:
 				self->NPC_type = "JediF";

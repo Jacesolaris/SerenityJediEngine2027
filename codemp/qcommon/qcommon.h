@@ -614,6 +614,7 @@ qboolean FS_Initialized();
 
 void FS_InitFilesystem();
 void FS_Shutdown(qboolean closemfp);
+void FS_VirtualFile(const char* qpath, const void* data, int len);
 void FS_LookupCacheBegin();	// files.cpp: missing-file lookups during a map load
 void FS_LookupCacheEnd();
 void FS_LookupCacheFlush();
@@ -715,6 +716,9 @@ int FS_Seek(fileHandle_t f, long offset, int origin);
 // seek on a file
 
 qboolean FS_FilenameCompare(const char* s1, const char* s2);
+qboolean FS_OutcastData(void);
+// (2026-12-11) sounds and music: Jedi Outcast's copies are in force, else Jedi Academy's (files.cpp FS_OtherGameSound)
+
 
 const char* FS_LoadedPakNames();
 const char* FS_LoadedPakChecksums();

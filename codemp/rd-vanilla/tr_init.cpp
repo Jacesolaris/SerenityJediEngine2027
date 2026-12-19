@@ -2197,6 +2197,9 @@ extern qboolean R_InitializeWireframeAutomap(void); //tr_world.cpp
 
 extern qhandle_t RE_RegisterServerSkin(const char* name);
 
+void RE_WorldSurfacesApart(const int* surfaces, int count); // tr_world.cpp: the map's crates of brushes (C++ names: not in
+void RE_HideWorldSurface(int surface, qboolean hide); // the extern "C" block below)
+
 /*
 @@@@@@@@@@@@@@@@@@@@@
 GetRefAPI
@@ -2283,6 +2286,8 @@ extern "C" {
 		re.GetWindVector = R_GetWindVectorAt;	// BOTH_WIND in MP (bg_pmove.c PM_TorsoAgainstWind)
 		re.GetWindGusting = R_GetWindGusting;
 		re.IsOutside = R_IsOutside;
+		re.WorldSurfacesApart = RE_WorldSurfacesApart;
+		re.HideWorldSurface = RE_HideWorldSurface;
 		re.RegisterMedia_LevelLoadBegin = RE_RegisterMedia_LevelLoadBegin;
 		re.RegisterMedia_LevelLoadEnd = RE_RegisterMedia_LevelLoadEnd;
 		re.RegisterMedia_GetLevel = RE_RegisterMedia_GetLevel;

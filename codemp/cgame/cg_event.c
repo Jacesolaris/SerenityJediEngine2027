@@ -41,6 +41,14 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include <string.h>
 #include <game\bg_public.h>
 #include <qcommon\q_platform.h>
+
+// a blade hitting a body: SJE SP's effect, sparks/blood_sparks2 (wp_saber.cpp hit_blood_sparks), played once per hit
+// (Jace 2026-12-17: as SP - was picked by my own saber offense level: blood_sparks_25_mp / _50_mp / blood_sparks)
+fxHandle_t CG_SaberBloodEffectForMode(void)
+{
+	return cgs.effects.mSaberBloodSparks2;
+}
+
 //==========================================================================
 //==========================================================================
 
@@ -2272,6 +2280,13 @@ void CG_EntityEvent(centity_t* cent, vec3_t position)
 				1.0f, 1.0f, 1.0f, 1.0f, qfalse, (float)es->eventParm, qfalse);
 		}
 		break;
+	case EV_MATRIX_EFFECT:
+		DEBUGNAME("EV_MATRIX_EFFECT");
+		{
+			extern void CG_MatrixEffectEvent(const entityState_t* es);
+			CG_MatrixEffectEvent(es);
+		}
+		break;
 	case EV_FLASHGRENADE:
 		DEBUGNAME("EV_FLASHGRENADE");
 		{
@@ -2369,6 +2384,10 @@ void CG_EntityEvent(centity_t* cent, vec3_t position)
 		}
 		break;
 
+	case EV_LEDGE_MANTLE:
+		DEBUGNAME("EV_LEDGE_MANTLE");
+		CG_LedgeMantleStart(es->number, es->eventParm);
+		// (and the sound of a ledge grab, which is EV_JUMP's)
 	case EV_JUMP:
 		DEBUGNAME("EV_JUMP");
 		if (!cg_jumpSounds.integer)
@@ -3319,9 +3338,9 @@ void CG_EntityEvent(centity_t* cent, vec3_t position)
 	case EV_SABER_HIT:
 		DEBUGNAME("EV_SABER_HIT");
 		{
-			int hit_person_fx_id = cgs.effects.mSaberBloodSparks;
-			int hit_person_small_fx_id = cgs.effects.mSaberBloodSparksSmall;
-			int hit_person_mid_fx_id = cgs.effects.mSaberBloodSparksMid;
+			int hit_person_fx_id = CG_SaberBloodEffectForMode();
+			int hit_person_small_fx_id = hit_person_fx_id;
+			int hit_person_mid_fx_id = hit_person_fx_id;
 			int hit_other_fx_id = cgs.effects.mSaberCut;
 			int hit_droid_fx_id = cgs.effects.mDroidCut;
 			int hit_other_fx_id2 = cgs.effects.mSaberBodyHit;
@@ -3464,10 +3483,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position)
 				}
 				else
 				{
-					for (int n = 0; n < 6; n++)
-					{
-						trap->FX_PlayEffectID(hit_person_fx_id, es->origin, fx_dir, -1, -1, qfalse);
-					}
+					trap->FX_PlayEffectID(hit_person_fx_id, es->origin, fx_dir, -1, -1, qfalse);
 					trap->S_StartSound(es->origin, es->number, CHAN_AUTO, hit_sound);
 				}
 			}
@@ -3513,8 +3529,6 @@ void CG_EntityEvent(centity_t* cent, vec3_t position)
 					}
 					else
 					{
-						trap->FX_PlayEffectID(hit_person_fx_id, es->origin, fx_dir, -1, -1, qfalse);
-						trap->FX_PlayEffectID(hit_person_fx_id, es->origin, fx_dir, -1, -1, qfalse);
 						trap->FX_PlayEffectID(hit_person_fx_id, es->origin, fx_dir, -1, -1, qfalse);
 					}
 				}
@@ -4503,7 +4517,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position)
 			}
 
 			ByteToDir(es->eventParm, dir);
-			cg_missile_hit_wall(WP_CONCUSSION, position, dir, qtrue, 0);
+			cg_missile_hit_wall(WP_CONCUSSION, position, dir, qtrue, 0, 0);
 
 			FX_ConcAltShot(es->origin2, spot);
 
@@ -4552,11 +4566,11 @@ void CG_EntityEvent(centity_t* cent, vec3_t position)
 				}
 				else if (cent->currentState.eFlags & EF_ALT_FIRING)
 				{
-					cg_missile_hit_player(es->weapon, position, dir, qtrue);
+					cg_missile_hit_player(es->weapon, position, dir, qtrue, es->powerups);
 				}
 				else
 				{
-					cg_missile_hit_player(es->weapon, position, dir, qfalse);
+					cg_missile_hit_player(es->weapon, position, dir, qfalse, es->powerups);
 				}
 
 				if (cg_ghoul2Marks.integer &&
@@ -4607,11 +4621,11 @@ void CG_EntityEvent(centity_t* cent, vec3_t position)
 				}
 				else if (cent->currentState.eFlags & EF_ALT_FIRING)
 				{
-					cg_missile_hit_wall(es->weapon, position, dir, qtrue, es->generic1);
+					cg_missile_hit_wall(es->weapon, position, dir, qtrue, es->generic1, es->powerups);
 				}
 				else
 				{
-					cg_missile_hit_wall(es->weapon, position, dir, qfalse, 0);
+					cg_missile_hit_wall(es->weapon, position, dir, qfalse, 0, es->powerups);
 				}
 
 				if (cg_ghoul2Marks.integer &&
@@ -4661,11 +4675,11 @@ void CG_EntityEvent(centity_t* cent, vec3_t position)
 				}
 				else if (cent->currentState.eFlags & EF_ALT_FIRING)
 				{
-					cg_missile_hit_wall(es->weapon, position, dir, qtrue, es->generic1);
+					cg_missile_hit_wall(es->weapon, position, dir, qtrue, es->generic1, es->powerups);
 				}
 				else
 				{
-					cg_missile_hit_wall(es->weapon, position, dir, qfalse, 0);
+					cg_missile_hit_wall(es->weapon, position, dir, qfalse, 0, es->powerups);
 				}
 			}
 		}

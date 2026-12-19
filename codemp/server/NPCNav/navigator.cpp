@@ -636,6 +636,12 @@ void CNavigator::Free(void)
 
 	m_nodes.clear();
 	m_edgeLookupMap.clear();
+
+	// (2026-12-17) the failed edges go with the nodes they name. They outlived the map: in the next map's first frames,
+	// before its paths were calculated (NAV_CheckCalcPaths clears them), CheckAllFailedEdges looked the old node numbers
+	// up in the new node list (SetEdgeCost: m_nodes[ID] out of range) and the server crashed in the map change
+	// (CNode::AddEdge). With no nodes left, ClearAllFailedEdges only resets the list.
+	ClearAllFailedEdges();
 }
 
 /*

@@ -225,6 +225,11 @@ using cgameImport_t = enum
 
 	CG_SerenityJediEngine2027_MENU_PAINT,
 	CG_SerenityJediEngine2027_GETMENU_BYNAME,
+
+	// The map's movable brush crates use these renderer and virtual-file syscalls.
+	CG_R_WORLD_SURFACES_APART,
+	CG_R_HIDE_WORLD_SURFACE,
+	CG_FS_VIRTUAL_FILE,
 };
 
 #ifdef JK2_MODE

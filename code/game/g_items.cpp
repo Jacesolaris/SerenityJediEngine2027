@@ -918,7 +918,7 @@ void Touch_Item(gentity_t* ent, gentity_t* other, trace_t* trace)
 	if (other->client)
 	{
 		if (other->client->ps.eFlags & EF_FORCE_GRIPPED || other->client->ps.eFlags & EF_FORCE_DRAINED || other->
-			client->ps.eFlags & EF_FORCE_GRABBED)
+			client->ps.eFlags & EF_FORCE_GRASPED)
 		{
 			//can't pick up anything while being gripped
 			return;
@@ -2510,7 +2510,7 @@ void Ent_CheckBarrierIsAllowed(gentity_t* ent)
 			!he_has_gun(ent) ||
 			ent->client->ps.eFlags & EF_FORCE_GRIPPED ||
 			ent->client->ps.eFlags & EF_FORCE_DRAINED ||
-			ent->client->ps.eFlags & EF_FORCE_GRABBED ||
+			ent->client->ps.eFlags & EF_FORCE_GRASPED ||
 			ent->painDebounceTime > level.time)
 		{
 			RemoveBarrier(ent);
@@ -2519,7 +2519,7 @@ void Ent_CheckBarrierIsAllowed(gentity_t* ent)
 			&& he_has_gun(ent)
 			&& !(ent->client->ps.eFlags & EF_FORCE_GRIPPED)
 			&& !(ent->client->ps.eFlags & EF_FORCE_DRAINED)
-			&& !(ent->client->ps.eFlags & EF_FORCE_GRABBED)
+			&& !(ent->client->ps.eFlags & EF_FORCE_GRASPED)
 			&& ent->painDebounceTime < level.time)
 		{
 			PlaceBarrier(ent);
@@ -2538,7 +2538,7 @@ void Ent_CheckBarrierIsAllowed_WithSaber(gentity_t* ent)
 		if (ent->health <= 0 ||
 			ent->client->ps.eFlags & EF_FORCE_GRIPPED ||
 			ent->client->ps.eFlags & EF_FORCE_DRAINED ||
-			ent->client->ps.eFlags & EF_FORCE_GRABBED ||
+			ent->client->ps.eFlags & EF_FORCE_GRASPED ||
 			ent->painDebounceTime > level.time)
 		{
 			RemoveBarrier(ent);
@@ -2546,7 +2546,7 @@ void Ent_CheckBarrierIsAllowed_WithSaber(gentity_t* ent)
 		else if (ent->health > 0
 			&& !(ent->client->ps.eFlags & EF_FORCE_GRIPPED)
 			&& !(ent->client->ps.eFlags & EF_FORCE_DRAINED)
-			&& !(ent->client->ps.eFlags & EF_FORCE_GRABBED)
+			&& !(ent->client->ps.eFlags & EF_FORCE_GRASPED)
 			&& ent->painDebounceTime < level.time)
 		{
 			PlaceBarrier(ent);

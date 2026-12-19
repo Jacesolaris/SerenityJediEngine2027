@@ -103,6 +103,8 @@ extern void VEH_TurretThink(Vehicle_t* p_veh, gentity_t* parent, int turret_num)
 #endif
 
 extern qboolean BG_UnrestrainedPitchRoll();
+extern qboolean BG_VehicleModern(const Vehicle_t* p_veh);
+extern float BG_WalkerHeadYaw(const vehicleInfo_t* info, float viewYaw, float bodyYaw);
 
 void Vehicle_SetAnim(gentity_t* ent, int setAnimParts, int anim, int setAnimFlags, const int i_blend)
 {
@@ -288,7 +290,11 @@ static void G_WalkerHeadPitch(const Vehicle_t* p_veh, gentity_t* parent)
 	{
 		return;
 	}
-	const vec3_t head_angles = { p_veh->m_vOrientation[PITCH], 0.0f, 0.0f };
+	//(2026-12-12) g_vehicleModernControls: the head also turns toward the pilot's view, as far as lookYaw (WalkerNPC.cpp)
+	const float head_yaw = BG_VehicleModern(p_veh) && p_veh->m_pPilot && p_veh->m_pPilot->client
+		? BG_WalkerHeadYaw(p_veh->m_pVehicleInfo, p_veh->m_pPilot->client->ps.viewangles[YAW], p_veh->m_vOrientation[YAW])
+		: 0.0f;
+	const vec3_t head_angles = { p_veh->m_vOrientation[PITCH], head_yaw, 0.0f };
 	gi.G2API_SetBoneAngles(&parent->ghoul2[parent->playerModel], "thoracic", head_angles, BONE_ANGLES_POSTMULT,
 		POSITIVE_X, NEGATIVE_Y, NEGATIVE_Z, nullptr, 0, cg.time ? cg.time : level.time);
 }
@@ -371,7 +377,7 @@ void G_KnockOffVehicle(gentity_t* pRider, const gentity_t* self, const qboolean 
 	else
 	{
 		//to the side of them
-		const float rDot = DotProduct(fDir, dir2Me);
+		const float rDot = DotProduct(rDir, dir2Me);
 		if (rDot >= 0.0f)
 		{
 			//to the right
@@ -1931,7 +1937,19 @@ static bool update(Vehicle_t* p_veh, const usercmd_t* p_umcd)
 	SetClientViewAngle(parent, p_veh->m_vOrientation);
 	if (p_veh->m_pPilot)
 	{
-		if (!BG_UnrestrainedPitchRoll())
+		if (BG_VehicleModern(p_veh) && p_veh->m_pVehicleInfo->type != VH_FIGHTER)
+		{
+			vec3_t pilotView;
+			const float lookPitch = p_veh->m_pVehicleInfo->lookPitch;
+			VectorCopy(p_veh->m_pPilot->client->ps.viewangles, pilotView);
+			if (lookPitch > 0.0f)
+			{
+				pilotView[PITCH] = Com_Clamp(-lookPitch, lookPitch, pilotView[PITCH]);
+			}
+			pilotView[ROLL] = p_veh->m_vOrientation[ROLL];
+			SetClientViewAngle(p_veh->m_pPilot, pilotView);
+		}
+		else if (!BG_UnrestrainedPitchRoll())
 		{
 			SetClientViewAngle(p_veh->m_pPilot, p_veh->m_vOrientation);
 		}

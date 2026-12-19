@@ -1440,6 +1440,23 @@ intptr_t CL_CgameSystemCalls(intptr_t* args)
 		return strlen(text);
 #endif
 
+		// the map's crates of brushes (shared/game/md_brushcrates.cpp)
+	case CG_R_WORLD_SURFACES_APART:
+		if (re.WorldSurfacesApart)
+		{
+			re.WorldSurfacesApart(static_cast<const int*>(VMA(1)), args[2]);
+		}
+		return 0;
+	case CG_R_HIDE_WORLD_SURFACE:
+		if (re.HideWorldSurface)
+		{
+			re.HideWorldSurface(args[1], static_cast<qboolean>(args[2]));
+		}
+		return re.HideWorldSurface ? 1 : 0;
+	case CG_FS_VIRTUAL_FILE:
+		FS_VirtualFile(static_cast<const char*>(VMA(1)), VMA(2), args[3]);
+		return 0;
+
 	default:
 		Com_Error(ERR_DROP, "Bad cgame system trap: %ld", static_cast<long>(args[0]));
 	}

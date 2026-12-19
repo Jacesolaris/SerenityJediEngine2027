@@ -1304,7 +1304,7 @@ static void Jedi_CheckCloak()
 			NPC->health <= 0 ||
 			NPC->client->ps.saberInFlight ||
 			NPC->client->ps.eFlags & EF_FORCE_GRIPPED ||
-			NPC->client->ps.eFlags & EF_FORCE_GRABBED ||
+			NPC->client->ps.eFlags & EF_FORCE_GRASPED ||
 			NPC->client->ps.eFlags & EF_FORCE_DRAINED ||
 			NPC->painDebounceTime > level.time)
 		{
@@ -1315,7 +1315,7 @@ static void Jedi_CheckCloak()
 			&& !NPC->client->ps.saberInFlight
 			&& !(NPC->client->ps.eFlags & EF_FORCE_GRIPPED)
 			&& !(NPC->client->ps.eFlags & EF_FORCE_DRAINED)
-			&& !(NPC->client->ps.eFlags & EF_FORCE_GRABBED)
+			&& !(NPC->client->ps.eFlags & EF_FORCE_GRASPED)
 			&& NPC->painDebounceTime < level.time)
 		{
 			//still alive, have saber in hand, not taking pain and not being gripped
@@ -1335,7 +1335,7 @@ void Self_CheckCloak(gentity_t* self)
 			self->client->ps.saberInFlight ||
 			self->client->ps.eFlags & EF_FORCE_GRIPPED ||
 			self->client->ps.eFlags & EF_FORCE_DRAINED ||
-			self->client->ps.eFlags & EF_FORCE_GRABBED ||
+			self->client->ps.eFlags & EF_FORCE_GRASPED ||
 			self->painDebounceTime > level.time)
 		{
 			//can't be cloaked if saber is on, or dead or saber in flight or taking pain or being gripped
@@ -1345,7 +1345,7 @@ void Self_CheckCloak(gentity_t* self)
 			&& !self->client->ps.saberInFlight
 			&& !(self->client->ps.eFlags & EF_FORCE_GRIPPED)
 			&& !(self->client->ps.eFlags & EF_FORCE_DRAINED)
-			&& !(self->client->ps.eFlags & EF_FORCE_GRABBED)
+			&& !(self->client->ps.eFlags & EF_FORCE_GRASPED)
 			&& self->painDebounceTime < level.time)
 		{
 			//still alive, have saber in hand, not taking pain and not being gripped
@@ -2978,7 +2978,7 @@ static void Jedi_CombatDistance(const int enemy_dist)
 					(ps->saberAnimLevel != SS_DESANN && ps->saberAnimLevel != SS_BLASTER) && // SS_BLASTER (2026-10-14)
 					NPC->saberPower)
 				{
-					Jedi_AdjustSaberAnimLevel(NPC, Q_irand(SS_DESANN, SS_STRONG));
+					Jedi_AdjustSaberAnimLevel(NPC, Q_irand(SS_STRONG, SS_DESANN));
 				}
 			}
 			else if (enemy->client->ps.blockPoints > BLOCKPOINTS_FOURTY &&
@@ -2994,7 +2994,7 @@ static void Jedi_CombatDistance(const int enemy_dist)
 				if (ps->saberAnimLevel != SS_FAST &&
 					ps->saberAnimLevel != SS_TAVION)
 				{
-					Jedi_AdjustSaberAnimLevel(NPC, Q_irand(SS_DESANN, SS_FAST));
+					Jedi_AdjustSaberAnimLevel(NPC, Q_irand(SS_FAST, SS_DESANN));
 				}
 			}
 		}
@@ -3424,7 +3424,7 @@ static void Jedi_CombatDistance(const int enemy_dist)
 		if (enemy != NULL &&
 			enemy->client != NULL &&
 			((enemy->client->ps.eFlags & EF_FORCE_GRIPPED) != 0 ||
-				(enemy->client->ps.eFlags & EF_FORCE_GRABBED) != 0 ||
+				(enemy->client->ps.eFlags & EF_FORCE_GRASPED) != 0 ||
 				(enemy->client->ps.eFlags & EF_FORCE_DRAINED) != 0))
 		{
 			//They're being gripped, rush them!
@@ -3451,7 +3451,7 @@ static void Jedi_CombatDistance(const int enemy_dist)
 				ucmd.buttons |= BUTTON_ALT_ATTACK;
 			}
 		}
-		else if (NPC->enemy && NPC->enemy->client && NPC->enemy->client->ps.eFlags & EF_FORCE_GRABBED)
+		else if (NPC->enemy && NPC->enemy->client && NPC->enemy->client->ps.eFlags & EF_FORCE_GRASPED)
 		{
 			//They're being gripped, rush them!
 			if (NPC->enemy->client->ps.groundEntityNum != ENTITYNUM_NONE)
@@ -12988,6 +12988,13 @@ static qboolean Jedi_InSpecialMove()
 		return qtrue;
 	}
 
+	if ((NPC->client->ps.torsoAnim == BOTH_SCEPTER_START || NPC->client->ps.torsoAnim == BOTH_SCEPTER_HOLD
+		|| NPC->client->ps.torsoAnim == BOTH_SCEPTER_STOP || NPC->client->ps.torsoAnim == BOTH_TAVION_SCEPTERGROUND)
+		&& NPC->client->ps.groundEntityNum != ENTITYNUM_NONE)
+	{
+		NPC->client->ps.velocity[0] = NPC->client->ps.velocity[1] = 0.0f;
+	}
+
 	if (NPC->client->ps.torsoAnim == BOTH_SCEPTER_START)
 	{
 		if (NPC->client->ps.torsoAnimTimer <= 100)
@@ -13961,7 +13968,6 @@ extern qboolean G_ControlledByPlayer(const gentity_t* self);
 extern qboolean BG_IsAlreadyinTauntAnim(int anim);
 extern qboolean PM_SaberInnonblockableAttack(int anim_in);
 extern qboolean PM_Saberinstab(int move);
-// SP's g_SerenityJediEngineMode: MP always uses mode 2 (block points)
 static int jedi_engine_mode = 2;
 // SP's in_camera: MP has no SP cinematic camera
 static qboolean jedi_in_camera = qfalse;
@@ -15181,76 +15187,66 @@ void NPC_TavionSithSword_Precache(void)
 
 static void Tavion_ScepterDamage(void)
 {
-	//Damage code for tavion's scepter weapon.
-	if (!NPCS.NPC->ghoul2 || !NPCS.NPC->client->weaponGhoul2[1])
+	if (!NPCS.NPC->ghoul2 || !(NPCS.NPC->client->ps.eFlags2 & EF2_SCEPTER))
 	{
-		//sanity checks
 		return;
 	}
 
-	if (NPCS.NPC->NPC->genericBolt1 != -1)
+	const int curTime = level.time;
+	qboolean hit = qfalse;
+	int lastHit = ENTITYNUM_NONE;
+
+	for (int time = curTime - 25; time <= curTime + 25 && !hit; time += 25)
 	{
-		const int curTime = level.time;
-		qboolean hit = qfalse;
-		int lastHit = ENTITYNUM_NONE;
+		vec3_t tip = { 0 }, dir = { 0 }, base = { 0 };
+		trace_t trace = { 0 };
 
-		for (int time = curTime - 25; time <= curTime + 25 && !hit; time += 25)
+		if (!G_ScepterBolt(NPCS.NPC, time, qtrue, base, dir))
 		{
-			mdxaBone_t boltMatrix = { 0 };
-			vec3_t tip = { 0 }, dir = { 0 }, base = { 0 }, angles = { 0 };
-			trace_t trace = { 0 };
+			return;
+		}
+		VectorMA(base, 512, dir, tip);
+		trap->Trace(&trace, base, vec3_origin, vec3_origin, tip, NPCS.NPC->s.number, MASK_SHOT, qfalse, 0, 0);
+		if (trace.fraction < 1.0f)
+		{
+			//hit something
+			gentity_t* traceEnt = &g_entities[trace.entityNum];
 
-			VectorSet(angles, 0, NPCS.NPC->r.currentAngles[YAW], 0);
-
-			trap->G2API_GetBoltMatrix(NPCS.NPC->client->weaponGhoul2[1], 0,
-				NPCS.NPC->NPC->genericBolt1,
-				&boltMatrix, angles, NPCS.NPC->r.currentOrigin, time,
-				NULL, NPCS.NPC->modelScale);
-			BG_GiveMeVectorFromMatrix(&boltMatrix, ORIGIN, base);
-			BG_GiveMeVectorFromMatrix(&boltMatrix, NEGATIVE_X, dir);
-			VectorMA(base, 512, dir, tip);
-			trap->Trace(&trace, base, vec3_origin, vec3_origin, tip, NPCS.NPC->s.number, MASK_SHOT, qfalse, 0, 0);
-			if (trace.fraction < 1.0f)
+			//FIXME: too expensive!
+			//if ( time == curTime )
 			{
-				//hit something
-				gentity_t* traceEnt = &g_entities[trace.entityNum];
+				//UGH
+				G_PlayEffect(G_EffectIndex("scepter/impact.efx"), trace.endpos, trace.plane.normal);
+			}
 
-				//FIXME: too expensive!
-				//if ( time == curTime )
+			if (traceEnt->takedamage
+				&& trace.entityNum != lastHit
+				&& (!traceEnt->client || traceEnt == NPCS.NPC->enemy || traceEnt->client->NPC_class != NPCS.NPC->
+					client->NPC_class))
+			{
+				//smack
+				const int dmg = Q_irand(10, 20) * (g_npcspskill.integer + 1);
+				G_Damage(traceEnt, NPCS.NPC, NPCS.NPC, vec3_origin, trace.endpos, dmg, DAMAGE_NO_KNOCKBACK,
+					MOD_FORCE_DARK);
+				if (traceEnt->client)
 				{
-					//UGH
-					G_PlayEffect(G_EffectIndex("scepter/impact.efx"), trace.endpos, trace.plane.normal);
-				}
-
-				if (traceEnt->takedamage
-					&& trace.entityNum != lastHit
-					&& (!traceEnt->client || traceEnt == NPCS.NPC->enemy || traceEnt->client->NPC_class != NPCS.NPC->
-						client->NPC_class))
-				{
-					//smack
-					const int dmg = Q_irand(10, 20) * (g_npcspskill.integer + 1); //NOTE: was 6-12
-					G_Damage(traceEnt, NPCS.NPC, NPCS.NPC, vec3_origin, trace.endpos, dmg, DAMAGE_NO_KNOCKBACK,
-						MOD_SABER); //MOD_MELEE );
-					if (traceEnt->client)
+					if (!Q_irand(0, 2))
 					{
-						if (!Q_irand(0, 2))
-						{
-							G_AddVoiceEvent(NPCS.NPC, Q_irand(EV_CONFUSE1, EV_CONFUSE2), 10000);
-						}
-						else
-						{
-							G_AddVoiceEvent(NPCS.NPC, EV_JDETECTED3, 10000);
-						}
-						G_Throw(traceEnt, dir, Q_flrand(50, 80));
-						if (traceEnt->health > 0 && !Q_irand(0, 2)) //FIXME: base on skill!
-						{
-							//do pain on enemy
-							G_Knockdown(traceEnt, NPCS.NPC, dir, 300, qtrue);
-						}
+						G_AddVoiceEvent(NPCS.NPC, Q_irand(EV_CONFUSE1, EV_CONFUSE2), 10000);
 					}
-					hit = qtrue;
-					lastHit = trace.entityNum;
+					else
+					{
+						G_AddVoiceEvent(NPCS.NPC, EV_JDETECTED3, 10000);
+					}
+					G_Throw(traceEnt, dir, Q_flrand(50, 80));
+					if (traceEnt->health > 0 && !Q_irand(0, 2)) //FIXME: base on skill!
+					{
+						//do pain on enemy
+						G_Knockdown(traceEnt, NPCS.NPC, dir, 300, qtrue);
+					}
 				}
+				hit = qtrue;
+				lastHit = trace.entityNum;
 			}
 		}
 	}
@@ -15281,19 +15277,7 @@ static void Tavion_ScepterSlam(void)
 		return;
 	}
 
-	if (NPCS.NPC->client->weaponGhoul2[1] == NULL)
-	{
-		// No weapon model → cannot slam
-		return;
-	}
-
-	// ----------------------------------------------------------------------
-	// Add bolt
-	// ----------------------------------------------------------------------
-	const int boltIndex =
-		trap->G2API_AddBolt(NPCS.NPC->client->weaponGhoul2[1], 0, "*weapon");
-
-	if (boltIndex == -1)
+	if (!(NPCS.NPC->client->ps.eFlags2 & EF2_SCEPTER))
 	{
 		return;
 	}
@@ -15301,12 +15285,10 @@ static void Tavion_ScepterSlam(void)
 	// ----------------------------------------------------------------------
 	// Move large objects off the stack (fixes MSVC C6262)
 	// ----------------------------------------------------------------------
-	static mdxaBone_t boltMatrix;                // ~16 KB
 	static int radius_ents[MAX_GENTITIES];       // 4096 bytes
 
 	vec3_t handle = { 0 };
 	vec3_t bottom = { 0 };
-	vec3_t angles = { 0 };
 	trace_t trace = { 0 };
 
 	const float radius = 300.0f;
@@ -15319,20 +15301,10 @@ static void Tavion_ScepterSlam(void)
 	// ----------------------------------------------------------------------
 	// Compute bolt matrix
 	// ----------------------------------------------------------------------
-	VectorSet(angles, 0.0f, NPCS.NPC->r.currentAngles[YAW], 0.0f);
-
-	trap->G2API_GetBoltMatrix(
-		NPCS.NPC->ghoul2,
-		2,
-		boltIndex,
-		&boltMatrix,
-		angles,
-		NPCS.NPC->r.currentOrigin,
-		level.time,
-		NULL,
-		NPCS.NPC->modelScale);
-
-	BG_GiveMeVectorFromMatrix(&boltMatrix, ORIGIN, handle);
+	if (!G_ScepterBolt(NPCS.NPC, level.time, qfalse, handle, NULL))
+	{
+		return;
+	}
 
 	VectorCopy(handle, bottom);
 	bottom[2] -= 128.0f;
@@ -15401,7 +15373,7 @@ static void Tavion_ScepterSlam(void)
 					radius_ent->r.currentOrigin,
 					100,
 					0,
-					MOD_ROCKET_SPLASH);
+					MOD_FORCE_DARK);
 			}
 			continue;
 		}
@@ -15435,7 +15407,7 @@ static void Tavion_ScepterSlam(void)
 				radius_ent->r.currentOrigin,
 				Q_irand(20, 30),
 				DAMAGE_NO_KNOCKBACK,
-				MOD_ROCKET_SPLASH);
+				MOD_FORCE_DARK);
 		}
 
 		// ------------------------------------------------------------------
@@ -15482,19 +15454,8 @@ static void Tavion_ScepterSlam(void)
 
 static void Tavion_StartScepterBeam(void)
 {
-	//Activate the scepter beam for the current NPC.
-	//RAFIXME:  This probably needs to be moved to client side.
-	mdxaBone_t boltMatrix = { 0 };
-	vec3_t dir = { 0 }, base = { 0 }, angles = { 0 };
+	// The cgame plays the warmup effect on the attached scepter tip.
 
-	VectorSet(angles, 0, NPCS.NPC->r.currentAngles[YAW], 0);
-
-	trap->G2API_GetBoltMatrix(NPCS.NPC->client->weaponGhoul2[1], 0, NPCS.NPC->NPC->genericBolt1, &boltMatrix, angles,
-		NPCS.NPC->r.currentOrigin, level.time, NULL, NPCS.NPC->modelScale);
-	BG_GiveMeVectorFromMatrix(&boltMatrix, ORIGIN, base);
-	BG_GiveMeVectorFromMatrix(&boltMatrix, NEGATIVE_X, dir);
-
-	G_PlayEffect(G_EffectIndex("scepter/beam_warmup.efx"), base, dir);
 	G_SoundOnEnt(NPCS.NPC, CHAN_ITEM, "sound/weapons/scepter/beam_warmup.wav");
 	NPCS.NPC->client->ps.legsTimer = NPCS.NPC->client->ps.torsoTimer = 0;
 	NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, BOTH_SCEPTER_START, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
@@ -15508,18 +15469,8 @@ static void Tavion_StartScepterBeam(void)
 
 static void Tavion_StartScepterSlam(void)
 {
-	mdxaBone_t boltMatrix = { 0 };
-	vec3_t dir = { 0 }, base = { 0 }, angles = { 0 };
+	// The cgame plays the warmup effect on the attached scepter tip.
 
-	VectorSet(angles, 0, NPCS.NPC->r.currentAngles[YAW], 0);
-
-	trap->G2API_GetBoltMatrix(NPCS.NPC->client->weaponGhoul2[1], 0,
-		NPCS.NPC->NPC->genericBolt1,
-		&boltMatrix, angles, NPCS.NPC->r.currentOrigin, level.time,
-		NULL, NPCS.NPC->modelScale);
-	BG_GiveMeVectorFromMatrix(&boltMatrix, ORIGIN, base);
-	BG_GiveMeVectorFromMatrix(&boltMatrix, NEGATIVE_X, dir);
-	G_PlayEffect(G_EffectIndex("scepter/slam_warmup.efx"), base, dir);
 	G_SoundOnEnt(NPCS.NPC, CHAN_ITEM, "sound/weapons/scepter/slam_warmup.wav");
 	NPCS.NPC->client->ps.legsTimer = NPCS.NPC->client->ps.torsoTimer = 0;
 	NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, BOTH_TAVION_SCEPTERGROUND, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
@@ -17459,7 +17410,7 @@ static void Jedi_CombatDistance(const int enemy_dist)
 					(ps->fd.saberAnimLevel != SS_DESANN && ps->fd.saberAnimLevel != SS_BLASTER) && // SS_BLASTER (2026-10-14)
 					NPCS.NPC->saberPower)
 				{
-					Jedi_AdjustSaberAnimLevel(NPCS.NPC, Q_irand(SS_DESANN, SS_STRONG));
+					Jedi_AdjustSaberAnimLevel(NPCS.NPC, Q_irand(SS_STRONG, SS_DESANN));
 				}
 			}
 			else if (enemy->client->ps.fd.blockPoints > BLOCKPOINTS_FOURTY &&
@@ -17475,7 +17426,7 @@ static void Jedi_CombatDistance(const int enemy_dist)
 				if (ps->fd.saberAnimLevel != SS_FAST &&
 					ps->fd.saberAnimLevel != SS_TAVION)
 				{
-					Jedi_AdjustSaberAnimLevel(NPCS.NPC, Q_irand(SS_DESANN, SS_FAST));
+					Jedi_AdjustSaberAnimLevel(NPCS.NPC, Q_irand(SS_FAST, SS_DESANN));
 				}
 			}
 		}
@@ -17758,7 +17709,7 @@ static void Jedi_CombatDistance(const int enemy_dist)
 			Kyle_TryGrab();
 		}
 
-		if ((NPCS.NPC->client->NPC_class == CLASS_TAVION && NPCS.NPC->client->weaponGhoul2[1] != NULL) && !Q_irand(0, 20))
+		if ((NPCS.NPC->client->ps.eFlags2 & EF2_SCEPTER) && !Q_irand(0, 20))
 		{
 			Tavion_StartScepterSlam();
 		}
@@ -17784,7 +17735,7 @@ static void Jedi_CombatDistance(const int enemy_dist)
 				Kyle_TryGrab();
 			}
 
-			if ((NPCS.NPC->client->NPC_class == CLASS_TAVION && NPCS.NPC->client->weaponGhoul2[1] != NULL) && !Q_irand(0, 20))
+			if ((NPCS.NPC->client->ps.eFlags2 & EF2_SCEPTER) && !Q_irand(0, 20))
 			{
 				Tavion_StartScepterSlam();
 			}
@@ -18067,7 +18018,7 @@ static void Jedi_CombatDistance(const int enemy_dist)
 			{
 				ForceThrow(NPCS.NPC, qtrue);
 			}
-			else if ((NPCS.NPC->client->NPC_class == CLASS_TAVION && NPCS.NPC->client->weaponGhoul2[1] != NULL) && !Q_irand(0, 20))
+			else if ((NPCS.NPC->client->ps.eFlags2 & EF2_SCEPTER) && !Q_irand(0, 20))
 			{
 				Tavion_StartScepterBeam();
 				return;
@@ -21976,7 +21927,7 @@ static void Jedi_CombatIdle(const int enemy_dist)
 		//never taunt while raging or recovering from rage
 		return;
 	}
-	if ((NPCS.NPC->client->NPC_class == CLASS_TAVION && NPCS.NPC->client->weaponGhoul2[1] != NULL))
+	if (NPCS.NPC->client->ps.eFlags2 & EF2_SCEPTER)
 	{
 		//never taunt when holding scepter
 		return;
@@ -26632,6 +26583,14 @@ static qboolean Jedi_InSpecialMove(void)
 		return qtrue;
 	}
 
+	if ((NPCS.NPC->client->ps.torsoAnim == BOTH_SCEPTER_START || NPCS.NPC->client->ps.torsoAnim == BOTH_SCEPTER_HOLD
+		|| NPCS.NPC->client->ps.torsoAnim == BOTH_SCEPTER_STOP
+		|| NPCS.NPC->client->ps.torsoAnim == BOTH_TAVION_SCEPTERGROUND)
+		&& NPCS.NPC->client->ps.groundEntityNum != ENTITYNUM_NONE)
+	{
+		NPCS.NPC->client->ps.velocity[0] = NPCS.NPC->client->ps.velocity[1] = 0.0f;
+	}
+
 	if (NPCS.NPC->client->ps.torsoAnim == BOTH_SCEPTER_START)
 	{
 		//going into the scepter laser attack
@@ -28764,10 +28723,13 @@ void Sphereshield_Off(gentity_t* self)
 	}
 }
 
+// MP implements automatic multi-kicks in w_saber.c; SP retains this no-op stub.
+#ifdef SP_GAME
 saberMoveName_t G_PickAutoMultiKick(gentity_t* self, qboolean allowSingles, qboolean storeMove)
 {
 	return LS_NONE;
 }
+#endif
 
 qboolean Jedi_QuickReactions(gentity_t* self)
 {

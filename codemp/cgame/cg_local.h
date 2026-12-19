@@ -1801,6 +1801,7 @@ typedef struct cgEffects_s {
 	fxHandle_t	mSaberBloodSparks;
 	fxHandle_t	mSaberBloodSparksSmall;
 	fxHandle_t	mSaberBloodSparksMid;
+	fxHandle_t	mSaberBloodSparks2; // SJE SP's blade on a body (wp_saber.cpp hit_blood_sparks), 2026-12-17
 	fxHandle_t	mSaberprfectBlock;
 	fxHandle_t	mSpawn;
 	fxHandle_t	mJediSpawn;
@@ -1872,6 +1873,9 @@ typedef struct cg_staticmodel_s {
 	matrix3_t		axes;
 	float			radius;
 	float			zoffset;
+	qboolean		hidden; // a crate the server made a thing of: the entity is drawn instead (CS_MAP_STATICS)
+	int				hideFor; // ... from when that entity (its number + 1; 0: none) is drawn - hidden at once, none of the two
+	int				hideBy; // was drawn till a snapshot brought the entity, it blinked out; or by this time at the latest
 } cg_staticmodel_t;
 
 // The client game static (cgs) structure hold everything
@@ -2167,11 +2171,18 @@ void CG_Draw3DModel(float x, float y, float w, float h, qhandle_t model, void* g
 qboolean CG_YourTeamHasFlag(void);
 qboolean CG_OtherTeamHasFlag(void);
 qhandle_t CG_StatusHandle(int task);
+void CG_LedgeMantleStart(int entNum, int parm); // EV_LEDGE_MANTLE: the pull up starts parm / 255 through its clip
 
 //
 // cg_player.c
 //
 qboolean CG_RagDoll(centity_t* cent, vec3_t forced_angles);
+int CG_JoltRagState(const centity_t* cent);
+qboolean CG_JoltRagDraw(centity_t* cent, vec3_t forced_angles);
+qboolean CG_JoltRagPlace(const centity_t* cent, vec3_t origin);
+qboolean CG_JoltRagDrawn(const centity_t* cent);
+void CG_JoltRagAfterFootIK(centity_t* cent);
+void CG_JoltRagUndraw(centity_t* cent);
 qboolean CG_RagGripSwingPlace(const centity_t* cent, vec3_t place); // a held body that swings: where it is drawn (DH 2026-12-03)
 // cut-off parts go limp (cg_limbbody.c, DH 2026-12-03)
 void CG_LimbBodyFrame(centity_t* cent);
@@ -2208,6 +2219,7 @@ void CG_G2Trace(trace_t* result, const vec3_t start, const vec3_t mins, const ve
 void CG_PredictPlayerState(void);
 void CG_SaberTargetLock(void); // cg_draw.c, saber block target lock (g_saberTargetLock)
 void CG_VehicleTargetLock(void); // cg_draw.c, vehicle target lock (g_vehicleTargetLock)
+void CG_GunTargetLock(void); // cg_draw.c, gun target lock (g_gunTargetLock)
 void CG_LoadDeferredPlayers(void);
 
 //
@@ -2219,6 +2231,7 @@ const char* CG_PlaceString(int rank);
 void CG_EntityEvent(centity_t* cent, vec3_t position);
 void CG_PainEvent(centity_t* cent, int health);
 void CG_ReattachLimb(centity_t* source);
+fxHandle_t CG_SaberBloodEffectForMode(void);
 
 //
 // cg_ents.c
@@ -2268,8 +2281,8 @@ void CG_RegisterWeapon(int weapon_num);
 void CG_RegisterItemVisuals(int itemNum);
 
 void CG_FireWeapon(centity_t* cent, const qboolean alt_fire);
-void cg_missile_hit_wall(int weapon, vec3_t origin, vec3_t dir, qboolean alt_fire, int charge);
-void cg_missile_hit_player(int weapon, vec3_t origin, vec3_t dir, qboolean alt_fire);
+void cg_missile_hit_wall(int weapon, vec3_t origin, vec3_t dir, qboolean alt_fire, int charge, int powerups);
+void cg_missile_hit_player(int weapon, vec3_t origin, vec3_t dir, qboolean alt_fire, int powerups);
 
 void CG_AddViewWeapon(playerState_t* ps);
 void cg_add_player_weaponduals(refEntity_t* parent, playerState_t* ps, centity_t* cent, vec3_t new_angles, qboolean third_person, qboolean leftweap);
@@ -2358,6 +2371,17 @@ qboolean	CG_SpawnInt(const char* key, const char* default_string, int* out);
 qboolean	CG_SpawnBoolean(const char* key, const char* default_string, qboolean* out);
 qboolean	CG_SpawnVector(const char* key, const char* default_string, float* out);
 void		CG_ParseEntitiesFromString(void);
+// the map's crates the server made things of (CS_MAP_STATICS): out of this client's collision and drawing; back at the end
+void		CG_MapStaticsUpdate(void);
+// the map's big crates of brushes (cg_mapcrates.c, CS_MAP_CRATES): drawn as models, their surfaces hidden
+void		CG_CratesBeforeWorld(void);
+void		CG_CratesAfterWorld(void);
+void		CG_MapCratesUpdate(void);
+void		CG_MapCratesRestore(void);
+void		CG_DrawCrates(void);
+void		CG_MapStaticsRestore(void);
+// a model the server draws closed (shared/game/md_closedmodel.h): made from the map's one before the renderer reads it
+void		CG_ClosedModelMake(const char* name);
 
 //
 // cg_scoreboard.c

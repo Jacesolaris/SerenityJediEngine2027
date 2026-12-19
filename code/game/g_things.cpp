@@ -44,7 +44,7 @@ g_thingPhysics 2 a thing that lay aslant gets the upright box round it as its bo
 extern void misc_model_breakable_gravity_init(gentity_t* ent, qboolean drop_to_floor);
 extern void DoImpact(gentity_t* self, gentity_t* other, qboolean damage_self, const trace_t* trace);
 extern void G_RunThink(gentity_t* ent);
-extern void G_MoverTouchPushTriggers(gentity_t* ent, vec3_t old_org);
+extern void g_mover_touch_push_triggers(gentity_t* ent, vec3_t old_org);
 extern void G_Knockdown(gentity_t* self, gentity_t* attacker, const vec3_t push_dir, float strength, qboolean breakSaberLock);
 extern qboolean PM_InKnockDown(const playerState_t* ps);
 extern qboolean PM_InGetUp(const playerState_t* ps);
@@ -1138,11 +1138,12 @@ qboolean G_ThingHold(gentity_t* ent, const gentity_t* holder, const vec3_t to)
 	return qtrue;
 }
 
+extern qboolean G_ControlledByPlayer(const gentity_t * self);
+
 // Things are for the player's hand (and for whom he leads): a Jedi the game plays grips his enemy, and when he cannot
 // reach him he does not pick up a crate instead.
 static qboolean Thing_MayHold(const gentity_t* holder)
 {
-	extern qboolean G_ControlledByPlayer(const gentity_t * self);
 	return holder && holder->client && (holder->s.number < MAX_CLIENTS || G_ControlledByPlayer(holder)) ? qtrue : qfalse;
 }
 
@@ -1417,9 +1418,10 @@ static qboolean Jolt_LiesKnocked(const gentity_t* e)
 	return PM_InKnockDown(&e->client->ps) && !PM_InGetUp(&e->client->ps) ? qtrue : qfalse;
 }
 
+extern qboolean G_JoltRagsOn();
+
 static qboolean Jolt_KnockAsRag(const gentity_t* e)
 {
-	extern qboolean G_JoltRagsOn();
 	// (one who gets up is knocked as one who stands - DH 2026-12-12: "wenn ich den NPC umstosse und er sich in der
 	// aufsteh animaiton befindet ... das es abprallt": not to be knocked then, he met a crate as a wall the size of one
 	// who stands - pmove gives that box from the getup's first frame on, bg_pmove.cpp - and it bounced off it)
@@ -1432,15 +1434,18 @@ static qboolean Jolt_KnockAsRag(const gentity_t* e)
 	return level.time >= off || off - level.time > THING_KNOCK_OFF_TIME ? qtrue : qfalse; // (a time of an earlier map)
 }
 
+extern qboolean G_RagDoll(gentity_t * ent, vec3_t forcedAngles);
+extern qboolean G_JoltRagged(const gentity_t * ent);
+
 // he becomes a ragdoll of the physics now - before the next step, which the thing that knocks him then makes with his limbs
 static qboolean Jolt_RagNow(gentity_t* other)
 {
-	extern qboolean G_RagDoll(gentity_t * ent, vec3_t forcedAngles);
-	extern qboolean G_JoltRagged(const gentity_t * ent);
 	vec3_t angles = { 0.0f, other->currentAngles[YAW], 0.0f };
 	G_RagDoll(other, angles);
 	return G_JoltRagged(other);
 }
+
+extern qboolean G_RagFalling(const gentity_t * ent);
 
 // is 'e' something a crate meets (and that the physics does not move)?
 static qboolean Jolt_Obstacle(const gentity_t* e)
@@ -1453,7 +1458,6 @@ static qboolean Jolt_Obstacle(const gentity_t* e)
 	{
 		return qfalse;
 	}
-	extern qboolean G_RagFalling(const gentity_t * ent);
 	if (e->client && (e->health <= 0 || G_RagFalling(e)))
 	{
 		return qfalse; // (a body on the floor: no wall. Nor one knocked down who lies as a ragdoll - what fell on him falls on.)
@@ -1617,6 +1621,9 @@ static gentity_t* Thing_Blamed(const gentity_t* ent, const thing_t* t, gentity_t
 	return other;
 }
 
+extern qboolean G_RagFallStart(gentity_t * ent);
+extern void G_JoltRagStruck(const gentity_t * ent);
+
 static qboolean Jolt_KnockDown(const gentity_t* ent, const thing_t* t, gentity_t* other, const float speed,
 	const vec3_t normal_to_other, const qboolean resting = qfalse)
 {
@@ -1658,7 +1665,6 @@ static qboolean Jolt_KnockDown(const gentity_t* ent, const thing_t* t, gentity_t
 	{
 		return qfalse;
 	}
-	extern qboolean G_RagFallStart(gentity_t * ent);
 	if (as_rag && G_RagFallStart(other) && Jolt_RagNow(other))
 	{
 		// a ragdoll of the physics at once (Jolt_KnockAsRag): the thing the physics has bounced off him already goes on as it
@@ -1671,7 +1677,6 @@ static qboolean Jolt_KnockDown(const gentity_t* ent, const thing_t* t, gentity_t
 		MDP_Wake(ent->s.number);
 		if (on_head)
 		{
-			extern void G_JoltRagStruck(const gentity_t * ent);
 			G_JoltRagStruck(other); // (he goes down under it - G_JoltRagStruck)
 		}
 		return qtrue;
@@ -1707,6 +1712,8 @@ static qboolean Jolt_KnockDown(const gentity_t* ent, const thing_t* t, gentity_t
 	return qtrue;
 }
 
+extern qboolean PM_InKnockDown(const playerState_t * ps);
+
 // A heavy thing that lies on one's head knocks him down too (DH 2026-12-11: a crate put down on an NPC's head - "wenn ich
 // eine Kiste auf einen NPC lege sollte dieser geragdollt werden" - lay on it and he stood on: put down gently, it came down
 // on him too slowly for Jolt_KnockDown, and resting there it hit him no more). Not one a hand holds: the hand bears it.
@@ -1719,7 +1726,6 @@ static void Jolt_Loads()
 		{
 			continue;
 		}
-		extern qboolean PM_InKnockDown(const playerState_t * ps);
 		if (PM_InKnockDown(&e->client->ps))
 		{
 			continue;
@@ -1802,6 +1808,8 @@ qboolean G_ThingsShoveFrom(const gentity_t* who, const vec3_t at, const vec3_t m
 	return qfalse;
 }
 
+extern qboolean G_JoltRagUnder(const gentity_t * ent, const vec3_t centre, const vec3_t half, const vec3_t angles);
+
 // Does a heavy thing (THING_PIN_MASS) lie on one knocked down, on his ragdoll's trunk or legs (G_RagFallFrame, g_main.cpp)?
 // He stays down till it is gone (DH 2026-12-12: "Soll ein Gegner unter einer schweren Kiste liegen bleiben, bis sie weg
 // ist?" - yes). Not one a hand holds over him.
@@ -1811,7 +1819,6 @@ qboolean G_ThingsPinning(const gentity_t* who)
 	{
 		return qfalse;
 	}
-	extern qboolean G_JoltRagUnder(const gentity_t * ent, const vec3_t centre, const vec3_t half, const vec3_t angles);
 	for (int n = 0; n < globals.num_entities && n < ENTITYNUM_WORLD; n++)
 	{
 		if (s_jolt[n].kind != JOLT_THING || n == who->s.number)
@@ -1878,7 +1885,6 @@ static void Jolt_Hit(const int me, const int other_number, const float speed, co
 	tr.fraction = 0.0f;
 	VectorCopy(point, tr.endpos);
 	VectorScale(normal_to_other, -1.0f, tr.plane.normal);
-	extern qboolean G_JoltRagged(const gentity_t * ent);
 	// (a ragdoll of the physics world, g_ragphys.cpp, is no wall to be hurt or broken on: the crate meets its limbs and
 	// pushes them - a blow's knockback on top would throw the whole body a second time)
 	if (impact && other->s.number != ENTITYNUM_WORLD && (other->takedamage && speed >= 150.0f || speed >= 400.0f)
@@ -1958,7 +1964,6 @@ static void Jolt_Knocked(const mdPhysKnock_t& k)
 	const float given = mass * into / (mass + THING_STAND_WEIGHT);
 	Jolt_BreakGetUp(other, dir);
 	G_Knockdown(other, Thing_Blamed(ent, t, other), dir, given * 2.0f < 120.0f ? 120.0f : given * 2.0f, qtrue);
-	extern qboolean G_RagFallStart(gentity_t * ent);
 	if (!PM_InKnockDown(&other->client->ps))
 	{
 		s_knockOff[k.ent] = level.time + THING_KNOCK_OFF_TIME; // (he stood it)
@@ -1990,7 +1995,6 @@ static void Jolt_Knocked(const mdPhysKnock_t& k)
 		VectorMA(his_was, given > THING_PUSH_SPEED ? THING_PUSH_SPEED : given, dir, other->client->ps.velocity);
 		return;
 	}
-	extern void G_JoltRagStruck(const gentity_t * ent);
 	G_JoltRagStruck(other);
 	// the blow hurts him as a hit of the thing did (Jolt_Hit); his throw is the physics' - the knockback is left out
 	if (other->takedamage && k.speed >= 150.0f || k.speed >= 400.0f)
@@ -4103,7 +4107,7 @@ qboolean G_ThingRun(gentity_t* ent)
 	if (!holder && !is_item)
 	{
 		// a jump pad, a wind tunnel: it throws a model that moves (it writes the speed into the trajectory)
-		G_MoverTouchPushTriggers(ent, old_origin);
+		g_mover_touch_push_triggers(ent, old_origin);
 		if (!ent->inuse)
 		{
 			return qtrue;

@@ -100,6 +100,7 @@ extern qboolean BG_SaberInPartialDamageMove(const playerState_t* ps, const int A
 #define TURN_OFF			0x00000100
 
 extern stringID_table_t animTable[MAX_ANIMATIONS + 1];
+extern int cg_allyMarkTime[MAX_GENTITIES];
 
 char* cg_customSoundNames[MAX_CUSTOM_SOUNDS] = {
 	"*death1",
@@ -157,6 +158,11 @@ const char* cg_customCombatSoundNames[MAX_CUSTOM_COMBAT_SOUNDS] =
 	"*choke3",
 	"*ffwarn",
 	"*ffturn",
+	"*chase1",
+	"*chase2",
+	"*chase3",
+	"*look1",
+	"*look2",
 	NULL
 };
 
@@ -1224,6 +1230,29 @@ void CG_LoadCISounds(clientInfo_t* ci, const qboolean modelloaded)
 		}
 	}
 
+	for (i = 0; i < MAX_CUSTOM_COMBAT_SOUNDS; i++)
+	{
+		s = cg_customCombatSoundNames[i];
+		if (!s)
+		{
+			break;
+		}
+		if (ci->combatSounds[i] || (Q_stricmpn(s, "*chase", 6) && Q_stricmpn(s, "*anger", 6) && Q_stricmpn(s, "*look", 5)))
+		{
+			continue;
+		}
+		Com_sprintf(sound_name, sizeof sound_name, "%s", s + 1);
+		COM_StripExtension(sound_name, sound_name, sizeof sound_name);
+		if (sound_path[0])
+		{
+			ci->combatSounds[i] = trap->S_RegisterSound(va("sound/chars/%s/misc/%s", sound_path, sound_name));
+		}
+		else if (modelloaded)
+		{
+			ci->combatSounds[i] = trap->S_RegisterSound(va("sound/chars/%s/misc/%s", dir, sound_name));
+		}
+	}
+
 	if (cgs.gametype >= GT_TEAM || com_buildScript.integer)
 	{
 		//load the siege sounds then
@@ -1586,8 +1615,39 @@ static void CG_InitG2SaberData(const int saberNum, clientInfo_t* ci)
 	}
 }
 
-// breakable saber staffs: an NPC's staff breaks into its pieces on the server (s.npcSaber1/2 change), so load them here
 void WP_SetSaber(int entNum, saberInfo_t* sabers, int saberNum, const char* saber_name);
+
+static qboolean CG_NPCSetSaber(const int entNum, saberInfo_t* sabers, const int saberNum, const char* cs)
+{
+	char name[128];
+	const char* bar = strchr(cs, '|');
+	const int len = bar ? (int)(bar - cs) : (int)strlen(cs);
+
+	Q_strncpyz(name, cs, len + 1 < (int)sizeof name ? len + 1 : (int)sizeof name);
+	WP_SetSaber(entNum, sabers, saberNum, name);
+	if (!bar)
+	{
+		return qfalse;
+	}
+	const char* p = bar + 1;
+	for (int n = 0; n < MAX_BLADES && *p; n++)
+	{
+		unsigned int value = 0;
+		while (*p && *p != ',')
+		{
+			const char c = *p++;
+			value = value << 4 | (unsigned int)(c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : 0);
+		}
+		if (*p == ',')
+		{
+			p++;
+		}
+		sabers[saberNum].blade[n].color = (saber_colors_t)value;
+	}
+	return qtrue;
+}
+
+// breakable saber staffs: an NPC's staff breaks into its pieces on the server (s.npcSaber1/2 change), so load them here
 static int cg_npcSaberLast[MAX_GENTITIES][2];
 static qboolean cg_npcSaberKnown[MAX_GENTITIES];
 
@@ -1614,6 +1674,7 @@ static void CG_NPCSaberRefresh(centity_t* cent)
 	}
 	const saber_colors_t color1 = ci->saber[0].blade[0].color;
 	const saber_colors_t color2 = ci->saber[0].numBlades > 1 ? ci->saber[0].blade[1].color : color1;
+	qboolean colorsSent = qfalse;
 	CG_NPCSaberRecord(cent);
 
 	for (int j = 0; j < MAX_SABERS; j++)
@@ -1623,14 +1684,14 @@ static void CG_NPCSaberRefresh(centity_t* cent)
 
 		if (saber && saber[0] == '@')
 		{
-			WP_SetSaber(num, ci->saber, j, saber + 1);
+			colorsSent |= CG_NPCSetSaber(num, ci->saber, j, saber + 1);
 		}
 		else if (j)
 		{
 			WP_SetSaber(num, ci->saber, j, "none");
 		}
 	}
-	for (int j = 0; j < MAX_BLADES; j++)
+	for (int j = 0; j < MAX_BLADES && !colorsSent; j++)
 	{
 		ci->saber[0].blade[j].color = color1;
 		ci->saber[1].blade[j].color = color2;
@@ -3689,6 +3750,21 @@ static void CG_SetLerpFrameAnimation(centity_t* cent, clientInfo_t* ci, lerpFram
 			flags &= ~BONE_ANIM_BLEND;
 		}
 
+		// modern ledge grab: the pull up's last frame is drawn where the next stand pose is (CG_LedgeClimbOffset), a
+		// blend from it would slide the body back over the ledge
+		// (a climb of the two sets ends on its origin, crouched or standing: that one blends)
+		if (g_ledgeGrabModern.integer && old_anim >= 0 && BG_LedgePullAnim(old_anim) && !BG_LedgeSetClimbAnim(old_anim)
+			&& !BG_LedgePullAnim(new_animation))
+		{
+			flags &= ~BONE_ANIM_BLEND;
+		}
+		// the two ledge sets: longer blends where 100 msec show a jump (the old grab's end to the WALL hang pose, the
+		// FREE set's clips, out of a climb)
+		if (flags & BONE_ANIM_BLEND && old_anim >= 0 && BG_LedgeSetBlend(old_anim, new_animation) > blendTime)
+		{
+			blendTime = BG_LedgeSetBlend(old_anim, new_animation);
+		}
+
 		if (flags & BONE_ANIM_BLEND)
 		{
 			if (PM_FlippingAnim(new_animation))
@@ -4517,6 +4593,15 @@ static void CG_Rag_Trace(trace_t* result, const vec3_t start, const vec3_t mins,
 {
 	trap->CM_Trace(result, start, end, mins, maxs, 0, mask, 0);
 	result->entityNum = result->fraction != 1.0 ? ENTITYNUM_WORLD : ENTITYNUM_NONE;
+	if (result->fraction == 1.0f && !result->startsolid && !result->allsolid)
+	{
+		trace_t thing_tr;
+		CG_Trace(&thing_tr, start, mins, maxs, end, ENTITYNUM_NONE, CONTENTS_THINGBOX);
+		if (thing_tr.fraction != 1.0f || thing_tr.startsolid || thing_tr.allsolid)
+		{
+			*result = thing_tr;
+		}
+	}
 }
 
 #ifdef _RAG_BOLT_TESTING
@@ -4647,6 +4732,7 @@ static const char* const s_ragOwnedNames[RAG_OWNED_BONES] = { "cranium", "ceyebr
 	"rradius", "lradius", "rradiusX", "lradiusX", "rhand", "lhand", "rtibia", "ltibia", "rtalus", "ltalus", "rtarsal", "ltarsal" };
 static const int s_ragOwnedEffector[RAG_OWNED_BONES] = { RE_CRANIUM, RE_CEYEBROW, RE_THORACIC, RE_UPPER_LUMBAR, RE_RHUMEROUS, RE_LHUMEROUS,
 	RE_RRADIUS, RE_LRADIUS, RE_RRADIUSX, RE_LRADIUSX, RE_RHAND, RE_LHAND, RE_RTIBIA, RE_LTIBIA, RE_RTALUS, RE_LTALUS, RE_RTARSAL, RE_LTARSAL };
+static void CG_FootIKBodyKeep(int n, const vec3_t angles, const vec3_t origin);
 static int CG_RagGoneEffectors(const centity_t* cent)
 {
 	const int head = RE_CRANIUM | RE_CEYEBROW;
@@ -5302,10 +5388,331 @@ static void CG_RagGripHang(centity_t* cent, const vec3_t ragAngles)
 	trap->G2API_RagForceSolve(cent->ghoul2, qtrue);
 }
 
+#define RAGFALL_WATCH_LEAST_MS 1200
+#define RAGFALL_WATCH_STILL_MS 600
+#define RAGFALL_WATCH_STILL_SPEED 30.0f
+
+typedef struct ragFallWatch_s
+{
+	int start;
+	int seen;
+	vec3_t pelvis;
+	int still;
+	float yaw;
+	qboolean told;
+} ragFallWatch_t;
+
+static ragFallWatch_t s_ragFallWatch[MAX_GENTITIES];
+
+static qboolean CG_RagFallen(const centity_t* cent)
+{
+	return cent->currentState.eType == ET_NPC && cent->currentState.number >= MAX_CLIENTS
+		&& cent->currentState.number < MAX_GENTITIES && !(cent->currentState.eFlags & EF_DEAD)
+		&& (cent->currentState.eFlags & EF_RAG) ? qtrue : qfalse;
+}
+
+static void CG_RagFallForget(const int n)
+{
+	if (n >= 0 && n < MAX_GENTITIES)
+	{
+		memset(&s_ragFallWatch[n], 0, sizeof s_ragFallWatch[n]);
+	}
+}
+
+static void CG_RagFallEnded(centity_t* cent)
+{
+	if (cent->currentState.eType != ET_NPC || cent->currentState.number >= MAX_GENTITIES
+		|| !s_ragFallWatch[cent->currentState.number].start)
+	{
+		return;
+	}
+	CG_RagFallForget(cent->currentState.number);
+	cent->pe.legs.yawAngle = cent->pe.torso.yawAngle = cent->lerpAngles[YAW];
+	cent->pe.legs.yawing = cent->pe.torso.yawing = qfalse;
+}
+
+static float CG_RagFallYaw(const centity_t* cent, const float yaw)
+{
+	ragFallWatch_t* w = &s_ragFallWatch[cent->currentState.number];
+	if (!w->start || cg.time < w->seen || cg.time - w->seen > 500)
+	{
+		memset(w, 0, sizeof * w);
+		w->start = cg.time;
+		w->seen = cg.time;
+		w->yaw = yaw;
+	}
+	return w->yaw;
+}
+
+static void CG_RagFallWatch(const centity_t* cent, const vec3_t angles, const vec3_t origin)
+{
+	ragFallWatch_t* w = &s_ragFallWatch[cent->currentState.number];
+	vec3_t pelvis = { 0 }, chest = { 0 }, right_hip = { 0 }, left_hip = { 0 };
+	vec3_t right_shoulder = { 0 }, left_shoulder = { 0 }, spine = { 0 }, across = { 0 }, front = { 0 }, head = { 0 };
+	qboolean face_up = qfalse;
+	float yaw = 0.0f;
+	int i = 0;
+	if (!w->start || !CG_RagSwingBolt(cent, "pelvis", angles, origin, pelvis))
+	{
+		return;
+	}
+	if (w->seen && cg.time > w->seen && !VectorCompare(w->pelvis, vec3_origin))
+	{
+		const float most = RAGFALL_WATCH_STILL_SPEED * (float)(cg.time - w->seen) * 0.001f;
+		if (Distance(pelvis, w->pelvis) >= most)
+		{
+			w->still = 0;
+		}
+		else if (!w->still)
+		{
+			w->still = cg.time;
+		}
+	}
+	w->seen = cg.time;
+	VectorCopy(pelvis, w->pelvis);
+	if (w->told || cg.demoPlayback || cg.time - w->start < RAGFALL_WATCH_LEAST_MS || !w->still
+		|| cg.time - w->still < RAGFALL_WATCH_STILL_MS)
+	{
+		return;
+	}
+	if (!CG_RagSwingBolt(cent, "thoracic", angles, origin, chest)
+		|| !CG_RagSwingBolt(cent, "rfemurYZ", angles, origin, right_hip)
+		|| !CG_RagSwingBolt(cent, "lfemurYZ", angles, origin, left_hip)
+		|| !CG_RagSwingBolt(cent, "rhumerus", angles, origin, right_shoulder)
+		|| !CG_RagSwingBolt(cent, "lhumerus", angles, origin, left_shoulder))
+	{
+		return;
+	}
+	VectorSubtract(chest, pelvis, spine);
+	for (i = 0; i < 3; i++)
+	{
+		across[i] = right_hip[i] - left_hip[i] + right_shoulder[i] - left_shoulder[i];
+	}
+	CrossProduct(spine, across, front);
+	face_up = front[2] > 0.0f ? qtrue : qfalse;
+	VectorSet(head, spine[0], spine[1], 0.0f);
+	yaw = AngleNormalize360(vectoyaw(head) + (face_up ? 180.0f : 0.0f));
+	trap->SendClientCommand(va("ragrest %d %d %.0f", cent->currentState.number, face_up ? 1 : 0, yaw));
+	w->told = qtrue;
+}
+// ---------------------------------------------------------------------------------------------------------------------
+// THE LIVING STEP THROUGH A BODY (as single player G_RagStepPush; DH 2026-12-11: "wenn ich ueber die leiche laufe ... dann
+// rutscht die zwar aber es bewegt sich nicht. die leiche reagiert nicht sondern sie rutscht einfach nur. Bei modernen
+// spielen bewegt sie sich")
+// One who walks or runs through a body pushes what his feet go through: each point of its ragdoll that is led by itself
+// (an "effector": chest, head, hands, forearms, thighs, knees, feet) and lies at his feet, within RAGSTEP_REACH of his
+// middle across, is led a bit along his way (as far as he goes in RAGSTEP_PUSH_TIME, the nearer the farther, at most
+// RAGSTEP_PUSH_MAX), half that aside from his way and RAGSTEP_LIFT up (not over RAGSTEP_LIFT_TOP above his soles: a foot
+// pushes a limb aside, it does not lift it) (G2API_RagEffectorGoal - a kick, G2API_RagEffectorKick, is lost on a body
+// lying on the floor: the solver takes its points for ones in solid there), every RAGSTEP_EVERY ms anew while he is over
+// it, let go RAGSTEP_HOLD ms after; the ragdoll is solved on meanwhile and RAGSTEP_SOLVE_MS after (one at rest is not),
+// its arm and leg joints turning RAGSTEP_GRAD_SPEED fast (the solver's own speed, 0.4, takes a limb some 40 degrees a
+// second: 1 - 2 units while a foot goes over it; the drag takes 1.5 so). A cut-off limb is left out (CG_RagGoneEffectors).
+// The whole body slides a bit as well (the game's G_CorpseTouchPush).
+// ---------------------------------------------------------------------------------------------------------------------
+#define RAGSTEP_REACH 20.0f // units across from his middle (his box: 15 to each side)
+#define RAGSTEP_HIGH 30.0f // how far over his soles a point may be (a body lies lower; one on a crate is not at his feet)
+#define RAGSTEP_SPEED 40.0f // units / s: he has to go at least so fast
+#define RAGSTEP_PUSH_TIME 0.1f // s
+#define RAGSTEP_PUSH_MAX 16.0f
+#define RAGSTEP_LIFT 2.0f
+#define RAGSTEP_LIFT_TOP 8.0f
+#define RAGSTEP_EVERY 100
+#define RAGSTEP_HOLD 200
+#define RAGSTEP_SOLVE_MS 800
+#define RAGSTEP_GRAD_SPEED 1.5f
+#define RAGSTEP_POINTS 12
+static const char* const s_ragStepJoints[] = { "rhumerus", "rradius", "lhumerus", "lradius", "rfemurYZ", "rtibia", "lfemurYZ",
+	"ltibia" };
+static const char* const s_ragStepBone[RAGSTEP_POINTS] = { "thoracic", "ceyebrow", "rhand", "lhand", "rradiusX", "lradiusX",
+	"rfemurX", "lfemurX", "rtibia", "ltibia", "rtalus", "ltalus" };
+static const int s_ragStepEffector[RAGSTEP_POINTS] = { RE_THORACIC, RE_CEYEBROW, RE_RHAND, RE_LHAND, RE_RRADIUSX, RE_LRADIUSX,
+	RE_RFEMURX, RE_LFEMURX, RE_RTIBIA, RE_LTIBIA, RE_RTALUS, RE_LTALUS };
+static int s_ragStepNext[MAX_GENTITIES]; // the next push not before
+static int s_ragStepLed[MAX_GENTITIES]; // the points led by us (bit i: s_ragStepBone[i])
+static int s_ragStepLetGo[MAX_GENTITIES]; // ... until
+static int s_ragStepSolve[MAX_GENTITIES]; // solved on until (0: not by us)
+
+// the arm and leg joints turn so fast (0: the solver's own speed)
+static void CG_RagStepJointSpeed(centity_t* cent, const float speed)
+{
+	int i;
+	for (i = 0; i < (int)(sizeof s_ragStepJoints / sizeof s_ragStepJoints[0]); i++)
+	{
+		trap->G2API_RagPCJGradientSpeed(cent->ghoul2, s_ragStepJoints[i], speed);
+	}
+}
+
+static void CG_RagStepLetGo(centity_t* cent)
+{
+	const int n = cent->currentState.number;
+	int i;
+	for (i = 0; i < RAGSTEP_POINTS; i++)
+	{
+		if (s_ragStepLed[n] & 1 << i)
+		{
+			trap->G2API_RagEffectorGoal(cent->ghoul2, s_ragStepBone[i], NULL);
+		}
+	}
+	s_ragStepLed[n] = 0;
+}
+
+// one living at 'origin' going 'velocity' (soles 'soles') pushes the points of the body at his feet: qtrue if any
+static qboolean CG_RagStepBy(centity_t* cent, const vec3_t angles, const vec3_t origin, const int gone, const vec3_t where,
+	const vec3_t velocity, const float soles)
+{
+	const int n = cent->currentState.number;
+	qboolean pushed = qfalse;
+	vec3_t way = { 0 };
+	float speed;
+	int k;
+	VectorSet(way, velocity[0], velocity[1], 0.0f);
+	speed = VectorNormalize(way);
+	if (speed < RAGSTEP_SPEED)
+	{
+		return qfalse;
+	}
+	for (k = 0; k < RAGSTEP_POINTS; k++)
+	{
+		vec3_t at = { 0 }, off = { 0 }, aside = { 0 }, goal = { 0 };
+		float across, push;
+		if (gone & s_ragStepEffector[k] || !CG_RagSwingBolt(cent, s_ragStepBone[k], angles, origin, at)
+			|| at[2] > soles + RAGSTEP_HIGH || at[2] < soles - 16.0f)
+		{
+			continue;
+		}
+		VectorSet(off, at[0] - where[0], at[1] - where[1], 0.0f);
+		across = VectorLength(off);
+		if (across > RAGSTEP_REACH)
+		{
+			continue;
+		}
+		// aside: the part of 'off' square to his way
+		VectorMA(off, -DotProduct(off, way), way, aside);
+		if (VectorNormalize(aside) < 0.5f)
+		{
+			VectorClear(aside);
+		}
+		push = speed * RAGSTEP_PUSH_TIME;
+		if (push > RAGSTEP_PUSH_MAX)
+		{
+			push = RAGSTEP_PUSH_MAX;
+		}
+		push *= 1.0f - 0.5f * across / RAGSTEP_REACH;
+		VectorMA(at, push, way, goal);
+		VectorMA(goal, 0.5f * push, aside, goal);
+		goal[2] = at[2] + RAGSTEP_LIFT;
+		if (goal[2] > soles + RAGSTEP_LIFT_TOP)
+		{
+			goal[2] = at[2] > soles + RAGSTEP_LIFT_TOP ? at[2] : soles + RAGSTEP_LIFT_TOP;
+		}
+		trap->G2API_RagEffectorGoal(cent->ghoul2, s_ragStepBone[k], goal);
+		s_ragStepLed[n] |= 1 << k;
+		pushed = qtrue;
+	}
+	return pushed;
+}
+
+static void CG_RagStepPush(centity_t* cent, const vec3_t angles, const vec3_t origin)
+{
+	const int n = cent->currentState.number;
+	qboolean pushed = qfalse;
+	if (n < 0 || n >= MAX_GENTITIES)
+	{
+		return;
+	}
+	if (CG_RagGripped(cent) || cent->currentState.ragAttach || cent->overridingBones)
+	{ // held or dragged: CG_RagGripHang, CG_RagGripSwing, the drag below lead it now
+		CG_RagStepLetGo(cent);
+		if (s_ragStepSolve[n])
+		{
+			s_ragStepSolve[n] = 0;
+			CG_RagStepJointSpeed(cent, 0.0f);
+		}
+		return;
+	}
+	if (cg.time >= s_ragStepNext[n] || cg.time < s_ragStepNext[n] - 1000) // (cg.time goes back with a new map)
+	{
+		const int gone = CG_RagGoneEffectors(cent);
+		int i;
+		// the living: this client's own (predicted) and those in the snapshot
+		if (cg.snap && cg.predictedPlayerState.stats[STAT_HEALTH] > 0 && cg.predictedPlayerState.pm_type != PM_DEAD
+			&& cg.predictedPlayerState.pm_type != PM_SPECTATOR && cg.predictedPlayerState.clientNum != n
+			&& fabsf(cg.predictedPlayerState.origin[0] - origin[0]) < 64.0f && fabsf(cg.predictedPlayerState.origin[1] - origin[1]) < 64.0f)
+		{
+			pushed |= CG_RagStepBy(cent, angles, origin, gone, cg.predictedPlayerState.origin, cg.predictedPlayerState.velocity,
+				cg.predictedPlayerState.origin[2] + DEFAULT_MINS_2);
+		}
+		for (i = 0; cg.snap && i < cg.snap->numEntities; i++)
+		{
+			const entityState_t* es = &cg.snap->entities[i];
+			const centity_t* other;
+			if (es->number == n || es->number == cg.predictedPlayerState.clientNum || es->eType != ET_PLAYER && es->eType != ET_NPC
+				|| es->eFlags & EF_DEAD || es->eType == ET_NPC && es->NPC_class == CLASS_VEHICLE)
+			{
+				continue;
+			}
+			other = &cg_entities[es->number];
+			if (fabsf(other->lerpOrigin[0] - origin[0]) >= 64.0f || fabsf(other->lerpOrigin[1] - origin[1]) >= 64.0f)
+			{
+				continue;
+			}
+			pushed |= CG_RagStepBy(cent, angles, origin, gone, other->lerpOrigin, es->pos.trDelta,
+				other->lerpOrigin[2] + DEFAULT_MINS_2 * (other->modelScale[2] > 0.0f ? other->modelScale[2] : 1.0f));
+		}
+		if (pushed)
+		{
+			s_ragStepNext[n] = cg.time + RAGSTEP_EVERY;
+			s_ragStepLetGo[n] = cg.time + RAGSTEP_HOLD;
+			if (!s_ragStepSolve[n])
+			{
+				CG_RagStepJointSpeed(cent, RAGSTEP_GRAD_SPEED);
+			}
+			s_ragStepSolve[n] = cg.time + RAGSTEP_SOLVE_MS;
+			trap->G2API_RagForceSolve(cent->ghoul2, qtrue);
+		}
+	}
+	if (s_ragStepLed[n] && (cg.time >= s_ragStepLetGo[n] || cg.time < s_ragStepLetGo[n] - 1000))
+	{
+		CG_RagStepLetGo(cent);
+	}
+	if (s_ragStepSolve[n] && (cg.time >= s_ragStepSolve[n] || cg.time < s_ragStepSolve[n] - 2000))
+	{
+		s_ragStepSolve[n] = 0;
+		CG_RagStepJointSpeed(cent, 0.0f);
+		trap->G2API_RagForceSolve(cent->ghoul2, qfalse);
+	}
+}
+// DH 2026-12-12: a body the server's physics moves (cg_joltrag.c; game g_ragphys.c, bg_joltpose.h)
+int CG_JoltRagState(const centity_t* cent);
+qboolean CG_JoltRagDraw(centity_t* cent, vec3_t forced_angles);
+qboolean CG_JoltRagPlace(const centity_t* cent, vec3_t origin);
+void CG_JoltRagAfterFootIK(centity_t* cent);
+void CG_JoltRagUndraw(centity_t* cent);
+
+
+
 qboolean CG_RagDoll(centity_t* cent, vec3_t forced_angles)
 {
 	vec3_t   used_org = { 0 };
 	qboolean in_something = qfalse;
+	{
+		const int jolt = CG_JoltRagState(cent);
+		if (jolt == 1 && CG_JoltRagDraw(cent, forced_angles))
+		{
+			return qtrue;
+		}
+		CG_JoltRagUndraw(cent);
+		if (jolt == 2)
+		{
+			if (cent->isRagging)
+			{
+				cent->isRagging = qfalse;
+				trap->G2API_SetRagDoll(cent->ghoul2, NULL);
+			}
+			return qfalse;
+		}
+	}
 
 	// -----------------------------------------------------------------
 	// 0. Basic validation and early outs
@@ -5368,6 +5775,11 @@ qboolean CG_RagDoll(centity_t* cent, vec3_t forced_angles)
 			cent->isRagging = qfalse;
 			return qfalse;
 		}
+	}
+
+	if (CG_RagFallen(cent))
+	{
+		forced_angles[YAW] = CG_RagFallYaw(cent, forced_angles[YAW]);
 	}
 
 	// Working origin for ragdoll
@@ -5512,6 +5924,15 @@ qboolean CG_RagDoll(centity_t* cent, vec3_t forced_angles)
 				}
 
 				i++;
+			}
+			if (!in_something && death_done && cent->currentState.groundEntityNum >= 0
+				&& cent->currentState.groundEntityNum < ENTITYNUM_WORLD)
+			{
+				const entityState_t* under = &cg_entities[cent->currentState.groundEntityNum].currentState;
+				if (under->eType == ET_GENERAL && under->solid && under->solid != SOLID_BMODEL)
+				{
+					in_something = qtrue;
+				}
 			}
 		}
 
@@ -5662,6 +6083,15 @@ qboolean CG_RagDoll(centity_t* cent, vec3_t forced_angles)
 
 		// DH 2026-12-03 (as single player b811e6f + ff4e2e2): a body held by Force Grip or Grasp hangs by the head
 		CG_RagGripHang(cent, forced_angles);
+		CG_FootIKBodyKeep(cent->currentState.number, forced_angles, used_org);
+		if (CG_RagFallen(cent))
+		{
+			CG_RagFallWatch(cent, forced_angles, used_org); // one knocked down: the server is told when his ragdoll lies still
+		}
+		else
+		{
+			CG_RagStepPush(cent, forced_angles, used_org); // the living step through it: its limbs give (DH 2026-12-11)
+		}
 
 		// Keep yaw in sync with forced_angles
 		cent->turAngles[YAW] =
@@ -6270,6 +6700,23 @@ static qboolean CG_TurnPelvisToLegs(void* ghoul2, const int time, const int blen
 	return qtrue;
 }
 
+// (2026-12-12) g_vehicleModernControls: how far a walker's head is turned from its legs toward its pilot's view, as far
+// as lookYaw (BG_WalkerHeadYaw, WalkerNPC.c) - its model's head (below) and the crosshair (cg_draw.c); the game turns
+// the head on its model the same way (w_saber.c), so the guns fire where this one shows. 0: the old (no pilot, cvar 0)
+extern float BG_WalkerHeadYaw(const vehicleInfo_t* info, float viewYaw, float bodyYaw);
+float CG_WalkerHeadYaw(const centity_t* veh)
+{
+	const int owner = veh->currentState.owner;
+
+	if (!g_vehicleModernControls.integer || !veh->m_pVehicle || !veh->m_pVehicle->m_pVehicleInfo
+		|| veh->m_pVehicle->m_pVehicleInfo->type != VH_WALKER || owner < 0 || owner >= MAX_CLIENTS)
+	{
+		return 0.0f;
+	}
+	return BG_WalkerHeadYaw(veh->m_pVehicle->m_pVehicleInfo, owner == cg.predictedPlayerState.clientNum
+		? cg.predictedPlayerState.viewangles[YAW] : cg_entities[owner].lerpAngles[YAW], veh->lerpAngles[YAW]);
+}
+
 // the turn clips of the stance a figure's legs are in. qfalse: it has none
 static qboolean CG_TurnClips(const entityState_t* es, const int animIndex, turnState_t* st)
 {
@@ -6586,8 +7033,10 @@ static void CG_G2PlayerAngles(centity_t* cent, matrix3_t legs, vec3_t legs_angle
 	}
 	else if (cent->isRagging)
 	{
+		CG_JoltRagUndraw(cent);
 		cent->isRagging = qfalse;
 		trap->G2API_SetRagDoll(cent->ghoul2, NULL); //calling with null parms resets to no ragdoll.
+		CG_RagFallEnded(cent);
 	}
 
 	if (cent->currentState.eType == ET_NPC)
@@ -6672,6 +7121,8 @@ static void CG_G2PlayerAngles(centity_t* cent, matrix3_t legs, vec3_t legs_angle
 
 		VectorCopy(cent->lerpAngles, look_angles);
 		look_angles[YAW] = look_angles[ROLL] = 0;
+		//(2026-12-12) g_vehicleModernControls: the head also turns toward the pilot's view (as the game, w_saber.c)
+		look_angles[YAW] = CG_WalkerHeadYaw(cent);
 
 		BG_G2ATSTAngles(cent->ghoul2, cg.time, look_angles);
 	}
@@ -7974,45 +8425,26 @@ static void CG_ForcePushBodyBlur(centity_t* cent)
 	}
 }
 
-static void CG_ForceGripEffect(vec3_t org)
+static void CG_ForceBlurSP(const vec3_t org, const qboolean dark)
 {
-	const float wv = sin(cg.time * 0.004f) * 0.08f + 0.1f;
-
-	localEntity_t* ex = CG_AllocLocalEntity();
-	ex->leType = LE_PUFF;
-	ex->refEntity.reType = RT_SPRITE;
-	ex->radius = 2.0f;
-	ex->startTime = cg.time;
-	ex->endTime = ex->startTime + 120;
-	VectorCopy(org, ex->pos.trBase);
-	ex->pos.trTime = cg.time;
-	ex->pos.trType = TR_LINEAR;
-	VectorScale(cg.refdef.viewaxis[1], 55, ex->pos.trDelta);
-
-	ex->color[0] = 200 + wv * 255;
-	if (ex->color[0] > 255)
+	for (int k = 0; k < 2; k++)
 	{
-		ex->color[0] = 255;
+		localEntity_t* ex = CG_AllocLocalEntity();
+		ex->leType = LE_PUFF;
+		ex->refEntity.reType = RT_SPRITE;
+		ex->refEntity.rotation = k ? 180.0f : 0.0f;
+		ex->radius = 2.0f;
+		ex->startTime = cg.time;
+		ex->endTime = ex->startTime + 120;
+		VectorCopy(org, ex->pos.trBase);
+		ex->pos.trTime = cg.time;
+		ex->pos.trType = TR_LINEAR;
+		VectorScale(cg.refdef.viewaxis[1], k ? -55 : 55, ex->pos.trDelta);
+		ex->color[0] = dark ? 60 : 24;
+		ex->color[1] = dark ? 8 : 32;
+		ex->color[2] = dark ? 8 : 40;
+		ex->refEntity.customShader = trap->R_RegisterShader("gfx/effects/forcePush");
 	}
-	ex->color[1] = 0;
-	ex->color[2] = 0;
-	ex->refEntity.customShader = trap->R_RegisterShader("gfx/effects/forcePush");
-
-	ex = CG_AllocLocalEntity();
-	ex->leType = LE_PUFF;
-	ex->refEntity.reType = RT_SPRITE;
-	ex->refEntity.rotation = 180.0f;
-	ex->radius = 2.0f;
-	ex->startTime = cg.time;
-	ex->endTime = ex->startTime + 120;
-	VectorCopy(org, ex->pos.trBase);
-	ex->pos.trTime = cg.time;
-	ex->pos.trType = TR_LINEAR;
-	VectorScale(cg.refdef.viewaxis[1], -55, ex->pos.trDelta);
-	ex->color[0] = 255;
-	ex->color[1] = 255;
-	ex->color[2] = 255;
-	ex->refEntity.customShader = cgs.media.redSaberGlowShader;
 }
 
 /*
@@ -15064,7 +15496,7 @@ static void CG_SaberCompWork(vec3_t start, vec3_t end, centity_t* owner,
 							// Blood sparks + hit sound
 							if (client && client->infoValid)
 							{
-								trap->FX_PlayEffectID(cgs.effects.mSaberBloodSparks,
+								trap->FX_PlayEffectID(CG_SaberBloodEffectForMode(),
 									trace.endpos,
 									trace.plane.normal,
 									-1, -1, qfalse);
@@ -15094,7 +15526,7 @@ static void CG_SaberCompWork(vec3_t start, vec3_t end, centity_t* owner,
 	// Apply hit effects (sparks, body hit, etc.)
 	if (doEffect)
 	{
-		int hitPersonFX = cgs.effects.mSaberBloodSparks;
+		int hitPersonFX = CG_SaberBloodEffectForMode();
 		int hitOtherFX = cgs.effects.mSaberBodyHit;
 
 		// Resolve client info
@@ -17517,7 +17949,7 @@ static void CG_G2AnimEntModelLoad(centity_t* cent)
 				if (saber && saber[0])
 				{
 					saber++; //skip over the @
-					WP_SetSaber(cent->currentState.number, cent->npcClient->saber, 0, saber);
+					CG_NPCSetSaber(cent->currentState.number, cent->npcClient->saber, 0, saber);
 				}
 			}
 			if (cent->currentState.npcSaber2)
@@ -17529,7 +17961,7 @@ static void CG_G2AnimEntModelLoad(centity_t* cent)
 				if (saber && saber[0])
 				{
 					saber++; //skip over the @
-					WP_SetSaber(cent->currentState.number, cent->npcClient->saber, 1, saber);
+					CG_NPCSetSaber(cent->currentState.number, cent->npcClient->saber, 1, saber);
 				}
 			}
 
@@ -19122,7 +19554,7 @@ static float cg_vehThirdPersonAlpha = 1.0f;
 extern vec3_t cg_crosshairPos;
 extern vec3_t cameraCurLoc;
 
-void CG_CheckThirdPersonAlpha(const centity_t* cent, refEntity_t* legs)
+static void CG_CheckThirdPersonAlpha(const centity_t* cent, refEntity_t* legs)
 {
 	float alpha = 1.0f;
 	int set_flags = 0;
@@ -19233,7 +19665,7 @@ Based On:  G_GetAnimPoint
 ================
 */
 //Get the point in the torso animation and return a percentage of the current point in the anim between 0 and the total anim length (0.0f - 1.0f)
-float CG_GetSelfTorsoAnimPoint()
+static float CG_GetSelfTorsoAnimPoint()
 {
 	return BG_GetSelfTorsoAnimPoint(&cg.predictedPlayerState, cg_entities[cg.predictedPlayerState.clientNum].localAnimIndex);
 }
@@ -19626,7 +20058,7 @@ static void SmoothTrueView(vec3_t eye_angles)
 extern void* g2HolsterWeaponInstances[WP_NUM_WEAPONS];
 void* CG_G2HolsterWeaponInstance(const centity_t* cent, int weapon, qboolean second_saber);
 
-void ApplyAxisRotation(vec3_t axis[3], const int rot_type, const float value)
+static void ApplyAxisRotation(vec3_t axis[3], const int rot_type, const float value)
 {
 	//apply matrix rotation to this axis.
 	//rotType = type of rotation (PITCH, YAW, ROLL)
@@ -20622,7 +21054,58 @@ static void CG_RiderSecondSaber(centity_t* cent, const clientInfo_t* ci)
 	}
 }
 
-void CG_VisualWeaponsUpdate(centity_t* cent, clientInfo_t* ci)
+static void* cg_secondSaberHolsterOwner[MAX_GENTITIES];
+static qboolean cg_secondSaberHolsterActive[MAX_GENTITIES];
+
+static void CG_SecondSaberHolsterUpdate(centity_t* cent, const clientInfo_t* ci)
+{
+	const int num = cent->currentState.number;
+	if (!cent->ghoul2 || !ci || num < 0 || num >= MAX_GENTITIES)
+	{
+		return;
+	}
+	if (cg_secondSaberHolsterOwner[num] != cent->ghoul2)
+	{
+		cg_secondSaberHolsterOwner[num] = NULL;
+		cg_secondSaberHolsterActive[num] = qfalse;
+	}
+
+	const qboolean wantsHolster = cent->currentState.weapon == WP_SABER && ci->saber[1].model[0]
+		&& ci->ghoul2Weapons[1] && cent->currentState.saberHolstered == 1 && !cent->currentState.saberInFlight
+		&& !cent->currentState.m_iVehicleNum && !(cent->currentState.eFlags & EF_DEAD) && !cent->torsoBolt;
+	if (!wantsHolster)
+	{
+		if (cg_secondSaberHolsterActive[num])
+		{
+			if (ci->holster_saber2 != -1 && trap->G2API_HasGhoul2ModelOnIndex(&cent->ghoul2, G2MODEL_SABER2_HOLSTERED))
+			{
+				trap->G2API_RemoveGhoul2Model(&cent->ghoul2, G2MODEL_SABER2_HOLSTERED);
+			}
+			if (cent->currentState.weapon == WP_SABER && !cent->currentState.m_iVehicleNum
+				&& !trap->G2API_HasGhoul2ModelOnIndex(&cent->ghoul2, 2))
+			{
+				trap->G2API_CopySpecificGhoul2Model(ci->ghoul2Weapons[1], 0, cent->ghoul2, 2);
+			}
+			cg_secondSaberHolsterActive[num] = qfalse;
+			cg_secondSaberHolsterOwner[num] = NULL;
+		}
+		return;
+	}
+
+	if (ci->holster_saber2 != -1 && !trap->G2API_HasGhoul2ModelOnIndex(&cent->ghoul2, G2MODEL_SABER2_HOLSTERED))
+	{
+		trap->G2API_CopySpecificGhoul2Model(ci->ghoul2Weapons[1], 0, cent->ghoul2, G2MODEL_SABER2_HOLSTERED);
+		trap->G2API_SetBoltInfo(cent->ghoul2, G2MODEL_SABER2_HOLSTERED, ci->holster_saber2);
+	}
+	if (trap->G2API_HasGhoul2ModelOnIndex(&cent->ghoul2, 2))
+	{
+		trap->G2API_RemoveGhoul2Model(&cent->ghoul2, 2);
+	}
+	cg_secondSaberHolsterOwner[num] = cent->ghoul2;
+	cg_secondSaberHolsterActive[num] = qtrue;
+}
+
+static void CG_VisualWeaponsUpdate(centity_t* cent, clientInfo_t* ci)
 {
 	//renders holstered weapons on players.
 	//flag to indicate that
@@ -21766,6 +22249,13 @@ static qboolean CG_DroidWreckClass(const centity_t* cent)
 	return cent->currentState.botclass == BCLASS_SABER_DROID ? qtrue : qfalse;
 }
 
+// small droids get the remote's smaller smoke column, marks and spark radius
+static qboolean CG_DroidWreckSmall(const centity_t* cent)
+{
+	return cent->currentState.eType == ET_NPC && (cent->currentState.NPC_class == CLASS_REMOTE
+		|| cent->currentState.NPC_class == CLASS_SEEKER || cent->currentState.NPC_class == CLASS_MOUSE) ? qtrue : qfalse;
+}
+
 static void CG_DroidWreckMarks(centity_t* cent, const vec3_t center, const float radius, const int count, const int life)
 {
 	int i = 0;
@@ -21862,7 +22352,7 @@ static void CG_DroidWreckFx(centity_t* cent, const refEntity_t* ent)
 	{
 		return;
 	}
-	remote = cent->currentState.eType == ET_NPC && cent->currentState.NPC_class == CLASS_REMOTE ? qtrue : qfalse;
+	remote = CG_DroidWreckSmall(cent); // small droid
 	radius = remote ? 10.0f : 24.0f;
 
 	// where it lies: the floor below the model origin, the smoke starts a little above it
@@ -22085,10 +22575,186 @@ typedef struct cgFootIK_s
 	float cand[2];
 	qboolean candOk[2];
 	int candTime[2];
+	qboolean groundBody[2];
+	qboolean candBody[2];
+	float rise;
 } cgFootIK_t;
 static cgFootIK_t cg_footIkState[MAX_GENTITIES];
 static const char* const cg_footIkAnkle[2] = { "ltalus", "rtalus" };
 static const char* const cg_footIkPelvis = "pelvis";
+
+#define FOOTIK_BODY_RISE 16.0f
+#define FOOTIK_BODY_RISE_RATE 8.0f
+#define FOOTIK_BODY_REACH 56.0f
+#define FOOTIK_BODY_FOOT 2.0f
+#define FOOTIK_BODY_MAX 24
+#define FOOTIK_BODY_BONES 15
+#define FOOTIK_BODY_PIECES 13
+
+static const char* const cg_footIkBodyBone[FOOTIK_BODY_BONES] = {
+	"pelvis", "thoracic", "cranium", "rhumerus", "rradius", "rhand", "lhumerus", "lradius", "lhand",
+	"rfemurYZ", "rtibia", "rtalus", "lfemurYZ", "ltibia", "ltalus" };
+static const int cg_footIkBodyEffector[FOOTIK_BODY_BONES] = {
+	RE_PELVIS, RE_THORACIC, RE_CRANIUM, RE_RHUMEROUS, RE_RRADIUS, RE_RHAND, RE_LHUMEROUS, RE_LRADIUS, RE_LHAND,
+	RE_RFEMURYZ, RE_RTIBIA, RE_RTALUS, RE_LFEMURYZ, RE_LTIBIA, RE_LTALUS };
+static const struct
+{
+	int from, to;
+	float radius;
+} cg_footIkBodyPiece[FOOTIK_BODY_PIECES] = {
+	{ 0, 1, 6.0f }, { 1, 2, 5.5f }, { 3, 6, 4.5f },
+	{ 3, 4, 3.0f }, { 4, 5, 2.5f }, { 6, 7, 3.0f }, { 7, 8, 2.5f },
+	{ 9, 10, 4.5f }, { 10, 11, 3.0f }, { 12, 13, 4.5f }, { 13, 14, 3.0f },
+	{ 0, 9, 5.0f }, { 0, 12, 5.0f } };
+
+typedef struct cgFootIKBody_s
+{
+	int num;
+	qboolean built;
+	int pieces;
+	float piece[FOOTIK_BODY_PIECES][7];
+} cgFootIKBody_t;
+static cgFootIKBody_t cg_footIkBody[FOOTIK_BODY_MAX];
+static int cg_footIkBodies = 0;
+static int cg_footIkBodyTime = -1;
+static vec3_t cg_footIkBodyAngles[MAX_GENTITIES];
+static vec3_t cg_footIkBodyOrigin[MAX_GENTITIES];
+static int cg_footIkBodyDrawn[MAX_GENTITIES];
+
+static void CG_FootIKBodyKeep(int n, const vec3_t angles, const vec3_t origin)
+{
+	if (n >= 0 && n < MAX_GENTITIES)
+	{
+		VectorCopy(angles, cg_footIkBodyAngles[n]);
+		VectorCopy(origin, cg_footIkBodyOrigin[n]);
+		cg_footIkBodyDrawn[n] = cg.time;
+	}
+}
+
+static void CG_FootIKBodyList(void)
+{
+	if (cg_footIkBodyTime == cg.time)
+	{
+		return;
+	}
+	cg_footIkBodyTime = cg.time;
+	cg_footIkBodies = 0;
+	for (int n = 0; n < MAX_GENTITIES && cg_footIkBodies < FOOTIK_BODY_MAX; n++)
+	{
+		const centity_t* body = &cg_entities[n];
+		if (cg_footIkBodyDrawn[n] <= 0 || cg.time < cg_footIkBodyDrawn[n] || cg.time - cg_footIkBodyDrawn[n] > 200
+			|| !body->ghoul2 || !(body->currentState.eFlags & EF_DEAD || body->currentState.eType == ET_BODY))
+		{
+			continue;
+		}
+		cg_footIkBody[cg_footIkBodies].num = n;
+		cg_footIkBody[cg_footIkBodies].built = qfalse;
+		cg_footIkBodies++;
+	}
+}
+
+static void CG_FootIKBodyBuild(cgFootIKBody_t* b)
+{
+	centity_t* body = &cg_entities[b->num];
+	vec3_t bone[FOOTIK_BODY_BONES];
+	qboolean have[FOOTIK_BODY_BONES];
+	b->built = qtrue;
+	b->pieces = 0;
+	if (!trap->G2_HaveWeGhoul2Models(body->ghoul2))
+	{
+		return;
+	}
+	const int gone = CG_RagGoneEffectors(body);
+	for (int i = 0; i < FOOTIK_BODY_BONES; i++)
+	{
+		const int bolt = trap->G2API_AddBolt(body->ghoul2, 0, cg_footIkBodyBone[i]);
+		mdxaBone_t m;
+		have[i] = qfalse;
+		if (bolt < 0 || gone & cg_footIkBodyEffector[i])
+		{
+			continue;
+		}
+		trap->G2API_GetBoltMatrix(body->ghoul2, 0, bolt, &m, cg_footIkBodyAngles[b->num], cg_footIkBodyOrigin[b->num], cg.time,
+			cgs.game_models, body->modelScale);
+		BG_GiveMeVectorFromMatrix(&m, ORIGIN, bone[i]);
+		have[i] = qtrue;
+	}
+	const float scale = body->modelScale[2] > 0.0f ? body->modelScale[2] : 1.0f;
+	for (int k = 0; k < FOOTIK_BODY_PIECES; k++)
+	{
+		const int from = cg_footIkBodyPiece[k].from, to = cg_footIkBodyPiece[k].to;
+		if (!have[from] || !have[to])
+		{
+			continue;
+		}
+		float* piece = b->piece[b->pieces++];
+		VectorCopy(bone[from], piece);
+		VectorCopy(bone[to], piece + 3);
+		piece[6] = cg_footIkBodyPiece[k].radius * scale;
+	}
+}
+
+static qboolean CG_FootIKBodyTop(const int self, const float x, const float y, const float high, float* top)
+{
+	qboolean found = qfalse;
+	CG_FootIKBodyList();
+	for (int i = 0; i < cg_footIkBodies; i++)
+	{
+		cgFootIKBody_t* b = &cg_footIkBody[i];
+		if (b->num == self || fabsf(x - cg_footIkBodyOrigin[b->num][0]) > FOOTIK_BODY_REACH
+			|| fabsf(y - cg_footIkBodyOrigin[b->num][1]) > FOOTIK_BODY_REACH)
+		{
+			continue;
+		}
+		if (!b->built)
+		{
+			CG_FootIKBodyBuild(b);
+		}
+		for (int k = 0; k < b->pieces; k++)
+		{
+			const float* piece = b->piece[k];
+			const float dx = piece[3] - piece[0], dy = piece[4] - piece[1];
+			const float len2 = dx * dx + dy * dy;
+			float along = len2 > 0.01f ? ((x - piece[0]) * dx + (y - piece[1]) * dy) / len2 : 0.0f;
+			along = along < 0.0f ? 0.0f : (along > 1.0f ? 1.0f : along);
+			const float ox = x - (piece[0] + dx * along), oy = y - (piece[1] + dy * along);
+			const float off = sqrtf(ox * ox + oy * oy) - FOOTIK_BODY_FOOT;
+			const float radius = piece[6];
+			if (off >= radius)
+			{
+				continue;
+			}
+			const float h = piece[2] + (piece[5] - piece[2]) * along + (off > 0.0f ? sqrtf(radius * radius - off * off) : radius);
+			if (h > *top && h <= high)
+			{
+				*top = h;
+				found = qtrue;
+			}
+		}
+	}
+	return found;
+}
+
+static void CG_FootIKGround(trace_t* tr, const vec3_t start, const vec3_t mins, const vec3_t maxs, const vec3_t end,
+	const int num, qboolean* on_body)
+{
+	CG_Trace(tr, start, mins, maxs, end, num, MASK_SOLID);
+	*on_body = qfalse;
+	if (tr->startsolid || tr->allsolid)
+	{
+		return;
+	}
+	float top = tr->fraction < 1.0f ? tr->endpos[2] : end[2];
+	if (CG_FootIKBodyTop(num, start[0], start[1], start[2], &top))
+	{
+		tr->fraction = start[2] > end[2] ? (start[2] - top) / (start[2] - end[2]) : 0.0f;
+		tr->endpos[0] = start[0];
+		tr->endpos[1] = start[1];
+		tr->endpos[2] = top;
+		VectorSet(tr->plane.normal, 0.0f, 0.0f, 1.0f);
+		*on_body = qtrue;
+	}
+}
 
 // what CG_FootIK reads of a figure: the own player from the predicted player state, the others from their entity state
 typedef struct cgFootIKFig_s
@@ -22215,7 +22881,8 @@ static int CG_FootIKMode(const centity_t* cent, const cgFootIKFig_t* fig, const 
 	}
 	// nothing that moves under him (a lift, a train, another figure): its place and his are a frame apart
 	const int ground = fig->ground;
-	if (ground != ENTITYNUM_NONE && ground != ENTITYNUM_WORLD && ground >= 0 && ground < MAX_GENTITIES)
+	if (ground != ENTITYNUM_NONE && ground != ENTITYNUM_WORLD && ground >= 0 && ground < MAX_GENTITIES
+		&& !(cg_entities[ground].currentState.eFlags & EF_DEAD || cg_entities[ground].currentState.eType == ET_BODY))
 	{
 		const entityState_t* under = &cg_entities[ground].currentState;
 		if (under->pos.trType != TR_STATIONARY || under->apos.trType != TR_STATIONARY)
@@ -22279,14 +22946,18 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 		memset(st, 0, sizeof * st); // another model instance in this slot (new figure, new model)
 		st->info = info;
 	}
-	if (es->eFlags & EF_DEAD || cent->isRagging)
+	if (es->eFlags & EF_DEAD || cent->isRagging || es->eType == ET_BODY)
 	{
+		if (!cent->isRagging)
+		{
+			CG_FootIKBodyKeep(num, root_angles, cent->lerpOrigin);
+		}
 		if (st->sent)
 		{
 			CG_FootIKOff(cent); // dead: at once
 			st->sent = qfalse;
 		}
-		st->weight = st->drop = st->lift[0] = st->lift[1] = st->hipRoll = st->leanPitch = st->leanSide = 0.0f;
+		st->weight = st->drop = st->lift[0] = st->lift[1] = st->hipRoll = st->leanPitch = st->leanSide = st->rise = 0.0f;
 		st->groundKnown = qfalse;
 		st->lastTime = cg.time;
 		return;
@@ -22295,7 +22966,7 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 	if (st->lastTime == 0 || dt < 0 || dt > 250)
 	{
 		dt = 0;
-		st->weight = st->drop = st->lift[0] = st->lift[1] = st->hipRoll = st->leanPitch = st->leanSide = 0.0f; // not updated for a while: start over
+		st->weight = st->drop = st->lift[0] = st->lift[1] = st->hipRoll = st->leanPitch = st->leanSide = st->rise = 0.0f; // not updated for a while: start over
 		st->groundKnown = qfalse;
 		st->stepTime[0] = st->stepTime[1] = 0;
 		st->groundTime = 0;
@@ -22378,7 +23049,7 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 			CG_FootIKOff(cent);
 			st->sent = qfalse;
 		}
-		st->drop = st->lift[0] = st->lift[1] = st->hipRoll = st->leanPitch = st->leanSide = 0.0f;
+		st->drop = st->lift[0] = st->lift[1] = st->hipRoll = st->leanPitch = st->leanSide = st->rise = 0.0f;
 		st->groundKnown = qfalse;
 		return;
 	}
@@ -22491,7 +23162,8 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 		const vec3_t end = { st->spot[leg][0], st->spot[leg][1], feet_plane - FOOTIK_MAX_DROP - 6.0f };
 		const vec3_t mins = { -2.0f, -2.0f, 0.0f }, maxs = { 2.0f, 2.0f, 1.0f };
 		trace_t tr;
-		CG_Trace(&tr, start, mins, maxs, end, num, MASK_SOLID);
+		qboolean on_body;
+		CG_FootIKGround(&tr, start, mins, maxs, end, num, &on_body);
 		const qboolean ok = !tr.startsolid && !tr.allsolid && tr.fraction < 1.0f ? qtrue : qfalse;
 		float raw = ok ? tr.endpos[2] - feet_plane : 0.0f;
 		if (raw > FOOTIK_MAX_LIFT)
@@ -22507,12 +23179,14 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 		{
 			st->ground[leg] = raw;
 			st->groundOk[leg] = ok;
+			st->groundBody[leg] = on_body;
 			VectorCopy(nrm, st->groundNormal[leg]);
 			st->candTime[leg] = 0;
 		}
 		else if (ok == st->groundOk[leg] && fabsf(raw - st->ground[leg]) < 2.0f)
 		{
 			st->ground[leg] = raw; // the same ground, a little higher or lower
+			st->groundBody[leg] = on_body;
 			VectorCopy(nrm, st->groundNormal[leg]);
 			st->candTime[leg] = 0;
 		}
@@ -22520,6 +23194,7 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 		{
 			st->cand[leg] = raw; // another height: it has to hold a moment
 			st->candOk[leg] = ok;
+			st->candBody[leg] = on_body;
 			st->candTime[leg] = cg.time;
 		}
 		else if (cg.time - st->candTime[leg] >= FOOTIK_EDGE_MS)
@@ -22530,6 +23205,7 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 			}
 			st->ground[leg] = raw;
 			st->groundOk[leg] = ok;
+			st->groundBody[leg] = on_body;
 			VectorCopy(nrm, st->groundNormal[leg]);
 			st->candTime[leg] = 0;
 		}
@@ -22539,7 +23215,8 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 			// the step a swinging foot is about to reach: it has to be over it before it is there
 			const vec3_t start2 = { foot[leg][0] + lead[leg][0], foot[leg][1] + lead[leg][1], feet_plane + FOOTIK_TRACE_UP };
 			const vec3_t end2 = { start2[0], start2[1], feet_plane - FOOTIK_MAX_DROP - 6.0f };
-			CG_Trace(&tr, start2, mins, maxs, end2, num, MASK_SOLID);
+			qboolean ahead_body;
+			CG_FootIKGround(&tr, start2, mins, maxs, end2, num, &ahead_body);
 			if (!tr.startsolid && !tr.allsolid && tr.fraction < 1.0f)
 			{
 				float ahead = tr.endpos[2] - feet_plane;
@@ -22562,6 +23239,7 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 	float want_drop = 0.0f;
 	float centre_ground = 0.0f, floor_drop = -FOOTIK_MAX_DROP;
 	float line_slope = 0.0f, move_dir[2] = { 0.0f, 0.0f };
+	float body_rise = 0.0f;
 	qboolean both_folded = qfalse;
 	int swing = -1;
 	const float max_lift = mode == 2
@@ -22586,13 +23264,18 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 			const vec3_t end = { start[0], start[1], feet_plane - FOOTIK_MAX_DROP - 6.0f };
 			const vec3_t mins = { -2.0f, -2.0f, 0.0f }, maxs = { 2.0f, 2.0f, 1.0f };
 			trace_t tr;
-			CG_Trace(&tr, start, mins, maxs, end, num, MASK_SOLID);
+			qboolean on_body;
+			CG_FootIKGround(&tr, start, mins, maxs, end, num, &on_body);
 			if (!tr.startsolid && !tr.allsolid && tr.fraction < 1.0f)
 			{
 				const float height = tr.endpos[2] - feet_plane;
 				sum += height;
 				sum_along += height * along;
 				found++;
+				if (on_body && height > 0.0f)
+				{
+					body_rise += height / 5.0f;
+				}
 			}
 		}
 		if (found > 0)
@@ -22686,6 +23369,23 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 	{
 		want_drop = 0.0f;
 	}
+	if (mode == 1)
+	{
+		body_rise = st->groundOk[0] && st->groundOk[1] && st->groundBody[0] && st->groundBody[1]
+			? (st->ground[0] < st->ground[1] ? st->ground[0] : st->ground[1]) : 0.0f;
+	}
+	if (!want || body_rise < 0.0f)
+	{
+		body_rise = 0.0f;
+	}
+	else if (body_rise > FOOTIK_BODY_RISE)
+	{
+		body_rise = FOOTIK_BODY_RISE;
+	}
+	if (dt > 0)
+	{
+		st->rise += (body_rise - st->rise) * (1.0f - expf(-(mode == 2 ? FOOTIK_BODY_RISE_RATE : stand_rate) * seconds));
+	}
 	// The pelvis follows. Walking / running: in WORLD height - a step up of the box does not reach it.
 	if (mode == 2)
 	{
@@ -22727,7 +23427,7 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 	// each ankle up by what its ground is higher than the pelvis has come down (walking: against where the pelvis IS)
 	for (int leg = 0; leg < 2; leg++)
 	{
-		float want_lift = st->groundOk[leg] || mode == 2 ? lift_ground[leg] - (mode == 2 ? st->drop : want_drop) : 0.0f;
+		float want_lift = st->groundOk[leg] || mode == 2 ? lift_ground[leg] - (mode == 2 ? st->drop + st->rise : want_drop + body_rise) : 0.0f;
 		if (!want || want_lift < 0.0f)
 		{
 			want_lift = 0.0f;
@@ -22741,7 +23441,7 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 	}
 	const float follow_tilt = dt > 0 ? 1.0f - expf(-FOOTIK_TILT_RATE * seconds) : 0.0f;
 	const float on = cg_footIK.integer ? st->weight : 0.0f;
-	const float use_drop = st->drop * on;
+	const float use_drop = (st->drop + st->rise) * on;
 	float use_lift[2] = { st->lift[0] * on, st->lift[1] * on };
 	vec3_t fwd = { 0 }, right = { 0 };
 	const vec3_t yaw_angles = { 0.0f, legs_yaw, 0.0f };
@@ -22815,7 +23515,7 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 	const float use_roll = st->hipRoll * on, use_pitch = st->leanPitch * on, use_side = st->leanSide * on;
 	// given to the renderer
 	const float model_scale = cent->modelScale[2] > 0.0f ? cent->modelScale[2] : 1.0f;
-	if (use_drop < -0.02f || use_lift[0] > 0.02f || use_lift[1] > 0.02f || tilted || fabsf(use_roll) > 0.05f || fabsf(use_pitch) > 0.05f
+	if (fabsf(use_drop) > 0.02f || use_lift[0] > 0.02f || use_lift[1] > 0.02f || tilted || fabsf(use_roll) > 0.05f || fabsf(use_pitch) > 0.05f
 		|| fabsf(use_side) > 0.05f)
 	{
 		CG_FootIKSend(cent, 1.0f, use_drop / model_scale, use_lift[0] / model_scale, use_lift[1] / model_scale, model_normal[0], model_normal[1],
@@ -22846,10 +23546,11 @@ static void CG_FootIK(centity_t* cent, const vec3_t root_angles)
 			}
 		}
 		// (the feet as they are drawn: how high each foot tag is over its own ground - on flat ground under 1)
-		Com_Printf("FUSSIK t %d ent %d %s want %d w %.2f legs %s | ground L %.1f%s R %.1f%s | drop %.1f lift %.1f %.1f | drawn foot over its ground L %.1f R %.1f | tilt z %.2f %.2f | under foot L %.1f R %.1f | org %.0f %.0f %.0f yaw %.0f feet %.0f %.0f / %.0f %.0f | mid %.1f floor %.1f swing %d | lean roll %.1f fwd %.1f side %.1f\n",
+		Com_Printf("FUSSIK t %d ent %d %s want %d w %.2f legs %s | ground L %.1f%s%s R %.1f%s%s | drop %.1f (body rise %.1f) lift %.1f %.1f | drawn foot over its ground L %.1f R %.1f | tilt z %.2f %.2f | under foot L %.1f R %.1f | org %.0f %.0f %.0f yaw %.0f feet %.0f %.0f / %.0f %.0f | mid %.1f floor %.1f swing %d | lean roll %.1f fwd %.1f side %.1f\n",
 			cg.time, num, fig.own ? "player" : (es->eType == ET_NPC ? "npc" : "client"), mode, st->weight,
 			fig.legs >= 0 && fig.legs < MAX_ANIMATIONS && animTable[fig.legs].name ? animTable[fig.legs].name : "?",
-			st->ground[0], st->groundOk[0] ? "" : "(none)", st->ground[1], st->groundOk[1] ? "" : "(none)", use_drop, use_lift[0], use_lift[1],
+			st->ground[0], st->groundOk[0] ? "" : "(none)", st->groundBody[0] ? "(body)" : "", st->ground[1], st->groundOk[1] ? "" : "(none)",
+			st->groundBody[1] ? "(body)" : "", use_drop, st->rise * on, use_lift[0], use_lift[1],
 			foot[0][2] - feet_plane - st->ground[0], foot[1][2] - feet_plane - st->ground[1], model_normal[0][2], model_normal[1][2],
 			under[0], under[1], cent->lerpOrigin[0], cent->lerpOrigin[1], cent->lerpOrigin[2], legs_yaw, st->spot[0][0], st->spot[0][1], st->spot[1][0], st->spot[1][1],
 			centre_ground, floor_drop, swing, use_roll, use_pitch, use_side);
@@ -22908,6 +23609,111 @@ static void CG_MapBreathPuffs(centity_t* cent, clientInfo_t* ci)
 			qtrue);
 	}
 	ci->breathPuffTime = cg.time + (trap->S_GetVoiceVolume(cent->currentState.number) > 0 ? 300 : 3000);
+}
+
+// modern ledge grab (g_ledgeGrabModern, bg_pmove.c PM_LedgeMoveModern): in a pull up the box goes up, then over the edge,
+// while the clip moves the body itself - draw the model off the box by the difference, so the hands and feet stay on
+// the ledge and the last frame is drawn where the stand pose after it is
+// The mantle (bg_pmove.c PM_CheckMantle): the pull up is entered part way through its clip. EV_LEDGE_MANTLE says
+// where; the clip is put there and kept to it while it plays - the anim itself is set from its first frame like any
+// other, and for another player the event can come a snapshot after it.
+static float cg_mantleQ[MAX_GENTITIES];
+static int cg_mantleTime[MAX_GENTITIES];
+
+void CG_LedgeMantleStart(const int entNum, const int parm)
+{
+	if (entNum >= 0 && entNum < MAX_GENTITIES)
+	{
+		cg_mantleQ[entNum] = Com_Clamp(0.0f, 1.0f, parm / 255.0f);
+		cg_mantleTime[entNum] = cg.time > 0 ? cg.time : 1;
+	}
+}
+
+static void CG_LedgeMantleSync(centity_t* cent)
+{
+	const int num = cent->currentState.number;
+	const int legs_anim = cent->currentState.legsAnim;
+	const animation_t* anim;
+	float frame = 0.0f, want;
+	int step, first, last;
+
+	if (num < 0 || num >= MAX_GENTITIES || !cg_mantleTime[num])
+	{
+		return;
+	}
+	if (!cent->ghoul2 || legs_anim < 0 || legs_anim >= MAX_TOTALANIMATIONS || !BG_LedgePullAnim(legs_anim))
+	{
+		// the anim is not here yet, or the climb is over
+		if (cg.time - cg_mantleTime[num] > 300 || cg.time < cg_mantleTime[num])
+		{
+			cg_mantleTime[num] = 0;
+		}
+		return;
+	}
+	anim = &CG_EntAnims(cent)[legs_anim];
+	step = abs(anim->frameLerp);
+	first = anim->firstFrame;
+	last = anim->firstFrame + anim->numFrames;
+	if (anim->numFrames < 2 || step <= 0 || anim->frameLerp < 0)
+	{
+		cg_mantleTime[num] = 0;
+		return;
+	}
+	want = first + cg_mantleQ[num] * (anim->numFrames - 1) + (float)(cg.time - cg_mantleTime[num]) / step;
+	if (cg.time < cg_mantleTime[num] || want >= last - 1)
+	{
+		cg_mantleTime[num] = 0; // played out
+		return;
+	}
+	if (!trap->G2API_GetBoneFrame(cent->ghoul2, "model_root", cg.time, &frame, cgs.game_models, 0)
+		|| fabs(frame - want) < 1.0f)
+	{
+		return;
+	}
+	// both halves to that frame (the clip plays on the whole body), blending from the pose he came in
+	{
+		const int flags = BONE_ANIM_OVERRIDE_FREEZE | (cg_animBlend.integer ? BONE_ANIM_BLEND : 0);
+		const float speed = 50.0f / anim->frameLerp;
+
+		trap->G2API_SetBoneAnim(cent->ghoul2, 0, "model_root", first, last, flags, speed, cg.time, want, 100);
+		if (!cent->noLumbar && cent->currentState.torsoAnim == legs_anim)
+		{
+			trap->G2API_SetBoneAnim(cent->ghoul2, 0, "lower_lumbar", first, last, flags, speed, cg.time, want, 100);
+			if (BG_AnimSetIsHumanoidLike(cent->localAnimIndex))
+			{
+				trap->G2API_SetBoneAnim(cent->ghoul2, 0, "Motion", first, last, flags, speed, cg.time, want, 100);
+			}
+		}
+	}
+}
+
+static void CG_LedgeClimbOffset(const centity_t* cent, vec3_t origin)
+{
+	const int legs_anim = cent->currentState.legsAnim;
+	const animation_t* anims;
+	const animation_t* anim;
+	float frame = 0.0f, up = 0.0f, fwd = 0.0f;
+	vec3_t yaw_angles = { 0 }, dir = { 0 };
+
+	if (!g_ledgeGrabModern.integer || !cent->ghoul2 || legs_anim < 0 || legs_anim >= MAX_TOTALANIMATIONS
+		|| !BG_LedgePullAnim(legs_anim))
+	{
+		return;
+	}
+	anims = CG_EntAnims(cent);
+	anim = &anims[legs_anim];
+	if (anim->numFrames < 2
+		|| !trap->G2API_GetBoneFrame(cent->ghoul2, "model_root", cg.time, &frame, cgs.game_models, 0))
+	{
+		return;
+	}
+	BG_LedgeClimbDrawOffset(legs_anim, Com_Clamp(0.0f, 1.0f, (frame - anim->firstFrame) / (anim->numFrames - 1)),
+		cent->currentState.iModelScale > 0 && cent->currentState.iModelScale != 100
+		? Com_Clamp(0.1f, 4.0f, cent->currentState.iModelScale / 100.0f) : 1.0f, &up, &fwd);
+	VectorSet(yaw_angles, 0, cent->lerpAngles[YAW], 0);
+	AngleVectors(yaw_angles, dir, NULL, NULL);
+	VectorMA(origin, fwd, dir, origin);
+	origin[2] += up;
 }
 
 void CG_Player(centity_t* cent)
@@ -23354,13 +24160,24 @@ void CG_Player(centity_t* cent)
 		&& (cent->currentState.NPC_class == CLASS_BOBAFETT || cent->currentState.NPC_class == CLASS_MANDO
 			|| cent->currentState.NPC_class == CLASS_JANGO || cent->currentState.NPC_class == CLASS_JANGODUAL);
 
+	// a player of a jetpack class who flies without the jetpack item (2026-12-13): Jango (BCLASS_JANGO_NOJP) carries no
+	// HI_JETPACK - his model has its own pack - and the others may have lost theirs to a mission's story gear. The class
+	// flies all the same (bg_pmove.c, "player playing as boba fett"), but the flames and the sound above hang on the
+	// item (EF_JETPACK): he flew without them. The flames of his own jets, as the NPCs of these classes have them.
+	const qboolean playerJets = cent->currentState.eType == ET_PLAYER && !(cent->currentState.eFlags & EF_JETPACK)
+		&& cent->currentState.eFlags & EF_JETPACK_ACTIVE
+		&& (cent->currentState.botclass == BCLASS_BOBAFETT || cent->currentState.botclass == BCLASS_JANGO_NOJP
+			|| cent->currentState.botclass == BCLASS_MANDOLORIAN || cent->currentState.botclass == BCLASS_MANDOLORIAN1
+			|| cent->currentState.botclass == BCLASS_MANDOLORIAN2);
+
 	if (((cent->currentState.botclass == BCLASS_BOBAFETT ||
 		cent->currentState.botclass == BCLASS_JANGO_NOJP ||
 		cent->currentState.NPC_class == CLASS_BOBAFETT ||
 		cent->currentState.NPC_class == CLASS_ROCKETTROOPER ||
 		cent->currentState.botclass == BCLASS_MANDOLORIAN ||
 		cent->currentState.botclass == BCLASS_MANDOLORIAN1 ||
-		cent->currentState.botclass == BCLASS_MANDOLORIAN2) && cent->currentState.eFlags2 & EF2_FLYING || scriptJets)
+		cent->currentState.botclass == BCLASS_MANDOLORIAN2) && cent->currentState.eFlags2 & EF2_FLYING || scriptJets
+		|| playerJets)
 		&& !(cent->currentState.eFlags & EF_DEAD))
 	{
 		mdxaBone_t mat = { 0 };
@@ -23395,7 +24212,18 @@ void CG_Player(centity_t* cent)
 		const int jet_axis = rt_jets ? POSITIVE_X : NEGATIVE_X;
 		const float jet_ofs = rt_jets ? 0.0f : -13.5f;
 
-		if (!wj)
+		if (playerJets && !wj)
+		{
+			for (int n = 0; n < 2; n++)
+			{
+				trap->G2API_GetBoltMatrix(cent->ghoul2, 0, n ? cent->bolt_jet2 : cent->bolt_jet1, &mat, cent->turAngles,
+					cent->lerpOrigin, cg.time, cgs.game_models, cent->modelScale);
+				BG_GiveMeVectorFromMatrix(&mat, ORIGIN, flame_pos);
+				BG_GiveMeVectorFromMatrix(&mat, NEGATIVE_X, flame_dir);
+				trap->FX_PlayEffectID(flame_effect, flame_pos, flame_dir, -1, -1, qfalse);
+			}
+		}
+		else if (!wj)
 		{
 			//1st flamme
 			trap->G2API_GetBoltMatrix(cent->ghoul2, 0, cent->bolt_jet1, &mat, cent->turAngles, cent->lerpOrigin,
@@ -23444,10 +24272,20 @@ void CG_Player(centity_t* cent)
 			trap->FX_PlayEffectID(flame_effect, flame_pos, flame_dir, -1, -1, qfalse);
 		}
 
-		trap->S_AddLoopingSound(cent->currentState.number, cent->lerpOrigin, vec3_origin,
-			trap->S_RegisterSound(flame_effect == cgs.effects.mBlueJet
-				? "sound/chars/boba/bf_jetpack_lp.wav" // SP RT_FlyStart's jet loop
-				: "sound/chars/boba/jethover"));
+		if (playerJets)
+		{
+			trap->S_AddLoopingSound(cent->currentState.number, cent->lerpOrigin, vec3_origin,
+				trap->S_RegisterSound("sound/jetpack/thrust"));
+			trap->S_AddLoopingSound(cent->currentState.number, cent->lerpOrigin, vec3_origin,
+				trap->S_RegisterSound("sound/jetpack/idle.wav"));
+		}
+		else
+		{
+			trap->S_AddLoopingSound(cent->currentState.number, cent->lerpOrigin, vec3_origin,
+				trap->S_RegisterSound(flame_effect == cgs.effects.mBlueJet
+					? "sound/chars/boba/bf_jetpack_lp.wav" // SP RT_FlyStart's jet loop
+					: "sound/chars/boba/jethover"));
+		}
 	}
 
 	g2_has_weapon = trap->G2API_HasGhoul2ModelOnIndex(&cent->ghoul2, 1);
@@ -23468,8 +24306,10 @@ void CG_Player(centity_t* cent)
 	if (cent->isRagging && !(cent->currentState.eFlags & EF_DEAD) && !(cent->currentState.eFlags & EF_RAG))
 	{
 		//make sure we don't ragdoll ever while alive unless directly told to with eFlags
+		CG_JoltRagUndraw(cent);
 		cent->isRagging = qfalse;
 		trap->G2API_SetRagDoll(cent->ghoul2, NULL); //calling with null parms resets to no ragdoll.
+		CG_RagFallEnded(cent);
 	}
 
 	if (cent->ghoul2 && cent->torsoBolt && (cent->torsoBolt & RARMBIT || cent->torsoBolt & RHANDBIT || cent->torsoBolt &
@@ -23734,6 +24574,7 @@ void CG_Player(centity_t* cent)
 	CG_ScepterUpdate(cent, ci); // Ragnos' scepter in the left hand (EF2_SCEPTER, 2026-10-23)
 	CG_HandModelUpdate(cent, ci); // a script's model in an NPC's hand (SET_ADDLHANDBOLT_MODEL, 2026-11-19)
 	CG_RiderSecondSaber(cent, ci); // as SP: no second saber on a vehicle (2026-12-14)
+	CG_SecondSaberHolsterUpdate(cent, ci);
 
 	if (cent->saberWasInFlight && g2_has_weapon && cent->ghoul2weapon == CG_G2WeaponInstance(cent, WP_SABER))
 	{
@@ -23981,6 +24822,8 @@ void CG_Player(centity_t* cent)
 	// DH 2026-12-03 (as single player b811e6f): a held body that swings is drawn where its ragdoll was put
 	// (CG_RagGripSwing) - the ragdoll's bones are kept against that place, not against the entity's origin
 	CG_RagGripSwingPlace(cent, legs.origin);
+	CG_LedgeMantleSync(cent);
+	CG_LedgeClimbOffset(cent, legs.origin);
 
 	VectorCopy(cent->lerpOrigin, legs.lightingOrigin);
 	legs.shadowPlane = shadowPlane;
@@ -24001,6 +24844,11 @@ void CG_Player(centity_t* cent)
 	VectorCopy(legs.origin, legs.oldorigin); // don't positionally lerp at all
 
 	CG_G2PlayerAngles(cent, legs.axis, root_angles);
+	if (CG_JoltRagPlace(cent, legs.origin))
+	{
+		VectorCopy(legs.origin, legs.oldorigin);
+		VectorCopy(legs.origin, legs.lightingOrigin);
+	}
 	CG_ProbeCorpseTip(cent, root_angles, legs.axis);
 	CG_G2PlayerHeadAnims(cent);
 
@@ -24200,6 +25048,7 @@ SkipTrueView:
 
 	ScaleModelAxis(&legs);
 	CG_FootIK(cent, root_angles); // the feet on the ground under them (cg_footIK, SP CG_FootIK)
+	CG_JoltRagAfterFootIK(cent);
 	CG_SaberSliceApply(cent, &legs); // saber cuts (g_combat.c G_SaberSlice)
 	CG_DroidWreckFx(cent, &legs); // dead saber droid / remote smoke + scorch marks (item 353)
 
@@ -24672,18 +25521,101 @@ SkipTrueView:
 			VectorCopy(ef_org, orig_bolt);
 			BG_GiveMeVectorFromMatrix(&l_hand_matrix, NEGATIVE_Y, bolt_dir);
 
-			CG_ForceGripEffect(ef_org);
+			CG_ForceBlurSP(ef_org, qtrue);
 		}
 		else if (!(cent->currentState.forcePowersActive & 1 << FP_GRIP))
 		{
-			//use refractive effect
-			CG_ForcePushBlur(ef_org, cent);
+			if (cg_outcastpusheffect.integer == 1)
+			{
+				CG_ForceBlurSP(ef_org, qfalse);
+				if ((cent->currentState.weapon == WP_NONE || cent->currentState.weapon == WP_MELEE
+					|| cent->currentState.weapon == WP_SABER && cent->currentState.saberHolstered == 2)
+					&& ci->bolt_rhand >= 0)
+				{
+					mdxaBone_t r_hand_matrix = { 0 };
+					vec3_t r_org = { 0 };
+
+					trap->G2API_GetBoltMatrix(cent->ghoul2, 0, ci->bolt_rhand, &r_hand_matrix, cent->turAngles,
+						cent->lerpOrigin, cg.time, cgs.game_models, cent->modelScale);
+					r_org[0] = r_hand_matrix.matrix[0][3];
+					r_org[1] = r_hand_matrix.matrix[1][3];
+					r_org[2] = r_hand_matrix.matrix[2][3];
+					CG_ForceBlurSP(r_org, qfalse);
+				}
+			}
+			else
+			{
+				CG_ForcePushBlur(ef_org, cent);
+			}
 		}
 	}
 	else if (cent->bodyFadeTime)
 	{
 		//reset the counter for keeping track of push refraction effect state
 		cent->bodyFadeTime = 0;
+	}
+
+	if (com_outcast.integer != 2 && cent->ghoul2 && !(cent->currentState.eFlags & EF_DEAD)
+		&& (cg.renderingThirdPerson || cent->currentState.number != cg.snap->ps.clientNum))
+	{
+		const int sp_fx_torso = BG_UnstyleAnim(cent->currentState.torsoAnim);
+		const qboolean choking = sp_fx_torso == BOTH_CHOKE1 || sp_fx_torso == BOTH_CHOKE3 || sp_fx_torso == BOTH_CHOKE4
+			? qtrue : qfalse;
+
+		if ((choking || (cent->currentState.forcePowersActive & 1 << FP_DEADLYSIGHT)) && ci->bolt_head >= 0)
+		{
+			mdxaBone_t head_matrix = { 0 };
+			vec3_t head_org = { 0 };
+
+			trap->G2API_GetBoltMatrix(cent->ghoul2, 0, ci->bolt_head, &head_matrix, cent->turAngles, cent->lerpOrigin,
+				cg.time, cgs.game_models, cent->modelScale);
+			head_org[0] = head_matrix.matrix[0][3];
+			head_org[1] = head_matrix.matrix[1][3];
+			head_org[2] = head_matrix.matrix[2][3];
+			CG_ForceBlurSP(head_org, qtrue);
+		}
+
+		if (choking && com_outcast.integer != 0)
+		{
+			static int s_gripNeckTime[MAX_GENTITIES];
+			static int s_gripNeckFx;
+			const int neck_num = cent->currentState.number;
+
+			if (!s_gripNeckFx)
+			{
+				s_gripNeckFx = trap->FX_RegisterEffect("force/grip_neck");
+			}
+			if (neck_num >= 0 && neck_num < MAX_GENTITIES)
+			{
+				if (s_gripNeckTime[neck_num] > cg.time + 1000)
+				{
+					s_gripNeckTime[neck_num] = 0;
+				}
+				if (s_gripNeckFx && cg.time >= s_gripNeckTime[neck_num])
+				{
+					const int neck_bolt = trap->G2API_AddBolt(cent->ghoul2, 0, "cervical");
+
+					s_gripNeckTime[neck_num] = cg.time + 300;
+					if (neck_bolt >= 0)
+					{
+						trap->FX_PlayBoltedEffectID(s_gripNeckFx, cent->lerpOrigin, cent->ghoul2, neck_bolt,
+							neck_num, 0, 0, qtrue);
+					}
+				}
+			}
+		}
+
+		if (cent->currentState.forcePowersActive & 1 << FP_GRASP)
+		{
+			if (!got_l_hand_matrix)
+			{
+				trap->G2API_GetBoltMatrix(cent->ghoul2, 0, ci->bolt_lhand, &l_hand_matrix, cent->turAngles,
+					cent->lerpOrigin, cg.time, cgs.game_models, cent->modelScale);
+				got_l_hand_matrix = qtrue;
+			}
+			vec3_t grasp_org = { l_hand_matrix.matrix[0][3], l_hand_matrix.matrix[1][3], l_hand_matrix.matrix[2][3] };
+			CG_ForceBlurSP(grasp_org, qfalse);
+		}
 	}
 
 	if (cent->currentState.powerups & (1 << PW_SPHERESHIELDED))
@@ -26013,6 +26945,23 @@ stillDoSaber:
 		}
 
 		trap->R_AddRefEntityToScene(&legs);
+	}
+
+	if (g_allowattackordermarker.integer && cg_allyMarkTime[cent->currentState.number] > cg.time
+		&& cg_allyMarkTime[cent->currentState.number] - cg.time <= 10000
+		&& (cg.renderingThirdPerson || cent->currentState.number != cg.snap->ps.clientNum || cg_trueguns.integer))
+	{
+		refEntity_t shell = legs;
+
+		shell.renderfx &= ~(RF_FORCE_ENT_ALPHA | RF_MINLIGHT | RF_ALPHA_FADE);
+		shell.renderfx |= RF_RGB_TINT;
+		shell.customShader = cgs.media.playerShieldDamage;
+		shell.shaderRGBA[0] = 255;
+		shell.shaderRGBA[1] = 20;
+		shell.shaderRGBA[2] = 255;
+		shell.shaderRGBA[3] = 0;
+		trap->R_AddRefEntityToScene(&shell);
+		trap->R_AddLightToScene(cent->lerpOrigin, 60 + (rand() & 20), 1, 0.2f, 0.2f);
 	}
 
 	// frozen (Force Stasis, mind trick 3, the cryoban grenade: FLAG_FROZEN, sent in userInt3): SJE SP's stasis look, a tinted

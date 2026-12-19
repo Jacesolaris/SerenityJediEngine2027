@@ -554,6 +554,80 @@ weaponData_t weaponData[WP_NUM_WEAPONS] =
 	}
 };
 
+/*
+Missions (DH 2026-12-13: "jede Waffe in MP wie in SP"): the weapons fire at SP's pace and at SP's cost - the shot
+delays (ms) and the ammo a shot takes (main and alt fire) of SP's weapon data, MD's ext_data/weapons.dat
+(MD_Assets.pk3). MP's own numbers, in the table above, belong to MP's damage numbers (g_weapon.c: a player's shot
+deals SP's damage in a mission): the rocket launcher fires every 0.9 s there and every 2 s in SP, the pistols every
+0.8 s and every 0.4 s; a rebel blaster shot takes 10 there and 1 in SP, the Bryar pistol's none there and 1 in SP.
+Delay and cost are part of the predicted move (bg_pmove.c PM_Weapon), so the game (g_main.c G_CacheGametype) and
+every player's game (cg_servercmds.c CG_ParseServerinfo) call this with the same answer: a mission with
+g_missionSPWeapons 1. NPCs fire by the same table, as SP's do. The ammo limits, the pickups and what charging a
+shot takes stay MP's (the reload that refills a clip is the same in both games: g_active.c).
+A weapon that is not listed keeps its numbers (it has no SP twin: the fists, the saber).
+*/
+static int bg_missionWeaponsSP = 0;
+
+int BG_MissionWeaponsSP(void)
+{
+	return bg_missionWeaponsSP;
+}
+
+void BG_MissionWeaponData(const int sp)
+{
+	static const struct
+	{
+		int weapon, fireTime, altFireTime, energyPerShot, altEnergyPerShot;
+	} spData[] =
+	{	// (MP: delays main / alt, cost main / alt)
+		{ WP_BRYAR_PISTOL, 400, 400, 1, 1 }, // SP's WP_BLASTER_PISTOL (MP 800 / 800, 0 / 0)
+		{ WP_BRYAR_OLD, 400, 400, 1, 1 }, // SP's WP_BRYAR_PISTOL (MP 200 / 200, 2 / 2)
+		{ WP_BLASTER, 350, 150, 1, 2 }, // (MP 350 / 150, 2 / 3)
+		{ WP_DISRUPTOR, 600, 1300, 3, 3 }, // (MP 600 / 1300, 5 / 6)
+		{ WP_BOWCASTER, 1000, 800, 5, 5 }, // (MP 1000 / 750, 5 / 5)
+		{ WP_REPEATER, 50, 1500, 1, 8 }, // (MP 100 / 800, 1 / 15)
+		{ WP_DEMP2, 1000, 1500, 8, 10 }, // (MP 500 / 900, 8 / 6)
+		{ WP_FLECHETTE, 1000, 1200, 8, 8 }, // (MP 700 / 800, 10 / 15)
+		{ WP_ROCKET_LAUNCHER, 2000, 2500, 1, 1 }, // (MP 900 / 1200, 1 / 2)
+		{ WP_THERMAL, 1500, 1500, 1, 1 }, // (MP 800 / 400, 1 / 1)
+		{ WP_CONCUSSION, 1500, 2000, 40, 50 }, // (MP 800 / 1200, 40 / 50)
+		{ WP_Z6_ROTARY_CANNON, 150, 150, 1, 1 }, // (MP 300 / 150, 5 / 5)
+	};
+	static int mpData[WP_NUM_WEAPONS][4];
+	static int saved = 0;
+
+	if (!saved)
+	{
+		for (int w = 0; w < WP_NUM_WEAPONS; w++)
+		{
+			mpData[w][0] = weaponData[w].fireTime;
+			mpData[w][1] = weaponData[w].altFireTime;
+			mpData[w][2] = weaponData[w].energyPerShot;
+			mpData[w][3] = weaponData[w].altEnergyPerShot;
+		}
+		saved = 1;
+	}
+	for (int w = 0; w < WP_NUM_WEAPONS; w++)
+	{
+		weaponData[w].fireTime = mpData[w][0];
+		weaponData[w].altFireTime = mpData[w][1];
+		weaponData[w].energyPerShot = mpData[w][2];
+		weaponData[w].altEnergyPerShot = mpData[w][3];
+	}
+	bg_missionWeaponsSP = sp;
+	if (!sp)
+	{
+		return;
+	}
+	for (int i = 0; i < (int)(sizeof spData / sizeof spData[0]); i++)
+	{
+		weaponData[spData[i].weapon].fireTime = spData[i].fireTime;
+		weaponData[spData[i].weapon].altFireTime = spData[i].altFireTime;
+		weaponData[spData[i].weapon].energyPerShot = spData[i].energyPerShot;
+		weaponData[spData[i].weapon].altEnergyPerShot = spData[i].altEnergyPerShot;
+	}
+}
+
 ammoData_t ammoData[AMMO_MAX] =
 {
 	{

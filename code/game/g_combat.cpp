@@ -45,6 +45,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "Q3_Interface.h"
 #include "g_navigator.h"
 #include "weapons.h"
+#include <vector>
 
 constexpr auto TURN_OFF = 0x00000100;
 extern cvar_t* g_DebugSaberCombat;
@@ -3100,13 +3101,14 @@ static void G_RemoveWeaponsWithLimbs(gentity_t* ent, gentity_t* limb, const int 
 	}
 }
 
+extern qboolean G_RagGripSwingPlace(const gentity_t * ent, vec3_t place); // g_main.cpp
+
 // DH 2026-12-02: a held body that swings is drawn where its ragdoll was put, not where its entity is (g_main.cpp,
 // G_RagGripSwing) - in a swing up to a trunk's length or two from it -, and the game hits and cuts it where the entity
 // is. What is cut off it begins as far from there as the body is drawn from its entity (it was drawn beside the body
 // it came from).
 static void G_HeldBodyToDrawn(const gentity_t* ent, vec3_t point)
 {
-	extern qboolean G_RagGripSwingPlace(const gentity_t * ent, vec3_t place); // g_main.cpp
 	vec3_t place = {};
 	VectorCopy(ent->currentOrigin, place);
 	if (ent->client && G_RagGripSwingPlace(ent, place))
@@ -3152,8 +3154,8 @@ static void G_HeldBodyGripToPiece(gentity_t* ent, gentity_t* piece)
 		return;
 	}
 	// the body is let go, as the grip lets a body go (WP_ForcePowerStop)
-	ent->client->ps.eFlags &= ~(EF_FORCE_GRIPPED | EF_FORCE_GRABBED);
-	ent->s.eFlags &= ~(EF_FORCE_GRIPPED | EF_FORCE_GRABBED);
+	ent->client->ps.eFlags &= ~(EF_FORCE_GRIPPED | EF_FORCE_GRASPED);
+	ent->s.eFlags &= ~(EF_FORCE_GRIPPED | EF_FORCE_GRASPED);
 	ent->s.loopSound = 0;
 	float vel = VectorNormalize(ent->client->ps.velocity);
 	if (vel > 500.0f)
@@ -7774,7 +7776,7 @@ void player_die(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, cons
 			else
 			{
 				if (self->client->ps.eFlags & EF_FORCE_GRIPPED || self->client->ps.eFlags & EF_FORCE_DRAINED || self->
-					client->ps.eFlags & EF_FORCE_GRABBED)
+					client->ps.eFlags & EF_FORCE_GRASPED)
 				{
 					//killed while gripped - no loud scream
 					G_AlertTeam(self, attacker, 512, 32);
@@ -9439,6 +9441,7 @@ static void G_DeathImpulse(gentity_t* targ, const gentity_t* inflictor, const ve
 	g_deathImpulseRagTime[targ->s.number] = level.time + 500; // G_RagDoll starts the ragdoll (it is slower than 400 now)
 }
 
+qboolean G_NPCDownInstead(gentity_t* targ, int mod); // (below, 2026-12-17)
 void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const vec3_t dir, const vec3_t point, int damage, int dflags, int mod, int hit_loc)
 {
 	gclient_t* client = nullptr;
@@ -10936,6 +10939,12 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const 
 			}
 		}
 
+		// (2026-12-17) a mission NPC is knocked down instead of killed, and can be revived (G_NPCDownInstead)
+		if (!already_dead && targ->health <= 0 && targ->NPC && G_NPCDownInstead(targ, mod))
+		{
+			targ->health = 1;
+		}
+
 		if (targ->client)
 		{
 			targ->client->ps.stats[STAT_HEALTH] = targ->health;
@@ -11221,14 +11230,22 @@ G_RadiusDamage
 		dflags |= DAMAGE_NO_KNOCKBACK;
 	}
 
-	// ---------------------------------------------------------
-	// Query entities in radius
-	// ---------------------------------------------------------
+	// Explosions wake nearby map statics and throw blastable props unless knockback is disabled.
+	extern void G_ThingBlast(gentity_t * ent, const vec3_t origin, float points);
+	extern void G_ThingStaticsBlast(const vec3_t origin, float radius);
+	extern qboolean G_ThingBlastable(const gentity_t * ent);
+	const qboolean blast_things = dflags & DAMAGE_NO_KNOCKBACK ? qfalse : qtrue;
+	if (blast_things)
+	{
+		G_ThingStaticsBlast(origin, radius);
+	}
+
 	const int num_listed_entities = gi.EntitiesInBox(mins, maxs, entity_list, MAX_GENTITIES);
+	const std::vector<gentity_t*> entities(entity_list, entity_list + num_listed_entities);
 
 	for (int e = 0; e < num_listed_entities; e++)
 	{
-		gentity_t* ent = entity_list[e];
+		gentity_t* ent = entities[e];
 
 		if (ent == nullptr)
 		{
@@ -11238,7 +11255,8 @@ G_RadiusDamage
 		{
 			continue;
 		}
-		if (ent->takedamage == qfalse)
+		const qboolean thing_only = !ent->takedamage && blast_things && G_ThingBlastable(ent) ? qtrue : qfalse;
+		if (!ent->takedamage && !thing_only)
 		{
 			continue;
 		}
@@ -11306,6 +11324,15 @@ G_RadiusDamage
 			}
 		}
 
+		if (thing_only)
+		{
+			if (CanDamage(ent, origin) == qtrue)
+			{
+				G_ThingBlast(ent, origin, points);
+			}
+			continue;
+		}
+
 		// ---------------------------------------------------------
 		// Apply damage if visible
 		// ---------------------------------------------------------
@@ -11342,6 +11369,10 @@ G_RadiusDamage
 			}
 
 			G_Damage(ent, nullptr, attacker, dir, origin, static_cast<int>(points), dflags, mod);
+			if (blast_things)
+			{
+				G_ThingBlast(ent, origin, points);
+			}
 		}
 	}
 }
@@ -11526,5 +11557,342 @@ void AddNPCBlockPointBonus(const gentity_t* self)
 	if (self->client->ps.saberFatigueChainCount >= MISHAPLEVEL_TEN)
 	{
 		self->client->ps.saberFatigueChainCount = MISHAPLEVEL_LIGHT;
+	}
+}
+/*
+============================================================================
+Mission NPCs knocked down instead of killed (2026-12-17, Jace; MP's downed / revive for players, g_target.c)
+
+The NPCs a mission fails without (escorts, those you defend - the list below, SJE's FL_GODMODE list in NPC_stats.cpp)
+are put down by a lethal hit instead of dying: they lie there at 1 health, enemies leave them, and the player who holds
+USE next to one for 3 s revives it with 40 % of its health. Unhelped for 60 s it dies; revived g_missionReviveMax (3)
+times in its life, the next lethal hit kills it - and the mission fails as before. Drowning, lava, crushers and falls
+still kill. A pulsing symbol is over each one that is down (cg_draw.cpp CG_DrawDownedNPCs).
+g_missionNPCRevive 0: as before.
+============================================================================
+*/
+#define NPC_DOWN_BLEED		60000	// ms down before it dies
+#define NPC_DOWN_REVIVE		3000	// ms of USE held next to it
+#define NPC_DOWN_RANGE		96.0f	// how close the player must be
+
+typedef struct
+{
+	const void* npc;	// the NPC this is for (its NPC_t): the slot's next NPC is not down
+	int downTime;		// level.time it went down, 0 = up
+	int revives;		// times revived in this life
+	int reviveWork;		// ms of USE the player has held next to it
+	int lastWork;		// level.time he last worked on it
+	int nextNote;
+} npcDown_t;
+
+static npcDown_t s_npcDown[MAX_GENTITIES];
+extern cvar_t* com_outcast;
+
+static qboolean G_NPCReviveOn()
+{
+	static cvar_t* revive = nullptr;
+	if (!revive)
+	{
+		revive = gi.cvar("g_missionNPCRevive", "1", CVAR_ARCHIVE);
+	}
+	return revive && revive->integer ? qtrue : qfalse;
+}
+
+static int G_NPCReviveMax()
+{
+	static cvar_t* max = nullptr;
+	if (!max)
+	{
+		max = gi.cvar("g_missionReviveMax", "3", CVAR_ARCHIVE);
+	}
+	return max ? max->integer : 3;
+}
+
+// the NPCs a mission fails without (as SJE's FL_GODMODE list in NPC_stats.cpp)
+qboolean G_NPCIsMissionCritical(const gentity_t* ent)
+{
+	if (!ent || !ent->NPC || !ent->client || !ent->NPC_type || ent->client->playerTeam != TEAM_PLAYER)
+	{
+		return qfalse;
+	}
+	if (!Q_stricmp("rosh_penin_noforce", ent->NPC_type) || !Q_stricmp("chewie", ent->NPC_type)
+		|| !Q_stricmp("chewie2", ent->NPC_type))
+	{
+		return qtrue;
+	}
+	if (com_outcast && com_outcast->integer == 1)
+	{
+		static const char* const outcast[] = {
+			"jan", "jan2", "lando",
+			"prisoner", "prisoner2", "prisoner3", "prisoner4", "prisoner5", "prisoner6", "prisoner7", "prisoner8",
+			"elder", "elder2", "elder3", "elder4", "elder5", "elder6", "elder7", "elder8"
+		};
+		for (const char* name : outcast)
+		{
+			if (!Q_stricmp(name, ent->NPC_type))
+			{
+				return qtrue;
+			}
+		}
+		switch (ent->client->NPC_class)
+		{
+		case CLASS_LANDO:
+		case CLASS_JAN:
+		case CLASS_PRISONER:
+			return qtrue;
+		default:
+			break;
+		}
+	}
+	return qfalse;
+}
+
+// NPC_stats.cpp: SJE made these NPCs FL_GODMODE; with the revive they can be hurt (and put down) instead
+qboolean G_NPCCriticalUsesRevive()
+{
+	return G_NPCReviveOn();
+}
+
+static npcDown_t* G_NPCDownSlot(const gentity_t* ent)
+{
+	if (!ent || ent->s.number <= 0 || ent->s.number >= MAX_GENTITIES || !ent->NPC)
+	{
+		return nullptr;
+	}
+	npcDown_t* d = &s_npcDown[ent->s.number];
+	if (d->npc != ent->NPC)
+	{
+		memset(d, 0, sizeof * d);
+		d->npc = ent->NPC;
+	}
+	return d;
+}
+
+static const char* G_NPCDownName(const gentity_t* ent)
+{
+	return ent->fullName && ent->fullName[0] ? ent->fullName : ent->NPC_type ? ent->NPC_type : "";
+}
+
+static const char* G_NPCDownHim(const gentity_t* ent)
+{
+	return ent->client->NPC_class == CLASS_JAN || ent->NPC_type && !Q_stricmpn(ent->NPC_type, "jan", 3) ? "her" : "him";
+}
+
+// cgame: the level.time this entity went down, 0 = not down
+int G_NPCDownedTime(const int entNum)
+{
+	if (entNum <= 0 || entNum >= MAX_GENTITIES)
+	{
+		return 0;
+	}
+	const gentity_t* ent = &g_entities[entNum];
+	if (!ent->inuse || !ent->NPC || !ent->client || ent->health <= 0 || s_npcDown[entNum].npc != ent->NPC)
+	{
+		return 0;
+	}
+	return s_npcDown[entNum].downTime;
+}
+
+// G_FreeEntity: the slot's next one is not down
+void G_NPCForgetDown(const int entNum)
+{
+	if (entNum > 0 && entNum < MAX_GENTITIES)
+	{
+		memset(&s_npcDown[entNum], 0, sizeof s_npcDown[entNum]);
+	}
+}
+
+// G_Damage, when a hit would kill targ: qtrue = it is down at 1 health instead
+qboolean G_NPCDownInstead(gentity_t* targ, const int mod)
+{
+	if (!G_NPCReviveOn() || !G_NPCIsMissionCritical(targ))
+	{
+		return qfalse;
+	}
+	npcDown_t* d = G_NPCDownSlot(targ);
+	if (!d)
+	{
+		return qfalse;
+	}
+	if (d->downTime)
+	{
+		return qtrue; // already down: damage doesn't finish it
+	}
+	if (G_NPCReviveMax() > 0 && d->revives >= G_NPCReviveMax())
+	{
+		return qfalse; // revived as often as one life allows
+	}
+	switch (mod)
+	{
+	case MOD_WATER:
+	case MOD_SLIME:
+	case MOD_LAVA:
+	case MOD_CRUSH:
+	case MOD_FALLING:
+	case MOD_TRIGGER_HURT:
+		return qfalse;
+	default:
+		break;
+	}
+	d->downTime = level.time;
+	d->reviveWork = 0;
+	d->lastWork = 0;
+	d->nextNote = level.time + 10000;
+	targ->flags |= FL_NOTARGET;
+	targ->enemy = nullptr;
+	for (int i = 1; i < globals.num_entities; i++)
+	{
+		gentity_t* other = &g_entities[i];
+		if (other->inuse && other->NPC && other->enemy == targ)
+		{
+			other->enemy = nullptr; // its attackers leave it
+		}
+	}
+	NPC_SetAnim(targ, SETANIM_BOTH, BOTH_KNOCKDOWN1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+	gi.SendServerCommand(0, "cp \"%s" S_COLOR_RED " is down!\n" S_COLOR_WHITE "Stand next to %s and hold USE to revive.\n\"",
+		G_NPCDownName(targ), G_NPCDownHim(targ));
+	return qtrue;
+}
+
+// NPC_Think: qtrue = it is down and lies there (its AI and scripts rest) until revived or bled out
+qboolean G_NPCDownThink(gentity_t* npc)
+{
+	if (!npc || npc->s.number <= 0 || npc->s.number >= MAX_GENTITIES || !npc->NPC || !npc->client
+		|| s_npcDown[npc->s.number].npc != npc->NPC || !s_npcDown[npc->s.number].downTime)
+	{
+		return qfalse;
+	}
+	npcDown_t* d = &s_npcDown[npc->s.number];
+	if (npc->health <= 0)
+	{
+		d->downTime = 0;
+		npc->flags &= ~FL_NOTARGET;
+		return qfalse;
+	}
+	if (level.time - d->downTime > NPC_DOWN_BLEED)
+	{
+		gi.SendServerCommand(0, "cp \"%s" S_COLOR_RED " was not revived in time.\n\"", G_NPCDownName(npc));
+		d->downTime = 0;
+		d->revives = G_NPCReviveMax() > 0 ? G_NPCReviveMax() : 1000; // (no going down again)
+		npc->flags &= ~(FL_NOTARGET | FL_GODMODE | FL_UNDYING);
+		G_Damage(npc, nullptr, nullptr, nullptr, nullptr, npc->health + 1000, DAMAGE_NO_PROTECTION, MOD_UNKNOWN);
+		return qtrue;
+	}
+	npc->health = 1;
+	npc->client->ps.stats[STAT_HEALTH] = 1;
+	npc->client->ps.velocity[0] = npc->client->ps.velocity[1] = 0;
+	npc->enemy = nullptr;
+	if (npc->client->ps.legsAnim != BOTH_KNOCKDOWN1)
+	{
+		NPC_SetAnim(npc, SETANIM_BOTH, BOTH_KNOCKDOWN1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+	}
+	// held on its last frame (lying) while it is down
+	if (npc->client->ps.legsAnimTimer < 500)
+	{
+		npc->client->ps.legsAnimTimer = 500;
+	}
+	if (npc->client->ps.torsoAnimTimer < 500)
+	{
+		npc->client->ps.torsoAnimTimer = 500;
+	}
+	if (level.time >= d->nextNote && (!d->lastWork || level.time - d->lastWork > 250))
+	{
+		d->nextNote = level.time + 10000;
+		gi.SendServerCommand(0, "cp \"%s" S_COLOR_RED " is down (%i s).\n" S_COLOR_WHITE "Hold USE next to %s to revive.\n\"",
+			G_NPCDownName(npc), (NPC_DOWN_BLEED - (level.time - d->downTime) + 999) / 1000, G_NPCDownHim(npc));
+	}
+	return qtrue;
+}
+
+// ClientThink, the player: holding USE next to a downed mission NPC revives it
+void G_NPCReviveThink(gentity_t* player, usercmd_t* ucmd)
+{
+	if (!player || !player->client || player->health <= 0 || !(ucmd->buttons & BUTTON_USE))
+	{
+		return;
+	}
+	gentity_t* target = nullptr;
+	float best = NPC_DOWN_RANGE;
+	for (int i = 1; i < globals.num_entities; i++)
+	{
+		gentity_t* other = &g_entities[i];
+		if (!G_NPCDownedTime(i))
+		{
+			continue;
+		}
+		const float dist = Distance(player->currentOrigin, other->currentOrigin);
+		if (dist < best)
+		{
+			best = dist;
+			target = other;
+		}
+	}
+	if (!target)
+	{
+		return;
+	}
+	npcDown_t* d = &s_npcDown[target->s.number];
+	const int frame = level.time - d->lastWork;
+	if (!d->lastWork || frame > 250)
+	{
+		d->reviveWork = 0; // (let go: from the start)
+	}
+	else if (frame > 0)
+	{
+		d->reviveWork += frame;
+	}
+	d->lastWork = level.time;
+
+	if (d->reviveWork >= NPC_DOWN_REVIVE)
+	{
+		int health = target->client->ps.stats[STAT_MAX_HEALTH] * 40 / 100 > 0 ? target->client->ps.stats[STAT_MAX_HEALTH] * 40 / 100 : 1;
+		d->downTime = 0;
+		d->reviveWork = 0;
+		d->lastWork = 0;
+		d->revives++;
+		target->flags &= ~FL_NOTARGET;
+		target->health = health;
+		target->client->ps.stats[STAT_HEALTH] = health;
+		NPC_SetAnim(target, SETANIM_BOTH, BOTH_GETUP1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+		if (G_NPCReviveMax() > 0)
+		{
+			gi.SendServerCommand(0, d->revives >= G_NPCReviveMax()
+				? "cp \"%s" S_COLOR_GREEN " revived.\n" S_COLOR_WHITE "Revive %i of %i: the last one.\n\""
+				: "cp \"%s" S_COLOR_GREEN " revived.\n" S_COLOR_WHITE "Revive %i of %i.\n\"",
+				G_NPCDownName(target), d->revives, G_NPCReviveMax());
+		}
+		else
+		{
+			gi.SendServerCommand(0, "cp \"%s" S_COLOR_GREEN " revived.\n\"", G_NPCDownName(target));
+		}
+		return;
+	}
+	// kneeling at it and working on it, as MP's revive: no moving while he does
+	ucmd->forwardmove = 0;
+	ucmd->rightmove = 0;
+	ucmd->upmove = 0;
+	if (player->client->ps.legsAnim != BOTH_CROUCH1IDLE || player->client->ps.legsAnimTimer < 200)
+	{
+		NPC_SetAnim(player, SETANIM_LEGS, BOTH_CROUCH1IDLE, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+		player->client->ps.legsAnimTimer = 300;
+	}
+	if (player->client->ps.torsoAnim != BOTH_CONSOLE1 || player->client->ps.torsoAnimTimer < 200)
+	{
+		NPC_SetAnim(player, SETANIM_TORSO, BOTH_CONSOLE1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+		player->client->ps.torsoAnimTimer = 300;
+	}
+	{
+		static int nextBar;
+		if (level.time >= nextBar || d->reviveWork < 60)
+		{
+			char bar[32] = { 0 };
+			const int filled = d->reviveWork * 20 / NPC_DOWN_REVIVE;
+			for (int i = 0; i < 20; i++)
+			{
+				bar[i] = i < filled ? '|' : '.';
+			}
+			nextBar = level.time + 150;
+			gi.SendServerCommand(0, "cp \"Reviving %s" S_COLOR_WHITE "\n" S_COLOR_GREEN "%s\n\"", G_NPCDownName(target), bar);
+		}
 	}
 }

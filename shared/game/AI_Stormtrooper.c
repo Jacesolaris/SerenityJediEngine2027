@@ -11044,7 +11044,7 @@ static void NPC_BSST_AttackAdvanced(void)
 	}
 }
 
-static qboolean NPC_CanUseAdvancedFighting(void)
+static qboolean NPC_ShouldUseAdvancedFighting(void)
 {
 	// Safety: ensure NPC and enemy exist
 	if (NPCS.NPC == NULL || NPCS.NPC->enemy == NULL)
@@ -11182,7 +11182,7 @@ void NPC_BSST_Default(void)
 		{//have an enemy
 			if (SHR_SPSKILL > 1)
 			{
-				if (NPC_CanUseAdvancedFighting())
+				if (NPC_ShouldUseAdvancedFighting())
 				{
 					TIMER_Set(NPCS.NPC, "advTactics", 2000);
 					NPC_CheckGetNewWeapon();
@@ -11263,7 +11263,7 @@ void NPC_BSST_Default(void)
 		{//have an enemy
 			if (g_npcspskill.integer > 1)
 			{
-				if (NPC_CanUseAdvancedFighting())
+				if (NPC_ShouldUseAdvancedFighting())
 				{
 					TIMER_Set(NPCS.NPC, "advTactics", 2000);
 					NPC_CheckGetNewWeapon();

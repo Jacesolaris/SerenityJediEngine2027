@@ -223,7 +223,12 @@ typedef struct pack_s {
 	int				hashSize;					// hash table size (power of 2)
 	fileInPack_t** hashTable;					// hash table
 	fileInPack_t* buildBuffer;				// buffer with the filenames etc.
+	int				gameData;					// FS_DATA_JKA / FS_DATA_JKO: one game's own data (fs_jkaPaks / fs_jkoPaks), 0 = neither
 } pack_t;
+// (2026-12-11) the original data of the two games (FS_OtherGameSound)
+#define FS_DATA_JKA		1
+#define FS_DATA_JKO		2
+
 
 typedef struct directory_s {
 	char		path[MAX_OSPATH];		// c:\jediacademy\gamedata
@@ -253,6 +258,11 @@ static cvar_t* fs_cdpath;
 static cvar_t* fs_copyfiles;
 static cvar_t* fs_gamedirvar;
 static cvar_t* fs_dirbeforepak; //rww - when building search path, keep directories at top and insert pk3's under them
+static cvar_t* fs_jkaPaks;		// (2026-12-11) the pk3s with Jedi Academy's own data (names without .pk3)
+static cvar_t* fs_jkoPaks;		// (2026-12-11) the pk3s with Jedi Outcast's own data
+static cvar_t* fs_comOutcast;	// com_outcast: set by the game module from the map name (G_InitGame)
+static cvar_t* fs_svOutcast;	// sv_outcast: the server's com_outcast, sent to the clients in the systeminfo
+static qboolean fs_gameDataSet;	// the paks' gameData follows the two lists
 static searchpath_t* fs_searchpaths;
 static int			fs_readCount;			// total bytes read
 static int			fs_loadCount;			// total files read
@@ -1376,6 +1386,124 @@ static bool FS_FileCacheable(const char* const filename)
 	}
 	return strchr(filename, '/') != nullptr;
 }
+/*
+===========
+Jedi Academy and Jedi Outcast sounds (2026-12-11, as SP)
+
+MD has the original data of both games in base: Jedi Academy's assets*.pk3 and Jedi Outcast's 0-assets*.pk3 (and
+MD/r_outcastaddon.pk3). Many sounds have the same path in both games and a different recording
+(sound/chars/kyle/misc/death1.mp3 ...), and the plain search order gave every such name to one of the two games.
+For sound/ and music/ only: when the copy found first is the OTHER game's own and a pk3 further down has the same
+name, that later copy is used: the running game's own, or one of a pk3 of neither game. So the pk3s of neither
+game (MD's) keep winning in both games, as before. fs_jkaPaks / fs_jkoPaks name the two games' pk3s.
+===========
+*/
+
+// the running game is Jedi Outcast: com_outcast 1. The game module sets it from the map name (G_InitGame), so a
+// program with the server in it (a local game, a dedicated server) reads it there; a client of a remote server has
+// the server's value from the systeminfo (sv_outcast, set in SV_SpawnServer) - its own com_outcast is its last
+// local game's
+qboolean FS_OutcastData(void)
+{
+	const cvar_t* mode = com_sv_running && com_sv_running->integer ? fs_comOutcast : fs_svOutcast;
+
+	return mode && mode->integer == 1 ? qtrue : qfalse;
+}
+
+// does the list (names split by spaces, commas or semicolons; ".pk3" may be left out) name this pk3?
+static qboolean FS_PakNamedIn(const char* list, const char* pakBasename)
+{
+	const size_t nameLen = strlen(pakBasename);
+	const char* p = list;
+
+	while (*p)
+	{
+		while (*p == ' ' || *p == ',' || *p == ';')
+		{
+			p++;
+		}
+		const char* word = p;
+		while (*p && *p != ' ' && *p != ',' && *p != ';')
+		{
+			p++;
+		}
+		size_t wordLen = p - word;
+		if (wordLen > 4 && !Q_stricmpn(p - 4, ".pk3", 4))
+		{
+			wordLen -= 4;
+		}
+		if (wordLen && wordLen == nameLen && !Q_stricmpn(word, pakBasename, static_cast<int>(nameLen)))
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+static void FS_SetGameData(void)
+{
+	for (const searchpath_t* search = fs_searchpaths; search; search = search->next)
+	{
+		if (search->pack)
+		{
+			pack_t* pak = search->pack;
+			pak->gameData = FS_PakNamedIn(fs_jkoPaks->string, pak->pakBasename) ? FS_DATA_JKO
+				: FS_PakNamedIn(fs_jkaPaks->string, pak->pakBasename) ? FS_DATA_JKA : 0;
+		}
+	}
+	fs_jkaPaks->modified = qfalse;
+	fs_jkoPaks->modified = qfalse;
+	fs_gameDataSet = qtrue;
+}
+
+static qboolean FS_PakHasFile(const pack_t* pak, const char* filename)
+{
+	const long hash = FS_HashFileName(filename, pak->hashSize);
+
+	for (const fileInPack_t* pakFile = pak->hashTable[hash]; pakFile; pakFile = pakFile->next)
+	{
+		if (!FS_FilenameCompare(pakFile->name, filename))
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+static qboolean FS_IsSoundPath(const char* filename)
+{
+	return (!Q_stricmpn(filename, "sound", 5) || !Q_stricmpn(filename, "music", 5))
+		&& (filename[5] == '/' || filename[5] == '\\') ? qtrue : qfalse;
+}
+
+// qtrue: don't take this copy of a sound from the pk3 in 'hit' - it is the other game's own, and a pk3 further down
+// (of the running game or of neither game; allowed by a pure server) has the same name
+static qboolean FS_OtherGameSound(const searchpath_t* hit, const char* filename)
+{
+	if (!hit->pack || !FS_IsSoundPath(filename))
+	{
+		return qfalse;
+	}
+	if (!fs_gameDataSet || fs_jkaPaks->modified || fs_jkoPaks->modified)
+	{
+		FS_SetGameData();
+	}
+	const int hitData = hit->pack->gameData;
+	if (!hitData || hitData == (FS_OutcastData() ? FS_DATA_JKO : FS_DATA_JKA))
+	{
+		return qfalse;
+	}
+	for (const searchpath_t* later = hit->next; later; later = later->next)
+	{
+		if (later->pack && later->pack->gameData != hitData && FS_PakIsPure(later->pack)
+			&& FS_PakHasFile(later->pack, filename))
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
 
 /*
 ===========
@@ -1470,6 +1598,10 @@ long FS_FOpenFileRead(const char* filename, fileHandle_t* file, qboolean uniqueF
 				do {
 					// case and separator insensitive comparisons
 					if (!FS_FilenameCompare(pakFile->name, filename)) {
+						// the other game's copy of a sound: a pk3 further down has the running game's (or MD's)
+						if (FS_OtherGameSound(search, filename)) {
+							break;
+						}
 						// found it!
 
 						// mark the pak as having been referenced and mark specifics on cgame and ui
@@ -1998,6 +2130,35 @@ Filename are relative to the quake search path
 a null buffer will just return the file length without loading
 ============
 */
+static std::unordered_map<std::string, std::string> fs_virtualFiles; // FS_VirtualFile: name (lower case, '/') -> its bytes
+
+static std::string FS_VirtualName(const char* qpath)
+{
+	std::string name(qpath);
+	for (char& c : name)
+	{
+		c = c == '\\' ? '/' : static_cast<char>(tolower(static_cast<unsigned char>(c)));
+	}
+	return name;
+}
+
+// a file made in memory, read as one of the disk's from now on (the models the client game makes of the map's big crates
+// of brushes, cg_mapcrates.c - DH 2026-12-12); 'data' NULL: that one is gone; 'qpath' NULL: all are
+void FS_VirtualFile(const char* qpath, const void* data, const int len)
+{
+	if (!qpath)
+	{
+		fs_virtualFiles.clear();
+		return;
+	}
+	if (!data || len < 0)
+	{
+		fs_virtualFiles.erase(FS_VirtualName(qpath));
+		return;
+	}
+	fs_virtualFiles[FS_VirtualName(qpath)].assign(static_cast<const char*>(data), len);
+}
+
 long FS_ReadFile(const char* qpath, void** buffer) {
 	PROFILE_ZONE("Load: file read (FS_ReadFile)");
 	fileHandle_t	h = 0;
@@ -2008,6 +2169,21 @@ long FS_ReadFile(const char* qpath, void** buffer) {
 
 	if (!qpath || !qpath[0]) {
 		Com_Error(ERR_FATAL, "FS_ReadFile with empty name\n");
+	}
+
+	// one made in memory (FS_VirtualFile)
+	if (!fs_virtualFiles.empty()) {
+		const auto it = fs_virtualFiles.find(FS_VirtualName(qpath));
+		if (it != fs_virtualFiles.end()) {
+			len = static_cast<long>(it->second.size());
+			if (buffer) {
+				const auto virtual_buf = static_cast<byte*>(Z_Malloc(len + 1, TAG_FILESYS, qfalse));
+				memcpy(virtual_buf, it->second.data(), len);
+				virtual_buf[len] = '\0';
+				*buffer = virtual_buf;
+			}
+			return len;
+		}
 	}
 
 	byte* buf = nullptr;	// quiet compiler warning
@@ -2981,6 +3157,11 @@ static void FS_Which_f(void) {
 				do {
 					// case and separator insensitive comparisons
 					if (!FS_FilenameCompare(pakFile->name, filename)) {
+						// same rule as FS_FOpenFileRead
+						if (FS_OtherGameSound(search, filename)) {
+							Com_Printf("File \"%s\": the copy in \"%s\" is the other game's, skipped\n", filename, pak->pakFilename);
+							break;
+						}
 						// found it!
 						Com_Printf("File \"%s\" found in \"%s\"\n", filename, pak->pakFilename);
 						return;
@@ -3409,6 +3590,13 @@ static void FS_Startup(const char* gameName)
 	fs_gamedirvar = Cvar_Get("fs_game", "SerenityJediEngine2027", CVAR_INIT | CVAR_SYSTEMINFO, "Mod directory");
 
 	fs_dirbeforepak = Cvar_Get("fs_dirbeforepak", "0", CVAR_INIT | CVAR_PROTECTED, "Prioritize directories before paks if not pure");
+	// (2026-12-11) which pk3s hold each original game's own data: for a sound in both games the running game's copy is used
+	fs_jkaPaks = Cvar_Get("fs_jkaPaks", "assets0 assets1 assets2 assets3", 0, "Pk3s with Jedi Academy's own data (sounds)");
+	fs_jkoPaks = Cvar_Get("fs_jkoPaks", "0-assets0 0-assets1 0-assets2 0-assets5 r_outcastaddon", 0, "Pk3s with Jedi Outcast's own data (sounds)");
+	fs_comOutcast = Cvar_Get("com_outcast", "0", CVAR_ARCHIVE);
+	fs_svOutcast = Cvar_Get("sv_outcast", "0", CVAR_SYSTEMINFO | CVAR_ROM, "The server's com_outcast (1: a Jedi Outcast map), sent to the clients");
+	fs_gameDataSet = qfalse;
+
 
 	// add search path elements in reverse priority order (lowest priority first)
 	if (fs_cdpath->string[0]) {

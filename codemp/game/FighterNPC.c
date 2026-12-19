@@ -54,6 +54,8 @@ extern vmCvar_t g_fighterTurnScale;
 #define FIGHTER_ARCADE_TURN_BANK	0.6f	// part of the roll limit the ship banks into a full rate turn
 #define FIGHTER_ARCADE_ACCEL_SCALE	2.0f	// throttle response (speeding up, slowing down) x acceleration
 #define FIGHTER_ARCADE_TURBO_ACCEL	4.0f	// boost kick x acceleration (the old: 2)
+extern qboolean BG_VehicleModern(const Vehicle_t* p_veh);
+#define FIGHTER_MODERN_BOOST_EASE	2.0f
 
 //this stuff has got to be predicted, so..
 qboolean BG_FighterUpdate(Vehicle_t* p_veh, const usercmd_t* pUcmd, vec3_t trMins, vec3_t trMaxs, const float gravity,
@@ -204,6 +206,12 @@ static qboolean FighterArcade(const Vehicle_t* p_veh)
 		&& p_veh->m_pVehicleInfo->type == VH_FIGHTER
 		&& p_veh->m_pPilot
 		&& p_veh->m_pPilot->s.number < MAX_CLIENTS);
+}
+
+float BG_FighterArcadeTurnRate(const Vehicle_t* p_veh)
+{
+	return FighterArcade(p_veh) ? p_veh->m_pVehicleInfo->turningSpeed * g_fighterTurnScale.value
+		* FIGHTER_ARCADE_TURN_FACTOR : 0.0f;
 }
 
 // (2026-10-13) seconds this vehicle frame stands for (m_fTimeModifier is frametime x 60)
@@ -765,7 +773,20 @@ static void ProcessMoveCommands(Vehicle_t* p_veh)
 	//STRAFING==============================================================================
 #endif
 
-	if (parent_ps->speed > speedMax)
+	if (parent_ps->speed > speedMax && arcade && BG_VehicleModern(p_veh) && curTime >= p_veh->m_iTurboTime)
+	{
+		float ease = p_veh->m_pVehicleInfo->acceleration * p_veh->m_fTimeModifier * FIGHTER_MODERN_BOOST_EASE;
+		if (p_veh->m_ucmd.forwardmove > 0)
+		{
+			ease += speedInc;
+		}
+		parent_ps->speed -= ease;
+		if (parent_ps->speed < speedMax)
+		{
+			parent_ps->speed = speedMax;
+		}
+	}
+	else if (parent_ps->speed > speedMax)
 	{
 		parent_ps->speed = speedMax;
 	}

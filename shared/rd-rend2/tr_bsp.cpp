@@ -44,6 +44,8 @@ void RE_LoadWorldMap( const char *name );
 
 */
 
+qboolean R_WorldSurfaceApart(int surface); // tr_world.cpp: a surface of a crate the game may hide - joined with none
+
 static	world_t		s_worldData;
 static	byte* fileBase;
 
@@ -3704,6 +3706,9 @@ static void R_MergeLeafSurfaces(world_t* worldData)
 				continue;
 			}
 
+			if (R_WorldSurfaceApart(surfNum1))
+				continue; // (a crate of the map that may become a thing: hidden on its own - tr_world.cpp)
+
 			shader1 = surf1->shader;
 
 			if (shader1->isSky)
@@ -3744,6 +3749,9 @@ static void R_MergeLeafSurfaces(world_t* worldData)
 				if ((*surf2->data != SF_GRID) &&
 					(*surf2->data != SF_TRIANGLES) &&
 					(*surf2->data != SF_FACE))
+					continue;
+
+				if (R_WorldSurfaceApart(surfNum2))
 					continue;
 
 				shader2 = surf2->shader;

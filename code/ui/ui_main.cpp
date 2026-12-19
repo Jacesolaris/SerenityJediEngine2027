@@ -612,6 +612,8 @@ int Key_GetCatcher();
 
 constexpr auto UI_FPS_FRAMES = 4;
 
+extern void SE_CheckForLanguageUpdates();
+
 void _UI_Refresh(const int realtime)
 {
 	static int index;
@@ -624,7 +626,6 @@ void _UI_Refresh(const int realtime)
 		return;
 	}
 
-	extern void SE_CheckForLanguageUpdates();
 	SE_CheckForLanguageUpdates();
 
 	if (Menus_AnyFullScreenVisible())
@@ -3973,7 +3974,7 @@ void UI_LoadMenus(const char* menuFile, const qboolean reset)
 	Com_Printf("--------------------- Client Initialization ---------------------\n");
 	Com_Printf("-----------------------------------------------------------------\n");
 	Com_Printf("---------- Genuine SerenityJediEngine-(Solaris Edition)SP--------\n");
-	Com_Printf("---------------------Build date 15/12/2026-----------------------\n"); // build date
+	Com_Printf("---------------------Build date 19/12/2026-----------------------\n"); // build date
 	Com_Printf("---------------------------Build 01------------------------------\n");
 	Com_Printf("-----------------------------------------------------------------\n");
 	Com_Printf("------------------------LightSaber-------------------------------\n");

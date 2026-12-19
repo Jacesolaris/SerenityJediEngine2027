@@ -231,7 +231,7 @@ void DEMP2_AltDetonate(gentity_t* ent)
 static void WP_DEMP2_AltFire(gentity_t* ent)
 //---------------------------------------------------------
 {
-	int damage = weaponData[WP_REPEATER].altDamage;
+	int damage = weaponData[WP_DEMP2].altDamage; // (read the REPEATER's; nothing reads the missile's own number: the blast deals the alt damage itself, DEMP2_AltRadiusDamage)
 	vec3_t start = {};
 	trace_t tr;
 

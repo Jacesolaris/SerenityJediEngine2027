@@ -34,6 +34,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 /// /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////// ///
 
 #include "g_local.h"
+#include "g_things.h"
 extern float BG_WaterDeathFrame(const playerState_t* ps, const animation_t* anims);	// bg_panimate.c
 #include "bg_saga.h"
 #include "g_pazaak.h"
@@ -89,6 +90,7 @@ extern qboolean PM_SaberInTransitionAny(int move);
 extern qboolean PM_SaberInMassiveBounce(const int anim);
 extern qboolean PM_Saberinstab(int move);
 extern float manual_npc_saberblocking(const gentity_t* defender);
+extern qboolean WP_NPCCinematicNoBlock(const gentity_t* ent);
 extern float Manual_NPCKickAbsorbing(const gentity_t* defender);
 extern qboolean PM_WalkingAnim(int anim);
 extern qboolean PM_RunningAnim(int anim);
@@ -158,6 +160,8 @@ gentity_t* G_ViewEntityController(const gentity_t* self)
 	return NULL;
 }
 
+void G_ViewEntityGhostEnd(gentity_t* self);
+
 qboolean G_ClearViewEntity(gentity_t* ent)
 {
 	if (!ent || !ent->client || !ent->client->ps.viewEntity)
@@ -192,7 +196,105 @@ qboolean G_ClearViewEntity(gentity_t* ent)
 		VectorCopy(ent->client->viewEntityAngles, ent->client->ps.viewangles);
 	}
 	ent->client->ps.viewEntity = 0;
+	G_ViewEntityGhostEnd(ent); // (2026-12-17: solid again when nobody stands in him)
 	return qtrue;
+}
+
+
+/*
+-------------------------
+The body of a player who steers an NPC (Jace 2026-12-17, doom_comm: the one who pressed the droid button stood frozen in
+front of it, the others could not reach the button). While he steers it his body stands a step back from where he
+stood (if the floor behind him is free), other players and NPCs walk through it and the use key reaches past it
+(CONTENTS_CORPSE: shots still hit it, g_utils.c TryUse), and it is cloaked so they see it is not there for them. When
+he leaves the NPC it is solid again as soon as nobody stands in it; the cloak goes if it was ours.
+-------------------------
+*/
+extern void Jedi_Decloak(gentity_t* self);
+
+static void G_ViewEntityGhostKeep(gentity_t* self)
+{
+	gclient_t* cl = self->client;
+
+	if (!cl->viewEntityGhost || self->health <= 0)
+	{
+		return;
+	}
+	self->r.contents = CONTENTS_CORPSE;
+	if (cl->viewEntityGhostCloak)
+	{
+		cl->ps.powerups[PW_CLOAKED] = level.time + 1000; // (kept up every frame)
+	}
+}
+
+static void G_ViewEntityGhostStart(gentity_t* self)
+{
+	gclient_t* cl = self->client;
+	vec3_t yaw = { 0 }, fwd = { 0 }, dest = { 0 };
+	trace_t tr;
+
+	if (self->health <= 0)
+	{
+		return;
+	}
+	// a step back from where he stood (the button, the console)
+	yaw[YAW] = cl->ps.viewangles[YAW];
+	AngleVectors(yaw, fwd, NULL, NULL);
+	VectorMA(cl->ps.origin, -48.0f, fwd, dest);
+	trap->Trace(&tr, cl->ps.origin, self->r.mins, self->r.maxs, dest, self->s.number, MASK_PLAYERSOLID, qfalse, 0, 0);
+	if (!tr.startsolid && !tr.allsolid && tr.fraction > 0.25f)
+	{
+		VectorCopy(tr.endpos, cl->ps.origin);
+		G_SetOrigin(self, tr.endpos);
+		trap->LinkEntity((sharedEntity_t*)self);
+	}
+	if (!cl->viewEntityGhost)
+	{
+		cl->viewEntityGhostCloak = cl->ps.powerups[PW_CLOAKED] ? qfalse : qtrue;
+	}
+	cl->viewEntityGhost = qtrue;
+	G_ViewEntityGhostKeep(self);
+}
+
+// he has left the NPC: solid again once nobody stands in him (every frame until then, ClientThink_real)
+void G_ViewEntityGhostEnd(gentity_t* self)
+{
+	gclient_t* cl = self->client;
+
+	if (!cl || !cl->viewEntityGhost || cl->ps.viewEntity)
+	{
+		return;
+	}
+	if (cl->viewEntityGhostCloak)
+	{
+		cl->viewEntityGhostCloak = qfalse;
+		cl->ps.powerups[PW_CLOAKED] = 0;
+		Jedi_Decloak(self);
+	}
+	if (self->health <= 0)
+	{
+		cl->viewEntityGhost = qfalse;
+		return;
+	}
+	{
+		static int touch[MAX_GENTITIES]; // static: 16 KB off the stack (game code runs on one thread)
+		const int num = trap->EntitiesInBox(self->r.absmin, self->r.absmax, touch, MAX_GENTITIES);
+
+		for (int i = 0; i < num; i++)
+		{
+			const gentity_t* other = &g_entities[touch[i]];
+
+			if (other != self && other->inuse && other->client && other->health > 0 && other->r.contents & CONTENTS_BODY)
+			{
+				return; // somebody stands in him: not yet
+			}
+		}
+	}
+	cl->viewEntityGhost = qfalse;
+	if (!cl->solidHack)
+	{
+		self->r.contents = CONTENTS_BODY;
+	}
 }
 
 void G_SetViewEntity(gentity_t* self, gentity_t* viewEntity)
@@ -235,6 +337,10 @@ void G_SetViewEntity(gentity_t* self, gentity_t* viewEntity)
 			self->client->ps.delta_angles[i] = viewEntity->client->ps.delta_angles[i];
 		}
 	}
+	if (viewEntity->client)
+	{
+		G_ViewEntityGhostStart(self); // (2026-12-17: his body a step back, walk-through and cloaked)
+	}
 	trap->SendServerCommand(self - g_entities, "cps \"@SP_INGAME_EXIT_VIEW\""); // (SP's hint: Press 'JUMP' to exit.)
 }
 
@@ -270,6 +376,7 @@ static void G_ViewEntityThink(gentity_t* ent, usercmd_t* ucmd)
 	qboolean leave = qfalse;
 
 	client->viewEntityCmd = *ucmd;
+	G_ViewEntityGhostKeep(ent);
 
 	if (!controlled || !controlled->inuse || ent->health <= 0 || client->ps.pm_type == PM_SPECTATOR
 		|| client->sess.sessionTeam == TEAM_SPECTATOR || controlled->client && controlled->health <= 0)
@@ -492,7 +599,8 @@ static void P_WorldEffects(gentity_t* ent)
 
 	const int waterlevel = ent->waterlevel;
 
-	const qboolean envirosuit = ent->client->ps.powerups[PW_BATTLESUIT] > level.time;
+	// (not in a mission: there the suit is only the mark of a shield pickup, and SP has none - g_combat.c G_Damage)
+	const qboolean envirosuit = ent->client->ps.powerups[PW_BATTLESUIT] > level.time && level.gametype != GT_SINGLE_PLAYER;
 
 	//
 	// check for drowning
@@ -597,14 +705,12 @@ static void P_WorldEffects(gentity_t* ent)
 		}
 	}
 
-	if (ent->s.eType == ET_NPC)
-	{	// (2026-12-14) an NPC gets the water part above only (G_NPCWorldEffects); its weather damage is done in
-		// G_RunFrame, and poison, stun and space stay as they were for NPCs
-		return;
+	// Acid rain / lava weather damage is handled in G_RunFrame for NPCs; poison, stun, bleeding and space apply to them
+	// here as well, matching SP's NPC world effects.
+	if (ent->s.eType != ET_NPC)
+	{
+		G_WeatherDamageCheck(ent);
 	}
-
-	// acid rain / lava weather damage: G_RunWeatherDamage (once per frame for clients and NPCs)
-	G_WeatherDamageCheck(ent);
 
 	// Poisoned?
 	if (ent->client->poisonDamage && ent->client->tempSpectate < level.time && ent->client->poisonTime < level.time)
@@ -715,9 +821,8 @@ static void P_WorldEffects(gentity_t* ent)
 	}
 }
 
-// (2026-12-14) NPCs never come to ClientEndFrame, so in MP an NPC never ran out of air: one pushed into deep water
-// stayed alive down there (DH). As SP (its ClientThink runs P_WorldEffects for every NPC), once a frame from
-// G_RunFrame: drowning, and lava / slime they are in. Not vehicles (no breath, their own damage rules).
+// NPCs do not reach ClientEndFrame, so run their world effects once per frame: drowning, lava/slime, poison, stun,
+// bleeding, and space. Vehicles retain their own damage rules.
 void G_NPCWorldEffects(gentity_t* ent)
 {
 	if (ent->client && ent->client->NPC_class != CLASS_VEHICLE)
@@ -1134,6 +1239,17 @@ void Client_CheckImpactBBrush(gentity_t* self, gentity_t* other)
 		self->client->sess.sessionTeam == TEAM_SPECTATOR)
 	{
 		//hmm.. let's not let spectators ram into breakables.
+		return;
+	}
+
+	if (level.gametype == GT_SINGLE_PLAYER)
+	{
+		// Missions, as SP (g_active.cpp DoImpact, the one the NPCs use here): a player breaks something by landing
+		// on it or flying into it only with a hard impact - speed / 5 has to reach 100, twice as easy against glass,
+		// grates and thin brushes - and the damage is small (speed 500: 2). MP's rule below takes every breakable
+		// brush of 10 health or less for fragile and breaks it at a touch after 100 ms in the air: a crate blew up
+		// when jumped on (DH 2026-12-13). No harm to himself from it, MP's own falling damage does that.
+		DoImpact(self, other, qfalse);
 		return;
 	}
 
@@ -1732,6 +1848,7 @@ static void ClientTimerActions(gentity_t* ent, const int msec)
 		   PASSIVE HEALING / ARMOR REGEN (non-bots only)
 		--------------------------------------------------------- */
 		if (!(ent->r.svFlags & SVF_BOT) &&
+			ent->health > 0 && !(ent->client->ps.eFlags & EF_DEAD) && ent->client->ps.pm_type != PM_DEAD &&
 			!PM_SaberInAttack(ent->client->ps.saberMove) &&
 			!((ent->client->ps.ManualBlockingFlags & (1 << MBF_HOLDINGBLOCK)) != 0) &&
 			!ent->client->poisonTime &&
@@ -1957,14 +2074,6 @@ void G_CheapWeaponFire(const int entNum, const int ev)
 	{
 	case EV_FIRE_WEAPON:
 	{
-#ifndef FINAL_BUILD
-		if (fired)
-		{
-			gi.Printf("DOUBLE EV_FIRE_WEAPON AND-OR EV_ALT_FIRE!!\n");
-		}
-		fired = qtrue;
-#endif
-
 		gentity_t* shooter = ent; // ent is the shooter in MP ClientEvents
 
 		// Shooter cannot fire while in reload anim
@@ -2091,6 +2200,8 @@ but any server game effects are handled here
 ================
 */
 
+extern void G_LimbFeet(const gentity_t * ent); // g_combat.c
+
 static void ClientEvents(gentity_t* ent, int old_event_sequence)
 {
 	// ------------------------------------------------------------
@@ -2107,7 +2218,6 @@ static void ClientEvents(gentity_t* ent, int old_event_sequence)
 	{
 		// DH 2026-12-03 (as single player, MD9 PR #27): someone who runs kicks the cut-off body parts at his feet along
 		// (g_limbPhysics)
-		extern void G_LimbFeet(const gentity_t * ent); // g_combat.c
 		G_LimbFeet(ent);
 	}
 
@@ -2737,8 +2847,8 @@ static void G_CheckClientIdleSabers(gentity_t* ent, usercmd_t* ucmd)
 		|| !PM_StandingAnim(ent->client->ps.legsAnim)
 		|| ent->health + ent->client->ps.stats[STAT_ARMOR] != ent->client->idleHealth
 		|| VectorLength(viewChange) > 10
-		|| ent->client->ps.legsTimer > 0
-		|| ent->client->ps.torsoTimer > 0
+		|| ent->client->ps.legsTimer != 0 // (2026-12-17) as SP: -1 too - no idle anim over a script's held anim
+		|| ent->client->ps.torsoTimer != 0
 		|| ent->client->ps.weaponTime > 0
 		|| ent->client->ps.weaponstate == WEAPON_CHARGING
 		|| ent->client->ps.weaponstate == WEAPON_CHARGING_ALT
@@ -3141,8 +3251,8 @@ static void G_CheckClientIdleGuns(gentity_t* ent, usercmd_t* ucmd)
 		|| !PM_StandingAnim(ent->client->ps.legsAnim)
 		|| ent->health + ent->client->ps.stats[STAT_ARMOR] != ent->client->idleHealth
 		|| VectorLength(viewChange) > 10
-		|| ent->client->ps.legsTimer > 0
-		|| ent->client->ps.torsoTimer > 0
+		|| ent->client->ps.legsTimer != 0 // (2026-12-17, MD9 5634172) as SP: -1 too - no idle anim over a script's held anim
+		|| ent->client->ps.torsoTimer != 0
 		|| ent->client->ps.weaponTime > 0
 		|| ent->client->ps.weaponstate == WEAPON_CHARGING
 		|| ent->client->ps.weaponstate == WEAPON_CHARGING_ALT
@@ -5711,6 +5821,108 @@ static int G_SaberLockBaseStrength(const gentity_t* ent)
 	return strength;
 }
 
+static qboolean G_SprintCharacter(const gentity_t* ent, const int npcClass, const int botClass)
+{
+	if (ent->s.eType == ET_NPC || ent->NPC)
+	{
+		return ent->client->NPC_class == npcClass ? qtrue : qfalse;
+	}
+	return botClass != BCLASS_NONE && ent->client->pers.botclass == botClass ? qtrue : qfalse;
+}
+
+#define ALLY_CALLOUT_RANGE 1024.0f
+#define ALLY_CALLOUT_TIME 5000
+static int allyCalloutTime[MAX_CLIENTS];
+
+static gentity_t* G_AllyCalloutFriend(const gentity_t* caller)
+{
+	gentity_t* nearest = NULL;
+	float nearestDist = ALLY_CALLOUT_RANGE * ALLY_CALLOUT_RANGE;
+
+	for (int i = MAX_CLIENTS; i < level.num_entities; i++)
+	{
+		gentity_t* ally = &g_entities[i];
+		if (!ally->inuse || !ally->NPC || !ally->client || ally->health <= 0
+			|| ally->client->NPC_class == CLASS_VEHICLE
+			|| ally->client->playerTeam != caller->client->playerTeam)
+		{
+			continue;
+		}
+		const float dist = DistanceSquared(ally->r.currentOrigin, caller->r.currentOrigin);
+		if (dist <= nearestDist)
+		{
+			nearest = ally;
+			nearestDist = dist;
+		}
+	}
+	return nearest;
+}
+
+static void G_AllyCallout(gentity_t* caller)
+{
+	trace_t tr;
+	vec3_t eyes, forward, end;
+	const int callerNum = caller->s.number;
+
+	if (!g_allowattackorder.integer
+		|| (allyCalloutTime[callerNum] > level.time && allyCalloutTime[callerNum] - level.time <= ALLY_CALLOUT_TIME))
+	{
+		return;
+	}
+	gentity_t* ourFriend = G_AllyCalloutFriend(caller);
+	if (!ourFriend)
+	{
+		return;
+	}
+
+	VectorCopy(caller->r.currentOrigin, eyes);
+	eyes[2] += 20.0f;
+	AngleVectors(caller->client->ps.viewangles, forward, NULL, NULL);
+	VectorMA(eyes, 16384, forward, end);
+	trap->Trace(&tr, eyes, vec3_origin, vec3_origin, end, callerNum, MASK_SHOT, qfalse, 0, 0);
+	if (tr.fraction >= 1.0f || tr.entityNum < 0 || tr.entityNum >= ENTITYNUM_WORLD)
+	{
+		return;
+	}
+	gentity_t* tracedEnemy = &g_entities[tr.entityNum];
+	if (!tracedEnemy->client || (tracedEnemy->s.eType != ET_PLAYER && tracedEnemy->s.eType != ET_NPC)
+		|| tracedEnemy->health <= 0 || tracedEnemy->client->playerTeam == ourFriend->client->playerTeam)
+	{
+		return;
+	}
+
+	G_SetEnemy(ourFriend, tracedEnemy);
+	const int commandAnim = BG_HasAnimation(caller->localAnimIndex, BOTH_ATTACK_COMMAND_GALEN)
+		? BOTH_ATTACK_COMMAND_GALEN : BOTH_ATTACK_COMMAND;
+	G_SetAnim(caller, NULL, SETANIM_TORSO, commandAnim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD, 0);
+
+	int callout;
+	if (Distance(ourFriend->r.currentOrigin, tracedEnemy->r.currentOrigin) >= 512)
+	{
+		callout = Q_irand(EV_CHASE1, EV_CHASE3);
+	}
+	else
+	{
+		vec3_t dir, friendFwd;
+		const vec3_t friendYaw = { 0.0f, ourFriend->client->ps.viewangles[YAW], 0.0f };
+		VectorSubtract(tracedEnemy->r.currentOrigin, ourFriend->r.currentOrigin, dir);
+		dir[2] = 0.0f;
+		VectorNormalize(dir);
+		AngleVectors(friendYaw, friendFwd, NULL, NULL);
+		callout = DotProduct(friendFwd, dir) >= 0.2f ? Q_irand(EV_ANGER1, EV_ANGER3) : Q_irand(EV_LOOK1, EV_LOOK2);
+	}
+	G_AddEvent(caller, callout, 0);
+	const int ackAnim = BG_HasAnimation(ourFriend->localAnimIndex, BOTH_ORDER_RECIVED_GALEN)
+		? BOTH_ORDER_RECIVED_GALEN : BOTH_ORDER_RECIVED;
+	G_SetAnim(ourFriend, NULL, SETANIM_TORSO, ackAnim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD, 0);
+	trap->SendServerCommand(callerNum, va("allymark %d %d", tracedEnemy->s.number, ALLY_CALLOUT_TIME));
+	allyCalloutTime[callerNum] = level.time + ALLY_CALLOUT_TIME;
+}
+
+extern qboolean G_MissionStoryGear(void);
+extern void G_AdjustAnglesForBFKick(gentity_t * self);
+extern void G_UseHint(gentity_t * ent);
+
 static void ClientThink_real(gentity_t* ent)
 {
 	if (!ent || !ent->client)
@@ -5759,7 +5971,6 @@ static void ClientThink_real(gentity_t* ent)
 	{
 		// Missions, g_missionStoryGear 1: a script locked his weapons (SET_LOCK_PLAYER_WEAPONS, g_ICARUScb.c) - as SP's
 		// cgame (CG_NextWeapon_f ...), no weapon change: he keeps the one in hand
-		extern qboolean G_MissionStoryGear(void);
 		if (G_MissionStoryGear())
 		{
 			ucmd->weapon = client->ps.weapon;
@@ -5816,6 +6027,10 @@ static void ClientThink_real(gentity_t* ent)
 	else if (client->ps.viewEntity)
 	{
 		G_ViewEntityThink(ent, ucmd);
+	}
+	if (!isNPC && client->viewEntityGhost && !client->ps.viewEntity)
+	{
+		G_ViewEntityGhostEnd(ent); // (left the NPC: solid again once nobody stands in him)
 	}
 	else if (client->viewEntityKeysHeld)
 	{
@@ -6027,6 +6242,19 @@ static void ClientThink_real(gentity_t* ent)
 		client->ps.fd.saberDrawAnimLevel = SS_DUAL;
 	}
 
+	if (client && ent->s.eType == ET_NPC && client->ps.eFlags2 & EF2_SCEPTER)
+	{
+		const int scepterLoop = G_SoundIndex("sound/weapons/scepter/loop.wav");
+		if (client->ps.torsoAnim == BOTH_SCEPTER_HOLD && ent->health > 0)
+		{
+			client->ps.loopSound = scepterLoop;
+		}
+		else if (client->ps.loopSound == scepterLoop)
+		{
+			client->ps.loopSound = 0;
+		}
+	}
+
 	// SS_BLASTER is Kyle Katarn's style only (DH 2026-10-24): anyone else is moved off it every frame, however he got it
 	// (bot style pick, NPC file, give all, setforceall); G_ValidSaberStyle refuses it too
 	if (client && (client->ps.fd.saberAnimLevel == SS_BLASTER || client->ps.fd.saber_anim_levelBase == SS_BLASTER)
@@ -6090,7 +6318,10 @@ static void ClientThink_real(gentity_t* ent)
 			if (!skippingCutscene && cine_pressed)
 			{
 				G_CameraSkip(ent);
-				skippingCutscene = qtrue;
+				// (2026-12-12: not if its skip script turned the camera off at once - ICam_Disable has cleared it; set
+				// again here it stayed on, and the next cutscene's key did nothing: t2_dpred's intro_skip, then the
+				// docking bay's 22 s could not be skipped)
+				skippingCutscene = in_camera;
 				return;
 			}
 			G_CameraSkipThink();
@@ -6627,19 +6858,23 @@ static void ClientThink_real(gentity_t* ent)
 				BG_SprintAnim(ent->client->ps.legsAnim) == qtrue ||
 				BG_WeaponSprintAnim(ent->client->ps.legsAnim) == qtrue))
 		{
+			const qboolean sprintVader = G_SprintCharacter(ent, CLASS_VADER, BCLASS_VADER);
+			const qboolean sprintYoda = G_SprintCharacter(ent, CLASS_YODA, BCLASS_YODA);
+			const qboolean sprintDroid = G_SprintCharacter(ent, CLASS_PROTOCOL, BCLASS_PROTOCOL)
+				|| G_SprintCharacter(ent, CLASS_GONK, BCLASS_GONK);
+
 			// Saber sprint
 			if ((ent->client->ps.PlayerEffectFlags & (1 << PEF_SPRINTING)) != 0)
 			{
 				if (!(ent->r.svFlags & SVF_BOT))
 				{
-					if (client->NPC_class == CLASS_VADER) sprintMul *= 1.15f;
-					else if (client->NPC_class != CLASS_YODA && BG_ModelSprintScale(client->modelname) > 0.0f)
+					if (sprintVader) sprintMul *= 1.15f;
+					else if (sprintDroid) sprintMul *= 1.10f;
+					else if (sprintYoda) sprintMul *= 1.65f;
+					else if (BG_ModelSprintScale(client->modelname) > 0.0f)
 					{
-						sprintMul *= BG_ModelSprintScale(client->modelname); // SJE 2026-12-03: Vader / Yoda models (MD9), as SP
+						sprintMul *= BG_ModelSprintScale(client->modelname);
 					}
-					else if (client->NPC_class == CLASS_PROTOCOL) sprintMul *= 1.10f;
-					else if (client->NPC_class == CLASS_GONK) sprintMul *= 1.10f;
-					else if (client->NPC_class == CLASS_YODA) sprintMul *= 1.65f;
 					else sprintMul *= 1.60f;
 				}
 			}
@@ -6649,10 +6884,9 @@ static void ClientThink_real(gentity_t* ent)
 			{
 				if (!(ent->r.svFlags & SVF_BOT))
 				{
-					if (client->NPC_class == CLASS_VADER) sprintMul *= 1.10f;
-					else if (client->NPC_class == CLASS_PROTOCOL) sprintMul *= 1.10f;
-					else if (client->NPC_class == CLASS_GONK) sprintMul *= 1.10f;
-					else if (client->NPC_class == CLASS_YODA) sprintMul *= 1.60f;
+					if (sprintVader) sprintMul *= 1.10f;
+					else if (sprintDroid) sprintMul *= 1.10f;
+					else if (sprintYoda) sprintMul *= 1.60f;
 					else sprintMul *= 1.50f;
 				}
 			}
@@ -7177,6 +7411,21 @@ static void ClientThink_real(gentity_t* ent)
 	else
 	{
 		client->ps.ManualBlockingFlags &= ~(1 << MBF_MELEEDODGE);
+	}
+
+	// Keep the NPC auto-block flag synchronized each frame; never enable it during a cutscene.
+	if (ent->s.eType == ET_NPC && ent->NPC && !(ent->r.svFlags & SVF_BOT) && !G_ControlledByPlayer(ent))
+	{
+		if (!WP_NPCCinematicNoBlock(ent) && manual_npc_saberblocking(ent))
+		{
+			client->ps.ManualBlockingFlags |= 1 << MBF_NPCBLOCKING;
+			client->ps.userInt3 |= 1 << FLAG_NPCBLOCKING;
+		}
+		else
+		{
+			client->ps.ManualBlockingFlags &= ~(1 << MBF_NPCBLOCKING);
+			client->ps.userInt3 &= ~(1 << FLAG_NPCBLOCKING);
+		}
 	}
 
 	if (ent->r.svFlags & SVF_BOT &&
@@ -7978,6 +8227,11 @@ static void ClientThink_real(gentity_t* ent)
 	pmove.baseEnt = (bgEntity_t*)g_entities;
 	pmove.entSize = sizeof(gentity_t);
 
+	// Turn toward the targets during the front-and-back multi-kick.
+	{
+		G_AdjustAnglesForBFKick(ent);
+	}
+
 	if (ent->client->ps.saberLockTime > level.time)
 	{
 		gentity_t* blockOpp = &g_entities[ent->client->ps.saberLockEnemy];
@@ -8131,11 +8385,15 @@ static void ClientThink_real(gentity_t* ent)
 			pmove.cmd.buttons |= BUTTON_FLOURISH;
 		}
 	}
+	qboolean jolt_lead = qfalse;
 
 	if (ent->s.number >= MAX_CLIENTS)
 	{
 		VectorCopy(ent->r.mins, pmove.mins);
 		VectorCopy(ent->r.maxs, pmove.maxs);
+		// a ragdoll of the physics held up by a grip: pmove moves it with a small box, its own (its limbs) is put back
+		// after (G_JoltRagLeadBox, g_ragphys.c: a body that had lain a while stuck in the floor and could not be lifted)
+		jolt_lead = G_JoltRagLeadBox(ent, pmove.mins, pmove.maxs);
 #if 1
 		if (ent->s.NPC_class == CLASS_VEHICLE &&
 			ent->m_pVehicle)
@@ -8183,8 +8441,19 @@ static void ClientThink_real(gentity_t* ent)
 
 	// SS_BLASTER (2026-10-14): remember the saberlock enemy, a lock shot breaks the lock inside Pmove
 	ent->client->saberBlasterLockEnemy = ent->client->ps.saberLockTime >= level.time ? ent->client->ps.saberLockEnemy : ENTITYNUM_NONE;
+	vec3_t jolt_rag_origin = { 0 }, jolt_rag_vel = { 0 };
+	VectorCopy(ent->client->ps.origin, jolt_rag_origin);
+	VectorCopy(ent->client->ps.velocity, jolt_rag_vel);
 
 	Pmove(&pmove);
+	if (G_JoltRagged(ent) && !G_JoltRagLed(ent))
+	{
+		// a body the physics moves (a ragdoll of the physics, g_ragphys.c; DH 2026-12-12, as single player) stays where its
+		// hips lie: pmove does not let it fall or slide on as a box, nor brakes its speed (what a blow, a push adds to it
+		// goes to its limbs). One held up by a grip is moved by pmove, as before.
+		VectorCopy(jolt_rag_origin, ent->client->ps.origin);
+		VectorCopy(jolt_rag_vel, ent->client->ps.velocity);
+	}
 
 	if (npc_impacts && ent->inuse && ent->client)
 	{
@@ -8745,7 +9014,11 @@ static void ClientThink_real(gentity_t* ent)
 	// use the snapped origin for linking so it matches client predicted versions
 	VectorCopy(ent->s.pos.trBase, ent->r.currentOrigin);
 
-	if (ent->s.eType != ET_NPC ||
+	if (jolt_lead)
+	{
+		// (its own box stays: G_JoltRagBox takes it on from there)
+	}
+	else if (ent->s.eType != ET_NPC ||
 		ent->s.NPC_class != CLASS_VEHICLE ||
 		!ent->m_pVehicle ||
 		!ent->m_pVehicle->m_iRemovedSurfaces)
@@ -8754,6 +9027,7 @@ static void ClientThink_real(gentity_t* ent)
 		VectorCopy(pmove.mins, ent->r.mins);
 		VectorCopy(pmove.maxs, ent->r.maxs);
 	}
+	G_JoltRagBox(ent, qtrue); // (a ragdoll of the physics: its box takes in its parts - g_ragphys.c)
 
 	ent->waterlevel = pmove.waterlevel;
 	ent->watertype = pmove.watertype;
@@ -8772,6 +9046,14 @@ static void ClientThink_real(gentity_t* ent)
 	{
 		//TODO: Use
 		//		TryUse( ent );
+	}
+	if (ent->s.number < MAX_CLIENTS && !(ent->r.svFlags & SVF_BOT)
+		&& ent->client->pers.cmd.buttons & BUTTON_USE && !in_camera && ent->health > 0
+		&& ent->client->sess.sessionTeam != TEAM_SPECTATOR
+		&& !PM_SaberInTransitionAny(ent->client->ps.saberMove) && !PM_SaberInAttack(ent->client->ps.saberMove)
+		&& ent->client->ps.weaponTime <= 0 && ent->client->ps.saberLockTime < level.time)
+	{
+		G_AllyCallout(ent);
 	}
 	if (ent->client->pers.cmd.buttons & BUTTON_USE && ent->client->ps.useDelay < level.time)
 	{
@@ -8792,7 +9074,6 @@ static void ClientThink_real(gentity_t* ent)
 	}
 	if (ent->s.number < MAX_CLIENTS)
 	{
-		extern void G_UseHint(gentity_t * ent);
 		G_UseHint(ent); // the use icon, as SP (g_utils.c)
 	}
 

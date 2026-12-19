@@ -819,6 +819,43 @@ static void NPC_BuildRandom()
 #define TURN_OFF			0x00000100
 extern void SetupGameGhoul2Model(gentity_t* ent, char* modelname, char* skinName);
 
+int NPC_SaberConfigIndex(const gentity_t* npc, const int saberNum)
+{
+	char cs[MAX_STRING_CHARS];
+	int used = 0;
+
+	if (!npc || !npc->client || saberNum < 0 || saberNum >= MAX_SABERS)
+	{
+		return 0;
+	}
+	const saberInfo_t* saber = &npc->client->saber[saberNum];
+	if (!saber->model[0] || !saber->name[0])
+	{
+		return 0;
+	}
+	const int blades = saber->numBlades > 0 && saber->numBlades <= MAX_BLADES ? saber->numBlades : 1;
+	Com_sprintf(cs, sizeof cs, "@%s|", saber->name);
+	for (int n = 0; n < blades; n++)
+	{
+		Q_strcat(cs, sizeof cs, va(n ? ",%x" : "%x", (unsigned int)saber->blade[n].color));
+	}
+	for (int i = 1; i < MAX_MODELS; i++)
+	{
+		char s[MAX_STRING_CHARS];
+		trap->GetConfigstring(CS_MODELS + i, s, sizeof s);
+		if (!s[0])
+		{
+			break;
+		}
+		if (!strcmp(s, cs))
+		{
+			return i;
+		}
+		used = i;
+	}
+	return used < MAX_MODELS - 32 ? G_model_index(cs) : G_model_index(va("@%s", saber->name));
+}
+
 qboolean NPC_ParseParms(const char* npc_name, gentity_t* npc)
 {
 	const char* value = NULL;
@@ -2456,6 +2493,15 @@ qboolean NPC_ParseParms(const char* npc_name, gentity_t* npc)
 				{
 					continue;
 				}
+				if (!Q_stricmp(value, "WP_SCEPTER"))
+				{
+					// MP has no weapon slot for the scepter; the cgame attaches it to her free left hand.
+					if (npc->NPC)
+					{
+						npc->client->ps.eFlags2 |= EF2_SCEPTER;
+					}
+					continue;
+				}
 				//FIXME: need to precache the weapon, too?  (in above func)
 				weap = GetIDForString(WPTable, value);
 
@@ -3414,11 +3460,27 @@ qboolean NPC_ParseParms(const char* npc_name, gentity_t* npc)
 				continue;
 			}
 
+			// SP NPC keys for beskar armour, dual pistols, and Force-only users.
+			if (!Q_stricmp(token, "beskar") || !Q_stricmp(token, "dualPistols") || !Q_stricmp(token, "forceUser"))
+			{
+				const int flag = !Q_stricmp(token, "beskar") ? NPCAI2_BESKAR
+					: !Q_stricmp(token, "dualPistols") ? NPCAI2_DUAL_PISTOLS : NPCAI2_FORCE_USER;
+				if (COM_ParseInt(&p, &n))
+				{
+					SkipRestOfLine(&p);
+					continue;
+				}
+				if (npc->NPC)
+				{
+					npc->NPC->aiFlags2 |= flag;
+				}
+				continue;
+			}
+
 			// Keys of systems only SP has (factions, gun bash, KOTOR weapons, beskar ...): SP's .npc files, which a
 			// mission reads, carry them on most types. MP has nothing to set for them.
 			if (!Q_stricmp(token, "friendlyfaction") || !Q_stricmp(token, "enemyfaction")
-				|| !Q_stricmp(token, "gunBash") || !Q_stricmp(token, "kotorWeapons") || !Q_stricmp(token, "beskar")
-				|| !Q_stricmp(token, "dualPistols") || !Q_stricmp(token, "forceUser") || !Q_stricmp(token, "noKnockback")
+				|| !Q_stricmp(token, "gunBash") || !Q_stricmp(token, "kotorWeapons") || !Q_stricmp(token, "noKnockback")
 				|| !Q_stricmp(token, "blockPointsMax") || !Q_stricmp(token, "blockPointRegenAmount"))
 			{
 				SkipRestOfLine(&p);
@@ -3499,6 +3561,14 @@ qboolean NPC_ParseParms(const char* npc_name, gentity_t* npc)
 			WP_SaberParseParms(DEFAULT_SABER, &npc->client->saber[0]);
 		}
 
+		if (npc->client->saber[0].model[0])
+		{
+			npcSaber1 = NPC_SaberConfigIndex(npc, 0);
+		}
+		if (npcSaber2 && npc->client->saber[1].model[0])
+		{
+			npcSaber2 = NPC_SaberConfigIndex(npc, 1);
+		}
 		npc->s.npcSaber1 = npcSaber1;
 		npc->s.npcSaber2 = npcSaber2;
 
@@ -3570,6 +3640,8 @@ qboolean NPC_OutcastGame(void)
 
 // SP's NPC folders in the order this game reads them: in a Jedi Outcast game its JKO ones first (SP reads only those
 // in JKO, NPC_LoadParms1), with SP's main folder after them for a type they don't have
+enum { NPC_SP_FOLDER_COUNT = 2 };
+
 static const char* const* NPC_SPFolders(void)
 {
 	static const char* jka[] = { "ext_data/npcs", "ext_data/jkonpcs" };
@@ -3659,7 +3731,7 @@ void NPC_LoadParms(void)
 	{
 		// SJE: SP's folders in turn (ext_data/npcs, then its Jedi Outcast ones); the first one of a name is the one used
 		const char* const* spFolders = NPC_SPFolders(); // (a JKO game: its JKO NPCs first, 2026-12-12)
-		for (int f = 0; f < 2; f++)
+		for (int f = 0; f < NPC_SP_FOLDER_COUNT; f++)
 		{
 			npcSPParmsLen = NPC_LoadParmsFolder(npcSPParms, spFolders[f], npcSPParmsLen, MAX_NPC_DATA_SIZE, qfalse);
 		}
@@ -3766,7 +3838,7 @@ qboolean NPC_AddMissingParms(const char* npc_name)
 		}
 	}
 
-	for (k = 0; k < (int)ARRAY_LEN(folders); k++)
+	for (k = 0; k < NPC_SP_FOLDER_COUNT; k++)
 	{
 		int npcExtFNLen = 0;
 		char* holdChar = npcMissingListBuf;

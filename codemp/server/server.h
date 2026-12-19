@@ -457,6 +457,7 @@ void SV_UnlinkEntity(sharedEntity_t* g_ent);
 // so it doesn't clip against itself
 
 void SV_LinkEntity(sharedEntity_t* g_ent);
+void SV_ViewPointInLevel(vec3_t point);
 // Needs to be called any time an entity changes origin, mins, maxs,
 // or solid.  Automatically unlinks if needed.
 // sets ent->v.absmin and ent->v.absmax

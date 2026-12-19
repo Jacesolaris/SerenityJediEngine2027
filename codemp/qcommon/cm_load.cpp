@@ -79,6 +79,28 @@ void CM_FloodAreaConnections(clipMap_t& cm);
 clipMap_t SubBSP[MAX_SUB_BSP];
 int NumSubBSP, TotalSubModels;
 
+// a brush of the world: its contents set to 'contents' (a crate the map put down that the game made a thing of: it moves it
+// from now on - g_things.c, misc_model_static), or with a 'contents' below 0 back to what the map has; the contents it had,
+// -1: no such brush (DH 2026-12-12)
+int CM_BrushContents(const int brushNum, const int contents)
+{
+	if (!cmg.brushes || brushNum < 0 || brushNum >= cmg.numBrushes)
+	{
+		return -1;
+	}
+	cbrush_t* brush = &cmg.brushes[brushNum];
+	const int had = brush->contents;
+	if (contents >= 0)
+	{
+		brush->contents = contents;
+	}
+	else if (brush->shaderNum >= 0 && brush->shaderNum < cmg.numShaders)
+	{
+		brush->contents = cmg.shaders[brush->shaderNum].contentFlags;
+	}
+	return had;
+}
+
 /*
 ===============================================================================
 
@@ -666,6 +688,15 @@ static void CM_LoadMap_Actual(const char* name, const qboolean clientload, int* 
 	{
 		if (checksum)
 			*checksum = last_checksum;
+		// the brushes' contents as the map has them: a game on this map before may have taken some out (CM_BrushContents);
+		// the client game takes them out again from what the server says (CS_MAP_STATICS)
+		for (int b = 0; b < cm.numBrushes; b++)
+		{
+			if (cm.brushes[b].shaderNum >= 0 && cm.brushes[b].shaderNum < cm.numShaders)
+			{
+				cm.brushes[b].contents = cm.shaders[cm.brushes[b].shaderNum].contentFlags;
+			}
+		}
 		return;
 	}
 

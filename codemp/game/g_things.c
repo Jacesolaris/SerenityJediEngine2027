@@ -2281,6 +2281,7 @@ static void Jolt_Weights(const float frame)
 // than he walks. (The game stops him at the thing's box and his body in the physics never touches it: he stood at a crate as
 // at a wall - DH 2026-12-11.) Players and bots only: an NPC on his way does not shove the map's crates about. A crate the map
 // put down becomes a body when he leans on it.
+static void Thing_StaticsPush(const vec3_t low, const vec3_t high, const vec3_t wish, const float reach);
 static void Jolt_Pushes(const float frame)
 {
 	int n = 0;
@@ -2321,6 +2322,7 @@ static void Jolt_Pushes(const float frame)
 			near_low[i] -= reach;
 			near_high[i] += reach;
 		}
+		Thing_StaticsPush(low, high, wish, reach);
 		num = trap->EntitiesInBox(near_low, near_high, list, 16);
 		for (k = 0; k < num; k++)
 		{
@@ -3083,6 +3085,41 @@ static gentity_t* Thing_StaticWake(const int i)
 	return ent;
 }
 
+// Wake a map static only when a grounded player's movement reaches and points into its side.
+static void Thing_StaticsPush(const vec3_t low, const vec3_t high, const vec3_t wish, const float reach)
+{
+	for (int i = 0; i < s_numStatics; i++)
+	{
+		const mapStatic_t* st = &s_statics[i];
+		if (!st->apart || st->woken || st->maxs[2] <= low[2] + STEPSIZE || st->mins[2] >= high[2])
+		{
+			continue;
+		}
+		for (int axis = 0; axis < 2; axis++)
+		{
+			const int other_axis = 1 - axis;
+			float side = 0.0f;
+			if (low[other_axis] >= st->maxs[other_axis] || high[other_axis] <= st->mins[other_axis])
+			{
+				continue;
+			}
+			if (st->mins[axis] - high[axis] > -1.0f && st->mins[axis] - high[axis] < reach)
+			{
+				side = 1.0f;
+			}
+			else if (low[axis] - st->maxs[axis] > -1.0f && low[axis] - st->maxs[axis] < reach)
+			{
+				side = -1.0f;
+			}
+			if (side != 0.0f && wish[axis] * side >= 0.3f)
+			{
+				Thing_StaticWake(i);
+				break;
+			}
+		}
+	}
+}
+
 // where a line from 'eye' along 'forward' goes into the box (units along it; -1: it does not, within 'range')
 static float Thing_BoxLineEnters(const vec3_t lo, const vec3_t hi, const vec3_t eye, const vec3_t forward, const float range)
 {
@@ -3480,6 +3517,8 @@ static void Jolt_LiftOut(const gentity_t* ent)
 	}
 }
 
+extern const bgWeatherState_t* G_ServerWeather(void); // g_weather.c
+
 // one server frame of a thing that is a body. qtrue: done here
 static qboolean Jolt_Run(gentity_t* ent, thing_t* t)
 {
@@ -3506,7 +3545,6 @@ static qboolean Jolt_Run(gentity_t* ent, thing_t* t)
 		if (ent->s.pos.trType != TR_GRAVITY)
 		{
 			VectorClear(t->vel);
-			VectorClear(ent->s.pos.trDelta);
 		}
 	}
 
@@ -3549,7 +3587,6 @@ static qboolean Jolt_Run(gentity_t* ent, thing_t* t)
 	// the wind (outside) takes along what flies or is held, the lighter the more
 	if (holder || t->awake)
 	{
-		extern const bgWeatherState_t* G_ServerWeather(void); // g_weather.c
 		const float speed = BG_WeatherWindAt(G_ServerWeather(), level.time, ent->r.currentOrigin, wind);
 		if (speed > 1.0f && BG_WeatherPointOutside(ent->r.currentOrigin, ent->s.number))
 		{

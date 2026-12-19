@@ -101,6 +101,21 @@ extern cvar_t* g_speederControlScheme;
 #include "../namespace_begin.h"
 #endif
 #include "anims.h"
+
+extern qboolean BG_VehicleModern(const Vehicle_t* p_veh);
+extern float BG_VehApproachAngle(float cur, float target, float maxRate, float gain, float dt);
+extern float BG_VehModernTurnRate(const Vehicle_t* p_veh, float speed, float topRate, float slowFactor);
+extern void BG_VehModernThrottle(const Vehicle_t* p_veh, playerState_t* ps, float speedInc, float speedIdleDec,
+	float speedIdle, float speedMin, qboolean boosting, float* speedMax);
+constexpr float ANIMAL_MODERN_TURN_FACTOR = 32.0f;
+constexpr float ANIMAL_MODERN_SLOW_TURN = 1.5f;
+constexpr float ANIMAL_MODERN_TURN_GAIN = 8.0f;
+
+float BG_AnimalModernTurnRate(const Vehicle_t* p_veh, const float speed)
+{
+	return BG_VehModernTurnRate(p_veh, speed, p_veh->m_pVehicleInfo->turningSpeed * ANIMAL_MODERN_TURN_FACTOR,
+		ANIMAL_MODERN_SLOW_TURN);
+}
 extern void PM_SetAnim(const pmove_t* pm, int setAnimParts, int anim, int setAnimFlags, int blendTime);
 extern int PM_AnimLength(const int index, const animNumber_t anim);
 #ifdef _JK2MP
@@ -195,6 +210,7 @@ static void ProcessMoveCommands(Vehicle_t* p_veh)
 	speedIdle = p_veh->m_pVehicleInfo->speedIdle;
 	//speedIdleAccel = p_veh->m_pVehicleInfo->accelIdle * p_veh->m_fTimeModifier;
 	speedMin = p_veh->m_pVehicleInfo->speedMin;
+	const qboolean modern = BG_VehicleModern(p_veh);
 
 	if (p_veh->m_pPilot /*&& (pilotPS->weapon == WP_NONE || pilotPS->weapon == WP_MELEE )*/ &&
 		p_veh->m_ucmd.buttons & BUTTON_ALT_ATTACK && p_veh->m_pVehicleInfo->turboSpeed)
@@ -208,7 +224,10 @@ static void ProcessMoveCommands(Vehicle_t* p_veh)
 				G_SoundIndexOnEnt(p_veh->m_pParentEntity, CHAN_AUTO, p_veh->m_pVehicleInfo->soundTurbo);
 			}
 #endif
-			parent_ps->speed = p_veh->m_pVehicleInfo->turboSpeed; // Instantly Jump To Turbo Speed
+			if (!modern)
+			{
+				parent_ps->speed = p_veh->m_pVehicleInfo->turboSpeed;
+			}
 		}
 	}
 
@@ -241,7 +260,12 @@ static void ProcessMoveCommands(Vehicle_t* p_veh)
 	if (parent_ps->speed || parent_ps->groundEntityNum == ENTITYNUM_NONE ||
 		p_veh->m_ucmd.forwardmove || p_veh->m_ucmd.upmove > 0)
 	{
-		if (p_veh->m_ucmd.forwardmove > 0 && speedInc)
+		if (modern)
+		{
+			BG_VehModernThrottle(p_veh, parent_ps, speedInc, speedIdleDec, speedIdle, speedMin,
+				curTime < p_veh->m_iTurboTime ? qtrue : qfalse, &speedMax);
+		}
+		else if (p_veh->m_ucmd.forwardmove > 0 && speedInc)
 		{
 			parent_ps->speed += speedInc;
 		}
@@ -387,7 +411,19 @@ static void ProcessOrientCommands(Vehicle_t* p_veh)
 			p_veh->m_vOrientation[YAW] = AngleNormalize180(p_veh->m_vOrientation[YAW] - angDif * (p_veh->m_fTimeModifier * 0.2f));
 		}
 #else
-		p_veh->m_vOrientation[YAW] = rider_ps->viewangles[YAW];
+		if (BG_VehicleModern(p_veh))
+		{
+			const float dt = p_veh->m_fTimeModifier / 60.0f;
+			if (dt > 0.0f)
+			{
+				p_veh->m_vOrientation[YAW] = BG_VehApproachAngle(p_veh->m_vOrientation[YAW], rider_ps->viewangles[YAW],
+					BG_AnimalModernTurnRate(p_veh, static_cast<float>(parent->client->ps.speed)), ANIMAL_MODERN_TURN_GAIN, dt);
+			}
+		}
+		else
+		{
+			p_veh->m_vOrientation[YAW] = rider_ps->viewangles[YAW];
+		}
 #endif
 	}
 

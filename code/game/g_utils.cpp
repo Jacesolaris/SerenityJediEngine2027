@@ -965,7 +965,7 @@ static const char* DecodeEF(int ef)
 	if (ef & EF_FORCE_DRAINED)         ADD_FLAG("FORCE_DRAINED");
 	if (ef & EF_BLOCKED_MOVER)         ADD_FLAG("BLOCKED_MOVER");
 	if (ef & EF_WALK)                  ADD_FLAG("WALK");
-	if (ef & EF_FORCE_GRABBED)         ADD_FLAG("FORCE_GRABBED");
+	if (ef & EF_FORCE_GRASPED)         ADD_FLAG("FORCE_GRABBED");
 
 #undef ADD_FLAG
 
@@ -1168,6 +1168,8 @@ Marks the entity as free
 */
 extern void G_ForgetAlertOwner(const gentity_t* owner);
 
+extern void G_NPCForgetDown(int entNum); // g_combat.cpp (2026-12-17)
+
 void G_FreeEntity(gentity_t* ed)
 {
 	gi.unlinkentity(ed); // unlink from world
@@ -1176,6 +1178,7 @@ void G_FreeEntity(gentity_t* ed)
 	Quake3Game()->FreeEntity(ed);
 
 	G_ForgetAlertOwner(ed); // JA:R fix: no NPC reacts to a stale alert from this slot's next owner
+	G_NPCForgetDown(ed->s.number); // (2026-12-17: a downed mission NPC that goes, g_combat.cpp)
 
 	if (ed->wayedge != 0)
 	{

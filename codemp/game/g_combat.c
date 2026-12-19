@@ -38,7 +38,9 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "bg_saga.h"
 #include "g_dynmusic.h"
 #include "bg_public.h"
+#include "g_things.h"
 #include "rd-common/tr_types.h" // saber slice helpers (SaberSlice_*)
+#include "ghoul2/G2.h" // bone animation flags
 #include "bg_sliceowned.h" // a saber cut's owners (BG_SliceOwnersDecide)
 
 extern int G_ShipSurfaceForSurfName(const char* surfaceName);
@@ -3046,6 +3048,7 @@ extern void RT_FlyStop(gentity_t* self);
 extern qboolean Jedi_WaitingAmbush(const gentity_t* self);
 void CheckExitRules(void);
 extern void Rancor_DropVictim(gentity_t* self);
+extern qboolean G_WampaHeldDeath(gentity_t* self, const gentity_t* attacker, int mod, qboolean dying);
 
 extern qboolean g_dontFrickinCheck;
 extern qboolean g_endPDuel;
@@ -3108,21 +3111,67 @@ void G_PushCorpse(gentity_t* ent, const vec3_t push)
 		ent->s.groundEntityNum = ENTITYNUM_NONE;
 	}
 }
+// A crate that moves - thrown, pushed, carried, sliding - pushes a body as one who walks into it does, a little faster than
+// itself, so that the body goes ahead of it (DH 2026-12-11: "die müssen besser auf die Kisten reagieren"). In the physics
+// a crate goes through a body (no wall, Jolt_Obstacle): once in it, the body is stuck in the crate's box and cannot be
+// pushed out - so it is pushed a step before, where the crate will be in CORPSE_THING_AHEAD seconds (G_ThingVelocity).
+// qtrue: it comes into the box 'mins' 'maxs' (round the body), its speed on the floor in 'move'.
+// (As single player g_main.cpp.)
+#define CORPSE_THING_AHEAD 0.15f
+#define CORPSE_THING_LOOK 96.0f // (a crate at 600 units / s, the most a push gives)
+
+static qboolean G_CorpseThingAhead(const gentity_t* thing, const vec3_t mins, const vec3_t maxs, const gentity_t* corpse,
+	vec3_t move)
+{
+	vec3_t to_body = { 0 }, vel = { 0 };
+	int i = 0;
+	if (thing->client || thing->s.eType == ET_ITEM || !G_ThingVelocity(thing, vel))
+	{
+		return qfalse;
+	}
+	VectorSet(move, vel[0], vel[1], 0.0f);
+	for (i = 0; i < 2; i++)
+	{
+		to_body[i] = (corpse->r.absmin[i] + corpse->r.absmax[i] - thing->r.absmin[i] - thing->r.absmax[i]) * 0.5f;
+	}
+	if (DotProduct(move, to_body) <= 0.0f)
+	{
+		return qfalse; // (going away from it)
+	}
+	for (i = 0; i < 3; i++)
+	{
+		// its box now and where it will be, together
+		const float ahead = vel[i] * CORPSE_THING_AHEAD;
+		const float low = thing->r.absmin[i] + (ahead < 0.0f ? ahead : 0.0f);
+		const float high = thing->r.absmax[i] + (ahead > 0.0f ? ahead : 0.0f);
+		if (low > maxs[i] || high < mins[i])
+		{
+			return qfalse;
+		}
+	}
+	return qtrue;
+}
+
+// somebody walking or running into the body pushes it along (at most once per 100 ms) - and so does a crate that moves into
+// it (DH 2026-12-11, G_CorpseThingAhead)
 
 // somebody walking or running into the body pushes it along (at most once per 100 ms)
 void G_CorpseTouchPush(gentity_t* corpse)
 {
 	// static: too big for the stack (C6262); filled by EntitiesInBox before it is read
 	static int touch[MAX_GENTITIES];
-	vec3_t mins = { 0 }, maxs = { 0 }, cur = { 0 };
+	vec3_t mins = { 0 }, maxs = { 0 }, look_mins = { 0 }, look_maxs = { 0 }, cur = { 0 };
 	int i = 0, num = 0;
 
-	if (!G_CorpsePushable(corpse) || corpse->corpseTouchTime > level.time)
+	if (!G_CorpsePushable(corpse) && !G_RagFalling(corpse) || corpse->corpseTouchTime > level.time)
 	{
 		return;
 	}
 	VectorSet(mins, corpse->r.absmin[0] - 8, corpse->r.absmin[1] - 8, corpse->r.absmin[2]);
 	VectorSet(maxs, corpse->r.absmax[0] + 8, corpse->r.absmax[1] + 8, corpse->r.absmax[2] + 8);
+	// (a crate is looked for further out: G_CorpseThingAhead)
+	VectorSet(look_mins, mins[0] - CORPSE_THING_LOOK, mins[1] - CORPSE_THING_LOOK, mins[2] - CORPSE_THING_LOOK);
+	VectorSet(look_maxs, maxs[0] + CORPSE_THING_LOOK, maxs[1] + CORPSE_THING_LOOK, maxs[2]);
 	if (corpse->client)
 	{
 		VectorCopy(corpse->client->ps.velocity, cur);
@@ -3135,30 +3184,63 @@ void G_CorpseTouchPush(gentity_t* corpse)
 	{
 		BG_EvaluateTrajectoryDelta(&corpse->s.pos, level.time, cur);
 	}
-	num = trap->EntitiesInBox(mins, maxs, touch, MAX_GENTITIES);
+	num = trap->EntitiesInBox(look_mins, look_maxs, touch, MAX_GENTITIES);
 	for (i = 0; i < num; i++)
 	{
 		gentity_t* other = &g_entities[touch[i]];
 		vec3_t move = { 0 }, push = { 0 };
-		float speed = 0.0f;
+		float speed = 0.0f, along = 0.6f; // (of his speed the body gets)
 
-		if (other == corpse || !other->client || other->health <= 0)
+		if (other == corpse)
 		{
 			continue;
 		}
-		VectorSet(move, other->client->ps.velocity[0], other->client->ps.velocity[1], 0.0f);
+		if (other->client && other->health > 0)
+		{
+			if (other->r.absmin[0] > maxs[0] || other->r.absmin[1] > maxs[1] || other->r.absmin[2] > maxs[2]
+				|| other->r.absmax[0] < mins[0] || other->r.absmax[1] < mins[1] || other->r.absmax[2] < mins[2])
+			{
+				continue; // (not at it: only a crate is looked for further out)
+			}
+			VectorSet(move, other->client->ps.velocity[0], other->client->ps.velocity[1], 0.0f);
+		}
+		else if (G_CorpseThingAhead(other, mins, maxs, corpse, move))
+		{
+			along = 1.1f;
+		}
+		else
+		{
+			continue;
+		}
 		speed = VectorLength(move);
 		if (speed < 60.0f)
 		{
 			continue;
 		}
-		if ((cur[0] * move[0] + cur[1] * move[1]) / speed >= speed * 0.6f)
+		if ((cur[0] * move[0] + cur[1] * move[1]) / speed >= speed * along)
 		{
 			continue; // already going along with him
 		}
-		VectorScale(move, 0.6f, push);
-		push[2] = 60.0f;
-		G_PushCorpse(corpse, push);
+		VectorScale(move, along, push);
+		// a crate's push: a body on the floor slides over it. (Lifted off it, as for one who walks into it, it is on the floor
+		// again in the same pmove - and a landing stops it dead, PM_CrashLand: it did not move by a hair.)
+		// a body on the floor slides over it, a bit, whoever pushes it - one who walks into it or a crate (DH 2026-12-11: "dass
+		// die Leiche wirklich ein Stück mitrutscht"). Lifted off it, it was on the floor again in the same pmove, and a landing
+		// stops it dead (PM_CrashLand): it did not move by a hair. (The body que copy is no client: it flies its arc.)
+		push[2] = corpse->client && corpse->client->ps.groundEntityNum != ENTITYNUM_NONE ? 0.0f : 60.0f;
+		if (corpse->client && G_RagFalling(corpse))
+		{
+			// one knocked down who lies as a ragdoll is pushed as a body (a crate that comes on does not go into him; MD9 e0f850c)
+			VectorAdd(corpse->client->ps.velocity, push, corpse->client->ps.velocity);
+			if (push[2] > 0.0f)
+			{
+				corpse->client->ps.groundEntityNum = ENTITYNUM_NONE;
+			}
+		}
+		else
+		{
+			G_PushCorpse(corpse, push);
+		}
 		corpse->corpseTouchTime = level.time + 100;
 		return;
 	}
@@ -3268,10 +3350,553 @@ static void G_AwardStreaks(gentity_t* self, gentity_t* attacker)
 	}
 }
 
+#define RAGFALL_LEAST_MS 1200
+#define RAGFALL_MOST_MS 4500
+#define RAGFALL_SHOVE_MS 1500
+#define RAGFALL_HOLD 1500
+#define RAGFALL_STILL_MS 600
+#define RAGFALL_STILL_SPEED 30.0f
+#define RAGFALL_KNOCK_LEAST 600
+#define RAGFALL_KNOCK_LEFT 300
+
+typedef struct ragFall_s
+{
+	int start;
+	int least;
+	int life;
+	float fallYaw;
+	int restTime;
+	qboolean restFaceUp;
+	float restYaw;
+	int pinned;
+	vec3_t from;
+	int still;
+	int seen;
+	vec3_t seenPelvis;
+} ragFall_t;
+
+static ragFall_t s_ragFall[MAX_GENTITIES];
+static int s_ragFallAnimWas[MAX_GENTITIES];
+
+void G_RagFallClear(void)
+{
+	memset(s_ragFall, 0, sizeof s_ragFall);
+	memset(s_ragFallAnimWas, 0, sizeof s_ragFallAnimWas);
+}
+
+qboolean G_RagFalling(const gentity_t* ent)
+{
+	if (!ent || !ent->client || ent->s.number < 0 || ent->s.number >= MAX_GENTITIES)
+	{
+		return qfalse;
+	}
+	const ragFall_t* f = &s_ragFall[ent->s.number];
+	return f->start && f->start <= level.time && f->life == ent->freetime ? qtrue : qfalse;
+}
+
+static qboolean G_RagFallBegin(gentity_t* ent, const int least)
+{
+	float speed;
+	if (!ent || !ent->client || !ent->NPC || ent->health <= 0 || ent->s.number < MAX_CLIENTS
+		|| ent->s.NPC_class == CLASS_VEHICLE || !BG_AnimSetIsHumanoid(ent->localAnimIndex)
+		|| ent->client->ps.eFlags & (EF_RAG | EF_DEAD) || !PM_InKnockDown(&ent->client->ps))
+	{
+		return qfalse;
+	}
+	ragFall_t* f = &s_ragFall[ent->s.number];
+	memset(f, 0, sizeof * f);
+	f->start = level.time;
+	f->least = least;
+	f->life = ent->freetime;
+	speed = sqrtf(ent->client->ps.velocity[0] * ent->client->ps.velocity[0]
+		+ ent->client->ps.velocity[1] * ent->client->ps.velocity[1]);
+	f->fallYaw = speed > 1.0f ? vectoyaw(ent->client->ps.velocity)
+		: AngleNormalize360(ent->client->ps.viewangles[YAW] + 180.0f);
+	VectorCopy(ent->client->ps.origin, f->from);
+	ent->client->ps.eFlags |= EF_RAG;
+	G_JoltRagNow(ent);
+	return qtrue;
+}
+
+qboolean G_RagFallStart(gentity_t* ent)
+{
+	return g_thingRagFall.integer ? G_RagFallBegin(ent, RAGFALL_LEAST_MS) : qfalse;
+}
+
+extern int G_MinGetUpTime(playerState_t * ps);
+extern qboolean PM_KnockDownAnim(int anim);
+
+static void G_RagFallKnocked(gentity_t* ent, const int anim_was)
+{
+	playerState_t* ps = &ent->client->ps;
+	if (!g_ragKnockdown.integer || ent->health <= 0 || !ent->NPC || ent->s.number < MAX_CLIENTS
+		|| !PM_KnockDownAnim(ps->legsAnim) || PM_KnockDownAnim(anim_was)
+		|| ps->legsTimer < RAGFALL_KNOCK_LEFT || ps->eFlags & (EF_RAG | EF_DEAD)
+		|| trap->ICARUS_TaskIDPending((sharedEntity_t*)ent, TID_ANIM_LOWER)
+		|| trap->ICARUS_TaskIDPending((sharedEntity_t*)ent, TID_ANIM_BOTH) || !G_JoltRagsOn())
+	{
+		return;
+	}
+	int least = ps->legsTimer - G_MinGetUpTime(ps);
+	least = least < RAGFALL_KNOCK_LEAST ? RAGFALL_KNOCK_LEAST
+		: least > RAGFALL_LEAST_MS ? RAGFALL_LEAST_MS : least;
+	G_RagFallBegin(ent, least);
+}
+
+static void G_RagFallRest(const int n, const qboolean face_up, const float yaw)
+{
+	if (n < MAX_CLIENTS || n >= ENTITYNUM_WORLD || !G_RagFalling(&g_entities[n]))
+	{
+		return;
+	}
+	ragFall_t* f = &s_ragFall[n];
+	if (f->restTime)
+	{
+		return;
+	}
+	f->restTime = level.time;
+	f->restFaceUp = face_up;
+	f->restYaw = AngleNormalize360(yaw);
+}
+
+void Cmd_RagRest_f(gentity_t* ent)
+{
+	char arg[MAX_TOKEN_CHARS] = { 0 };
+	if (!ent || !ent->client || trap->Argc() < 4)
+	{
+		return;
+	}
+	trap->Argv(1, arg, sizeof arg);
+	const int n = atoi(arg);
+	trap->Argv(2, arg, sizeof arg);
+	const qboolean face_up = atoi(arg) ? qtrue : qfalse;
+	trap->Argv(3, arg, sizeof arg);
+	G_RagFallRest(n, face_up, (float)atof(arg));
+}
+
+static void G_RagFallGetUp(gentity_t* ent)
+{
+	ragFall_t* f = &s_ragFall[ent->s.number];
+	qboolean face_up = f->restTime ? f->restFaceUp : qfalse;
+	float yaw = f->restTime ? f->restYaw : f->fallYaw;
+	vec3_t angles = { 0.0f, 0.0f, 0.0f }, pelvis = { 0.0f, 0.0f, 0.0f }, chest = { 0.0f, 0.0f, 0.0f };
+	vec3_t front = { 0.0f, 0.0f, 0.0f };
+	const qboolean jolt = G_JoltRagLies(ent, pelvis, chest, front);
+	if (jolt)
+	{
+		vec3_t head = { 0.0f, 0.0f, 0.0f };
+		face_up = front[2] > 0.0f ? qtrue : qfalse;
+		VectorSet(head, chest[0] - pelvis[0], chest[1] - pelvis[1], 0.0f);
+		if (VectorNormalize(head) > 0.1f)
+		{
+			yaw = AngleNormalize360(vectoyaw(head) + (face_up ? 180.0f : 0.0f));
+		}
+		G_JoltRagRise(ent, f->start ? f->from : NULL);
+	}
+	const int getup_anim = face_up ? BOTH_KNOCKDOWN1 : BOTH_KNOCKDOWN3;
+	angles[YAW] = yaw;
+	SetClientViewAngle(ent, angles);
+	if (ent->NPC)
+	{
+		ent->NPC->desiredYaw = ent->NPC->lockedDesiredYaw = yaw;
+	}
+	G_SetAnim(ent, NULL, SETANIM_BOTH, getup_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD, 0);
+	ent->client->ps.legsTimer = ent->client->ps.torsoTimer = 0;
+	ent->client->ps.eFlags &= ~EF_RAG;
+	if (jolt && ent->ghoul2 && ent->localAnimIndex >= 0 && ent->localAnimIndex < MAX_ANIM_FILES)
+	{
+		static const char* const root_bones[3] = { "model_root", "lower_lumbar", "Motion" };
+		const animation_t* anim = &bgAllAnims[ent->localAnimIndex].anims[getup_anim];
+		const int last = anim->firstFrame + (anim->numFrames > 0 ? anim->numFrames - 1 : 0);
+		const int bolt = trap->G2API_AddBolt(ent->ghoul2, 0, "pelvis");
+		mdxaBone_t m;
+		vec3_t none = { 0.0f, 0.0f, 0.0f }, want = { 0.0f, 0.0f, 0.0f };
+		for (int i = 0; i < 3; i++)
+		{
+			trap->G2API_SetBoneAnim(ent->ghoul2, 0, root_bones[i], last, last + 1,
+				BONE_ANIM_OVERRIDE_FREEZE, 1.0f, level.time, (float)last, 0);
+		}
+		memset(&m, 0, sizeof m);
+		if (bolt >= 0 && trap->G2API_GetBoltMatrix(ent->ghoul2, 0, bolt, &m, angles, none, level.time, NULL, ent->modelScale))
+		{
+			trace_t tr;
+			VectorSet(want, pelvis[0] - m.matrix[0][3], pelvis[1] - m.matrix[1][3], ent->client->ps.origin[2]);
+			memset(&tr, 0, sizeof tr);
+			trap->Trace(&tr, ent->client->ps.origin, ent->r.mins, ent->r.maxs, want, ent->s.number,
+				ent->clipmask ? ent->clipmask : MASK_PLAYERSOLID, qfalse, 0, 0);
+			if (!tr.startsolid && !tr.allsolid)
+			{
+				VectorCopy(tr.endpos, ent->client->ps.origin);
+				VectorCopy(tr.endpos, ent->r.currentOrigin);
+				VectorCopy(tr.endpos, ent->s.pos.trBase);
+				trap->LinkEntity((sharedEntity_t*)ent);
+			}
+		}
+	}
+	memset(f, 0, sizeof * f);
+}
+
+void G_RagFallFrame(gentity_t* ent)
+{
+	if (!ent || !ent->client || ent->s.number >= MAX_GENTITIES)
+	{
+		return;
+	}
+	ragFall_t* f = &s_ragFall[ent->s.number];
+	const int anim_was = s_ragFallAnimWas[ent->s.number];
+	s_ragFallAnimWas[ent->s.number] = ent->client->ps.legsAnim;
+	if (!f->start)
+	{
+		G_RagFallKnocked(ent, anim_was);
+		return;
+	}
+	if (!G_RagFalling(ent) || ent->health <= 0)
+	{
+		memset(f, 0, sizeof * f);
+		return;
+	}
+	if (!(ent->client->ps.eFlags & EF_RAG) || !PM_InKnockDown(&ent->client->ps))
+	{
+		ent->client->ps.eFlags &= ~EF_RAG;
+		G_JoltRagRise(ent, f->from);
+		memset(f, 0, sizeof * f);
+		return;
+	}
+	if (ent->client->ps.legsTimer < RAGFALL_HOLD)
+	{
+		ent->client->ps.legsTimer = RAGFALL_HOLD;
+	}
+	if (ent->client->ps.torsoTimer < RAGFALL_HOLD)
+	{
+		ent->client->ps.torsoTimer = RAGFALL_HOLD;
+	}
+	vec3_t stand_maxs = { ent->r.maxs[0], ent->r.maxs[1],
+		ent->client->ps.standheight > 0 ? (float)ent->client->ps.standheight : (float)DEFAULT_MAXS_2 };
+	if (G_ThingsPinning(ent, ent->r.mins, stand_maxs))
+	{
+		f->pinned = level.time;
+	}
+	const int down = level.time - (f->pinned > f->start ? f->pinned : f->start);
+	if (G_JoltRagged(ent))
+	{
+		vec3_t pelvis = { 0.0f, 0.0f, 0.0f }, chest = { 0.0f, 0.0f, 0.0f }, front = { 0.0f, 0.0f, 0.0f };
+		vec3_t at = { 0.0f, 0.0f, 0.0f }, lo = { 0.0f, 0.0f, 0.0f }, hi = { 0.0f, 0.0f, 0.0f };
+		G_JoltRagLies(ent, pelvis, chest, front);
+		if (f->seen && level.time > f->seen)
+		{
+			const float most = RAGFALL_STILL_SPEED * (float)(level.time - f->seen) * 0.001f;
+			if (Distance(pelvis, f->seenPelvis) >= most)
+			{
+				f->still = 0;
+			}
+			else if (!f->still)
+			{
+				f->still = level.time;
+			}
+		}
+		if (level.time > f->seen)
+		{
+			f->seen = level.time;
+			VectorCopy(pelvis, f->seenPelvis);
+		}
+		if (down < RAGFALL_MOST_MS && (down < f->least || !f->still || level.time - f->still < RAGFALL_STILL_MS))
+		{
+			return;
+		}
+		if (!G_JoltRagStandAt(ent, f->from, at, lo, hi))
+		{
+			VectorCopy(ent->r.currentOrigin, at);
+			VectorCopy(ent->r.mins, lo);
+			VectorCopy(ent->r.maxs, hi);
+		}
+		hi[2] = stand_maxs[2];
+		if (!G_ThingsShoveFrom(ent, at, lo, hi) && down < RAGFALL_MOST_MS + RAGFALL_SHOVE_MS)
+		{
+			return;
+		}
+		G_RagFallGetUp(ent);
+		return;
+	}
+	if (down < f->least || (!f->restTime && down < RAGFALL_MOST_MS))
+	{
+		return;
+	}
+	const int ready = !f->restTime ? RAGFALL_MOST_MS
+		: f->restTime - f->start > f->least ? f->restTime - f->start : f->least;
+	if (!G_ThingsShoveFrom(ent, ent->r.currentOrigin, ent->r.mins, stand_maxs)
+		&& down < ready + RAGFALL_SHOVE_MS)
+	{
+		return;
+	}
+	G_RagFallGetUp(ent);
+}
+
 extern void G_Shop_Died(gentity_t* victim, gentity_t* attacker);
 
 extern void G_DynDiffDeath(const gentity_t* self, const gentity_t* attacker); // w_saberblocking.c
 qboolean G_SaberSliceHitPending(const gentity_t* victim);
+
+extern qboolean in_camera;
+extern vmCvar_t d_slowmodeath;
+extern vmCvar_t d_slowmoaction;
+
+typedef struct
+{
+	qboolean active;
+	int kind;
+	int focus;
+	int start;
+	int length;
+	int flags;
+	float scale;
+	float effectTime;
+	float setScale;
+	int setReal;
+} gMatrixEffect_t;
+
+static gMatrixEffect_t g_matrixEffect;
+
+qboolean G_SlowMoPlayer(const gentity_t* ent)
+{
+	return ent && ent->client && ent->s.number >= 0 && ent->s.number < MAX_CLIENTS
+		&& !(ent->r.svFlags & SVF_BOT) ? qtrue : qfalse;
+}
+
+static qboolean G_MatrixEffectAllowed(void)
+{
+	char buf[32];
+	int humans = 0;
+
+	trap->Cvar_VariableStringBuffer("timescale", buf, sizeof buf);
+	if (g_matrixEffect.active || atof(buf) != 1.0f || in_camera || gDoSlowMoDuel || level.intermissiontime)
+	{
+		return qfalse;
+	}
+	if (trap->Cvar_VariableIntegerValue("dedicated"))
+	{
+		return qfalse;
+	}
+	for (int i = 0; i < level.maxclients; i++)
+	{
+		if (level.clients[i].pers.connected != CON_DISCONNECTED && !(g_entities[i].r.svFlags & SVF_BOT))
+		{
+			humans++;
+		}
+	}
+	return humans == 1 ? qtrue : qfalse;
+}
+
+static float G_MatrixRampScale(const int total, const int frame, const float effect_time, const qboolean multi_spin)
+{
+	const float step = frame / 8.0f;
+	float real = 0.0f;
+
+	for (int i = 0; i < 8; i++)
+	{
+		const float t = total + (i + 0.5f) * step;
+		const float e = multi_spin ? fmodf(t, effect_time) : t;
+		float s = e / effect_time;
+		if (s < 0.01f)
+		{
+			s = 0.01f;
+		}
+		real += step / s;
+	}
+	const float scale = real > 0.0f ? frame / real : 1.0f;
+	return scale < 0.01f ? 0.01f : scale > 1.0f ? 1.0f : scale;
+}
+
+void G_ResetMatrixEffect(void)
+{
+	if (g_matrixEffect.active)
+	{
+		trap->Cvar_Set("timescale", "1");
+	}
+	memset(&g_matrixEffect, 0, sizeof g_matrixEffect);
+}
+
+void G_StopMatrixEffect(void)
+{
+	if (!g_matrixEffect.active)
+	{
+		return;
+	}
+	g_matrixEffect.active = qfalse;
+	trap->Cvar_Set("timescale", "1");
+	gentity_t* te = G_TempEntity(vec3_origin, EV_MATRIX_EFFECT);
+	te->r.svFlags |= SVF_BROADCAST;
+	te->s.otherEntityNum = ENTITYNUM_NONE;
+	te->s.time2 = 0;
+}
+
+void G_StopMatrixEffectFor(const gentity_t* ent)
+{
+	if (ent && g_matrixEffect.active && g_matrixEffect.focus == ent->s.number)
+	{
+		G_StopMatrixEffect();
+	}
+}
+
+void G_RunMatrixEffect(void)
+{
+	if (!g_matrixEffect.active)
+	{
+		return;
+	}
+	const gentity_t* focus = &g_entities[g_matrixEffect.focus];
+	const int total = level.time - g_matrixEffect.start;
+	qboolean stop = total > g_matrixEffect.length || in_camera || level.intermissiontime
+		|| !focus->inuse ? qtrue : qfalse;
+
+	if (!stop && g_matrixEffect.flags & MEF_HIT_GROUND_STOP && focus->client)
+	{
+		if (focus->client->ps.groundEntityNum != ENTITYNUM_NONE)
+		{
+			stop = qtrue;
+		}
+		else if (focus->client->NPC_class == CLASS_VEHICLE && focus->m_pVehicle
+			&& !(focus->m_pVehicle->m_ulFlags & VEH_FLYING))
+		{
+			stop = qtrue;
+		}
+	}
+	if (!stop && g_matrixEffect.flags & MEF_LOOK_AT_ENEMY && (!focus->lastEnemy || !focus->lastEnemy->inuse))
+	{
+		stop = qtrue;
+	}
+	if (stop)
+	{
+		G_StopMatrixEffect();
+		return;
+	}
+
+	float scale;
+	if (g_matrixEffect.scale)
+	{
+		scale = g_matrixEffect.scale;
+	}
+	else if (!(g_matrixEffect.flags & MEF_NO_TIMESCALE))
+	{
+		static const float steps[] = { 0.01f, 0.02f, 0.03f, 0.05f, 0.07f, 0.1f, 0.15f, 0.2f, 0.25f, 0.3f,
+			0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f };
+		int frame = level.time - level.previousTime;
+		if (frame <= 0)
+		{
+			frame = 50;
+		}
+		const float ramp = G_MatrixRampScale(total, frame, g_matrixEffect.effectTime,
+			g_matrixEffect.flags & MEF_MULTI_SPIN ? qtrue : qfalse);
+		scale = steps[0];
+		for (int i = 1; i < (int)ARRAY_LEN(steps); i++)
+		{
+			if (fabsf(logf(steps[i] / ramp)) < fabsf(logf(scale / ramp)))
+			{
+				scale = steps[i];
+			}
+		}
+	}
+	else
+	{
+		return;
+	}
+	const int now = trap->Milliseconds();
+	if (scale != g_matrixEffect.setScale && (!g_matrixEffect.setReal || now - g_matrixEffect.setReal >= 150))
+	{
+		g_matrixEffect.setScale = scale;
+		g_matrixEffect.setReal = now;
+		trap->Cvar_Set("timescale", va("%4.2f", scale));
+	}
+}
+
+static void G_StartSlowMotion(const gentity_t* ent, const int kind, const int me_flags, const int length,
+	const float time_scale, const int spin_time)
+{
+	if (!ent || !ent->inuse || !G_MatrixEffectAllowed())
+	{
+		return;
+	}
+	float effect_time = kind == MATRIX_KIND_MATRIX ? 1000.0f : kind == MATRIX_KIND_STASIS ? 25.0f : 100.0f;
+	if (me_flags & MEF_MULTI_SPIN)
+	{
+		if (spin_time > 0)
+		{
+			effect_time = spin_time;
+		}
+	}
+	else if (length && length != effect_time)
+	{
+		effect_time = length;
+	}
+
+	g_matrixEffect.active = qtrue;
+	g_matrixEffect.kind = kind;
+	g_matrixEffect.focus = ent->s.number;
+	g_matrixEffect.start = level.time;
+	g_matrixEffect.length = length;
+	g_matrixEffect.flags = me_flags;
+	g_matrixEffect.scale = time_scale;
+	g_matrixEffect.effectTime = effect_time;
+	g_matrixEffect.setScale = 1.0f;
+	g_matrixEffect.setReal = 0;
+
+	vec3_t origin;
+	VectorCopy(ent->r.currentOrigin, origin);
+	gentity_t* te = G_TempEntity(origin, EV_MATRIX_EFFECT);
+	te->r.svFlags |= SVF_BROADCAST;
+	te->s.otherEntityNum = ent->s.number;
+	te->s.otherentityNum2 = ent->lastEnemy && ent->lastEnemy->inuse ? ent->lastEnemy->s.number : ENTITYNUM_NONE;
+	te->s.time = level.time;
+	te->s.time2 = length;
+	te->s.generic1 = kind;
+	te->s.angles2[0] = time_scale;
+	te->s.angles2[1] = effect_time;
+	te->s.angles2[2] = (float)me_flags;
+
+	G_RunMatrixEffect();
+}
+
+void G_StartMatrixEffect(const gentity_t* ent, const int me_flags, const int length, const float time_scale,
+	const int spin_time)
+{
+	G_StartSlowMotion(ent, MATRIX_KIND_MATRIX, me_flags, length, time_scale, spin_time);
+}
+
+void G_StartStasisEffect_FORCE_LEVEL_1(const gentity_t* ent, const int me_flags, const int length,
+	const float time_scale, const int spin_time)
+{
+	G_StartSlowMotion(ent, MATRIX_KIND_STASIS, me_flags, length, time_scale, spin_time);
+}
+
+void G_StartStasisEffect_FORCE_LEVEL_2(const gentity_t* ent, const int me_flags, const int length,
+	const float time_scale, const int spin_time)
+{
+	G_StartSlowMotion(ent, MATRIX_KIND_STASIS_LONG, me_flags, length, time_scale, spin_time);
+}
+
+static void G_DeathSlowMotion(const gentity_t* self, const gentity_t* attacker, const int means_of_death,
+	const qboolean holding_saber)
+{
+	if (!d_slowmodeath.integer || !self->client)
+	{
+		return;
+	}
+	if (G_SlowMoPlayer(self))
+	{
+		if (means_of_death == MOD_FALLING && self->client->ps.groundEntityNum == ENTITYNUM_NONE)
+		{
+			G_StartMatrixEffect(self, MEF_NO_VERTBOB | MEF_HIT_GROUND_STOP | MEF_MULTI_SPIN, 10000, 0.25f, 0);
+		}
+		else if (means_of_death != MOD_CRUSH)
+		{
+			G_StartMatrixEffect(self, 0, 1000, 0.0f, 0);
+		}
+		return;
+	}
+	if (G_SlowMoPlayer(attacker) && holding_saber)
+	{
+		G_StartMatrixEffect(self, 0, 1000, 0.0f, 0);
+	}
+}
 
 void player_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker, const int damage, const int means_of_death)
 {
@@ -3556,6 +4181,7 @@ void player_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker
 		}
 	}
 
+	G_WampaHeldDeath(self, attacker, means_of_death, qtrue);
 	if (self->NPC)
 	{
 		//turn off shielding for the assassin droids
@@ -3657,6 +4283,9 @@ void player_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker
 	//Use any target we had
 	G_UseTargets(self, self);
 
+	G_DeathSlowMotion(self, attacker, means_of_death,
+		self->s.weapon == WP_SABER || self->client->ps.weapon == WP_SABER);
+
 	if (g_slowmoDuelEnd.integer &&
 		(level.gametype == GT_DUEL ||
 			level.gametype == GT_POWERDUEL) &&
@@ -3731,6 +4360,11 @@ void player_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker
 
 	self->client->ps.pm_type = PM_DEAD;
 	self->client->ps.pm_flags &= ~PMF_STUCK_TO_WALL;
+	// (2026-12-17) as SP's player_die: the health the pmove goes by follows. An NPC's is synced nowhere else (ClientEndFrame
+	// runs for the players only), so an actor a script killed (kill, Q3_Kill: health 0 only) kept his old value and went
+	// on as alive in the next pmove (pm_type back to PM_NORMAL): in the intro scenes a corpse stood up again (artus_mine)
+	// or took the weapon pose on the torso (kejim_base).
+	self->client->ps.stats[STAT_HEALTH] = self->health;
 
 	if (attacker)
 	{
@@ -4156,6 +4790,10 @@ void player_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker
 	self->client->ps.zoomMode = 0; // Turn off zooming when we die
 
 	self->s.loopSound = 0;
+	if (self->client->ps.eFlags2 & EF2_SCEPTER)
+	{
+		self->client->ps.loopSound = 0;
+	}
 	self->s.loopIsSoundset = qfalse;
 
 	if (self->s.eType != ET_NPC)
@@ -4364,6 +5002,16 @@ void player_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker
 		{	// droid bodies: gone behind the explosion (G_DroidVanishThink)
 			self->client->droidVanishTime = level.time + DROID_VANISH_DELAY;
 		}
+	}
+
+	if (self->s.eType == ET_NPC && self->client->NPC_class == CLASS_PROBE && !self->message)
+	{	// probe wreck (SJE port, DH 2026-11-16): a probe NPC's own body goes behind its explosion, its burnt wreck
+		// model (G_SpawnProbeWreck) lies on the floor; DeadThink frees the hidden body. A probe holding a key stays.
+		self->takedamage = qfalse;
+		self->client->ps.eFlags |= EF_NODRAW;
+		self->s.eFlags |= EF_NODRAW;
+		self->r.contents = 0;
+		trap->LinkEntity((sharedEntity_t*)self);
 	}
 
 	if (level.gametype == GT_POWERDUEL && !g_noPDuelCheck)
@@ -6453,6 +7101,7 @@ void G_Dismember(const gentity_t* ent, const gentity_t* enemy, vec3_t point, con
 
 	G_LimbBodyStart(limb, (gentity_t*)ent, NULL, -1, NULL); // (DH 2026-12-04: its points, from the body's skeleton as it is now)
 	trap->LinkEntity((sharedEntity_t*)limb);
+	G_JoltRagLimbCut(ent, limb_type); // (its ragdoll's part is gone: g_ragphys.c)
 	if (limb_type == G2_MODELPART_WAIST)
 	{
 		G_HeldBodyGripToPieceMP(ent, limb); // (DH 2026-12-03: the upper half stays in the grip)
@@ -7208,6 +7857,12 @@ static qboolean G_SaberSliceExcluded(const gentity_t* ent)
 	{
 		return qtrue;
 	}
+	if (ent->client->monsterHold || (ent->client->ps.eFlags2 & EF2_HELD_BY_MONSTER)
+		|| ((ent->client->NPC_class == CLASS_RANCOR || ent->client->NPC_class == CLASS_WAMPA)
+			&& ent->count && ent->activator))
+	{
+		return qtrue;
+	}
 	switch (ent->client->NPC_class)
 	{
 	case CLASS_VEHICLE: case CLASS_ATST: case CLASS_OBJECT:
@@ -7508,6 +8163,20 @@ static qboolean G_SaberSliceOwnedModes(const gentity_t* ent, const char* const* 
 		}
 	}
 	return qtrue;
+}
+
+qboolean G_SaberSliceCutModes(const gentity_t* ent, const int cut, const char* const* bones, const int count,
+	signed char* modes)
+{
+	char gla[MAX_QPATH] = { 0 };
+	if (!ent || !ent->ghoul2 || cut < 0 || cut >= ent->saberSliceCount || cut >= 4
+		|| ent->saberSliceGoneOwned[cut][0] == 0.0f)
+	{
+		return qfalse;
+	}
+	trap->G2API_GetGLAName(ent->ghoul2, 0, gla);
+	return BG_SliceOwnedModes(gla, G_SaberSliceReadFile, ent->saberSliceGoneSlot[cut], ent->saberSliceGoneOwned[cut],
+		bones, count, modes);
 }
 
 /*
@@ -9262,6 +9931,12 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 		}
 	}
 
+	if (targ && targ->client && targ->client->NPC_class == CLASS_HAZARD_TROOPER && mod == MOD_SABER && damage > 0
+		&& !(dflags & DAMAGE_NO_PROTECTION))
+	{
+		damage /= 10;
+	}
+
 	if (targ && targ->client && targ->client->ps.duelInProgress)
 	{
 		if (attacker && attacker->client && attacker->s.number != targ->client->ps.duelIndex)
@@ -9379,10 +10054,12 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 	else if (mod == MOD_SABER && targ->client
 		&& (targ->client->NPC_class == CLASS_ATST || targ->client->NPC_class == CLASS_MARK1))
 	{
-		// as SP: a saber does at most 5 points of damage to an AT-ST or a Mark I droid
-		if (damage > 5)
+		// as SP: a saber does at most 5 points of damage to an AT-ST or a Mark I droid. (Jace 2026-12-17) the Mark I up
+		// to 25: at 5 a hit, with MP's one saber hit per victim every few frames, it was near unkillable with sabers
+		const int saber_cap = targ->client->NPC_class == CLASS_MARK1 ? 25 : 5;
+		if (damage > saber_cap)
 		{
-			damage = 5;
+			damage = saber_cap;
 		}
 	}
 
@@ -9612,6 +10289,38 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 		damage *= 0.5;
 	}
 
+	// Galak's mech: shields absorb hits and prevent electrocution/DEMP; without shields it resists impacts
+	// and takes quarter damage from explosives and saber strikes, as in SP.
+	if (targ && targ->client && targ->client->NPC_class == CLASS_GALAKMECH && !(dflags & DAMAGE_NO_PROTECTION))
+	{
+		if (targ->client->ps.stats[STAT_ARMOR] > 0)
+		{
+			dflags &= ~DAMAGE_NO_ARMOR;
+			if (mod == MOD_ELECTROCUTE || mod == MOD_DEMP2 || mod == MOD_DEMP2_ALT)
+			{
+				damage = 0;
+			}
+		}
+		else
+		{
+			if (mod == MOD_MELEE || (mod == MOD_CRUSH && attacker && attacker->client))
+			{
+				return;
+			}
+			if ((dflags & DAMAGE_RADIUS)
+				|| mod == MOD_REPEATER_ALT || mod == MOD_REPEATER_ALT_SPLASH
+				|| mod == MOD_FLECHETTE_ALT_SPLASH
+				|| mod == MOD_ROCKET || mod == MOD_ROCKET_SPLASH || mod == MOD_ROCKET_HOMING || mod == MOD_ROCKET_HOMING_SPLASH
+				|| mod == MOD_CONC
+				|| mod == MOD_THERMAL || mod == MOD_THERMAL_SPLASH
+				|| mod == MOD_DET_PACK_SPLASH || mod == MOD_TRIP_MINE_SPLASH || mod == MOD_TIMED_MINE_SPLASH
+				|| mod == MOD_SABER)
+			{
+				damage = (int)ceil((float)damage / 4.0f);
+			}
+		}
+	}
+
 	if (targ->s.eType == ET_NPC && targ->flags & FL_GODMODE)
 	{
 		// an NPC a script has made invincible (SET_INVINCIBLE): as in SP nothing gets through, not even damage that
@@ -9748,10 +10457,19 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 	}
 	// battle suit protects from all radius damage (but takes knockback)
 	// and protects 50% against all damage
-	if (client && client->ps.powerups[PW_BATTLESUIT])
+	// Not in a mission (the team, 2026-12-13): every shield pickup turns the suit on for good (g_items.c Pickup_Armor,
+	// "make sure that the shield effect is on"), so a player who ever took a shield got no damage from any explosion,
+	// grenade, rocket or fire trap and half of everything else. SP has no suit; the other game types keep the rule.
+	if (client && client->ps.powerups[PW_BATTLESUIT] && level.gametype != GT_SINGLE_PLAYER)
 	{
 		G_AddEvent(targ, EV_POWERUP_BATTLESUIT, 0);
-		if (dflags & DAMAGE_RADIUS || mod == MOD_FALLING)
+		// A map's falling death is no fall onto the ground: a trigger_hurt that kills as MOD_FALLING (an SP map's pit in a
+		// mission, g_trigger.c hurt_touch_sp) kills with the suit on too. Every shield pickup turns the suit on for good
+		// (g_items.c Pickup_Armor), so a player with any shield left fell into bespin_undercity's and t2_dpred's pits and
+		// stood at the bottom, alive and stuck (the team, 2026-12-13).
+		const qboolean deathPit = mod == MOD_FALLING && attacker && !attacker->client && attacker->classname
+			&& !Q_stricmp(attacker->classname, "trigger_hurt") ? qtrue : qfalse;
+		if (!deathPit && (dflags & DAMAGE_RADIUS || mod == MOD_FALLING))
 		{
 			return;
 		}
@@ -10404,6 +11122,18 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 			G_WeaponVariantHitFreeze(targ, inflictor);
 		}
 
+		if (take > 0 && targ->health > 0 && take >= targ->health && targ->client && targ->client->monsterHold)
+		{
+			if (!G_WampaHeldDeath(targ, attacker, mod, qfalse))
+			{
+				take = targ->health - 1;
+			}
+			else if (s_saberSliceHit.victim == targ->s.number)
+			{
+				s_saberSliceHit.victim = ENTITYNUM_NONE;
+			}
+		}
+
 		const qboolean alive_before = targ->health > 0 ? qtrue : qfalse;	// (the death script below)
 		targ->health = targ->health - take;
 
@@ -10813,6 +11543,10 @@ void Do_DustFallNear(const vec3_t origin, const int dustcount)
 	}
 }
 
+extern void G_ThingBlast(gentity_t * ent, const vec3_t origin, float points);
+extern void G_ThingStaticsBlast(const vec3_t origin, float radius);
+extern qboolean G_ThingBlastable(const gentity_t * ent);
+
 qboolean g_radius_damage(vec3_t origin, gentity_t* attacker, const float damage, float radius, const gentity_t* ignore,
 	gentity_t* missile, const int mod)
 {
@@ -10827,6 +11561,7 @@ qboolean g_radius_damage(vec3_t origin, gentity_t* attacker, const float damage,
 		G_ClothMapBlast(origin, damage, radius, mod);
 	}
 	static int entity_list[MAX_GENTITIES];
+	int* entity_snapshot = NULL;
 	vec3_t mins = { 0 };
 	vec3_t maxs = { 0 };
 	vec3_t v = { 0 };
@@ -10857,16 +11592,49 @@ qboolean g_radius_damage(vec3_t origin, gentity_t* attacker, const float damage,
 	{
 		G_LimbBlast(origin, radius, damage * 6.0f > 900.0f ? 900.0f : damage * 6.0f);
 	}
+	// The team 2026-12-13, "explosive knockback" for the crates (as single player): an explosion throws what the thing
+	// physics can move (g_thingPhysics 2), whether it takes damage or not - and the map's own crates it reaches become
+	// things first. (g_things.c. Not what has no knockback: gas.)
+	const qboolean blast_things = mod != MOD_GAS ? qtrue : qfalse;
+	if (blast_things)
+	{
+		G_ThingStaticsBlast(origin, radius);
+	}
+
 
 	const int num_listed_entities = trap->EntitiesInBox(mins, maxs, entity_list, MAX_GENTITIES);
+	if (num_listed_entities < 0 || num_listed_entities > MAX_GENTITIES)
+	{
+		Com_Error(ERR_DROP, "g_radius_damage: invalid entity count %d\n", num_listed_entities);
+		return qfalse;
+	}
+	if (!num_listed_entities)
+	{
+		return hit_client;
+	}
+	entity_snapshot = (int*)malloc(sizeof entity_list);
+	if (!entity_snapshot)
+	{
+		Com_Error(ERR_DROP, "g_radius_damage: failed to allocate entity snapshot\n");
+		return qfalse;
+	}
+	memcpy(entity_snapshot, entity_list, sizeof entity_list);
 
 	for (int e = 0; e < num_listed_entities; e++)
 	{
-		gentity_t* ent = &g_entities[entity_list[e]];
+		const int entity_num = entity_snapshot[e];
+		if (entity_num < 0 || entity_num >= MAX_GENTITIES)
+		{
+			free(entity_snapshot);
+			Com_Error(ERR_DROP, "g_radius_damage: invalid entity number %d\n", entity_num);
+			return qfalse;
+		}
+		gentity_t* ent = &g_entities[entity_num];
 
 		if (ent == ignore)
 			continue;
-		if (!ent->takedamage)
+		const qboolean thing_only = !ent->takedamage && blast_things && G_ThingBlastable(ent) ? qtrue : qfalse;
+		if (!ent->takedamage && !thing_only)
 			continue;
 
 		// find the distance from the edge of the bounding box
@@ -10894,6 +11662,15 @@ qboolean g_radius_damage(vec3_t origin, gentity_t* attacker, const float damage,
 
 		float points = damage * (1.0 - dist / radius);
 		dodge_dmg = (int)points;
+
+		if (thing_only)
+		{
+			if (CanDamage(ent, origin))
+			{
+				G_ThingBlast(ent, origin, points);
+			}
+			continue;
+		}
 
 		if (CanDamage(ent, origin) && !G_DoDodge(ent, attacker, origin, -1, &dodge_dmg, mod))
 		{
@@ -10927,9 +11704,14 @@ qboolean g_radius_damage(vec3_t origin, gentity_t* attacker, const float damage,
 					G_Damage(ent, missile, attacker, dir, origin, (int)points, DAMAGE_RADIUS, mod);
 				}
 			}
+			if (blast_things)
+			{
+				G_ThingBlast(ent, origin, points);
+			}
 		}
 	}
 
+	free(entity_snapshot);
 	return hit_client;
 }
 #define FATIGUE_KILLBONUS 10 //the bonus you get for killing another player;

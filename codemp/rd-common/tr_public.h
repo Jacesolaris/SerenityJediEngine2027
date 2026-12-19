@@ -289,6 +289,10 @@ using refexport_t = struct refexport_s
 	float	(*GetChanceOfSaberFizz)(void);
 	bool	(*IsShaking)(vec3_t pos);
 	bool	(*SetTempGlobalFogColor)(vec3_t color);
+
+	// The client separates and hides map-crate surfaces while drawing the movable models.
+	void (*WorldSurfacesApart)(const int* surfaces, int count);
+	void (*HideWorldSurface)(int surface, qboolean hide);
 };
 
 //

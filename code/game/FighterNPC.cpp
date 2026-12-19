@@ -95,6 +95,11 @@ constexpr float FIGHTER_ARCADE_ROLL_RATE = 270.0f; // deg/s: rolling with the st
 constexpr float FIGHTER_ARCADE_TURN_BANK = 0.6f; // part of the roll limit the ship banks into a full rate turn
 constexpr float FIGHTER_ARCADE_ACCEL_SCALE = 2.0f; // throttle response (speeding up, slowing down) x acceleration
 constexpr float FIGHTER_ARCADE_TURBO_ACCEL = 4.0f; // boost acceleration x acceleration (the old: 2)
+// (2026-12-12) g_vehicleModernControls (SpeederNPC.cpp) with the arcade flight, as MP: the boost climbs to its speed
+// (the old SP: a jump in one frame, MP never jumped) and after it the speed eases back to the top speed (the old: dropped
+// to it in one frame), as the swoops' and the animals' boost
+extern qboolean BG_VehicleModern(const Vehicle_t* p_veh);
+constexpr float FIGHTER_MODERN_BOOST_EASE = 2.0f; // x acceleration: easing back to the top speed after a boost
 
 #ifdef QAGAME //SP or game side MP
 extern vmCvar_t cg_thirdPersonAlpha;
@@ -303,6 +308,13 @@ static qboolean FighterArcade(const Vehicle_t* p_veh)
 		&& p_veh->m_pVehicleInfo->type == VH_FIGHTER
 		&& p_veh->m_pPilot
 		&& p_veh->m_pPilot->s.number < MAX_CLIENTS);
+}
+
+// (2026-12-12) the arcade flight's top turn rate (deg/s), 0 without it - the turn keys turn the aim at it (SpeederNPC.cpp)
+float BG_FighterArcadeTurnRate(const Vehicle_t* p_veh)
+{
+	return FighterArcade(p_veh) && g_fighterTurnScale
+		? p_veh->m_pVehicleInfo->turningSpeed * g_fighterTurnScale->value * FIGHTER_ARCADE_TURN_FACTOR : 0.0f;
 }
 
 // (2026-10-13) turn an angle toward a target at most maxRate deg/s, the last degrees closing quickly (frame rate independent)
@@ -646,7 +658,10 @@ static void ProcessMoveCommands(Vehicle_t* p_veh)
 			{
 				G_SoundIndexOnEnt(p_veh->m_pParentEntity, CHAN_AUTO, p_veh->m_pVehicleInfo->soundTurbo);
 			}
-			parent_ps->speed = p_veh->m_pVehicleInfo->turboSpeed; // Instantly Jump To Turbo Speed
+			if (!(FighterArcade(p_veh) && BG_VehicleModern(p_veh)))
+			{
+				parent_ps->speed = p_veh->m_pVehicleInfo->turboSpeed;
+			}
 		}
 	}
 	speed_inc = p_veh->m_pVehicleInfo->acceleration * p_veh->m_fTimeModifier;
@@ -962,7 +977,20 @@ static void ProcessMoveCommands(Vehicle_t* p_veh)
 	//STRAFING==============================================================================
 #endif
 
-	if (parent_ps->speed > speed_max)
+	if (parent_ps->speed > speed_max && arcade && BG_VehicleModern(p_veh) && curTime >= p_veh->m_iTurboTime)
+	{
+		float ease = p_veh->m_pVehicleInfo->acceleration * p_veh->m_fTimeModifier * FIGHTER_MODERN_BOOST_EASE;
+		if (p_veh->m_ucmd.forwardmove > 0)
+		{
+			ease += speed_inc;
+		}
+		parent_ps->speed -= static_cast<int>(ease);
+		if (parent_ps->speed < speed_max)
+		{
+			parent_ps->speed = speed_max;
+		}
+	}
+	else if (parent_ps->speed > speed_max)
 	{
 		parent_ps->speed = speed_max;
 	}

@@ -26,6 +26,21 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "bg_public.h"
 #include "bg_vehicles.h"
 
+extern qboolean BG_VehicleModern(const Vehicle_t* p_veh);
+extern float BG_VehApproachAngle(float cur, float target, float maxRate, float gain, float dt);
+extern float BG_VehModernTurnRate(const Vehicle_t* p_veh, float speed, float topRate, float slowFactor);
+extern void BG_VehModernThrottle(const Vehicle_t* p_veh, playerState_t* ps, float speedInc, float speedIdleDec,
+	float speedIdle, float speedMin, qboolean boosting, float* speedMax);
+#define ANIMAL_MODERN_TURN_FACTOR 32.0f
+#define ANIMAL_MODERN_SLOW_TURN 1.5f
+#define ANIMAL_MODERN_TURN_GAIN 8.0f
+
+float BG_AnimalModernTurnRate(const Vehicle_t* p_veh, const float speed)
+{
+	return BG_VehModernTurnRate(p_veh, speed, p_veh->m_pVehicleInfo->turningSpeed * ANIMAL_MODERN_TURN_FACTOR,
+		ANIMAL_MODERN_SLOW_TURN);
+}
+
 #ifdef _GAME //we only want a few of these functions for BG
 
 extern vec3_t playerMins;
@@ -88,6 +103,11 @@ static void ProcessMoveCommands(Vehicle_t* p_veh)
 	//FIXME: pass in ucmd?  Not sure if this is reliable...
 	curTime = pm->cmd.serverTime;
 #endif
+	const qboolean modern = BG_VehicleModern(p_veh);
+	if (modern)
+	{
+		curTime = p_veh->m_ucmd.serverTime;
+	}
 
 	speedIdleDec = p_veh->m_pVehicleInfo->decelIdle * p_veh->m_fTimeModifier;
 	speedMax = p_veh->m_pVehicleInfo->speedMax;
@@ -101,7 +121,10 @@ static void ProcessMoveCommands(Vehicle_t* p_veh)
 		if (curTime - p_veh->m_iTurboTime > p_veh->m_pVehicleInfo->turboRecharge)
 		{
 			p_veh->m_iTurboTime = curTime + p_veh->m_pVehicleInfo->turboDuration;
-			parent_ps->speed = p_veh->m_pVehicleInfo->turboSpeed; // Instantly Jump To Turbo Speed
+			if (!modern)
+			{
+				parent_ps->speed = p_veh->m_pVehicleInfo->turboSpeed;
+			}
 		}
 	}
 
@@ -130,7 +153,12 @@ static void ProcessMoveCommands(Vehicle_t* p_veh)
 	if (parent_ps->speed || parent_ps->groundEntityNum == ENTITYNUM_NONE ||
 		p_veh->m_ucmd.forwardmove || p_veh->m_ucmd.upmove > 0)
 	{
-		if (p_veh->m_ucmd.forwardmove > 0 && speedInc)
+		if (modern)
+		{
+			BG_VehModernThrottle(p_veh, parent_ps, speedInc, speedIdleDec, speedIdle, speedMin,
+				curTime < p_veh->m_iTurboTime ? qtrue : qfalse, &speedMax);
+		}
+		else if (p_veh->m_ucmd.forwardmove > 0 && speedInc)
 		{
 			parent_ps->speed += speedInc;
 		}
@@ -229,7 +257,19 @@ static void ProcessOrientCommands(const Vehicle_t* p_veh)
 
 	const playerState_t* parent_ps = parent->playerState;
 
-	if (rider)
+	if (rider && rider->playerState && parent_ps && BG_VehicleModern(p_veh))
+	{
+		const float dt = p_veh->m_fTimeModifier / 60.0f;
+		if (dt > 0.0f)
+		{
+			p_veh->m_vOrientation[YAW] = BG_VehApproachAngle(p_veh->m_vOrientation[YAW],
+				rider->playerState->viewangles[YAW], BG_AnimalModernTurnRate(p_veh, parent_ps->speed),
+				ANIMAL_MODERN_TURN_GAIN, dt);
+		}
+		return;
+	}
+
+	if (rider && rider->playerState)
 	{
 		const playerState_t* rider_ps = rider->playerState;
 		float angDif = AngleSubtract(p_veh->m_vOrientation[YAW], rider_ps->viewangles[YAW]);

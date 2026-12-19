@@ -1204,7 +1204,7 @@ void DoImpact(gentity_t* self, gentity_t* other, const qboolean damageSelf, cons
 		}
 		else if (self->client
 			&& (PM_InKnockDown(&self->client->ps) || self->client->ps.eFlags & EF_FORCE_GRIPPED || self->client->ps.
-				eFlags & EF_FORCE_GRABBED)
+				eFlags & EF_FORCE_GRASPED)
 			&& magnitude >= 120)
 		{
 			//FORCE-SMACKED into something
@@ -1261,7 +1261,7 @@ void DoImpact(gentity_t* self, gentity_t* other, const qboolean damageSelf, cons
 			}
 
 			if (self->s.number >= MAX_CLIENTS && self->client && (PM_InKnockDown(&self->client->ps) || self->client->ps.
-				eFlags & EF_FORCE_GRIPPED || self->client->ps.eFlags & EF_FORCE_GRABBED))
+				eFlags & EF_FORCE_GRIPPED || self->client->ps.eFlags & EF_FORCE_GRASPED))
 			{
 				//NPC: I was knocked down or being gripped, impact should be harder
 				//FIXME: what if I was just thrown - force pushed/pulled or thrown from a grip?
@@ -1348,7 +1348,7 @@ void DoImpact(gentity_t* self, gentity_t* other, const qboolean damageSelf, cons
 							if (self->client)
 							{
 								if (PM_InKnockDown(&self->client->ps) || self->client->ps.eFlags & EF_FORCE_GRIPPED ||
-									self->client->ps.eFlags & EF_FORCE_GRABBED)
+									self->client->ps.eFlags & EF_FORCE_GRASPED)
 								{
 									G_Knockdown(other, self, dir2, Q_irand(200, 400), qtrue);
 								}
@@ -2188,6 +2188,9 @@ but any server game effects are handled here
 extern void WP_SabersDamageTrace(gentity_t* ent, qboolean no_effects = qfalse);
 extern void wp_saber_update_old_blade_data(gentity_t* ent);
 void cancel_firing(gentity_t* ent);
+
+extern void G_LimbFeet(const gentity_t * ent); // g_combat.cpp
+
 static void ClientEvents(gentity_t* ent, const int old_event_sequence)
 {
 	int event = 0;
@@ -2275,7 +2278,6 @@ static void ClientEvents(gentity_t* ent, const int old_event_sequence)
 	}
 	{
 		// DH 2026-11-30: someone who runs kicks the cut-off body parts at his feet along (g_limbPhysics)
-		extern void G_LimbFeet(const gentity_t * ent); // g_combat.cpp
 		G_LimbFeet(ent);
 	}
 	//by the way, if you have your saber in hand and it's on, do the damage trace
@@ -8106,6 +8108,47 @@ static void G_TargetLockCenter(const gentity_t* ent, vec3_t center)
 	center[2] += (ent->mins[2] + ent->maxs[2]) * 0.5f;
 }
 
+extern qboolean G_ValidEnemy(const gentity_t* self, const gentity_t* enemy);
+
+// The one rule for every target lock (saber, vehicle, gun; 2026-12-17): only an enemy of mine - an NPC that is after
+// me or would fight me (its own enemy rules, G_ValidEnemy: my team is its enemy team, a rampaging creature, everyone
+// when I play the dark side), never an ally, a follower of mine, a Force Projection copy of my side or a neutral that
+// is not after me.
+static qboolean G_TargetLockEnemy(const gentity_t* self, const gentity_t* other)
+{
+	if (!other || !other->inuse || !other->client || other == self || other->health <= 0 || other->flags & FL_NOTARGET
+		|| !self || !self->client)
+	{
+		return qfalse;
+	}
+	if (other->client->leader == self)
+	{
+		//our followers
+		return qfalse;
+	}
+	if (other->enemy == self)
+	{
+		//anyone who is after us
+		return qtrue;
+	}
+	if (other->client->playerTeam == self->client->playerTeam && self->client->playerTeam != TEAM_FREE)
+	{
+		//allies
+		return qfalse;
+	}
+	if (other->client->playerTeam == TEAM_NEUTRAL)
+	{
+		//neutrals only when they are after us
+		return qfalse;
+	}
+	if (other->client->playerTeam == self->client->enemyTeam && self->client->enemyTeam != TEAM_FREE)
+	{
+		//on my enemy team
+		return qtrue;
+	}
+	return G_ValidEnemy(other, self);
+}
+
 static qboolean G_TargetLockValid(const gentity_t* self, const gentity_t* ent)
 {
 	if (!ent || !ent->inuse || ent == self || !ent->client || ent->health <= 0)
@@ -8120,22 +8163,7 @@ static qboolean G_TargetLockValid(const gentity_t* self, const gentity_t* ent)
 	{
 		return qfalse;
 	}
-	if (ent->client->playerTeam == self->client->playerTeam)
-	{
-		//allies
-		return qfalse;
-	}
-	if (ent->client->leader == self)
-	{
-		//our followers (2026-12-12: enemies only)
-		return qfalse;
-	}
-	if (ent->client->playerTeam == TEAM_NEUTRAL && ent->enemy != self)
-	{
-		//neutrals only when they are after us
-		return qfalse;
-	}
-	return qtrue;
+	return G_TargetLockEnemy(self, ent);
 }
 
 static gentity_t* G_TargetLockAcquire(gentity_t* self, const int skip)
@@ -8445,17 +8473,7 @@ static qboolean G_VehicleLockEnemy(const gentity_t* self, const gentity_t* other
 	{
 		return qfalse;
 	}
-	if (other->client->playerTeam == self->client->playerTeam || other->client->leader == self)
-	{
-		//allies, our followers
-		return qfalse;
-	}
-	if (other->client->playerTeam == TEAM_NEUTRAL && other->enemy != self)
-	{
-		//neutrals only when they are after us
-		return qfalse;
-	}
-	return qtrue;
+	return G_TargetLockEnemy(self, other); // the one enemy rule of all the target locks
 }
 
 static qboolean G_VehicleLockValid(const gentity_t* self, const Vehicle_t* my_veh, const gentity_t* ent)
@@ -8755,6 +8773,317 @@ static void G_VehicleTargetLock(gentity_t* ent, const usercmd_t* ucmd)
 	}
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Gun target lock (g_gunTargetLock, 2026-12-17, off by default) - as the saber and vehicle target locks
+// 1: while the player aims a gun (walk + block, the aim mode: CF_AIMINGGUN); 2: whenever a gun is in his hand.
+// The enemy nearest the crosshair inside a small cone (6 degrees) and 4096 units of the eyes, in sight, alive, not an
+// ally or neutral, is locked: the view (yaw and pitch) is pulled onto its chest quickly, so the shot goes spot on.
+// The player can always aim away: turning against the pull stops it at once and lets go of that target after 1 s, a
+// fast turn (40 degrees in 250 ms) switches targets. The lock breaks on the target's death, 750 ms out of sight, past
+// 4500 units, or outside 12 degrees. cg_draw.cpp draws the small box around the crosshair and turns it red. It only
+// aims: weapons and damage are unchanged.
+// ---------------------------------------------------------------------------------------------------------------
+int g_gunTargetLockEnt = ENTITYNUM_NONE;
+
+constexpr float GUNLOCK_RANGE = 4096.0f;
+constexpr float GUNLOCK_BREAK_RANGE = 4500.0f;
+constexpr float GUNLOCK_CONE = 6.0f; // degrees off the crosshair: a small arc
+constexpr float GUNLOCK_BREAK_CONE = 12.0f;
+constexpr float GUNLOCK_TURN_RATE = 14.0f; // per second: quick, the aim is corrected
+constexpr float GUNLOCK_MAX_TURN = 240.0f; // degrees per second
+constexpr float GUNLOCK_DEADZONE = 0.3f; // degrees
+
+// a gun: not the saber, fists, stun baton or a thrown / placed explosive
+static qboolean G_GunLockWeapon(const int weapon)
+{
+	switch (weapon)
+	{
+	case WP_NONE:
+	case WP_SABER:
+	case WP_MELEE:
+	case WP_STUN_BATON:
+	case WP_THERMAL:
+	case WP_TRIP_MINE:
+	case WP_DET_PACK:
+		return qfalse;
+	default:
+		return weapon > WP_NONE && weapon < WP_NUM_WEAPONS ? qtrue : qfalse;
+	}
+}
+
+static void G_GunLockSpot(const gentity_t* target, vec3_t spot)
+{
+	CalcEntitySpot(target, SPOT_CHEST, spot);
+}
+
+extern qboolean WP_PlayerAimRay(const gentity_t* ent, vec3_t start, vec3_t dir); // g_weapon.cpp
+
+// The ray the crosshair and the shot go along (2026-12-17, DH: the lock was off aim): with g_aimConverge the line
+// through the middle of the screen from the camera (the third person camera sits beside and above the eyes, so a
+// line from the eyes put the crosshair, and the shots, beside the target); otherwise the eyes along the view angles.
+static void G_GunLockRay(const gentity_t* self, vec3_t start, vec3_t forward)
+{
+	if (!WP_PlayerAimRay(self, start, forward))
+	{
+		G_TargetLockEye(self, start);
+		AngleVectors(self->client->ps.viewangles, forward, nullptr, nullptr);
+	}
+}
+
+static gentity_t* G_GunLockAcquire(gentity_t* self, const int skip)
+{
+	static gentity_t* entity_list[MAX_GENTITIES];
+	vec3_t eye = {}, forward = {}, mins{}, maxs{}, ray_start = {};
+
+	G_TargetLockEye(self, eye);
+	G_GunLockRay(self, ray_start, forward);
+	for (int i = 0; i < 3; i++)
+	{
+		mins[i] = eye[i] - GUNLOCK_RANGE;
+		maxs[i] = eye[i] + GUNLOCK_RANGE;
+	}
+	const int num = gi.EntitiesInBox(mins, maxs, entity_list, MAX_GENTITIES);
+	gentity_t* best = nullptr;
+	float best_dot = cosf(DEG2RAD(GUNLOCK_CONE));
+
+	for (int e = 0; e < num; e++)
+	{
+		gentity_t* ent = entity_list[e];
+		if (!G_TargetLockValid(self, ent) || ent->s.number == skip || G_IsRidingVehicle(ent))
+		{
+			continue;
+		}
+		vec3_t spot = {}, dir = {};
+		G_GunLockSpot(ent, spot);
+		VectorSubtract(spot, ray_start, dir);
+		const float dist = VectorNormalize(dir);
+		if (dist < 1.0f || dist > GUNLOCK_RANGE)
+		{
+			continue;
+		}
+		const float dot = DotProduct(dir, forward);
+		if (dot < best_dot || !G_ClearLOS(self, eye, ent))
+		{
+			continue;
+		}
+		best = ent;
+		best_dot = dot;
+	}
+	return best;
+}
+
+static void G_GunLockStep(gclient_t* client, const int axis, const float diff, const float secs, float& rest)
+{
+	float step = diff * (1.0f - expf(-GUNLOCK_TURN_RATE * secs));
+	const float max_step = GUNLOCK_MAX_TURN * secs;
+
+	if (step > max_step)
+	{
+		step = max_step;
+	}
+	else if (step < -max_step)
+	{
+		step = -max_step;
+	}
+	float weight = fabsf(diff) / GUNLOCK_DEADZONE;
+	weight = weight > 1.0f ? 1.0f : weight;
+	step *= weight * weight * (3.0f - 2.0f * weight);
+	const float total = step + rest;
+	const int units = static_cast<int>(floorf(total * (65536.0f / 360.0f) + 0.5f));
+	rest = total - units * (360.0f / 65536.0f);
+	client->ps.delta_angles[axis] = (client->ps.delta_angles[axis] + units) & 65535;
+}
+
+static void G_GunTargetLock(gentity_t* ent, const usercmd_t* ucmd)
+{
+	static int last_cmd_time = 0;
+	static int last_cmd_yaw = 0;
+	static int last_cmd_pitch = 0;
+	static int flick_start = 0;
+	static float flick_sum = 0.0f;
+	static int lost_los_time = 0;
+	static int retry_time = 0;
+	static int turn_away_ms = 0;
+	static int turn_away_last = 0;
+	static int turn_away_skip = ENTITYNUM_NONE;
+	static float smooth_yaw = 0.0f;
+	static float smooth_pitch = 0.0f;
+	static int smooth_ent = ENTITYNUM_NONE;
+	static float yaw_rest = 0.0f;
+	static float pitch_rest = 0.0f;
+
+	gclient_t* client = ent->client;
+
+	int dt = ucmd->serverTime - last_cmd_time;
+	if (dt < 0 || dt > 100)
+	{
+		dt = dt < 0 ? 0 : 100;
+	}
+	const float own_turn = AngleSubtract(SHORT2ANGLE(ucmd->angles[YAW]), SHORT2ANGLE(last_cmd_yaw));
+	const float own_pitch = AngleSubtract(SHORT2ANGLE(ucmd->angles[PITCH]), SHORT2ANGLE(last_cmd_pitch));
+	last_cmd_time = ucmd->serverTime;
+	last_cmd_yaw = ucmd->angles[YAW];
+	last_cmd_pitch = ucmd->angles[PITCH];
+
+	const int mode = g_gunTargetLock ? g_gunTargetLock->integer : 0;
+	const qboolean want = mode && ent->s.number == 0 && ent->health > 0 && client
+		&& G_GunLockWeapon(client->ps.weapon)
+		&& (mode > 1 || client->ps.communicatingflags & 1u << CF_AIMINGGUN)
+		&& !in_camera && !G_IsRidingVehicle(ent)
+		&& (client->ps.viewEntity <= 0 || client->ps.viewEntity >= ENTITYNUM_WORLD)
+		? qtrue : qfalse;
+
+	if (!want)
+	{
+		g_gunTargetLockEnt = ENTITYNUM_NONE;
+		retry_time = 0;
+		flick_sum = 0.0f;
+		turn_away_ms = 0;
+		turn_away_skip = ENTITYNUM_NONE;
+		smooth_ent = ENTITYNUM_NONE;
+		return;
+	}
+
+	gentity_t* target = g_gunTargetLockEnt < ENTITYNUM_WORLD ? &g_entities[g_gunTargetLockEnt] : nullptr;
+	vec3_t eye = {}, spot = {}, forward = {}, ray_start = {};
+	G_TargetLockEye(ent, eye);
+	G_GunLockRay(ent, ray_start, forward);
+
+	if (target)
+	{
+		if (ucmd->serverTime - flick_start > TARGETLOCK_FLICK_MS)
+		{
+			flick_start = ucmd->serverTime;
+			flick_sum = 0.0f;
+		}
+		flick_sum += fabsf(own_turn) + fabsf(own_pitch);
+
+		qboolean keep = G_TargetLockValid(ent, target) && !G_IsRidingVehicle(target) ? qtrue : qfalse;
+		if (keep)
+		{
+			vec3_t dir = {};
+			G_GunLockSpot(target, spot);
+			VectorSubtract(spot, ray_start, dir);
+			if (VectorNormalize(dir) > GUNLOCK_BREAK_RANGE || DotProduct(dir, forward) < cosf(DEG2RAD(GUNLOCK_BREAK_CONE)))
+			{
+				keep = qfalse;
+			}
+			else if (!G_ClearLOS(ent, eye, target))
+			{
+				if (!lost_los_time)
+				{
+					lost_los_time = level.time;
+				}
+				else if (level.time - lost_los_time > TARGETLOCK_LOS_MS)
+				{
+					keep = qfalse;
+				}
+			}
+			else
+			{
+				lost_los_time = 0;
+			}
+		}
+		if (flick_sum > TARGETLOCK_FLICK)
+		{
+			keep = qfalse;
+			retry_time = level.time + TARGETLOCK_RETRY_MS;
+		}
+		if (!keep)
+		{
+			target = nullptr;
+			g_gunTargetLockEnt = ENTITYNUM_NONE;
+		}
+	}
+
+	if (!target && level.time >= retry_time)
+	{
+		target = G_GunLockAcquire(ent, turn_away_skip);
+		if (target)
+		{
+			g_gunTargetLockEnt = target->s.number;
+			lost_los_time = 0;
+			flick_start = ucmd->serverTime;
+			flick_sum = 0.0f;
+		}
+	}
+	if (!target)
+	{
+		return;
+	}
+
+	// onto its chest: the interpolated position and a smoothed aim point (no shaking on a moving target)
+	vec3_t dir = {}, lerp_org = {}, aim = {};
+	G_GunLockSpot(target, spot);
+	if (CG_TargetLockEntOrigin(target->s.number, lerp_org))
+	{
+		spot[0] += lerp_org[0] - target->currentOrigin[0];
+		spot[1] += lerp_org[1] - target->currentOrigin[1];
+		spot[2] += lerp_org[2] - target->currentOrigin[2];
+	}
+	// the view angles that put the crosshair's ray through the spot: the ray's own angles can differ from the view
+	// angles (the camera's pitch / angle offsets), so the turn the ray needs is put on the view angles
+	VectorSubtract(spot, ray_start, dir);
+	vectoangles(dir, aim);
+	{
+		vec3_t ray_angles = {};
+		vectoangles(forward, ray_angles);
+		aim[YAW] = AngleNormalize360(client->ps.viewangles[YAW] + AngleSubtract(aim[YAW], ray_angles[YAW]));
+		aim[PITCH] = AngleNormalize360(client->ps.viewangles[PITCH] + AngleSubtract(aim[PITCH], ray_angles[PITCH]));
+	}
+	if (smooth_ent != target->s.number)
+	{
+		smooth_ent = target->s.number;
+		smooth_yaw = aim[YAW];
+		smooth_pitch = aim[PITCH];
+		yaw_rest = pitch_rest = 0.0f;
+	}
+	else if (dt > 0)
+	{
+		const float k = 1.0f - expf(-TARGETLOCK_AIM_SMOOTH * 2.0f * dt * 0.001f);
+		smooth_yaw = AngleNormalize360(smooth_yaw + AngleSubtract(aim[YAW], smooth_yaw) * k);
+		smooth_pitch = AngleNormalize360(smooth_pitch + AngleSubtract(aim[PITCH], smooth_pitch) * k);
+	}
+	const float diff = AngleSubtract(smooth_yaw, client->ps.viewangles[YAW]);
+	const float diff_pitch = AngleSubtract(smooth_pitch, client->ps.viewangles[PITCH]);
+
+	// aiming away from the target: no pull while he does, after TARGETLOCK_TURNAWAY_MS this target is let go
+	const float own_rate = dt > 0 ? fabsf(own_turn) * 1000.0f / dt : 0.0f;
+	const float own_pitch_rate = dt > 0 ? fabsf(own_pitch) * 1000.0f / dt : 0.0f;
+	const qboolean away = fabsf(diff) > GUNLOCK_DEADZONE && own_turn * diff < 0.0f && own_rate > TARGETLOCK_TURNAWAY_RATE
+		|| fabsf(diff_pitch) > GUNLOCK_DEADZONE && own_pitch * diff_pitch < 0.0f && own_pitch_rate > TARGETLOCK_TURNAWAY_RATE
+		? qtrue : qfalse;
+	if (away)
+	{
+		if (!turn_away_ms)
+		{
+			turn_away_ms = level.time;
+		}
+		turn_away_last = level.time;
+	}
+	else if (level.time - turn_away_last > TARGETLOCK_TURNAWAY_GRACE)
+	{
+		turn_away_ms = 0;
+	}
+	if (turn_away_ms > 0)
+	{
+		if (level.time - turn_away_ms > TARGETLOCK_TURNAWAY_MS)
+		{
+			turn_away_skip = target->s.number;
+			g_gunTargetLockEnt = ENTITYNUM_NONE;
+			turn_away_ms = 0;
+		}
+		return;
+	}
+
+	if (dt > 0)
+	{
+		const float secs = dt * 0.001f;
+		G_GunLockStep(client, YAW, diff, secs, yaw_rest);
+		G_GunLockStep(client, PITCH, diff_pitch, secs, pitch_rest);
+	}
+}
+
 #define NOCROUCH_TAUNT_COOLDOWN 3000
 extern qboolean PM_GentCantCrouch(const gentity_t* gent);
 extern qboolean G_DroidTauntSound(const gentity_t* ent, int taunt);
@@ -8824,6 +9153,11 @@ static void G_NoCrouchTaunt(gentity_t* ent, const usercmd_t* ucmd)
 	}
 	next_time = level.time + NOCROUCH_TAUNT_COOLDOWN;
 }
+
+extern qboolean G_JoltRagLeadBox(const gentity_t * ent, vec3_t mins, vec3_t maxs);
+extern qboolean G_JoltRagged(const gentity_t * ent);
+extern qboolean G_JoltRagLed(const gentity_t * ent);
+extern void G_JoltRagBox(gentity_t * ent, qboolean fresh);
 
 static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
 {
@@ -9008,7 +9342,7 @@ static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
 			|| PlayerAffectedByStasis()
 			|| ent->client->ps.eFlags & EF_FORCE_GRIPPED
 			|| ent->client->ps.eFlags & EF_FORCE_DRAINED
-			|| ent->client->ps.eFlags & EF_FORCE_GRABBED
+			|| ent->client->ps.eFlags & EF_FORCE_GRASPED
 			|| ent->client->ps.legsAnim == BOTH_PLAYER_PA_1
 			|| ent->client->ps.legsAnim == BOTH_PLAYER_PA_2
 			|| ent->client->ps.legsAnim == BOTH_PLAYER_PA_3)
@@ -10177,6 +10511,7 @@ static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
 	{
 		G_SaberTargetLock(ent, ucmd); // g_saberTargetLock: turns the view to the locked enemy while block is held
 		G_VehicleTargetLock(ent, ucmd); // g_vehicleTargetLock: steers the vehicle to the locked enemy while block is held
+		G_GunTargetLock(ent, ucmd); // g_gunTargetLock: pulls a gun's aim onto the enemy nearest the crosshair
 	}
 
 	//remember your last angles
@@ -10189,7 +10524,7 @@ static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
 	pm.gent = ent;
 	pm.ps = &client->ps;
 	pm.cmd = *ucmd;
-	pm.tracemask = ent->clipmask;
+	pm.tracemask = ent->clipmask | CONTENTS_FIGUREMOVE;
 	pm.trace = gi.trace;
 	pm.pointcontents = gi.pointcontents;
 	pm.debugLevel = g_debugMove->integer;
@@ -10201,10 +10536,28 @@ static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
 	}
 
 	VectorCopy(client->ps.origin, old_origin);
+	vec3_t jolt_rag_vel = {};
+	VectorCopy(client->ps.velocity, jolt_rag_vel);
+	// a Jolt ragdoll held up by a grip: pmove moves it with a small box, its own (its limbs) is put back after
+	// (G_JoltRagLeadBox, g_ragphys.cpp: a body that had lain a while stuck in the floor and could not be lifted)
+	vec3_t jolt_lead_mins = {}, jolt_lead_maxs = {};
+	VectorCopy(ent->mins, jolt_lead_mins);
+	VectorCopy(ent->maxs, jolt_lead_maxs);
+	const qboolean jolt_lead = G_JoltRagLeadBox(ent, ent->mins, ent->maxs);
 
 	// perform a pmove
 	Pmove(&pm);
 	pm.gent = nullptr;
+	{
+		// a body the physics moves (a Jolt ragdoll, g_ragphys.cpp) stays where its hips lie: pmove does not let it fall or
+		// slide on as a box, nor brakes its speed (what a blow, a push adds to it goes to its limbs: G_JoltRagBeforeStep).
+		// One held up by a grip is moved by pmove, as before.
+		if (G_JoltRagged(ent) && !G_JoltRagLed(ent))
+		{
+			VectorCopy(old_origin, client->ps.origin);
+			VectorCopy(jolt_rag_vel, client->ps.velocity);
+		}
+	}
 
 	ProcessGenericCmd(ent, pm.cmd.generic_cmd);
 
@@ -10238,6 +10591,12 @@ static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
 
 	VectorCopy(pm.mins, ent->mins);
 	VectorCopy(pm.maxs, ent->maxs);
+	if (jolt_lead)
+	{
+		VectorCopy(jolt_lead_mins, ent->mins); // (its own box again: G_JoltRagBox takes it on from there)
+		VectorCopy(jolt_lead_maxs, ent->maxs);
+	}
+	G_JoltRagBox(ent, qtrue); // (a Jolt ragdoll: its box takes in its parts - g_ragphys.cpp)
 
 	ent->waterlevel = pm.waterlevel;
 	ent->watertype = pm.watertype;
@@ -10449,6 +10808,8 @@ extern qboolean PM_GentCantJump(const gentity_t* gent);
 
 extern qboolean CG_MDWheel_BlocksButtons();
 
+extern void G_NPCReviveThink(gentity_t* player, usercmd_t* ucmd); // g_combat.cpp (2026-12-17)
+
 void ClientThink(const int clientNum, usercmd_t* ucmd)
 {
 	gentity_t* ent = g_entities + clientNum;
@@ -10462,6 +10823,11 @@ void ClientThink(const int clientNum, usercmd_t* ucmd)
 	if (clientNum == 0 && CG_MDWheel_BlocksButtons())
 	{
 		ucmd->buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK);
+	}
+
+	if (clientNum == 0)
+	{
+		G_NPCReviveThink(ent, ucmd); // (2026-12-17: USE held next to a downed mission NPC revives it, g_combat.cpp)
 	}
 
 	qboolean restore_ucmd = qfalse;

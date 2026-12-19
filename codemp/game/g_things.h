@@ -49,10 +49,12 @@ qboolean G_JoltRagsOn(void);
 qboolean G_JoltRagged(const gentity_t* ent); // his body is one now
 qboolean G_JoltRagLed(const gentity_t* ent); // ... held up by a grip (pmove moves it)
 qboolean G_JoltRagLeadBox(const gentity_t* ent, vec3_t mins, vec3_t maxs); // ... with this box (qfalse: not led)
+qboolean G_JoltRagLeadPoint(const gentity_t* ent, vec3_t point); // ... where its head is led (the grip's place for it)
 qboolean G_JoltRagNow(gentity_t* ent); // one knocked down: his body is one now (qfalse: the clients' ragdoll)
 void G_JoltRagStruck(const gentity_t* ent); // a heavy thing knocked him down and goes on into him
 qboolean G_JoltRagUnder(const gentity_t* ent, const vec3_t centre, const vec3_t half, const vec3_t angles);
 qboolean G_JoltRagLies(const gentity_t* ent, vec3_t hips, vec3_t chest, vec3_t front);
+int G_JoltRagPoints(const gentity_t* ent, vec3_t* out, int most); // where its parts lie (Force Grip's search near the aim)
 qboolean G_JoltRagStandAt(const gentity_t* ent, const float* from, vec3_t place, vec3_t mins, vec3_t maxs);
 void G_JoltRagRise(gentity_t* ent, const float* from);
 void G_JoltRagBox(gentity_t* ent, qboolean fresh);

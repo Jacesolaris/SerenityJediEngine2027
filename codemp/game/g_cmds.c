@@ -5445,6 +5445,7 @@ command_t commands[] = {
 	{ "noclip", Cmd_Noclip_f, CMD_CHEAT | CMD_ALIVE | CMD_NOINTERMISSION },
 	{ "notarget", Cmd_Notarget_f, CMD_CHEAT | CMD_ALIVE | CMD_NOINTERMISSION },
 	{ "npc", Cmd_NPC_f, CMD_CHEAT | CMD_ALIVE },
+	{ "ragrest", Cmd_RagRest_f, CMD_NOINTERMISSION },
 	{ "say", Cmd_Say_f, 0 },
 	{ "say_team", Cmd_SayTeam_f, 0 },
 	{ "score", Cmd_Score_f, 0 },
@@ -5505,6 +5506,144 @@ extern void Save_Autosaves(void);
 extern void Delete_Autosaves(const gentity_t* ent);
 extern void G_SetsaberdownorAnim(gentity_t* ent);
 extern qboolean G_FighterRoute_ClientCommand(gentity_t* ent, const char* cmd);
+
+typedef enum
+{
+	ALLY_ORDER_FOLLOW,
+	ALLY_ORDER_HOLD,
+	ALLY_ORDER_ATTACK
+} allyOrder_t;
+
+#define ALLY_ORDER_RANGE 1024.0f
+#define ALLY_ORDER_CINEMATIC 32
+static int allyOrderTime[MAX_CLIENTS];
+
+static qboolean Ally_TakesOrders(const gentity_t* player, const gentity_t* ally)
+{
+	if (!ally->inuse || ally == player || !ally->NPC || !ally->client || ally->health <= 0
+		|| ally->client->playerTeam != player->client->playerTeam
+		|| ally->client->NPC_class == CLASS_VEHICLE || ally->client->NPC_class == CLASS_PLAYER
+		|| (ally->spawnflags & ALLY_ORDER_CINEMATIC) || ally->client->leader != player)
+	{
+		return qfalse;
+	}
+	switch (ally->NPC->behaviorState)
+	{
+	case BS_FOLLOW_LEADER:
+	case BS_STAND_GUARD:
+	case BS_STAND_AND_SHOOT:
+	case BS_HUNT_AND_KILL:
+		break;
+	default:
+		return qfalse;
+	}
+	return DistanceSquared(ally->r.currentOrigin, player->r.currentOrigin) <= ALLY_ORDER_RANGE * ALLY_ORDER_RANGE
+		? qtrue : qfalse;
+}
+
+static gentity_t* Ally_CrosshairEnemy(const gentity_t* player)
+{
+	trace_t tr;
+	vec3_t eyes, forward, end;
+	VectorCopy(player->client->ps.origin, eyes);
+	eyes[2] += player->client->ps.viewheight;
+	AngleVectors(player->client->ps.viewangles, forward, NULL, NULL);
+	VectorMA(eyes, 8192, forward, end);
+	trap->Trace(&tr, eyes, vec3_origin, vec3_origin, end, player->s.number, MASK_SHOT, qfalse, 0, 0);
+	if (tr.fraction >= 1.0f || tr.entityNum < 0 || tr.entityNum >= ENTITYNUM_WORLD)
+	{
+		return NULL;
+	}
+	gentity_t* hit = &g_entities[tr.entityNum];
+	if (!hit->client || hit->health <= 0 || hit->client->playerTeam == player->client->playerTeam
+		|| hit->client->playerTeam == NPCTEAM_NEUTRAL)
+	{
+		return NULL;
+	}
+	return hit;
+}
+
+static void Ally_PlayTorsoAnim(gentity_t* ent, const int anim)
+{
+	if (anim < 0 || !ent->client || ent->client->ps.groundEntityNum == ENTITYNUM_NONE
+		|| ent->client->ps.weaponTime > 0 || ent->client->ps.torsoTimer > 0)
+	{
+		return;
+	}
+	G_SetAnim(ent, NULL, SETANIM_TORSO, anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD, 0);
+}
+
+static int Ally_OrderAnim(const gentity_t* player, const allyOrder_t order)
+{
+	if (order == ALLY_ORDER_ATTACK && BG_HasAnimation(player->localAnimIndex, BOTH_ATTACK_COMMAND))
+	{
+		return BOTH_ATTACK_COMMAND;
+	}
+	const int anim = order == ALLY_ORDER_ATTACK ? TORSO_HANDSIGNAL3
+		: order == ALLY_ORDER_HOLD ? TORSO_HANDSIGNAL2 : TORSO_HANDSIGNAL1;
+	return BG_HasAnimation(player->localAnimIndex, anim) ? anim : -1;
+}
+
+static int Ally_AckAnim(const gentity_t* ally)
+{
+	if (BG_HasAnimation(ally->localAnimIndex, BOTH_ORDER_RECIVED))
+	{
+		return BOTH_ORDER_RECIVED;
+	}
+	return BG_HasAnimation(ally->localAnimIndex, TORSO_HANDSIGNAL1) ? TORSO_HANDSIGNAL1 : -1;
+}
+
+static void Cmd_AllyOrder_f(gentity_t* player, const allyOrder_t order)
+{
+	const int playerNum = player->s.number;
+	if (!player->client || player->health <= 0 || player->client->sess.sessionTeam == TEAM_SPECTATOR
+		|| playerNum < 0 || playerNum >= MAX_CLIENTS)
+	{
+		return;
+	}
+	if (level.time < allyOrderTime[playerNum] && allyOrderTime[playerNum] - level.time < 1000)
+	{
+		return;
+	}
+	allyOrderTime[playerNum] = level.time + 500;
+
+	gentity_t* target = order == ALLY_ORDER_ATTACK ? Ally_CrosshairEnemy(player) : NULL;
+	int count = 0;
+	for (int i = MAX_CLIENTS; i < level.num_entities; i++)
+	{
+		gentity_t* ally = &g_entities[i];
+		if (!Ally_TakesOrders(player, ally))
+		{
+			continue;
+		}
+		const bState_t newState = order == ALLY_ORDER_HOLD ? BS_STAND_GUARD
+			: order == ALLY_ORDER_ATTACK ? BS_HUNT_AND_KILL : BS_FOLLOW_LEADER;
+		ally->NPC->behaviorState = newState;
+		ally->NPC->tempBehavior = newState;
+		ally->client->leader = player;
+		if (order == ALLY_ORDER_HOLD)
+		{
+			ally->NPC->goalEntity = NULL;
+		}
+		else if (order == ALLY_ORDER_ATTACK && target)
+		{
+			G_SetEnemy(ally, target);
+		}
+		Ally_PlayTorsoAnim(ally, Ally_AckAnim(ally));
+		count++;
+	}
+
+	Ally_PlayTorsoAnim(player, Ally_OrderAnim(player, order));
+	if (order == ALLY_ORDER_ATTACK)
+	{
+		G_AddEvent(player, Q_irand(EV_CHASE1, EV_CHASE3), 0);
+	}
+	const char* what = order == ALLY_ORDER_HOLD ? "hold position"
+		: order == ALLY_ORDER_ATTACK ? "attack" : "follow me";
+	trap->SendServerCommand(playerNum, count > 0
+		? va("cp \"Allies (%d): %s\"", count, what)
+		: "cp \"No allies nearby to command\"");
+}
 
 void ClientCommand(const int clientNum)
 {
@@ -5642,6 +5781,21 @@ void ClientCommand(const int clientNum)
 	//rww - redirect bot commands
 	if (strstr(cmd, "bot_") && AcceptBotCommand(cmd, ent))
 	{
+		return;
+	}
+	if (Q_stricmp(cmd, "ally_follow") == 0)
+	{
+		Cmd_AllyOrder_f(ent, ALLY_ORDER_FOLLOW);
+		return;
+	}
+	if (Q_stricmp(cmd, "ally_hold") == 0)
+	{
+		Cmd_AllyOrder_f(ent, ALLY_ORDER_HOLD);
+		return;
+	}
+	if (Q_stricmp(cmd, "ally_attack") == 0)
+	{
+		Cmd_AllyOrder_f(ent, ALLY_ORDER_ATTACK);
 		return;
 	}
 	if (Q_stricmp(cmd, "saberdown") == 0)

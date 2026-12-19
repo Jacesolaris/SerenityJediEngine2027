@@ -33,7 +33,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define ROFF_SAMPLE_RATENEW	20	// 10hz
 
 #define ROFF_INFO_SIZENEW	30000		//max size for ROFF file.
-#define MAXNOTETRACKSNEW	8			//max number of note tracks
+#define MAXNOTETRACKSNEW	32			//max number of note tracks a ROFF keeps (2026-12-17: the notes are played now, as SP)
 #define NOTETRACKSSIZENEW	100			//size of note tracks
 #define MAXNUMDATANEW		500			//max number of data positions for ROFF.
 

@@ -33,6 +33,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 /// /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////// ///
 
 #include "g_local.h"
+#include "g_things.h"
 #include "g_functions.h"
 #include "wp_saber.h"
 #include "bg_local.h"
@@ -1411,6 +1412,13 @@ void G_MissileImpacted(gentity_t* ent, gentity_t* other, vec3_t impact_pos, vec3
 	{
 		G_LimbBlast(impact_pos, 40.0f, ent->damage * 10.0f > 350.0f ? 350.0f : ent->damage * 10.0f);
 	}
+	// A direct shot also nudges a physics thing; explosive projectiles use their splash instead.
+	if (ent->damage > 0 && !ent->splashDamage && ent->s.weapon != WP_SABER)
+	{
+		vec3_t shot_dir = {};
+		EvaluateTrajectoryDelta(&ent->s.pos, level.time, shot_dir);
+		G_ThingShot(other, impact_pos, normal, shot_dir, static_cast<float>(ent->damage));
+	}
 	const qboolean otherValid = (other != NULL) ? qtrue : qfalse;
 
 	const qboolean beskar = G_IsBeskarDeflect(ent, other);
@@ -1639,6 +1647,8 @@ static void g_missile_add_alerts(gentity_t* ent)
 		AddSightEvent(ent->owner, ent->currentOrigin, 256, AEL_DISCOVERED, 40);
 	}
 }
+
+extern int WP_SaberBlockCost(gentity_t * defender, const gentity_t * attacker, vec3_t hit_locs);
 
 //------------------------------------------------------
 static void G_MissileImpact(gentity_t* ent, trace_t* trace, const int hit_loc = HL_NONE)
@@ -2049,7 +2059,6 @@ static void G_MissileImpact(gentity_t* ent, trace_t* trace, const int hit_loc = 
 	// the player's bolt blocking holding block nearly gone since the BOTH_BOLT_BLOCK_ anims, SJE SP)
 	if (d_blockinfo->integer >= 2 && other && other->client && other->s.number == 0 && ent->s.eType == ET_MISSILE)
 	{
-		extern int WP_SaberBlockCost(gentity_t * defender, const gentity_t * attacker, vec3_t hit_locs);
 		const playerState_t& bps = other->client->ps;
 		const int would_block = wp_saber_must_block(other, ent, qfalse, trace->endpos, -1, -1);
 		vec3_t bolt_from = {}, bolt_dir = {}; // (as wp_saber_must_block: where the bolt comes from)

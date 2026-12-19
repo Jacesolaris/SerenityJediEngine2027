@@ -538,6 +538,8 @@ saberMoveData_t saberMoveData[LS_MOVE_MAX] = {
 
 	{ "JumpDashAtk", BOTH_FORCEJUMPDASH_ATTACK, Q_R, Q_L, AFLAG_ACTIVE, 100, BLK_TIGHT, LS_READY, LS_READY, 200 },
 	// LS_JUMPDASH_ATTACK (the force jump dash's attack, as LS_LEAP_ATTACK)
+	{ "Sweepkick", BOTH_SWEEP_KICK, Q_R, Q_R, AFLAG_ACTIVE, 100, BLK_TIGHT, LS_READY, LS_S_R2L, 200 },
+	// LS_KICK_SWEEP: Vader's sweep kick
 };
 
 saberMoveName_t transitionMove[Q_NUM_QUADS][Q_NUM_QUADS] =
@@ -1929,7 +1931,6 @@ static int PM_SaberLockResultAnim(playerState_t* duelist, const qboolean super_b
 	}
 	return base_anim;
 }
-
 
 #ifdef _GAME
 extern qboolean G_SaberLockBossResistsSuperBreak(int loser_num); // g_combat.c (2026-12-14)
@@ -4101,6 +4102,15 @@ int PM_CheckKick(void)
 		}
 		else
 		{
+#ifdef _GAME
+			// The server chooses an automatic kick from nearby enemies; clients receive the resulting move in snapshots.
+			extern saberMoveName_t G_PickAutoMultiKick(gentity_t * self, qboolean allowSingles, qboolean storeMove);
+			const saberMoveName_t auto_kick = G_PickAutoMultiKick(&g_entities[pm->ps->clientNum], qtrue, qfalse);
+			if (auto_kick != LS_NONE)
+			{
+				kick_move = auto_kick;
+			}
+#endif
 		}
 	}
 
@@ -4228,6 +4238,15 @@ int PM_MeleeMoveForConditions(void)
 		}
 		else
 		{
+#ifdef _GAME
+			// The server chooses an automatic kick from nearby enemies; clients receive the resulting move in snapshots.
+			extern saberMoveName_t G_PickAutoMultiKick(gentity_t * self, qboolean allowSingles, qboolean storeMove);
+			const saberMoveName_t auto_kick = G_PickAutoMultiKick(&g_entities[pm->ps->clientNum], qtrue, qfalse);
+			if (auto_kick != LS_NONE)
+			{
+				kick_move = auto_kick;
+			}
+#endif
 		}
 	}
 
@@ -5702,7 +5721,6 @@ static qboolean PM_CanDoSmashdown(const pmove_t* pm)
 	const qboolean Chance = (roll < chanceThreshold) ? qtrue : qfalse;
 
 	// Force requirements
-	const int MustHaveForcePush = pm->ps->fd.forcePowerLevel[FP_PUSH];
 	const int NPCMustHaveForceSaberOffense = pm->ps->fd.forcePowerLevel[FP_SABER_OFFENSE];
 	const int forceCurrent = pm->ps->fd.forcePower;
 	const int forceMax = pm->ps->fd.forcePowerMax;
@@ -5726,19 +5744,20 @@ static qboolean PM_CanDoSmashdown(const pmove_t* pm)
 		{
 			return qtrue;
 		}
+		return qfalse;
 	}
-	else
+#endif
 	{
-		// Final combined rule
+		// players (Jace 2026-12-17): a full Force pool (99%), the Use key held with the special attack, not on cooldown -
+		// no Force Push level any more. Outside #ifdef _GAME so the client predicts the same (it always said no, so the
+		// player saw his special first and the smashdown only when the server's state came in)
 		if (smashReady == qtrue &&                 // Not on cooldown
-			MustHaveForcePush == FORCE_LEVEL_3 &&  // Must have Force Push level 3
 			hasEnoughForce == qtrue &&             // Must have enough Force power
 			ButtonUse == qtrue)
 		{
 			return qtrue;
 		}
 	}
-#endif
 
 	return qfalse;
 }
@@ -6028,6 +6047,7 @@ void PM_WeaponLightsaber(void)
 		(pm->cmd.forwardmove || pm->cmd.rightmove) && !(pm->cmd.buttons & BUTTON_WALKING) && pm->ps->sprintFuel > 15 ? qtrue : qfalse;
 	if (pm->cmd.buttons & BUTTON_BLOCK && !(pm->ps->pm_flags & PMF_BLOCK_HELD) && !blockSprinting
 		&& pm->ps->weapon == WP_SABER && pm->ps->saberHolstered == 2 && !pm->ps->saberInFlight
+		&& !pm->ps->m_iVehicleNum // (2026-12-17, MD9 2ef8c5d) not on a vehicle: a tauntaun rider's block lit it through the animal
 		&& pm->watertype != CONTENTS_WATER && !(pm->ps->fd.forcePowersActive & 1 << FP_REPULSE)
 		&& pm->ps->stats[STAT_HEALTH] > 0)
 	{
@@ -6243,13 +6263,18 @@ void PM_WeaponLightsaber(void)
 		// the torso follows the legs - also while sprinting (= block held while running), or it flicked to the idle
 		// pose and back every frame and the torso restarted its anim, out of step with the legs
 		const qboolean torso_follows_run = is_holding_block_button && PM_RunningAnim(pm->ps->legsAnim) ? qtrue : qfalse;
+		// (2026-12-17) not over a script's held torso anim (timer -1, SET_ANIM_HOLDTIME -1): it plays on, as in SP,
+		// whose PM_TorsoAnimation sets these poses with SETANIM_FLAG_NORMAL. This OVERRIDE took it in every move and
+		// the hold's watchdog put it back, restarted - demo's hiding_kyle, crouched, never got past the start of his
+		// comlink talk.
+		const qboolean torso_free = pm->ps->torsoTimer == 0 ? qtrue : qfalse;
 
 		if ((pm->ps->legsAnim) != (pm->ps->torsoAnim) && !PM_InSlopeAnim(pm->ps->legsAnim) &&
-			pm->ps->torsoTimer <= 0 && (!is_holding_block_button || torso_follows_run))
+			torso_free && (!is_holding_block_button || torso_follows_run))
 		{
 			PM_SetAnim(SETANIM_TORSO, (pm->ps->legsAnim), SETANIM_FLAG_OVERRIDE);
 		}
-		else if ((PM_InSlopeAnim(pm->ps->legsAnim) || is_holding_block_button) && !torso_follows_run && pm->ps->torsoTimer <= 0 &&
+		else if ((PM_InSlopeAnim(pm->ps->legsAnim) || is_holding_block_button) && !torso_follows_run && torso_free &&
 			!PM_SaberInParry(pm->ps->saberMove) && !PM_SaberInKnockaway(pm->ps->saberMove) &&
 			!PM_SaberInBrokenParry(pm->ps->saberMove) && !PM_SaberInReflect(pm->ps->saberMove))
 		{

@@ -22,6 +22,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "g_local.h"
+#include "g_things.h"
+#include "../../shared/game/md_physics.h"
 #include "q_profile.h"
 #include "g_pazaak.h"
 #include "g_functions.h"
@@ -222,6 +224,8 @@ cvar_t* g_saberRealisticImpact;
 cvar_t* g_speederControlScheme;
 cvar_t* g_fighterArcade; // (2026-10-13) fighters: 1 = responsive flight, 0 = the old flight exactly (FighterNPC.cpp)
 cvar_t* g_fighterTurnScale; // (2026-10-13) fighters, g_fighterArcade 1: top turn rate = turningSpeed x this x 12 deg/s
+cvar_t* g_vehicleModernControls;
+cvar_t* g_speederTurnScale;
 
 cvar_t* g_char_model;
 cvar_t* g_char_skin_head;
@@ -275,6 +279,7 @@ cvar_t* g_allowgunnerbash;
 cvar_t* g_squadTactics;
 cvar_t* g_saberTargetLock; // g_active.cpp G_SaberTargetLock
 cvar_t* g_vehicleTargetLock; // g_active.cpp G_VehicleTargetLock
+cvar_t* g_gunTargetLock; // g_active.cpp G_GunTargetLock
 cvar_t* g_squadAdvancers;
 cvar_t* g_squadDebug;
 cvar_t* g_squadCommandCooldown;
@@ -297,6 +302,8 @@ cvar_t* g_WeaponRemovalTime;
 cvar_t* g_IconBackgroundSlow;
 
 cvar_t* g_AllowLedgeGrab;
+cvar_t* g_ledgeGrabModern;
+cvar_t* g_ledgeGrabBigSpeed;
 cvar_t* g_ledgeGrabMinAir;
 cvar_t* g_attackskill;
 cvar_t* g_saberLockCinematicCamera;
@@ -832,6 +839,8 @@ static void G_InitCvars()
 	g_speederControlScheme = gi.cvar("g_speederControlScheme", "2", CVAR_ARCHIVE); //2 is default, 1 is alternate
 	g_fighterArcade = gi.cvar("g_fighterArcade", "1", CVAR_ARCHIVE); // (2026-10-13)
 	g_fighterTurnScale = gi.cvar("g_fighterTurnScale", "1.6", CVAR_ARCHIVE); // (2026-10-13)
+	g_vehicleModernControls = gi.cvar("g_vehicleModernControls", "1", CVAR_ARCHIVE);
+	g_speederTurnScale = gi.cvar("g_speederTurnScale", "1", CVAR_ARCHIVE);
 
 	if (com_outcast && com_outcast->integer == 0) //playing academy
 	{
@@ -931,6 +940,7 @@ static void G_InitCvars()
 	g_squadTactics = gi.cvar("g_squadTactics", "1", CVAR_ARCHIVE);
 	g_saberTargetLock = gi.cvar("g_saberTargetLock", "0", CVAR_ARCHIVE); // hold block with a saber: the view turns to the enemy nearest the crosshair
 	g_vehicleTargetLock = gi.cvar("g_vehicleTargetLock", "0", CVAR_ARCHIVE); // hold block piloting an armed vehicle: it steers gently to the enemy nearest the crosshair
+	g_gunTargetLock = gi.cvar("g_gunTargetLock", "0", CVAR_ARCHIVE); // 1: aiming a gun (walk + block), 2: any gun in the hand - the aim is pulled onto the enemy nearest the crosshair (a small arc)
 	// NPCs stuck against something on the way climb / jump onto it or go round it (NPC_ObstacleClimb) (DH 2026-11-12)
 	g_obstacleClimb = gi.cvar("g_obstacleClimb", "1", CVAR_ARCHIVE);
 	g_squadAdvancers = gi.cvar("g_squadAdvancers", "2", CVAR_ARCHIVE);
@@ -967,6 +977,8 @@ static void G_InitCvars()
 	g_IconBackgroundSlow = gi.cvar("g_iconbackgroundslow", "0", CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
 
 	g_AllowLedgeGrab = gi.cvar("g_allowledgegrab", "1", CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+	g_ledgeGrabModern = gi.cvar("g_ledgeGrabModern", "1", CVAR_ARCHIVE); // 1 = the modern ledge grab (smooth, lands on the top, shimmy stops at the end, mantle; MD9 2026-12-12), 2 = without the mantle, 0 = the old one
+	g_ledgeGrabBigSpeed = gi.cvar("g_ledgeGrabBigSpeed", "200", CVAR_ARCHIVE); // modern ledge grab: he meets the ledge this fast or faster (speed into the wall + fall) -> the big grab clip, slower -> the small one; 0 = never the big one
 	g_ledgeGrabMinAir = gi.cvar("g_ledgeGrabMinAir", "16", CVAR_ARCHIVE); // a ledge is grabbed only with the feet this high off the floor (DH 2026-10-26; 0 = old)
 
 	g_attackskill = gi.cvar("g_attackskill", "3", CVAR_ARCHIVE);
@@ -1041,6 +1053,10 @@ qboolean g_qbLoadTransition = qfalse;
 void G_LoadExtraEntitiesFile();
 extern void WP_RepulseClearPending();
 extern void G_FighterRoute_Load();
+extern void G_RagFallClear();
+
+extern void G_LimbBodyReset(); // g_combat.cpp (g_limbbody.h): no cut-off part is a body yet
+extern void G_ThingsReset(); // g_things.cpp: no thing is held or in motion yet
 
 static void init_game(const char* mapname, const char* spawntarget, const int check_sum, const char* entities,
 	const int level_time, const int random_seed, const int global_time,
@@ -1063,6 +1079,7 @@ static void init_game(const char* mapname, const char* spawntarget, const int ch
 
 	G_InitCvars();
 	WP_RepulseClearPending(); // per-entity Repulse blasts / saber relights of the last level or game
+	G_RagFallClear(); // clear knocked-down ragdolls from the previous level or save
 
 	G_InitMemory();
 
@@ -1143,8 +1160,8 @@ static void init_game(const char* mapname, const char* spawntarget, const int ch
 	}
 	//Set up NPC init data
 	{
-		extern void G_LimbBodyReset(); // g_combat.cpp (g_limbbody.h): no cut-off part is a body yet
 		G_LimbBodyReset();
+		G_ThingsReset();
 	}
 	NPC_InitGame();
 	G_Pazaak_Init();
@@ -1224,6 +1241,7 @@ static void ShutdownGame()
 Ghoul2 Insert End
 */
 	G_ASPreCacheFree();
+	MDP_Stop(); // (the things' physics world: shared/game/md_physics.cpp)
 }
 
 //===================================================================
@@ -1698,6 +1716,8 @@ extern void PM_SetTorsoAnimTimer(gentity_t* ent, int* torsoAnimTimer, int time);
 extern void PM_SetLegsAnimTimer(gentity_t* ent, int* legsAnimTimer, int time);
 extern qboolean G_ReleaseEntity(const gentity_t* grabber);
 
+extern qboolean G_JoltRagged(const gentity_t * ent);
+
 static void G_BodyDragUpdate(const gentity_t* ent, const gentity_t* dragger)
 {
 	vec3_t handVec = {};
@@ -1705,6 +1725,10 @@ static void G_BodyDragUpdate(const gentity_t* ent, const gentity_t* dragger)
 	assert(ent && ent->inuse && ent->client && ent->ghoul2.size() &&
 		dragger && dragger->inuse && dragger->client && dragger->ghoul2.size());
 
+	if (G_JoltRagged(ent))
+	{
+		return; // a ragdoll of the physics world hangs on its hand at his and lets go itself (g_ragphys.cpp)
+	}
 	VectorSubtract(dragger->client->renderInfo.handRPoint, ent->client->renderInfo.torsoPoint, handVec);
 	const float handDist = VectorLength(handVec);
 
@@ -1821,10 +1845,10 @@ int g_deathImpulseRagTime[MAX_GENTITIES]; // until when a thrown body starts its
 
 static qboolean G_RagGripped(const gentity_t* ent)
 {
-	// DH 2026-12-02: Force Grasp holds a body as Force Grip does (the grasped flag - EF_FORCE_GRABBED in SJE; the player's
+	// DH 2026-12-02: Force Grasp holds a body as Force Grip does (the grasped flag - EF_FORCE_GRASPED in SJE; the player's
 	// FP_GRASP on the same entity field). Only the grip was known here: a body lifted with Force Grasp kept its ragdoll
 	// off and was carried stiff in the pose it lay in.
-	if (ent->client->ps.eFlags & (EF_FORCE_GRIPPED | EF_FORCE_GRABBED))
+	if (ent->client->ps.eFlags & (EF_FORCE_GRIPPED | EF_FORCE_GRASPED))
 	{
 		return qtrue;
 	}
@@ -1834,7 +1858,12 @@ static qboolean G_RagGripped(const gentity_t* ent)
 		&& player->client->ps.forceGripentity_num == ent->s.number);
 }
 
-static int G_RagGoneEffectors(const gentity_t* ent);
+qboolean G_RagHeldUp(const gentity_t* ent)
+{
+	return ent && ent->client ? G_RagGripped(ent) : qfalse;
+}
+
+int G_RagGoneEffectors(const gentity_t* ent);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // A HELD BODY SWINGS (DH 2026-12-02; g_ragGripSwing 1, 0 = as before)
@@ -2418,7 +2447,7 @@ extern qboolean WP_SaberBodyNoCut(const gentity_t* body);
 // off is not drawn any more, but the body still lay on it. By the cut slot of each saber slice (the far side of the
 // cut is gone) and by the classic dismemberment's locationDamage. Named to the solver with RP_DISABLE_EFFECTORS.
 extern qboolean G_SaberSliceBoneModes(gentity_t* ent, int cut, const char* const* bones, int count, signed char* modes); // g_combat.cpp
-static int G_RagGoneEffectors(const gentity_t* ent)
+int G_RagGoneEffectors(const gentity_t* ent)
 {
 	constexpr int head = CRagDollParams::RE_CRANIUM | CRagDollParams::RE_CEYEBROW;
 	constexpr int arm_r = CRagDollParams::RE_RRADIUS | CRagDollParams::RE_RHAND | CRagDollParams::RE_RRADIUSX;
@@ -2610,6 +2639,506 @@ void G_SaberSlicePieceRagDoll(gentity_t* piece, const vec3_t angles, const vec3_
 	gi.G2API_AnimateG2Models(piece->ghoul2, time, &tu_parms);
 }
 
+constexpr int RAGFALL_LEAST_MS = 1200;
+constexpr int RAGFALL_MOST_MS = 4500;
+constexpr int RAGFALL_STILL_MS = 600;
+constexpr float RAGFALL_STILL_SPEED = 30.0f;
+constexpr int RAGFALL_SHOVE_MS = 1500;
+constexpr int RAGFALL_HOLD = 1500;
+constexpr int RAGFALL_KNOCK_LEAST = 600;
+constexpr int RAGFALL_KNOCK_LEFT = 300;
+
+struct ragFall_t
+{
+	int start;
+	int least;
+	vec3_t from;
+	int life;
+	int still;
+	int put;
+	vec3_t angles, origin;
+	int seen;
+	vec3_t seenOrigin, seenPelvis;
+	int pinned;
+};
+
+static ragFall_t s_ragFall[MAX_GENTITIES];
+static int s_ragFallAnimWas[MAX_GENTITIES];
+
+void G_RagFallClear()
+{
+	memset(s_ragFall, 0, sizeof s_ragFall);
+	memset(s_ragFallAnimWas, 0, sizeof s_ragFallAnimWas);
+}
+
+qboolean G_RagFalling(const gentity_t* ent)
+{
+	if (!ent || !ent->client || ent->s.number < 0 || ent->s.number >= MAX_GENTITIES)
+	{
+		return qfalse;
+	}
+	const ragFall_t& f = s_ragFall[ent->s.number];
+	return f.start && f.start <= level.time && f.life == ent->freetime ? qtrue : qfalse;
+}
+
+extern qboolean PM_InKnockDown(const playerState_t * ps);
+
+static qboolean G_RagFallBegin(gentity_t* ent, const int least)
+{
+	if (!ent || !ent->client || ent->health <= 0 || ent->s.number < MAX_CLIENTS || !ent->NPC
+		|| !g_broadsword->integer || G_RagDollDisallowedClass(ent->client->NPC_class)
+		|| ent->client->NPC_class == CLASS_VEHICLE || ent->playerModel < 0
+		|| ent->playerModel >= static_cast<int>(ent->ghoul2.size()) || ent->crotchBolt < 0
+		|| !G_RagWantsHumanoidsOnly(&ent->ghoul2[ent->playerModel]) || ent->client->isRagging
+		|| !PM_InKnockDown(&ent->client->ps))
+	{
+		return qfalse;
+	}
+	ragFall_t& f = s_ragFall[ent->s.number];
+	f = {};
+	f.start = level.time;
+	f.least = least;
+	VectorCopy(ent->client->ps.origin, f.from);
+	f.life = ent->freetime;
+	ent->client->isRagging = qtrue;
+	return qtrue;
+}
+
+qboolean G_RagFallStart(gentity_t* ent)
+{
+	static cvar_t* rag_fall = nullptr;
+	if (!rag_fall)
+	{
+		rag_fall = gi.cvar("g_thingRagFall", "1", CVAR_ARCHIVE);
+	}
+	return rag_fall->integer ? G_RagFallBegin(ent, RAGFALL_LEAST_MS) : qfalse;
+}
+
+extern qboolean PM_KnockDownAnim(int anim);
+extern qboolean G_JoltRagsOn();
+extern int G_MinGetUpTime(gentity_t * ent);
+
+static void G_RagFallKnocked(gentity_t* ent, const int anim_was)
+{
+	static cvar_t* rag_knockdown = nullptr;
+	if (!rag_knockdown)
+	{
+		rag_knockdown = gi.cvar("g_ragKnockdown", "0", CVAR_ARCHIVE);
+	}
+	extern bool in_camera;
+	const playerState_t& ps = ent->client->ps;
+	if (!rag_knockdown->integer || ent->health <= 0 || !PM_KnockDownAnim(ps.legsAnim)
+		|| PM_KnockDownAnim(anim_was) || ps.legsAnimTimer < RAGFALL_KNOCK_LEFT || in_camera
+		|| Q3_TaskIDPending(ent, TID_ANIM_LOWER) || Q3_TaskIDPending(ent, TID_ANIM_BOTH) || !G_JoltRagsOn())
+	{
+		return;
+	}
+	int least = ps.legsAnimTimer - G_MinGetUpTime(ent);
+	least = least < RAGFALL_KNOCK_LEAST ? RAGFALL_KNOCK_LEAST : least > RAGFALL_LEAST_MS ? RAGFALL_LEAST_MS : least;
+	G_RagFallBegin(ent, least);
+}
+
+extern void G_JoltRagRise(gentity_t * ent, const float* from, qboolean forget);
+
+static void G_RagFallEndRag(gentity_t* ent, const qboolean forget = qfalse)
+{
+	CRagDollParams end_parms = CRagDollParams();
+	end_parms.me = ent->s.number;
+	end_parms.RagPhase = CRagDollParams::RP_END_RAGDOLL;
+	gi.G2API_SetRagDoll(ent->ghoul2, &end_parms);
+	ent->client->isRagging = qfalse;
+	const ragFall_t& f = s_ragFall[ent->s.number];
+	G_JoltRagRise(ent, f.start ? f.from : nullptr, forget);
+	s_ragFall[ent->s.number] = {};
+}
+
+static qboolean G_RagStepBonePos(gentity_t* ent, const char* bone, const vec3_t angles, const vec3_t origin,
+	const vec3_t scale, vec3_t at)
+{
+	if (ent->playerModel < 0 || ent->playerModel >= static_cast<int>(ent->ghoul2.size()))
+	{
+		return qfalse;
+	}
+	const int bolt = gi.G2API_AddBolt(&ent->ghoul2[ent->playerModel], bone);
+	if (bolt < 0)
+	{
+		return qfalse;
+	}
+	mdxaBone_t matrix = {};
+	gi.G2API_GetBoltMatrix(ent->ghoul2, ent->playerModel, bolt, &matrix, angles, origin, cg.time ? cg.time : level.time,
+		nullptr, scale);
+	vec3_t where = {};
+	gi.G2API_GiveMeVectorFromMatrix(matrix, ORIGIN, where);
+	VectorCopy(where, at);
+	return qtrue;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// THE LIVING STEP THROUGH A BODY (DH 2026-12-11: "wenn ich ueber die leiche laufe ... dann rutscht die zwar aber es bewegt
+// sich nicht. die leiche reagiert nicht sondern sie rutscht einfach nur. Bei modernen spielen bewegt sie sich")
+// One who walks or runs through a body (the living go through the dead: CONTENTS_FIGUREMOVE) pushes what his feet go
+// through: each point of its ragdoll that is led by itself (an "effector": chest, head, hands, forearms, thighs, feet) and
+// lies at his feet, within RAGSTEP_REACH of his middle across, is led a bit along his way (as far as he goes in
+// RAGSTEP_PUSH_TIME, the nearer the farther, at most RAGSTEP_PUSH_MAX), half that aside from his way and RAGSTEP_LIFT up
+// (not over RAGSTEP_LIFT_TOP above his soles: a foot pushes a limb aside, it does not lift it)
+// (G2API_RagEffectorGoal - a kick, G2API_RagEffectorKick, is lost on a body lying on the floor: the solver takes its points
+// for ones in solid there), every RAGSTEP_EVERY ms anew while he is over it, let go RAGSTEP_HOLD ms after; the ragdoll is
+// solved on meanwhile and RAGSTEP_SOLVE_MS after (one at rest is not), its arm and leg joints turning RAGSTEP_GRAD_SPEED
+// fast (the solver's own speed, 0.4, takes a limb some 40 degrees a second: 1 - 2 units while a foot goes over it; the drag
+// takes 1.5 so). A cut-off limb is left out (G_RagGoneEffectors).
+// The whole body slides a bit as well (G_CorpseTouchPush).
+// ---------------------------------------------------------------------------------------------------------------------
+constexpr float RAGSTEP_REACH = 20.0f; // units across from his middle (his box: 16 to each side)
+constexpr float RAGSTEP_HIGH = 30.0f; // how far over his soles a point may be (a body lies lower; one on a crate is not at his feet)
+constexpr float RAGSTEP_SPEED = 40.0f; // units / s: he has to go at least so fast
+constexpr float RAGSTEP_PUSH_TIME = 0.1f; // s
+constexpr float RAGSTEP_PUSH_MAX = 16.0f;
+constexpr float RAGSTEP_LIFT = 2.0f;
+constexpr float RAGSTEP_LIFT_TOP = 8.0f;
+constexpr int RAGSTEP_EVERY = 100;
+constexpr int RAGSTEP_HOLD = 200;
+constexpr int RAGSTEP_SOLVE_MS = 800;
+constexpr float RAGSTEP_GRAD_SPEED = 1.5f;
+static const char* const s_ragStepJoints[] = { "rhumerus", "rradius", "lhumerus", "lradius", "rfemurYZ", "rtibia", "lfemurYZ",
+	"ltibia" };
+
+struct ragStepPoint_t
+{
+	const char* bone;
+	int effector;
+};
+static const ragStepPoint_t s_ragStepPoints[] = {
+	{ "thoracic", CRagDollParams::RE_THORACIC },{ "ceyebrow", CRagDollParams::RE_CEYEBROW },
+	{ "rhand", CRagDollParams::RE_RHAND },{ "lhand", CRagDollParams::RE_LHAND },
+	{ "rradiusX", CRagDollParams::RE_RRADIUSX },{ "lradiusX", CRagDollParams::RE_LRADIUSX },
+	{ "rfemurX", CRagDollParams::RE_RFEMURX },{ "lfemurX", CRagDollParams::RE_LFEMURX },
+	{ "rtibia", CRagDollParams::RE_RTIBIA },{ "ltibia", CRagDollParams::RE_LTIBIA },
+	{ "rtalus", CRagDollParams::RE_RTALUS },{ "ltalus", CRagDollParams::RE_LTALUS } };
+constexpr int RAGSTEP_POINTS = sizeof s_ragStepPoints / sizeof s_ragStepPoints[0];
+static int s_ragStepNext[MAX_GENTITIES]; // the next push not before
+static int s_ragStepLed[MAX_GENTITIES]; // the points led by us (bit i: s_ragStepPoints[i])
+static int s_ragStepLetGo[MAX_GENTITIES]; // ... until
+static int s_ragStepSolve[MAX_GENTITIES]; // solved on until (0: not by us)
+
+// where a bone of a ragdoll is now (the renderer's G2API_GetRagBonePos is a stub that gives none): through a bolt on it
+
+// the arm and leg joints turn so fast (0: the solver's own speed)
+static void G_RagStepJointSpeed(gentity_t* ent, const float speed)
+{
+	for (const char* joint : s_ragStepJoints)
+	{
+		gi.G2API_RagPCJGradientSpeed(ent->ghoul2, joint, speed);
+	}
+}
+
+static void G_RagStepLetGo(gentity_t* ent)
+{
+	const int n = ent->s.number;
+	for (int i = 0; i < RAGSTEP_POINTS; i++)
+	{
+		if (s_ragStepLed[n] & 1 << i)
+		{
+			gi.G2API_RagEffectorGoal(ent->ghoul2, s_ragStepPoints[i].bone, nullptr);
+		}
+	}
+	s_ragStepLed[n] = 0;
+}
+
+static void G_RagStepPush(gentity_t* ent, const vec3_t angles, const vec3_t origin)
+{
+	static gentity_t* touch[MAX_GENTITIES]; // static: too big for the stack
+	const int n = ent->s.number;
+	vec3_t ang = {}, org = {}, scale = {};
+	VectorCopy(angles, ang);
+	VectorCopy(origin, org);
+	VectorCopy(ent->s.modelScale, scale);
+	if (ent->client->ps.heldByClient <= ENTITYNUM_WORLD || ent->client->overridingBones)
+	{ // held or dragged: G_RagGripSwing, the drag below lead it now
+		G_RagStepLetGo(ent);
+		if (s_ragStepSolve[n])
+		{
+			s_ragStepSolve[n] = 0;
+			G_RagStepJointSpeed(ent, 0.0f);
+		}
+		return;
+	}
+	qboolean pushed = qfalse;
+	if (level.time >= s_ragStepNext[n] || level.time < s_ragStepNext[n] - 1000) // (level.time goes back with a new map)
+	{
+		vec3_t mins = {}, maxs = {};
+		VectorSet(mins, org[0] - 64.0f, org[1] - 64.0f, org[2] - 48.0f);
+		VectorSet(maxs, org[0] + 64.0f, org[1] + 64.0f, org[2] + 48.0f);
+		const int num = gi.EntitiesInBox(mins, maxs, touch, MAX_GENTITIES);
+		const int gone = G_RagGoneEffectors(ent);
+		for (int i = 0; i < num; i++)
+		{
+			const gentity_t* other = touch[i];
+			if (!other || other == ent || !other->client || other->health <= 0)
+			{
+				continue;
+			}
+			vec3_t way = {};
+			VectorSet(way, other->client->ps.velocity[0], other->client->ps.velocity[1], 0.0f);
+			const float speed = VectorNormalize(way);
+			if (speed < RAGSTEP_SPEED)
+			{
+				continue;
+			}
+			const float soles = other->currentOrigin[2] + other->mins[2];
+			for (int k = 0; k < RAGSTEP_POINTS; k++)
+			{
+				const ragStepPoint_t& point = s_ragStepPoints[k];
+				vec3_t at = {};
+				if (gone & point.effector || !G_RagStepBonePos(ent, point.bone, ang, org, scale, at)
+					|| at[2] > soles + RAGSTEP_HIGH || at[2] < soles - 16.0f)
+				{
+					continue;
+				}
+				vec3_t off = {};
+				VectorSet(off, at[0] - other->currentOrigin[0], at[1] - other->currentOrigin[1], 0.0f);
+				const float across = VectorLength(off);
+				if (across > RAGSTEP_REACH)
+				{
+					continue;
+				}
+				// aside: the part of 'off' square to his way
+				vec3_t aside = {};
+				VectorMA(off, -DotProduct(off, way), way, aside);
+				if (VectorNormalize(aside) < 0.5f)
+				{
+					VectorClear(aside);
+				}
+				float push = speed * RAGSTEP_PUSH_TIME;
+				if (push > RAGSTEP_PUSH_MAX)
+				{
+					push = RAGSTEP_PUSH_MAX;
+				}
+				push *= 1.0f - 0.5f * across / RAGSTEP_REACH;
+				vec3_t goal = {};
+				VectorMA(at, push, way, goal);
+				VectorMA(goal, 0.5f * push, aside, goal);
+				goal[2] = at[2] + RAGSTEP_LIFT;
+				if (goal[2] > soles + RAGSTEP_LIFT_TOP)
+				{
+					goal[2] = at[2] > soles + RAGSTEP_LIFT_TOP ? at[2] : soles + RAGSTEP_LIFT_TOP;
+				}
+				gi.G2API_RagEffectorGoal(ent->ghoul2, point.bone, goal);
+				s_ragStepLed[n] |= 1 << k;
+				pushed = qtrue;
+			}
+		}
+		if (pushed)
+		{
+			s_ragStepNext[n] = level.time + RAGSTEP_EVERY;
+			s_ragStepLetGo[n] = level.time + RAGSTEP_HOLD;
+			if (!s_ragStepSolve[n])
+			{
+				G_RagStepJointSpeed(ent, RAGSTEP_GRAD_SPEED);
+			}
+			s_ragStepSolve[n] = level.time + RAGSTEP_SOLVE_MS;
+			gi.G2API_RagForceSolve(ent->ghoul2, qtrue);
+		}
+	}
+	if (s_ragStepLed[n] && (level.time >= s_ragStepLetGo[n] || level.time < s_ragStepLetGo[n] - 1000))
+	{
+		G_RagStepLetGo(ent);
+	}
+	if (s_ragStepSolve[n] && (level.time >= s_ragStepSolve[n] || level.time < s_ragStepSolve[n] - 2000))
+	{
+		s_ragStepSolve[n] = 0;
+		G_RagStepJointSpeed(ent, 0.0f);
+		gi.G2API_RagForceSolve(ent->ghoul2, qfalse);
+	}
+}
+
+static void G_RagFallFront(gentity_t* ent, const vec3_t angles, const vec3_t origin, const vec3_t scale,
+	const vec3_t pelvis, const vec3_t chest, vec3_t front)
+{
+	VectorClear(front);
+	vec3_t right_hip = {}, left_hip = {}, right_shoulder = {}, left_shoulder = {};
+	if (!G_RagStepBonePos(ent, "rfemurYZ", angles, origin, scale, right_hip)
+		|| !G_RagStepBonePos(ent, "lfemurYZ", angles, origin, scale, left_hip)
+		|| !G_RagStepBonePos(ent, "rhumerus", angles, origin, scale, right_shoulder)
+		|| !G_RagStepBonePos(ent, "lhumerus", angles, origin, scale, left_shoulder))
+	{
+		return;
+	}
+	vec3_t spine = {}, across = {};
+	VectorSubtract(chest, pelvis, spine);
+	for (int i = 0; i < 3; i++)
+	{
+		across[i] = right_hip[i] - left_hip[i] + right_shoulder[i] - left_shoulder[i];
+	}
+	CrossProduct(spine, across, front);
+}
+
+extern qboolean G_JoltRagLies(const gentity_t * ent, vec3_t hips, vec3_t chest, vec3_t front);
+
+static void G_RagFallGetUp(gentity_t* ent)
+{
+	ragFall_t& f = s_ragFall[ent->s.number];
+	int knock = BOTH_KNOCKDOWN1;
+	float yaw = ent->client->ps.viewangles[YAW];
+	vec3_t scale = {}, pelvis = {}, chest = {}, front = {};
+	VectorCopy(ent->s.modelScale, scale);
+	const qboolean jolt = G_JoltRagLies(ent, pelvis, chest, front);
+	if (jolt || f.put && level.time - f.put < 500 && G_RagStepBonePos(ent, "pelvis", f.angles, f.origin, scale, pelvis)
+		&& G_RagStepBonePos(ent, "thoracic", f.angles, f.origin, scale, chest))
+	{
+		if (!jolt)
+		{
+			G_RagFallFront(ent, f.angles, f.origin, scale, pelvis, chest, front);
+		}
+		const qboolean face_up = front[2] > 0.0f ? qtrue : qfalse;
+		knock = face_up ? BOTH_KNOCKDOWN1 : BOTH_KNOCKDOWN3;
+		vec3_t head = {};
+		VectorSet(head, chest[0] - pelvis[0], chest[1] - pelvis[1], 0.0f);
+		if (VectorNormalize(head) > 0.1f)
+		{
+			yaw = AngleNormalize360(vectoyaw(head) + (face_up ? 180.0f : 0.0f));
+		}
+	}
+	G_RagFallEndRag(ent);
+	vec3_t angles = {};
+	VectorSet(angles, 0.0f, yaw, 0.0f);
+	SetClientViewAngle(ent, angles);
+	if (ent->NPC)
+	{
+		ent->NPC->desiredYaw = ent->NPC->lockedDesiredYaw = yaw;
+	}
+	NPC_SetAnim(ent, SETANIM_BOTH, knock, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD, 0);
+	const animation_t& anim = level.knownAnimFileSets[ent->client->clientInfo.animFileIndex].animations[knock];
+	const int last = anim.firstFrame + (anim.numFrames > 0 ? anim.numFrames - 1 : 0);
+	const int time = cg.time ? cg.time : level.time;
+	for (const int bone : { static_cast<int>(ent->rootBone), static_cast<int>(ent->lowerLumbarBone), static_cast<int>(ent->motionBone) })
+	{
+		if (bone >= 0)
+		{
+			gi.G2API_SetBoneAnimIndex(&ent->ghoul2[ent->playerModel], bone, last, last + 1, BONE_ANIM_OVERRIDE_FREEZE,
+				1.0f, time, static_cast<float>(last), 0);
+		}
+	}
+	ent->client->ps.legsAnimTimer = ent->client->ps.torsoAnimTimer = 0;
+	if (jolt)
+	{
+		vec3_t knock_pelvis = {};
+		const vec3_t none = { 0.0f, 0.0f, 0.0f };
+		if (G_RagStepBonePos(ent, "pelvis", angles, none, scale, knock_pelvis))
+		{
+			vec3_t want = {};
+			VectorSet(want, pelvis[0] - knock_pelvis[0], pelvis[1] - knock_pelvis[1], ent->client->ps.origin[2]);
+			trace_t tr = {};
+			gi.trace(&tr, ent->client->ps.origin, ent->mins, ent->maxs, want, ent->s.number,
+				ent->clipmask ? ent->clipmask : MASK_NPCSOLID, static_cast<EG2_Collision>(0), 0);
+			if (!tr.startsolid && !tr.allsolid)
+			{
+				VectorCopy(tr.endpos, ent->client->ps.origin);
+				VectorCopy(tr.endpos, ent->currentOrigin);
+				VectorCopy(tr.endpos, ent->s.pos.trBase);
+				gi.linkentity(ent);
+			}
+		}
+	}
+}
+
+extern qboolean G_ThingsPinning(const gentity_t * who);
+extern qboolean G_ThingsShoveFrom(const gentity_t * who, const vec3_t at, const vec3_t mins, const vec3_t maxs);
+extern qboolean G_JoltRagStandAt(const gentity_t * ent, const float* from, vec3_t place, vec3_t mins, vec3_t maxs);
+
+void G_RagFallFrame(gentity_t* ent)
+{
+	ragFall_t& f = s_ragFall[ent->s.number];
+	const int anim_was = s_ragFallAnimWas[ent->s.number];
+	s_ragFallAnimWas[ent->s.number] = ent->client ? ent->client->ps.legsAnim : 0;
+	if (ent->client && !G_JoltRagged(ent))
+	{
+		ent->client->ps.pm_flags &= ~PMF_RAG_LYING;
+	}
+	if (!f.start)
+	{
+		if (ent->client)
+		{
+			G_RagFallKnocked(ent, anim_was);
+		}
+		return;
+	}
+	if (!G_RagFalling(ent))
+	{
+		f = {};
+		return;
+	}
+	if (!ent->client || ent->health <= 0)
+	{
+		f = {};
+		return;
+	}
+	if (!ent->client->isRagging || !PM_InKnockDown(&ent->client->ps))
+	{
+		G_RagFallEndRag(ent);
+		return;
+	}
+	playerState_t& ps = ent->client->ps;
+	if (ps.legsAnimTimer < RAGFALL_HOLD)
+	{
+		ps.legsAnimTimer = RAGFALL_HOLD;
+	}
+	if (ps.torsoAnimTimer < RAGFALL_HOLD)
+	{
+		ps.torsoAnimTimer = RAGFALL_HOLD;
+	}
+	vec3_t pelvis = {}, scale = {}, chest = {}, front = {};
+	VectorCopy(ent->s.modelScale, scale);
+	const qboolean jolt = G_JoltRagLies(ent, pelvis, chest, front);
+	const qboolean has_pelvis = jolt || f.put && G_RagStepBonePos(ent, "pelvis", f.angles, f.origin, scale, pelvis) ? qtrue : qfalse;
+	if (f.seen && level.time > f.seen)
+	{
+		const float most = RAGFALL_STILL_SPEED * static_cast<float>(level.time - f.seen) * 0.001f;
+		const qboolean still = Distance(ps.origin, f.seenOrigin) < most && (!has_pelvis || Distance(pelvis, f.seenPelvis) < most)
+			? qtrue : qfalse;
+		if (!still)
+		{
+			f.still = 0;
+		}
+		else if (!f.still)
+		{
+			f.still = level.time;
+		}
+	}
+	if (level.time > f.seen)
+	{
+		f.seen = level.time;
+		VectorCopy(ps.origin, f.seenOrigin);
+		VectorCopy(pelvis, f.seenPelvis);
+	}
+	if (jolt && G_ThingsPinning(ent))
+	{
+		f.pinned = level.time;
+	}
+	const int down = level.time - (f.pinned > f.start ? f.pinned : f.start);
+	const int least = f.least > 0 ? f.least : RAGFALL_LEAST_MS;
+	if (down >= RAGFALL_MOST_MS || down >= least && f.still && level.time - f.still >= RAGFALL_STILL_MS)
+	{
+		vec3_t at = {}, lo = {}, hi = {};
+		if (!G_JoltRagStandAt(ent, f.from, at, lo, hi))
+		{
+			VectorCopy(ent->currentOrigin, at);
+			VectorCopy(ent->mins, lo);
+			VectorCopy(ent->maxs, hi);
+		}
+		const vec3_t stand_maxs = { hi[0], hi[1], static_cast<float>(ent->client->standheight) };
+		if (!G_ThingsShoveFrom(ent, at, lo, stand_maxs) && down < RAGFALL_MOST_MS + RAGFALL_SHOVE_MS)
+		{
+			return;
+		}
+		G_RagFallGetUp(ent);
+	}
+}
+
+extern float PM_WaterDeathFrame(const gentity_t * gent);
+extern qboolean G_JoltRagWanted(gentity_t * ent);
+extern qboolean G_JoltRag(gentity_t * ent, const vec3_t angles, const vec3_t origin);
+extern qboolean G_LimbPhysicsOn(); // g_combat.cpp (g_limbPhysics)
+
 qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
 {
 	vec3_t    G2Angles = {};
@@ -2629,11 +3158,24 @@ qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
 	{
 		return qfalse;
 	}
+	if (ent->health > 0 && ent->client->isRagging && !G_RagFalling(ent))
+	{
+		// a living ragdoll nobody leads (G_RagFall: e.g. after a load). One knocked down who is still down, with the physics'
+		// ragdolls: he lies on - made anew from his bones as they are drawn - and gets up as any. Else it ends.
+		ent->client->isRagging = qfalse;
+		if (!G_JoltRagsOn() || !PM_InKnockDown(&ent->client->ps) || !G_RagFallBegin(ent, RAGFALL_KNOCK_LEAST))
+		{
+			ent->client->isRagging = qtrue;
+			G_RagFallEndRag(ent, qtrue);
+			return qfalse;
+		}
+	}
+
 
 	// ------------------------------------------------------------
 	// Eligibility checks for entering ragdoll
 	// ------------------------------------------------------------
-	if (ent->health > 0 ||
+	if (ent->health > 0 && !G_RagFalling(ent) ||
 		ent->client->noRagTime >= level.time ||
 		ent->client->noRagTime == -1 ||
 		(ent->s.powerups & (1 << PW_DISRUPTION)) != 0 ||
@@ -2686,7 +3228,6 @@ qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
 	VectorCopy(ent->client->ps.origin, usedOrg);
 
 	// dying in water (BOTH_DEATH19): the ragdoll starts at its frame 45, not before (DH 2026-10-25)
-	extern float PM_WaterDeathFrame(const gentity_t * gent);
 	if (!ent->client->isRagging && ent->waterlevel >= 2 && ent->client->ps.legsAnim == BOTH_DEATH19)
 	{
 		if (PM_WaterDeathFrame(ent) < 45.0f)
@@ -2727,6 +3268,15 @@ qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
 		if (ent->waterlevel >= 2 && ent->client->ps.legsAnim != BOTH_DEATH19 && ent->client->ps.legsAnimTimer <= 0)	// after the death anim
 		{
 			inSomething = qtrue;
+		}
+		if (ent->client->ps.legsAnimTimer <= 0 && ent->client->ps.groundEntityNum >= 0
+			&& ent->client->ps.groundEntityNum < ENTITYNUM_WORLD)
+		{
+			const gentity_t* under = &g_entities[ent->client->ps.groundEntityNum];
+			if (under->inuse && !under->client && !under->bmodel && (under->contents & CONTENTS_SOLID))
+			{
+				inSomething = qtrue;
+			}
 		}
 
 		// Broadsword > 1: always rag on death (except disallowed classes)
@@ -2804,7 +3354,7 @@ qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
 				}
 
 				gi.trace(&tr, trStart, NULL, NULL, trEnd,
-					ent->s.number, MASK_SOLID,
+					ent->s.number, MASK_SOLID | CONTENTS_THINGBOX,
 					static_cast<EG2_Collision>(0), 0);
 
 				if (tr.fraction != 1.0f || tr.startsolid || tr.allsolid)
@@ -2817,6 +3367,10 @@ qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
 			}
 		}
 
+		if (inSomething == qfalse && G_JoltRagWanted(ent))
+		{
+			inSomething = qtrue;
+		}
 		if (inSomething == qtrue)
 		{
 			ent->client->isRagging = qtrue;
@@ -2833,6 +3387,14 @@ qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
 		{
 			ent->client->isRagging = qfalse;   // clear rag state
 			return qfalse;                     // skip ragdoll entirely
+		}
+		if (G_JoltRag(ent, G2Angles, usedOrg))
+		{
+			if (ent->health <= 0)
+			{
+				s_ragFall[ent->s.number] = {};
+			}
+			return qtrue;
 		}
 		CRagDollParams          tParms = {};
 		CGameRagDollUpdateParams tuParms;
@@ -2918,7 +3480,6 @@ qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
 		{
 			// DH 2026-11-30: the collision points of limbs that have been cut off are switched off (every frame: the
 			// solver sets its bones up when the ragdoll begins, and a cut can come later)
-			extern qboolean G_LimbPhysicsOn(); // g_combat.cpp (g_limbPhysics)
 			const int gone_effectors = G_LimbPhysicsOn() ? G_RagGoneEffectors(ent) : 0;
 			if (gone_effectors)
 			{
@@ -2953,6 +3514,17 @@ qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
 		gi.G2API_AnimateG2Models(ent->ghoul2, cg.time ? cg.time : level.time, &tuParms);
 
 		G_RagGripHang(ent, G2Angles);
+		if (G_RagFalling(ent))
+		{ // where his ragdoll lies (G_RagFallGetUp)
+			ragFall_t& f = s_ragFall[ent->s.number];
+			f.put = level.time;
+			VectorCopy(G2Angles, f.angles);
+			VectorCopy(usedOrg, f.origin);
+		}
+		else
+		{
+			G_RagStepPush(ent, G2Angles, usedOrg); // the living step through it: its limbs give (DH 2026-12-11)
+		}
 
 		// --------------------------------------------------------
 		// Handle being dragged by another entity
@@ -3141,50 +3713,128 @@ constexpr auto BARRIER_REFUEL_RATE = 200; //seems fair;
 
 // Corpse interaction (Jace 2026-11-04, as SJE MP): walking or running into a dead body pushes it along (at most once per
 // 100 ms). A body thrown by an impact death starts its ragdoll even when slower than the 400 the air check wants.
+// 100 ms) - and so does a crate that moves into it (DH 2026-12-11). A body thrown by an impact death starts its ragdoll even
+// when slower than the 400 the air check wants.
 static int s_corpseTouchTime[MAX_GENTITIES];
+// A crate that moves - thrown, pushed, carried, sliding - pushes a body as one who walks into it does, a little faster than
+// itself, so that the body goes ahead of it (DH 2026-12-11: "die müssen besser auf die Kisten reagieren"). In the physics
+// a crate goes through a body (no wall, Jolt_Obstacle): once in it, the body is stuck in the crate's box and cannot be
+// pushed out - so it is pushed a step before, where the crate will be in CORPSE_THING_AHEAD seconds (G_ThingVelocity).
+// qtrue: it comes into the box 'mins' 'maxs' (round the body), its speed on the floor in 'move'.
+static constexpr float CORPSE_THING_AHEAD = 0.15f;
+static constexpr float CORPSE_THING_LOOK = 96.0f; // (a crate at 600 units / s, the most a push gives)
+
+static qboolean G_CorpseThingAhead(const gentity_t* thing, const vec3_t mins, const vec3_t maxs, const gentity_t* corpse,
+	vec3_t move)
+{
+	vec3_t vel = {};
+	if (thing->client || thing->s.eType == ET_ITEM || !G_ThingVelocity(thing, vel))
+	{
+		return qfalse;
+	}
+	VectorSet(move, vel[0], vel[1], 0.0f);
+	vec3_t to_body = {};
+	for (int i = 0; i < 2; i++)
+	{
+		to_body[i] = (corpse->absmin[i] + corpse->absmax[i] - thing->absmin[i] - thing->absmax[i]) * 0.5f;
+	}
+	if (DotProduct(move, to_body) <= 0.0f)
+	{
+		return qfalse; // (going away from it)
+	}
+	for (int i = 0; i < 3; i++)
+	{
+		// its box now and where it will be, together
+		const float ahead = vel[i] * CORPSE_THING_AHEAD;
+		const float low = thing->absmin[i] + (ahead < 0.0f ? ahead : 0.0f);
+		const float high = thing->absmax[i] + (ahead > 0.0f ? ahead : 0.0f);
+		if (low > maxs[i] || high < mins[i])
+		{
+			return qfalse;
+		}
+	}
+	return qtrue;
+}
+
 
 static void G_CorpseTouchPush(gentity_t* corpse)
 {
 	static gentity_t* touch[MAX_GENTITIES]; // static: too big for the stack
-	vec3_t mins = {}, maxs = {};
+	vec3_t mins = {}, maxs = {}, look_mins = {}, look_maxs = {};
 
-	if (!corpse->client || corpse->health > 0 || s_corpseTouchTime[corpse->s.number] > level.time
-		|| corpse->client->NPC_class == CLASS_VEHICLE || G_RagDollDisallowedClass(corpse->client->NPC_class))
+	if (!corpse->client || corpse->health > 0 && !G_RagFalling(corpse) || s_corpseTouchTime[corpse->s.number] > level.time
+		|| corpse->client->NPC_class == CLASS_VEHICLE || G_RagDollDisallowedClass(corpse->client->NPC_class)
+		|| G_JoltRagged(corpse))
 	{
-		return;
+		return; // (a ragdoll of the physics world: the living push its limbs there, a crate meets it - g_ragphys.cpp)
 	}
 	VectorSet(mins, corpse->absmin[0] - 8, corpse->absmin[1] - 8, corpse->absmin[2]);
 	VectorSet(maxs, corpse->absmax[0] + 8, corpse->absmax[1] + 8, corpse->absmax[2] + 8);
-	const int num = gi.EntitiesInBox(mins, maxs, touch, MAX_GENTITIES);
+	// (a crate is looked for further out: G_CorpseThingAhead)
+	VectorSet(look_mins, mins[0] - CORPSE_THING_LOOK, mins[1] - CORPSE_THING_LOOK, mins[2] - CORPSE_THING_LOOK);
+	VectorSet(look_maxs, maxs[0] + CORPSE_THING_LOOK, maxs[1] + CORPSE_THING_LOOK, maxs[2]);
+	const int num = gi.EntitiesInBox(look_mins, look_maxs, touch, MAX_GENTITIES);
 	for (int i = 0; i < num; i++)
 	{
 		const gentity_t* other = touch[i];
 		vec3_t move = {};
+		float along = 0.6f; // (of his speed the body gets)
 
-		if (!other || other == corpse || !other->client || other->health <= 0)
+		if (!other || other == corpse)
 		{
 			continue;
 		}
-		VectorSet(move, other->client->ps.velocity[0], other->client->ps.velocity[1], 0.0f);
+		if (other->client && other->health > 0)
+		{
+			if (other->absmin[0] > maxs[0] || other->absmin[1] > maxs[1] || other->absmin[2] > maxs[2]
+				|| other->absmax[0] < mins[0] || other->absmax[1] < mins[1] || other->absmax[2] < mins[2])
+			{
+				continue; // (not at it: only a crate is looked for further out)
+			}
+			VectorSet(move, other->client->ps.velocity[0], other->client->ps.velocity[1], 0.0f);
+		}
+		else if (G_CorpseThingAhead(other, mins, maxs, corpse, move))
+		{
+			along = 1.1f;
+		}
+		else
+		{
+			continue;
+		}
 		const float speed = VectorLength(move);
 		if (speed < 60.0f)
 		{
 			continue;
 		}
 		const float* cur = corpse->client->ps.velocity;
-		if ((cur[0] * move[0] + cur[1] * move[1]) / speed >= speed * 0.6f)
+		if ((cur[0] * move[0] + cur[1] * move[1]) / speed >= speed * along)
 		{
 			continue; // already going along with him
 		}
-		corpse->client->ps.velocity[0] += move[0] * 0.6f;
-		corpse->client->ps.velocity[1] += move[1] * 0.6f;
-		corpse->client->ps.velocity[2] += 60.0f;
-		corpse->client->ps.groundEntityNum = ENTITYNUM_NONE;
+		corpse->client->ps.velocity[0] += move[0] * along;
+		corpse->client->ps.velocity[1] += move[1] * along;
+		if (corpse->client->ps.groundEntityNum != ENTITYNUM_NONE)
+		{
+			// a body on the floor slides over it, a bit, whoever pushes it - one who walks into it or a crate (DH 2026-12-11:
+			// "dass die Leiche wirklich ein Stück mitrutscht"). Lifted off it, it was on the floor again in the same pmove,
+			// and a landing stops it dead (PM_CrashLand): it did not move by a hair.
+			// a crate's push: the body slides over the floor. (Lifted off it, as for one who walks into it, it is on the
+			// floor again in the same pmove - and a landing stops it dead, PM_CrashLand: it did not move by a hair.)
+		}
+		else
+		{
+			corpse->client->ps.velocity[2] += 60.0f;
+			corpse->client->ps.groundEntityNum = ENTITYNUM_NONE;
+		}
 		g_deathImpulseRagTime[corpse->s.number] = level.time + 300;
 		s_corpseTouchTime[corpse->s.number] = level.time + 100;
 		return;
 	}
 }
+
+extern void G_RancorPitThink();
+extern void G_FighterRoute_Frame();
+extern void G_ThingsPhysicsFrame();
 
 void G_RunFrame(const int levelTime)
 {
@@ -3205,10 +3855,8 @@ void G_RunFrame(const int levelTime)
 	NAV::DecayDangerSenses();
 	Rail_Update();
 	Troop_Update();
-	extern void G_RancorPitThink();
 	G_RancorPitThink(); // the rancor on mp/duel7, the wampa on mp/ctf2 + mp/duel9 (NPC_spawn.cpp)
 	Pilot_Update();
-	extern void G_FighterRoute_Frame();
 	G_FighterRoute_Frame(); // ship_wp_show
 
 	if (player && gi.WE_IsShaking(player->currentOrigin))
@@ -3262,6 +3910,14 @@ void G_RunFrame(const int levelTime)
 		{// walking into a body pushes it (Jace 2026-11-04)
 			G_CorpseTouchPush(ent);
 		}
+		else if (ent->client)
+		{
+			G_RagFallFrame(ent);
+			if (G_RagFalling(ent))
+			{
+				G_CorpseTouchPush(ent);
+			}
+		}
 
 		if (!ent->client)
 		{
@@ -3280,6 +3936,11 @@ void G_RunFrame(const int levelTime)
 			}
 		}
 		G_CheckSpecialPersistentEvents(ent);
+
+		if (G_ThingRun(ent))
+		{
+			continue;
+		}
 
 		if (ent->s.eType == ET_MISSILE)
 		{
@@ -3503,6 +4164,8 @@ void G_RunFrame(const int levelTime)
 		ClearNPCGlobals(); //	but these 2 funcs are ok
 	}
 
+	G_ThingsPhysicsFrame();
+
 	// holstered sabers make room for the holstered guns on the hips (wp_saber.cpp)
 	for (int i = 0; i < globals.num_entities; i++)
 	{
@@ -3611,7 +4274,7 @@ qboolean is_outcast_map()
 		"narshada", "robotics", "secbase", "sewers", "talay", "testbase", "ctf_bespin", "ctf_imperial", "ctf_ns_streets",
 		"ctf_yavin", "duel_bay", "duel_bespin", "duel_carbon", "duel_hangar", "duel_jedi", "duel_pit", "duel_temple",
 		"duel_training", "ffa_bespin", "ffa_deathstar", "ffa_imperial", "ffa_ns_hideout", "ffa_ns_streets", "ffa_raven",
-		"mp/ffa_bonus1", "mp/ffa_bonus2", "ctf_bonus1", "ffa_yavin"
+		"mp/ffa_bonus1", "mp/ffa_bonus2", "ctf_bonus1", "ffa_yavin", "jodemo", "demo"
 	};
 	const char* info = CG_ConfigString(CS_SERVERINFO);
 	const char* s = Info_ValueForKey(info, "mapname");

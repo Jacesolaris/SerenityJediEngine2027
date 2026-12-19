@@ -272,18 +272,16 @@ constexpr auto PMF_ALT_ATTACK_HELD = 1 << 16; //65536	// Holding down the alt-at
 constexpr auto PMF_BUMPED = 1 << 17; //131072	// Bumped into something;
 constexpr auto PMF_FORCE_FOCUS_HELD = 1 << 18; //262144	// Holding down the saberthrow/kick button;
 constexpr auto PMF_FIX_MINS = 1 << 19; //524288	// Mins raised for dual forward jump, fix them;
-constexpr auto PMF_PRONE = 1 << 20; //SERENITY FOR PRONE VIEWS AND MOVES?;
-constexpr auto PMF_LADDER = 1 << 21; //524288;
-constexpr auto PMF_LADDER_JUMP = 1 << 22; //0x00002000		// Jumped off a ladder;
-constexpr auto PMF_GRAPPLE_PULL = 1 << 23;
+constexpr auto PMF_USE_HELD = 1 << 20; // Holding down the use button;
+constexpr auto PMF_BLOCK_HELD = 1 << 21; // Holding down the attack button;
+constexpr auto PMF_GRAPPLE_PULL = 1 << 22;
+constexpr auto PMF_KICK_HELD = 1 << 23;
 constexpr auto PMF_DASH_HELD = 1 << 24; // Holding down the DASH button;
-constexpr auto PMF_BLOCK_HELD = 1 << 25; //32768	// Holding down the attack button;
-constexpr auto PMF_KICK_HELD = 1 << 26; //32768	// Holding down the attack button;
-constexpr auto PMF_ACCURATE_MISSILE_BLOCK_HELD = 1 << 27; //32768	// Holding down the attack button;
-constexpr auto PMF_USE_HELD = 1 << 28; //32768	// Holding down the attack button;
-constexpr auto PMF_WALKING_HELD = 1 << 29; //65536	// Holding down the walking button;
-constexpr auto PMF_DOUBLE_JUMPED = 1 << 30; // used the double jump (Fallen Order style) in this jump; cleared on landing
-constexpr int PMF_AIR_DASHED = static_cast<int>(0x80000000u); // used the air dash (Jedi Survivor style) in this jump; cleared on landing (the last free bit)
+constexpr auto PMF_ACCURATE_MISSILE_BLOCK_HELD = 1 << 25;
+constexpr auto PMF_WALKING_HELD = 1 << 26; // Holding down the walking button;
+constexpr auto PMF_DOUBLE_JUMPED = 1 << 27; // used the double jump (Fallen Order style) in this jump; cleared on landing
+constexpr auto PMF_AIR_DASHED = 1 << 28; // used the air dash (Jedi Survivor style) in this jump; cleared on landing
+constexpr auto PMF_RAG_LYING = 1 << 29; // living NPC ragdoll: walkers do not collide with its body
 
 #define	PMF_ALL_TIMES	(PMF_TIME_WATERJUMP|PMF_TIME_LAND|PMF_TIME_KNOCKBACK|PMF_TIME_NOFRICTION)
 
@@ -423,7 +421,7 @@ constexpr auto EF_FORCE_GRIPPED = 0x20000000; // Force gripped effect;
 constexpr auto EF_FORCE_DRAINED = 0x40000000; // Force drained effect;
 constexpr auto EF_BLOCKED_MOVER = 0x80000000; // for movers that are blocked - shared with previous;
 constexpr auto EF_WALK = 0x100000000;
-constexpr auto EF_FORCE_GRABBED = 0x200000000;
+constexpr auto EF_FORCE_GRASPED = 0x200000000;
 
 constexpr auto EF_MEDITATING = 0x00000008; // draw an excellent sprite;
 constexpr auto EF_AWARD_GAUNTLET = 0x00000040; // draw a gauntlet sprite;

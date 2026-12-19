@@ -606,6 +606,20 @@ using trace_t = struct
 		saved_game.read<>(G2CollisionMap);
 	}
 };
+// a float saved by its bits (entityState_t's userVec1 / userVec2, a crate's box), or an older save's whole number: that has
+// no exponent bits (0 .. 8388607) or all of them (a negative one) - a float never written so
+inline float sg_float_or_whole(const int32_t bits)
+{
+	const int32_t exponent = bits >> 23 & 0xff;
+	if (bits != 0 && (exponent == 0 || exponent == 0xff))
+	{
+		return static_cast<float>(bits);
+	}
+	float f;
+	memcpy(&f, &bits, sizeof f);
+	return f;
+}
+
 
 // trace->entityNum can also be 0 to (MAX_GENTITIES-1)
 // or ENTITYNUM_NONE, ENTITYNUM_WORLD
@@ -3244,8 +3258,20 @@ using entityState_t = struct entityState_s
 		saved_game.write<int32_t>(userFloat1);
 		saved_game.write<int32_t>(userFloat2);
 		saved_game.write<int32_t>(userFloat3);
-		saved_game.write<int32_t>(userVec1);
-		saved_game.write<int32_t>(userVec2);
+		// a crate's box as it lies (g_things.cpp): the floats' own bits - before, whole numbers (23.7 was 23); the reading
+		// below takes either
+		for (const float f : userVec1)
+		{
+			int32_t bits;
+			memcpy(&bits, &f, sizeof bits);
+			saved_game.write<int32_t>(bits);
+		}
+		for (const float f : userVec2)
+		{
+			int32_t bits;
+			memcpy(&bits, &f, sizeof bits);
+			saved_game.write<int32_t>(bits);
+		}
 
 		saved_game.write<int32_t>(respectingtime);
 		saved_game.write<int32_t>(respectingstartTime);
@@ -3371,8 +3397,20 @@ using entityState_t = struct entityState_s
 		saved_game.read<int32_t>(userFloat1);
 		saved_game.read<int32_t>(userFloat2);
 		saved_game.read<int32_t>(userFloat3);
-		saved_game.read<int32_t>(userVec1);
-		saved_game.read<int32_t>(userVec2);
+		// (see sg_export: a float's bits; an older save's whole number has no exponent there - a small one - or all of it - a
+		// negative one: never a float written so)
+		for (float& f : userVec1)
+		{
+			int32_t bits = 0;
+			saved_game.read<int32_t>(bits);
+			f = sg_float_or_whole(bits);
+		}
+		for (float& f : userVec2)
+		{
+			int32_t bits = 0;
+			saved_game.read<int32_t>(bits);
+			f = sg_float_or_whole(bits);
+		}
 
 		saved_game.read<int32_t>(respectingtime);
 		saved_game.read<int32_t>(respectingstartTime);

@@ -168,15 +168,6 @@ static qboolean G_TryPushingEntity(gentity_t* check, gentity_t* pusher, vec3_t m
 	vec3_t org2{};
 	vec3_t move2 = {};
 
-	/*
-	// EF_MOVER_STOP will just stop when contacting another entity
-	// instead of pushing it, but entities can still ride on top of it
-	if ( ( pusher->s.eFlags & EF_MOVER_STOP ) &&
-		check->s.groundEntityNum != pusher->s.number ) {
-		return qfalse;
-	}
-	*/
-
 	// save off the old position
 	if (pushed_p > &pushed[MAX_GENTITIES])
 	{
@@ -223,12 +214,6 @@ static qboolean G_TryPushingEntity(gentity_t* check, gentity_t* pusher, vec3_t m
 		check->s.groundEntityNum = ENTITYNUM_NONE;
 	}
 
-	/*
-	if ( check->client && check->health <= 0 && check->contents == CONTENTS_CORPSE )
-	{//sigh... allow pushing corpses into walls... problem is, they'll be stuck in there... maybe just remove them?
-		return qtrue;
-	}
-	*/
 	const gentity_t* block = G_TestEntityPosition(check);
 	if (!block)
 	{

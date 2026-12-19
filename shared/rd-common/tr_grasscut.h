@@ -248,9 +248,13 @@ static bool R_GrassCutOnGrass(const float* p)
 				return true;
 			}
 		}
-		else if (pl->hit == 2 && dx * dx + dy * dy <= pl->radius * pl->radius && p[2] >= pl->z - 16.0f && p[2] <= pl->z + 160.0f)
-		{
-			return true;
+		else if (pl->hit == 2)
+		{	// a model that could not be measured: the inner GRASSCUT_PLANT_HIT_SHRINK of its circle, as the boxes
+			const float r = pl->radius * GRASSCUT_PLANT_HIT_SHRINK;
+			if (dx * dx + dy * dy <= r * r && p[2] >= pl->z - 16.0f && p[2] <= pl->z + 160.0f)
+			{
+				return true;
+			}
 		}
 	}
 	for (int i = 0; i < grassCutNumPlantHit; i++)
@@ -445,6 +449,51 @@ static bool R_GrassCutClipping(const float* base, const float* tip, const float*
 	return *alpha > 0.0f;
 }
 
+// The box of an md3's first frame from its vertices (md3 header: numSurfaces at byte 84, ofsSurfaces at 100; surface:
+// numVerts at 80, ofsXyzNormals at 100, ofsEnd at 104; a vertex is 3 shorts in 1/64 units and a normal).
+static bool R_GrassCutMd3VertexBox(const byte* b, const int length, float* box)
+{
+	int numSurfaces = 0, ofsSurfaces = 0;
+	memcpy(&numSurfaces, b + 84, sizeof(numSurfaces));
+	memcpy(&ofsSurfaces, b + 100, sizeof(ofsSurfaces));
+	float found[6] = { 1.0e9f, 1.0e9f, 1.0e9f, -1.0e9f, -1.0e9f, -1.0e9f };
+	bool any = false;
+	long long ofs = ofsSurfaces;
+	for (int s = 0; s < numSurfaces && s < 64; s++)
+	{
+		if (ofs < 0 || ofs + 108 > length)
+		{
+			return false;
+		}
+		int numVerts = 0, ofsXyz = 0, ofsEnd = 0;
+		memcpy(&numVerts, b + ofs + 80, sizeof(numVerts));
+		memcpy(&ofsXyz, b + ofs + 100, sizeof(ofsXyz));
+		memcpy(&ofsEnd, b + ofs + 104, sizeof(ofsEnd));
+		if (numVerts < 0 || ofsXyz < 0 || ofsEnd <= 0 || ofs + ofsXyz + static_cast<long long>(numVerts) * 8 > length)
+		{
+			return false;
+		}
+		for (int v = 0; v < numVerts; v++)
+		{
+			short xyz[3];
+			memcpy(xyz, b + ofs + ofsXyz + static_cast<long long>(v) * 8, sizeof(xyz));
+			for (int k = 0; k < 3; k++)
+			{
+				const float f = static_cast<float>(xyz[k]) * (1.0f / 64.0f);
+				found[k] = f < found[k] ? f : found[k];
+				found[k + 3] = f > found[k + 3] ? f : found[k + 3];
+			}
+			any = true;
+		}
+		ofs += ofsEnd;
+	}
+	if (any)
+	{
+		memcpy(box, found, sizeof(found));
+	}
+	return any;
+}
+
 // How far an md3 model reaches out from its origin (the first frame's bounds, flat); 96 when it cannot be read.
 // bounds (when not null): the first frame's mins and maxs, qfalse when the model could not be read
 static float R_GrassCutModelRadius(const char* model, float* bounds = nullptr, bool* haveBounds = nullptr)
@@ -482,6 +531,23 @@ static float R_GrassCutModelRadius(const char* model, float* bounds = nullptr, b
 		if (ofsFrames > 0 && ofsFrames + 24 <= length)
 		{
 			memcpy(box, b + ofsFrames, sizeof(box));
+			bool ownBox = true;
+			for (int k = 0; k < 6; k++)
+			{
+				ownBox = ownBox && fabsf(box[k]) < 512.0f;
+			}
+			if (!ownBox)
+			{
+				// a frame box that is not the model's: MD's potted plant (models/map_objects/nar_shaddar/plant.md3) says
+				// -512..512 on every axis, its exporter's default. It counted as unread, so every one of these plants was
+				// a circle 520 units wide for the fizz: a low swing anywhere in a room with potted plants smoked and
+				// played the grass strike. Its vertices say how big it is (61 x 65 x 139).
+				float fromVerts[6];
+				if (R_GrassCutMd3VertexBox(b, length, fromVerts))
+				{
+					memcpy(box, fromVerts, sizeof(box));
+				}
+			}
 			radius = 0.0f;
 			for (const int k : { 0, 1, 3, 4 })
 			{

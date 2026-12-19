@@ -1344,6 +1344,9 @@ void CM_CalcExtents(const vec3_t start, const vec3_t end, const traceWork_t * tw
 
 //======================================================================
 
+// CM_TransformedBoxContact (below) is running: a box that does not move is tested where it stands, as a point is
+static qboolean cm_boxPositionTest = qfalse;
+
 /*
 ==================
 CM_Trace
@@ -1556,7 +1559,7 @@ static void CM_TraceActual(trace_t * trace, const vec3_t start, const vec3_t end
 	// check for position test special case
 	//
 	if (start[0] == end[0] && start[1] == end[1] && start[2] == end[2] &&
-		tw.size[0][0] == 0 && tw.size[0][1] == 0 && tw.size[0][2] == 0)
+		((tw.size[0][0] == 0 && tw.size[0][1] == 0 && tw.size[0][2] == 0) || cm_boxPositionTest))
 	{
 		if (model && cmod->firstNode == -1)
 		{
@@ -1793,6 +1796,25 @@ void CM_TransformedBoxTrace(trace_t * trace, const vec3_t start, const vec3_t en
 	trace->endpos[0] = start[0] + trace->fraction * (end[0] - start[0]);
 	trace->endpos[1] = start[1] + trace->fraction * (end[1] - start[1]);
 	trace->endpos[2] = start[2] + trace->fraction * (end[2] - start[2]);
+}
+
+/*
+==================
+CM_TransformedBoxContact
+
+Whether a box touches a model where it stands, tested as SP's trace tests a box that does not move: a position test
+against the model's brushes and curves (CM_TestInLeaf). MP's CM_Trace tests only a point that way, a box as a sweep
+that does not move, and a sweep never starts inside a curve (patch) - a trigger made of curves only was never touched
+in MP (md_eitd's ring around the arena, "maularrives"; 11 md_ maps). For the Missions' trigger touches
+(SV_EntityContact), 2026-12-15.
+==================
+*/
+void CM_TransformedBoxContact(trace_t * trace, const vec3_t mins, const vec3_t maxs, const clipHandle_t model,
+	const vec3_t origin, const vec3_t angles, const int capsule)
+{
+	cm_boxPositionTest = qtrue;
+	CM_TransformedBoxTrace(trace, vec3_origin, vec3_origin, mins, maxs, model, -1, origin, angles, capsule);
+	cm_boxPositionTest = qfalse;
 }
 
 /*

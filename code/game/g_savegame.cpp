@@ -1276,6 +1276,8 @@ void WriteLevel(const qboolean qbAutosave)
 
 extern void CG_ReadTheEvilCGHackStuff();
 
+extern void G_ThingsAfterLoad();
+
 void ReadLevel(const qboolean qbAutosave, const qboolean qbLoadTransition)
 {
 	ojk::SavedGameHelper saved_game(gi.saved_game);
@@ -1324,6 +1326,9 @@ void ReadLevel(const qboolean qbAutosave, const qboolean qbLoadTransition)
 	Quake3Game()->VariableLoad();
 	G_LoadSave_ReadMiscData();
 	CG_ReadTheEvilCGHackStuff();
+
+	// Restore static crate collision after the map state is loaded.
+	G_ThingsAfterLoad();
 
 	static int iDONE = 1234;
 	saved_game.read_chunk<int32_t>(INT_ID('D', 'O', 'N', 'E'), iDONE);

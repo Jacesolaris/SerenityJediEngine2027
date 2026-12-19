@@ -63,6 +63,9 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 // aiFlags2
 #define NPCAI2_LOCKEDENEMY	0x00000001	//keep current enemy until dead (was NPCAI_LOCKEDENEMY in aiFlags)
+#define NPCAI2_BESKAR		0x00000002	//its .npc file's "beskar": beskar armour
+#define NPCAI2_DUAL_PISTOLS	0x00000004	//its .npc file's "dualPistols": a pistol in each hand
+#define NPCAI2_FORCE_USER	0x00000008	//its .npc file's "forceUser": force powers only
 
 //Script flags
 

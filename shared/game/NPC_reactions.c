@@ -545,7 +545,7 @@ static void NPC_ChoosePainAnimation(gentity_t* self, const gentity_t* other, con
 		{
 			G_AddVoiceEvent(self, Q_irand(EV_CHOKE1, EV_CHOKE3), 0);
 		}
-		else if (self->client->ps.eFlags & EF_FORCE_GRABBED)
+		else if (self->client->ps.eFlags & EF_FORCE_GRASPED)
 		{
 			G_AddVoiceEvent(self, Q_irand(EV_ANGER1, EV_ANGER3), 0);
 		}
@@ -1470,7 +1470,7 @@ void NPC_Touch(gentity_t* self, gentity_t* other, trace_t* trace)
 		//FIXME: check for SVF_NONNPC_ENEMY flag here?
 		if (other->health > 0)
 		{
-			if (NPCS.NPC->enemy == other && other->NPC->scriptFlags & SVF_NONNPC_ENEMY)
+			if (NPCS.NPC->enemy == other && other->r.svFlags & SVF_NONNPC_ENEMY) // (as SP: no NPC, the entity's own flag)
 				//if (0)
 			{
 				NPCS.NPCInfo->touchedByPlayer = other;
@@ -3202,6 +3202,14 @@ void NPC_Use(gentity_t* self, gentity_t* other, gentity_t* activator)
 	if (self->client->ps.pm_type == PM_DEAD)
 	{
 		//or just remove ->pain in player_die?
+		return;
+	}
+
+	if (level.gametype == GT_SINGLE_PLAYER && self->client->NPC_class == CLASS_JAN
+		&& !Q_stricmp(level.mapname, "kejim_post") && level.time - level.startTime < 30000
+		&& activator && activator->client && activator->s.number < MAX_CLIENTS)
+	{// we dont want to be able to touch jan here at the start if skipping the cut scene
+		// because jan needs to walk to her spot and not be interrupted by the player
 		return;
 	}
 

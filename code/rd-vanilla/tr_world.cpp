@@ -25,6 +25,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 #include "tr_local.h"
 
+#include <map>
+
 /*
 =================
 R_CullTriSurf
@@ -297,7 +299,11 @@ static void R_AddWorldSurface(msurface_t* surf, int dlightBits, const qboolean n
 	//	surf->viewCount = tr.viewCount;
 		// FIXME: bmodel fog?
 
-		// try to cull before dlighting or adding
+	if (*surf->data == SF_SKIP) {
+		return; // (hidden: a crate of the map that is a thing now - RE_HideWorldSurface)
+	}
+
+	// try to cull before dlighting or adding
 	if (R_CullSurface(surf->data, surf->shader)) {
 		return;
 	}
@@ -310,6 +316,54 @@ static void R_AddWorldSurface(msurface_t* surf, int dlightBits, const qboolean n
 	}
 
 	R_AddDrawSurf(surf->data, surf->shader, surf->fogIndex, dlightBits);
+}
+
+/*
+=================
+RE_WorldSurfacesApart / RE_HideWorldSurface
+
+A crate of the map's brushes that the game makes a thing (shared/game/md_brushcrates.cpp): its draw surfaces are no
+more drawn while the client draws it as a model. Hidden, a surface is one to skip (SF_SKIP) - its own kind is kept here
+and given back. (Apart: surfaces the renderer must not join with others before it is told to hide them - this one joins
+none.)
+=================
+*/
+static std::map<int, surfaceType_t> s_hiddenSurfaces; // the surface -> its kind
+static const world_t* s_hiddenWorld = nullptr; // the world they are of
+
+void RE_WorldSurfacesApart(const int* surfaces, const int count)
+{}
+
+void RE_HideWorldSurface(const int surface, const qboolean hide)
+{
+	if (s_hiddenWorld != tr.world)
+	{
+		s_hiddenSurfaces.clear(); // (another map: its surfaces are as they were made)
+		s_hiddenWorld = tr.world;
+	}
+	if (!tr.world || surface < 0 || surface >= tr.world->numsurfaces || !tr.world->surfaces[surface].data)
+	{
+		return;
+	}
+	surfaceType_t* kind = tr.world->surfaces[surface].data;
+	const auto it = s_hiddenSurfaces.find(surface);
+	if (hide)
+	{
+		// (a kind kept of a world read again where the old one was: this surface is as it was made - kept anew)
+		if (*kind == SF_FACE || *kind == SF_GRID || *kind == SF_TRIANGLES)
+		{
+			s_hiddenSurfaces[surface] = *kind;
+			*kind = SF_SKIP;
+		}
+	}
+	else if (it != s_hiddenSurfaces.end())
+	{
+		if (*kind == SF_SKIP)
+		{
+			*kind = it->second;
+		}
+		s_hiddenSurfaces.erase(it);
+	}
 }
 
 /*

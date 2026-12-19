@@ -1960,6 +1960,25 @@ intptr_t CL_CgameSystemCalls(intptr_t* args)
 static void RE_InitRendererTerrain(const char* /*info*/)
 {}
 
+// the map's big crates of brushes (cgame cg_mapcrates.c): a renderer without them does nothing / says qfalse
+static void CL_R_WorldSurfacesApart(const int* surfaces, const int count)
+{
+	if (re && re->WorldSurfacesApart)
+	{
+		re->WorldSurfacesApart(surfaces, count);
+	}
+}
+
+static qboolean CL_R_HideWorldSurface(const int surface, const qboolean hide)
+{
+	if (!re || !re->HideWorldSurface)
+	{
+		return qfalse;
+	}
+	re->HideWorldSurface(surface, hide);
+	return qtrue;
+}
+
 // BOTH_WIND (bg_pmove.c): a strong gust at pos, outside; never when the renderer has no wind
 static qboolean CL_WE_GetWindGust(vec3_t pos, vec3_t dir)
 {
@@ -2195,6 +2214,10 @@ void CL_BindCGame(void)
 
 		cgi.ext.R_Font_StrLenPixels = re->ext.Font_StrLenPixels;
 		cgi.WE_GetWindGust = CL_WE_GetWindGust;
+		cgi.CM_BrushContents = CM_BrushContents;
+		cgi.R_WorldSurfacesApart = CL_R_WorldSurfacesApart;
+		cgi.R_HideWorldSurface = CL_R_HideWorldSurface;
+		cgi.FS_VirtualFile = FS_VirtualFile;
 
 		const auto GetCGameAPI = reinterpret_cast<GetCGameAPI_t>(cgvm->GetModuleAPI);
 		cgameExport_t* ret = GetCGameAPI(CGAME_API_VERSION, &cgi);

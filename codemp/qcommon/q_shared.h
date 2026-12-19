@@ -553,7 +553,8 @@ enum sharedEIKMoveState
 	// (MD team) not an IK state: foot IK numbers for one bone (cgame cg_players.c CG_FootIK). The MP cgame has no
 	// G2API_SetBoneAnglesMatrix, so the 3x4 matrix of SP's BONE_FOOT_IK call comes in params->pcjMins, pcjMaxs, origin
 	// and angles (12 floats, row by row); the renderer's G2API_SetBoneIKState sets it with BONE_FOOT_IK (ghoul2/G2.h)
-	IKS_FOOT_IK = 0x464B
+	IKS_FOOT_IK = 0x464B,
+	IKS_BONE_MATRIX = 0x424D
 };
 
 //material stuff needs to be shared
@@ -1565,6 +1566,11 @@ typedef struct siegePers_s
 #define FLAG_STUNLOOK		30	// stunned by a stun grenade: the blue stun glow
 #define FLAG_RAGHELD		0	// (was 28, the same bit as FLAG_ICELOOK; 2026-12-11)	// a dead body held by Force Grip / Grasp (w_force.c DoGripCorpse): its ragdoll hangs and swings (cg_players.c, 2026-12-03)
 #define FLAG_USEHINT		31	// the use key would do something here - a use trigger he stands in, a panel in reach (g_utils.c G_UseHint): the use icon (MD9 has 23, taken in SJE)
+
+// Mission state flags use the otherwise-unused high bits of userInt1; userInt3 is fully allocated in this branch.
+#define USERINT1_TRIGGERPUSHED	(1u << 30)
+#define USERINT1_DOWNED		((int)0x80000000u)
+#define USERINT1_KEEP		((int)(USERINT1_TRIGGERPUSHED | (unsigned)USERINT1_DOWNED))	// the bits a reset of the view locks keeps / a test for a view lock leaves out (2026-12-17)
 
 #define DODGE_BOLTBLOCK			1	//standard DP cost to block a missile bolt
 #define DODGE_BOWCASTERBLOCK	2

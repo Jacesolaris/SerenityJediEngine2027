@@ -613,6 +613,19 @@ qboolean PM_InLedgeMove(const int anim)
 {
 	switch (anim)
 	{
+	case BOTH_LEDGE_WALL_IDLE: // (the two sets, 2026-12-13; 2026-12-17: missing here, the grab let go at once)
+	case BOTH_LEDGE_WALL_LEFT:
+	case BOTH_LEDGE_WALL_RIGHT:
+	case BOTH_LEDGE_WALL_CLIMB:
+	case BOTH_LEDGE_FREE_IDLE:
+	case BOTH_LEDGE_FREE_LEFT:
+	case BOTH_LEDGE_FREE_RIGHT:
+	case BOTH_LEDGE_FREE_CLIMB1:
+	case BOTH_LEDGE_FREE_CLIMB2:
+	case BOTH_LEDGE_WALL_GRAB: // (the sets' own grabs, 2026-12-14)
+	case BOTH_LEDGE_WALL_BIG_GRAB:
+	case BOTH_LEDGE_FREE_GRAB:
+	case BOTH_LEDGE_FREE_BIG_GRAB:
 	case BOTH_LEDGE_GRAB_GALEN:
 	case BOTH_LEDGE_HOLD_GALEN:
 	case BOTH_LEDGE_HOLD_IDLE_GALEN:
@@ -653,6 +666,12 @@ qboolean In_LedgeIdle(const int anim)
 {
 	switch (anim)
 	{
+	case BOTH_LEDGE_WALL_IDLE: // (the two sets, 2026-12-13; 2026-12-17: missing here, as MD9)
+	case BOTH_LEDGE_FREE_IDLE:
+	case BOTH_LEDGE_WALL_GRAB:
+	case BOTH_LEDGE_WALL_BIG_GRAB:
+	case BOTH_LEDGE_FREE_GRAB:
+	case BOTH_LEDGE_FREE_BIG_GRAB:
 	case BOTH_LEDGE_GRAB_GALEN:
 	case BOTH_LEDGE_HOLD_GALEN:
 	case BOTH_LEDGE_HOLD_IDLE_GALEN:
@@ -773,6 +792,7 @@ qboolean PM_SaberInAttack(const int move)
 	case LS_KICK_S:
 	case LS_KICK_BF:
 	case LS_KICK_RL:
+	case LS_KICK_SWEEP:
 	case LS_KICK_F_AIR:
 	case LS_KICK_F_AIR2:
 	case LS_KICK_B_AIR:
@@ -1702,6 +1722,7 @@ qboolean PM_SaberInSpecial(const int move)
 	case LS_KICK_S:
 	case LS_KICK_BF:
 	case LS_KICK_RL:
+	case LS_KICK_SWEEP:
 	case LS_KICK_F_AIR:
 	case LS_KICK_F_AIR2:
 	case LS_KICK_B_AIR:
@@ -1755,6 +1776,7 @@ qboolean PM_KickMove(const int move)
 	case LS_KICK_S:
 	case LS_KICK_BF:
 	case LS_KICK_RL:
+	case LS_KICK_SWEEP:
 	case LS_KICK_F_AIR:
 	case LS_KICK_F_AIR2:
 	case LS_KICK_B_AIR:
@@ -7678,6 +7700,9 @@ static qboolean PM_ForcedMarchTorso(void)
 }
 
 extern qboolean pm_gunStanceLock;
+
+extern void BG_SetTorsoAnimTimer(playerState_t* ps, int time);
+
 void PM_StartTorsoAnim(int anim)
 {
 	if (pm_gunStanceLock || PM_ForcedMarchTorso())
@@ -7702,6 +7727,12 @@ void PM_StartTorsoAnim(int anim)
 	if (PM_OtherSkelLacksAnim(anim))
 	{
 		return;
+	}
+	if (pm->ps->torsoTimer == -1 && anim != pm->ps->torsoAnim)
+	{// (2026-12-17) an action's anim (a shot...) ends a script's torso hold (timer -1), as in SP, where these anims are
+		// set with SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD and get a timer of their own. Left at -1, the weapon poses
+		// after it would wait for ever (PM_StartGunTorsoPose leaves a held torso alone).
+		BG_SetTorsoAnimTimer(pm->ps, 0);
 	}
 	BG_StartTorsoAnim(pm->ps, anim);
 }

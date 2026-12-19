@@ -1412,6 +1412,8 @@ static void BodyRag(gentity_t* body)
 	}
 }
 
+extern void G_JoltRagToBody(gentity_t * ent, gentity_t * body);
+
 /*
 =============
 CopyToBodyQue
@@ -1553,7 +1555,7 @@ static qboolean CopyToBodyQue(gentity_t* ent)
 	body->s.customRGBA[2] = ent->client->ps.customRGBA[2];
 	body->s.customRGBA[3] = ent->client->ps.customRGBA[3];
 
-	body->clipmask = CONTENTS_SOLID | CONTENTS_PLAYERCLIP;
+	body->clipmask = CONTENTS_SOLID | CONTENTS_PLAYERCLIP | CONTENTS_THINGBOX;
 	body->r.contents = CONTENTS_CORPSE;
 	body->r.ownerNum = ent->s.number;
 
@@ -1582,6 +1584,9 @@ static qboolean CopyToBodyQue(gentity_t* ent)
 
 	VectorCopy(body->s.pos.trBase, body->r.currentOrigin);
 	trap->LinkEntity((sharedEntity_t*)body);
+	{
+		G_JoltRagToBody(ent, body); // (DH 2026-12-12: his ragdoll of the physics lies on as the body's - g_ragphys.c)
+	}
 
 	return qtrue;
 }
@@ -1605,6 +1610,8 @@ void SetClientViewAngle(gentity_t* ent, vec3_t angle)
 	VectorCopy(angle, ent->s.angles);
 	VectorCopy(ent->s.angles, ent->client->ps.viewangles);
 }
+
+extern void G_JoltRagToBody(gentity_t* ent, gentity_t* body);
 
 void MaintainBodyQueue(gentity_t* ent)
 {
@@ -1636,6 +1643,9 @@ void MaintainBodyQueue(gentity_t* ent)
 	{
 		//bodyque func didn't manage to call ircg so call this to assure our limbs and ragdoll states are proper on the client.
 		trap->SendServerCommand(-1, va("rcg %i", ent->s.clientNum));
+	}
+	{
+		G_JoltRagToBody(ent, NULL); // (no body took his ragdoll of the physics: it ends before he spawns - g_ragphys.c)
 	}
 }
 
@@ -3177,6 +3187,8 @@ static void G_SaberSkinPartsFromUserinfo(const char* userinfo, const char* key, 
 static char adminUserinfoTried[MAX_CLIENTS][64];
 extern void Admin_PrintHelp(const gentity_t* ent); // g_cmds.c
 
+extern qboolean G_MissionStoryForce(void);
+
 qboolean client_userinfo_changed(const int clientNum)
 {
 	gentity_t* ent = g_entities + clientNum;
@@ -3393,7 +3405,8 @@ qboolean client_userinfo_changed(const int clientNum)
 		int charLevels[NUM_FORCE_POWERS];
 		const qboolean charForce = G_MissionCharacterForceFor(ent, charLevels);
 
-		if (((forceChanged && !charForce) || saberChanged) &&
+		// (nor with the story's force powers: the story sets them, 2026-12-17)
+		if (((forceChanged && !charForce && !G_MissionStoryForce()) || saberChanged) &&
 			!(ent->r.svFlags & SVF_BOT) &&
 			level.gametype != GT_DUEL && level.gametype != GT_POWERDUEL && level.gametype != GT_SIEGE &&
 			!level.intermissiontime &&
@@ -4759,8 +4772,10 @@ qboolean G_MissionCharacterForceFor(const gentity_t* ent, int levels[NUM_FORCE_P
 	char model[MAX_QPATH] = { 0 };
 	char saber1[MAX_QPATH] = { 0 };
 
-	if (level.gametype != GT_SINGLE_PLAYER || !g_missionCharForce.integer || G_MissionStoryGear()
-		|| G_MissionPlayerForceSelected() || !ent || !ent->client || ent->NPC || ent->s.number < 0
+	// (Jace 2026-12-17, as MD9: no g_missionCharForce any more - the menus' g_missionPlayerForce decides: 1 his own setup,
+	// 0 the story's force powers on the maps that go as SP's story, his character's on every other mission map)
+	if (level.gametype != GT_SINGLE_PLAYER
+		|| G_MissionPlayerForceSelected() || G_MissionStoryForce() || !ent || !ent->client || ent->NPC || ent->s.number < 0
 		|| ent->s.number >= MAX_CLIENTS || ent->r.svFlags & SVF_BOT)
 	{
 		return qfalse;
@@ -4795,6 +4810,10 @@ qboolean G_MissionCharacterForce(gentity_t* ent)
 		return qfalse;
 	}
 	gclient_t* client = ent->client;
+	// Team Revive (Jace, DH 2026-12-14): no character has a team force power - those two stay the player's own pick
+	// (a mission lets him pick them as a team game does: bg_misc.c BG_LegalizedForcePowers)
+	levels[FP_TEAM_HEAL] = client->ps.fd.forcePowerLevel[FP_TEAM_HEAL];
+	levels[FP_TEAM_FORCE] = client->ps.fd.forcePowerLevel[FP_TEAM_FORCE];
 	for (int fp = 0; fp < NUM_FORCE_POWERS; fp++)
 	{
 		client->ps.fd.forcePowerLevel[fp] = client->ps.fd.forcePowerBaseLevel[fp] = levels[fp];
@@ -4841,6 +4860,7 @@ void ClientSpawn(gentity_t* ent)
 	qboolean changedSaber = qfalse, inSiegeWithClass = qfalse;
 
 	index = ent - g_entities;
+	G_StopMatrixEffectFor(ent);
 	G_MissionClearDown(index); // (Missions: a (re)spawned player is up, g_target.c)
 	{
 		// (Missions, g_missionStoryGear 1: his gear as it is, given back below - before anything here changes it)
@@ -7827,6 +7847,9 @@ void ClientDisconnect(const int clientNum)
 
 	G_Pazaak_ClientDisconnect(clientNum);
 	G_MissionQueueRemove(clientNum); // Missions: no longer waiting for a place in the squad
+	// Missions, the story's gear: what he had is not given to the next player in this slot (g_ICARUScb.c
+	// G_MissionStoryGearSpawn: he gets the others' gear, and the lock as the story has it now)
+	memset(&level.missionStoryGear[clientNum], 0, sizeof level.missionStoryGear[clientNum]);
 
 	gentity_t* ent = g_entities + clientNum;
 	if (!ent->client || ent->client->pers.connected == CON_DISCONNECTED)

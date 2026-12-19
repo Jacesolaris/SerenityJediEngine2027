@@ -88,6 +88,15 @@ set(MPGameGameFiles
 	"${MPDir}/game/g_session.c"
 	"${MPDir}/game/g_spawn.c"
 	"${MPDir}/game/g_svcmds.c"
+	"${MPDir}/game/g_things.c"
+	"${MPDir}/game/g_things.h"
+	"${MPDir}/game/g_ragphys.c"
+	"${SharedDir}/game/md_physics.cpp"
+	"${SharedDir}/game/md_physics.h"
+	"${SharedDir}/game/md_brushcrates.cpp"
+	"${SharedDir}/game/md_brushcrates.h"
+	"${SharedDir}/game/md_closedmodel.cpp"
+	"${SharedDir}/game/md_closedmodel.h"
 	"${MPDir}/game/g_syscalls.c"
 	"${MPDir}/game/g_target.c"
 	"${MPDir}/game/g_team.c"
@@ -305,7 +314,8 @@ set_property(TARGET ${MPGame} APPEND PROPERTY COMPILE_OPTIONS ${SERENITYJEDIENGI
 
 set_target_properties(${MPGame} PROPERTIES INCLUDE_DIRECTORIES "${MPGameIncludeDirectories}")
 set_target_properties(${MPGame} PROPERTIES PROJECT_LABEL "MP Game Library")
-# no libraries used
+# Jolt powers the rigid-body things and map crates.
+target_link_libraries(${MPGame} Jolt)
 if(MPGameLibraries)
 	target_link_libraries(${MPGame} ${MPGameLibraries})
 endif(MPGameLibraries)

@@ -510,7 +510,7 @@ qboolean PM_AdjustAnglesToGripper(gentity_t* ent, usercmd_t* ucmd)
 {
 	//FIXME: make this more generic and have it actually *tell* the client what cmd angles it should be locked at?
 	if ((ent->client->ps.eFlags & EF_FORCE_GRIPPED || ent->client->ps.eFlags & EF_FORCE_DRAINED || ent->client->ps.
-		eFlags & EF_FORCE_GRABBED) && ent->enemy)
+		eFlags & EF_FORCE_GRASPED) && ent->enemy)
 	{
 		vec3_t dir = {}, angles = {};
 

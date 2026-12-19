@@ -60,6 +60,8 @@ extern vmCvar_t ui_g_newgameplusJKO;
 extern vmCvar_t ui_com_outcast;
 extern vmCvar_t ui_com_rend2;
 
+extern qboolean UI_JkoToJkaMenu();
+
 /*
 =================
 UI_SetActiveMenu -
@@ -92,7 +94,6 @@ void UI_SetActiveMenu(const char* menuname, const char* menuID)
 
 	if (Q_stricmp(menuname, "mainMenu") == 0)
 	{
-		extern qboolean UI_JkoToJkaMenu();
 		if (UI_JkoToJkaMenu())
 		{
 			// the end of Jedi Outcast: on to the Jedi Academy character menu (2026-10-31)
@@ -469,7 +470,7 @@ void UI_Init(const int apiVersion, const uiimport_t* uiimport, const qboolean in
 
 	ui.Cvar_Create("ui_disableWeaponSway", "0", CVAR_ARCHIVE);
 
-	ui.Cvar_Create("d_slowmoaction", "1", CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+	ui.Cvar_Create("d_slowmoaction", "0", CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
 
 #endif
 

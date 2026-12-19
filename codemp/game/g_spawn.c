@@ -2101,6 +2101,251 @@ static void G_MissionForceUsePuzzles(void)
 }
 
 extern void G_MissionCutsceneLevelStart(void);
+// The clients count the map's misc_model_static in the order of the map (cg_spawn.c, cgs.miscStaticModels), leaving out what
+// their filters leave out - these, without single player's difficulty (which the server leaves out after them): the number
+// of the one spawning now in their list, -1 when it is none of the map's own (a sub-BSP's, a mission's extra entities).
+// g_things.c tells the clients by it which ones it took (CS_MAP_STATICS).
+int g_mapStaticNumber = -1;
+static int s_mapStaticCount = 0;
+
+static int G_MapStaticNumber(void)
+{
+	static const char* gametypeNames[] = { "ffa", "holocron", "jedimaster", "duel", "powerduel", "single", "team", "siege",
+		"ctf", "cty", "MB" };
+	char* value = NULL;
+	int i = 0;
+	if (!G_SpawnString("classname", "", &value) || Q_stricmp(value, "misc_model_static") != 0)
+	{
+		return -1;
+	}
+	if (level.gametype == GT_SINGLE_PLAYER)
+	{
+		G_SpawnInt("notsingle", "0", &i);
+		if (i)
+		{
+			return -1;
+		}
+	}
+	if (level.gametype >= GT_TEAM)
+	{
+		G_SpawnInt("notteam", "0", &i);
+	}
+	else
+	{
+		G_SpawnInt("notfree", "0", &i);
+	}
+	if (i)
+	{
+		return -1;
+	}
+	if (G_SpawnString("gametype", NULL, &value) && level.gametype >= GT_FFA && level.gametype < GT_MAX_GAME_TYPE
+		&& !strstr(value, gametypeNames[level.gametype]))
+	{
+		return -1;
+	}
+	return s_mapStaticCount++;
+}
+
+/*
+-------------------------
+Free for all / team on the campaign maps, DH 2026-12-19
+
+ext_data/mp_ents/<map>.ent, when there is one, takes the place of a campaign map's entities in GT_FFA and GT_TEAM (the
+JKO maps made into duel maps: spawn points, weapons, items, doors and lifts without their scripts, no NPCs), written
+like a BSP entity string ({ "key" "value" ... }). Missions (GT_SINGLE_PLAYER) and the other game types keep the map's
+own. Of the map's entities only these stay: its worldspawn (gravity, light styles, ... - the music and message come from
+the file's worldspawn, the map's spawn script does not run) and its misc_model_static, in their order, for the clients'
+list of them (CS_MAP_STATICS). (These files were maps/<map>.ent, which the engine used in every game type.)
+-------------------------
+*/
+#define MP_ENTS_MAXSIZE	(256 * 1024)
+
+static char s_mpEnts[MP_ENTS_MAXSIZE];
+static char s_mpEntsPath[MAX_QPATH];
+
+// reads the map's file into s_mpEnts: qfalse when this game type or this map has none
+static qboolean G_MPEntsLoad(void)
+{
+	char mapname[MAX_QPATH] = { 0 };
+	fileHandle_t f = 0;
+
+	s_mpEnts[0] = 0;
+	if (level.gametype != GT_FFA && level.gametype != GT_TEAM)
+	{
+		return qfalse;
+	}
+	trap->Cvar_VariableStringBuffer("mapname", mapname, sizeof mapname);
+	Com_sprintf(s_mpEntsPath, sizeof s_mpEntsPath, "ext_data/mp_ents/%s.ent", mapname);
+	const int len = trap->FS_Open(s_mpEntsPath, &f, FS_READ);
+	if (!f)
+	{
+		return qfalse;
+	}
+	if (len <= 0 || len >= (int)sizeof s_mpEnts)
+	{
+		trap->FS_Close(f);
+		Com_Printf(S_COLOR_YELLOW "%s is empty or too big: the map's own entities are used\n", s_mpEntsPath);
+		return qfalse;
+	}
+	trap->FS_Read(s_mpEnts, len, f);
+	s_mpEnts[len] = 0;
+	trap->FS_Close(f);
+	return qtrue;
+}
+
+// g_main.c: this map has a file for this game type, so it is not a mission map here (not sent on to Missions)
+qboolean G_MPEntsExist(const char* mapname)
+{
+	char path[MAX_QPATH] = { 0 };
+	fileHandle_t f = 0;
+
+	if (level.gametype != GT_FFA && level.gametype != GT_TEAM || !mapname || !mapname[0])
+	{
+		return qfalse;
+	}
+	Com_sprintf(path, sizeof path, "ext_data/mp_ents/%s.ent", mapname);
+	const int len = trap->FS_Open(path, &f, FS_READ);
+	if (!f)
+	{
+		return qfalse;
+	}
+	trap->FS_Close(f);
+	return len > 0 ? qtrue : qfalse;
+}
+
+// reads the next { ... } of the file into level.spawnVars: qfalse at the end, or when it is bad
+static qboolean G_MPEntsParse(const char** p)
+{
+	const char* token = COM_Parse(p);
+
+	level.numSpawnVars = 0;
+	level.numSpawnVarChars = 0;
+	if (!token[0])
+	{
+		return qfalse;
+	}
+	if (token[0] != '{')
+	{
+		Com_Printf(S_COLOR_YELLOW "%s: { expected, found %s\n", s_mpEntsPath, token);
+		return qfalse;
+	}
+	while (1)
+	{
+		char key[MAX_TOKEN_CHARS] = { 0 };
+		token = COM_Parse(p);
+		if (!token[0])
+		{
+			Com_Printf(S_COLOR_YELLOW "%s: } expected at the end\n", s_mpEntsPath);
+			return qfalse;
+		}
+		if (token[0] == '}')
+		{
+			return qtrue;
+		}
+		Q_strncpyz(key, token, sizeof key);
+		token = COM_Parse(p);
+		if (!token[0] || level.numSpawnVars >= MAX_SPAWN_VARS)
+		{
+			Com_Printf(S_COLOR_YELLOW "%s: bad entity (key %s)\n", s_mpEntsPath, key);
+			return qfalse;
+		}
+		level.spawnVars[level.numSpawnVars][0] = G_AddSpawnVarToken(key);
+		level.spawnVars[level.numSpawnVars][1] = G_AddSpawnVarToken(token);
+		level.numSpawnVars++;
+	}
+}
+
+// the file's worldspawn music and message over the map's worldspawn (in level.spawnVars now, before SP_worldspawn)
+static void G_MPEntsWorldspawn(void)
+{
+	static const char* keys[2] = { "music", "message" };
+	char values[2][MAX_TOKEN_CHARS] = { { 0 } };
+	qboolean have[2] = { qfalse, qfalse };
+	qboolean world = qfalse;
+	const char* p = s_mpEnts;
+	const char* token = COM_Parse(&p);
+
+	if (token[0] != '{')
+	{
+		return;
+	}
+	while (1)
+	{
+		char key[MAX_TOKEN_CHARS] = { 0 };
+		token = COM_Parse(&p);
+		if (!token[0] || token[0] == '}')
+		{
+			break;
+		}
+		Q_strncpyz(key, token, sizeof key);
+		token = COM_Parse(&p);
+		if (!token[0])
+		{
+			break;
+		}
+		if (!Q_stricmp(key, "classname"))
+		{
+			world = !Q_stricmp(token, "worldspawn") ? qtrue : qfalse;
+		}
+		for (int k = 0; k < 2; k++)
+		{
+			if (!Q_stricmp(key, keys[k]))
+			{
+				Q_strncpyz(values[k], token, sizeof values[k]);
+				have[k] = qtrue;
+			}
+		}
+	}
+	if (!world)
+	{
+		return;
+	}
+	for (int k = 0; k < 2; k++)
+	{
+		int i;
+		if (!have[k])
+		{
+			continue;
+		}
+		for (i = 0; i < level.numSpawnVars; i++)
+		{
+			if (!Q_stricmp(level.spawnVars[i][0], keys[k]))
+			{
+				break;
+			}
+		}
+		if (i == level.numSpawnVars)
+		{
+			if (level.numSpawnVars >= MAX_SPAWN_VARS)
+			{
+				continue;
+			}
+			level.spawnVars[i][0] = G_AddSpawnVarToken(keys[k]);
+			level.numSpawnVars++;
+		}
+		level.spawnVars[i][1] = G_AddSpawnVarToken(values[k]);
+	}
+}
+
+// the file's entities, after the map's misc_model_static (its worldspawn already went over the map's)
+static void G_MPEntsSpawn(void)
+{
+	const char* p = s_mpEnts;
+	char* classname = NULL;
+	int count = 0;
+
+	while (G_MPEntsParse(&p))
+	{
+		if (G_SpawnString("classname", "", &classname) && !Q_stricmp(classname, "worldspawn"))
+		{
+			continue;
+		}
+		G_SpawnGEntityFromSpawnVars(qfalse);
+		count++;
+	}
+	Com_Printf("%i entities from %s in place of the map's\n", count, s_mpEntsPath);
+}
+
 void G_SpawnEntitiesFromString(const qboolean inSubBSP)
 {
 	// allow calls to G_Spawn*()
@@ -2115,9 +2360,20 @@ void G_SpawnEntitiesFromString(const qboolean inSubBSP)
 		trap->Error(ERR_DROP, "SpawnEntities: no entities");
 	}
 
+	// free for all / team on a campaign map: ext_data/mp_ents/<map>.ent in place of its entities
+	const qboolean mpEnts = !inSubBSP && G_MPEntsLoad() ? qtrue : qfalse;
+
 	if (!inSubBSP)
 	{
+		if (mpEnts)
+		{
+			G_MPEntsWorldspawn();
+		}
 		SP_worldspawn();
+		if (mpEnts)
+		{
+			g_entities[ENTITYNUM_WORLD].behaviorSet[BSET_SPAWN] = NULL; // (the map's spawn script is the campaign's)
+		}
 	}
 	else
 	{
@@ -2129,9 +2385,24 @@ void G_SpawnEntitiesFromString(const qboolean inSubBSP)
 	}
 
 	// parse ents
+	if (!inSubBSP)
+	{
+		s_mapStaticCount = 0;
+	}
 	while (G_ParseSpawnVars(inSubBSP))
 	{
+		g_mapStaticNumber = inSubBSP ? -1 : G_MapStaticNumber();
+		if (mpEnts && g_mapStaticNumber < 0)
+		{
+			continue; // (only the map's misc_model_static stay)
+		}
 		G_SpawnGEntityFromSpawnVars(inSubBSP);
+	}
+	g_mapStaticNumber = -1;
+
+	if (mpEnts)
+	{
+		G_MPEntsSpawn();
 	}
 
 	if (!inSubBSP && level.gametype == GT_SINGLE_PLAYER)

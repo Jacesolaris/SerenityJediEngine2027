@@ -79,7 +79,6 @@ extern npcSharedStatic_t NPCS;
 #define SHR_CVAR(cv)		(*(cv))
 #define SHR_CVAR_SET(cv)	((cv) != NULL)
 #define SHR_SPSKILL		(g_spskill->integer)
-#define SHR_SJE_MODE	(g_SerenityJediEngineMode->integer)	// MP always plays mode 2
 
 #define SHR_HasWeapon(ps, w)	((ps).weapons[(w)])
 #define SHR_SetShocked(ent, until)	do { (ent)->s.powerups |= 1 << PW_SHOCKED; (ent)->client->ps.powerups[PW_SHOCKED] = (until); } while (0)
@@ -196,7 +195,6 @@ extern int PM_AnimLength(int index, animNumber_t anim);
 #define SHR_CVAR(cv)		(cv)
 #define SHR_CVAR_SET(cv)	1
 #define SHR_SPSKILL		(g_npcspskill.integer)
-#define SHR_SJE_MODE	2
 
 #define SHR_HasWeapon(ps, w)	((ps).stats[STAT_WEAPONS] & (1 << (w)))
 #define SHR_SetShocked(ent, until)	((ent)->client->ps.electrifyTime = (until))	// MP shows the shock this way

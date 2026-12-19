@@ -25,6 +25,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 #include "../server/exe_headers.h"
 #include "../qcommon/cm_local.h"
+#include "qcommon/q_turnedbox.h"
 
 /*
 Ghoul2 Insert Start
@@ -207,6 +208,45 @@ void SV_UnlinkEntity(gentity_t* g_ent)
 	Com_Printf("WARNING: SV_UnlinkEntity: not found in worldSector\n");
 }
 
+static qboolean SV_PointInLevel(const vec3_t point)
+{
+	const int leafnum = CM_PointLeafnum(point);
+	return static_cast<qboolean>(CM_LeafArea(leafnum) >= 0 && CM_LeafCluster(leafnum) >= 0);
+}
+
+static void SV_ViewPointInLevel(vec3_t point)
+{
+	if (SV_PointInLevel(point) || (CM_PointContents(point, 0) & MASK_SOLID))
+	{
+		return;
+	}
+	static const float ring[] = { 16.0f, 32.0f, 48.0f, 64.0f, 96.0f, 128.0f, 192.0f, 256.0f };
+	static const float dirs[10][3] = {
+		{ 1.0f, 0.0f, 0.0f },{ -1.0f, 0.0f, 0.0f },{ 0.0f, 1.0f, 0.0f },{ 0.0f, -1.0f, 0.0f },
+		{ 0.707f, 0.707f, 0.0f },{ -0.707f, 0.707f, 0.0f },{ 0.707f, -0.707f, 0.0f },{ -0.707f, -0.707f, 0.0f },
+		{ 0.0f, 0.0f, 1.0f },{ 0.0f, 0.0f, -1.0f } };
+	for (const float radius : ring)
+	{
+		for (const auto& dir : dirs)
+		{
+			vec3_t test;
+			VectorMA(point, radius, dir, test);
+			if (!SV_PointInLevel(test))
+			{
+				continue;
+			}
+			trace_t trace;
+			CM_BoxTrace(&trace, point, test, vec3_origin, vec3_origin, 0, MASK_SOLID);
+			if (trace.startsolid || trace.fraction < 1.0f)
+			{
+				continue;
+			}
+			VectorCopy(test, point);
+			return;
+		}
+	}
+}
+
 /*
 ===============
 SV_LinkEntity
@@ -361,6 +401,20 @@ void SV_LinkEntity(gentity_t* g_ent)
 	if (i != num_leafs)
 	{
 		ent->lastCluster = CM_LeafCluster(last_leaf);
+	}
+
+	if (ent->areanum == -1 && ent->numClusters == 0)
+	{
+		vec3_t centre;
+		VectorAdd(g_ent->absmin, g_ent->absmax, centre);
+		VectorScale(centre, 0.5f, centre);
+		SV_ViewPointInLevel(centre);
+		const int centre_leaf = CM_PointLeafnum(centre);
+		if (CM_LeafArea(centre_leaf) >= 0 && CM_LeafCluster(centre_leaf) >= 0)
+		{
+			ent->areanum = CM_LeafArea(centre_leaf);
+			ent->clusternums[ent->numClusters++] = CM_LeafCluster(centre_leaf);
+		}
 	}
 
 	// find the first world sector node that the ent's box crosses
@@ -617,6 +671,11 @@ SV_ClipMoveToEntities
 
 ====================
 */
+// Does a figure count as living during figure movement? Dead and ragdolled figures are bodies.
+static int SV_WalksAlive(const playerState_t* ps)
+{
+	return ps->stats[STAT_HEALTH] > 0 && !(ps->pm_flags & PMF_RAG_LYING) ? 1 : 0;
+}
 
 static void SV_ClipMoveToEntities(moveclip_t* clip)
 {
@@ -626,6 +685,8 @@ static void SV_ClipMoveToEntities(moveclip_t* clip)
 	gentity_t* owner = NULL;
 	trace_t trace;
 	trace_t old_trace;
+	gentity_t* passEnt = NULL;
+	int moverAlive = -1;
 
 	// Safety: validate input
 	if (clip == NULL)
@@ -637,14 +698,18 @@ static void SV_ClipMoveToEntities(moveclip_t* clip)
 	// Collect entities potentially intersecting the swept box
 	const int num = SV_AreaEntities(clip->boxmins, clip->boxmaxs, touchlist, MAX_GENTITIES);
 
-	// Resolve owner of the pass entity, if any
+	// Resolve the pass entity and its owner, if any
 	if (clip->passEntityNum != ENTITYNUM_NONE)
 	{
-		gentity_t* passEnt = SV_GentityNum(clip->passEntityNum);
+		passEnt = SV_GentityNum(clip->passEntityNum);
 		if (passEnt != NULL)
 		{
 			owner = passEnt->owner;
 		}
+	}
+	if ((clip->contentmask & CONTENTS_FIGUREMOVE) && passEnt != NULL && passEnt->client != NULL)
+	{
+		moverAlive = SV_WalksAlive(passEnt->client);
 	}
 
 	for (int i = 0; i < num; i++)
@@ -697,32 +762,43 @@ static void SV_ClipMoveToEntities(moveclip_t* clip)
 		{
 			continue;
 		}
-
-		// --------------------------------------------------------------------
-		// Exact box trace against this entity
-		// --------------------------------------------------------------------
-		const clipHandle_t clip_handle = SV_ClipHandleForEntity(touch);
-
-		const float* origin = touch->currentOrigin;
-		const float* angles = touch->currentAngles;
-
-		// Non-bmodels do not rotate
-		if (touch->bmodel == qfalse)
+		if (moverAlive >= 0 && touch->client != NULL && SV_WalksAlive(touch->client) != moverAlive)
 		{
-			angles = vec3_origin;
+			continue;
 		}
 
+		// An entity's upright box counts as CONTENTS_BODY; a turned thing's box is traced as it lies.
+		int box_mask = clip->contentmask;
+		if ((box_mask & CONTENTS_THINGBOX) && touch->bmodel == qfalse && touch->client == NULL
+			&& (touch->contents & CONTENTS_SOLID))
+		{
+			box_mask |= CONTENTS_BODY;
+		}
+		turnedBox_t turned;
+		if (touch->bmodel == qfalse && TB_Make(&turned, touch->currentOrigin, touch->mins, touch->maxs,
+			touch->s.userVec1, touch->s.userVec2))
+		{
+			trace = trace_t();
+			TB_Trace(&trace, clip->start, clip->end, clip->mins, clip->maxs, &turned, CONTENTS_BODY, box_mask);
+		}
+		else
+		{
+			const clipHandle_t clip_handle = SV_ClipHandleForEntity(touch);
+			const float* origin = touch->currentOrigin;
+			const float* angles = touch->currentAngles;
+			if (touch->bmodel == qfalse)
+			{
+				angles = vec3_origin;
+			}
 #ifdef __MACOS__
-		CM_TransformedBoxTrace(&trace, (float*)clip->start, (float*)clip->end,
-			(float*)clip->mins, (float*)clip->maxs,
-			clip_handle, clip->contentmask,
-			origin, angles);
+			CM_TransformedBoxTrace(&trace, (float*)clip->start, (float*)clip->end,
+				(float*)clip->mins, (float*)clip->maxs,
+				clip_handle, box_mask, origin, angles);
 #else
-		CM_TransformedBoxTrace(&trace, clip->start, clip->end,
-			clip->mins, clip->maxs,
-			clip_handle, clip->contentmask,
-			origin, angles);
+			CM_TransformedBoxTrace(&trace, clip->start, clip->end,
+				clip->mins, clip->maxs, clip_handle, box_mask, origin, angles);
 #endif
+		}
 
 		old_trace = clip->trace;
 
@@ -1036,16 +1112,21 @@ int SV_PointContents(const vec3_t p, const int passEntityNum)
 			continue;
 		}
 
+		// A turned thing's upright bounds can contain empty space; use its actual box.
+		turnedBox_t turned;
+		if (hit->bmodel == qfalse && TB_Make(&turned, hit->currentOrigin, hit->mins, hit->maxs,
+			hit->s.userVec1, hit->s.userVec2))
+		{
+			if (TB_Inside(&turned, p))
+			{
+				contents |= CONTENTS_BODY;
+			}
+			continue;
+		}
+
 		// Exact transformed contents test
 		const clipHandle_t clip_handle = SV_ClipHandleForEntity(hit);
-
-		const int c2 = CM_TransformedPointContents(
-			p,
-			clip_handle,
-			hit->s.origin,
-			hit->s.angles
-		);
-
+		const int c2 = CM_TransformedPointContents(p, clip_handle, hit->s.origin, hit->s.angles);
 		contents |= c2;
 	}
 

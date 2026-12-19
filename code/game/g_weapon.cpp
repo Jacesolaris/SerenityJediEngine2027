@@ -235,6 +235,34 @@ static unsigned WV_NameHash(const char* name)
 // troopers carry the stock E-11 and officers / commanders / snipers / rocket troopers the stock version of their own
 // gun. Matched by NPC type, not class: CLASS_STORMTROOPER is also used by mercs, Lando, droids and others.
 // A "_nina" suffix counts as the same type.
+// droids keep their stock guns too, never a variant (JKG) gun (Jace 2026-12-17)
+static qboolean WV_IsDroidClass(const int npc_class)
+{
+	switch (npc_class)
+	{
+	case CLASS_ATST:
+	case CLASS_GONK:
+	case CLASS_INTERROGATOR:
+	case CLASS_MARK1:
+	case CLASS_MARK2:
+	case CLASS_MOUSE:
+	case CLASS_PROBE:
+	case CLASS_PROTOCOL:
+	case CLASS_R2D2:
+	case CLASS_R5D2:
+	case CLASS_SEEKER:
+	case CLASS_SENTRY:
+	case CLASS_SBD:
+	case CLASS_DROIDEKA:
+	case CLASS_OBJECT:
+	case CLASS_ASSASSIN_DROID:
+	case CLASS_SABER_DROID:
+		return qtrue;
+	default:
+		return qfalse;
+	}
+}
+
 static qboolean WV_IsStormtrooper(const gentity_t* ent)
 {
 	static const char* const st_types[] = {
@@ -563,8 +591,9 @@ void G_WeaponVariantThink(gentity_t* ent)
 	if (!g_weaponVariants->integer || bgNumWeaponVariants <= 1
 		|| weapon == WP_SABER || BG_HasWeapon(&cl->ps, WP_SABER) || cl->NPC_class == CLASS_VEHICLE
 		|| WV_IsStormtrooper(ent) || cl->NPC_class == CLASS_BOBAFETT || cl->NPC_class == CLASS_MANDO
-		|| cl->NPC_class == CLASS_SBD)
+		|| cl->NPC_class == CLASS_SBD || WV_IsDroidClass(cl->NPC_class))
 	{
+		// nor droids (Jace 2026-12-17)
 		// off, or a saber user (never, DH), or a vehicle, or a stormtrooper (stock guns, DH 2026-11-10); Boba / Mando: own guns + flamethrower (DH 2026-12-03)
 		// the super battle droid: its base weapon only, never a variant (JKG) gun (DH 2026-12-10)
 		cl->ps.weaponVariant = 0;
@@ -2226,6 +2255,8 @@ static int G_AIClipSize(const gentity_t* ent)
 	return clip < 1 ? 1 : clip;
 }
 
+extern void G_GunStancePlay(gentity_t * ent, int clip); // bg_pmove.cpp
+
 static void G_AIStartReload(gentity_t* ent)
 {
 	gclient_t* client = ent->client;
@@ -2250,7 +2281,6 @@ static void G_AIStartReload(gentity_t* ent)
 		NPC_SetAnim(ent, SETANIM_TORSO, BOTH_RELOAD, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD | SETANIM_FLAG_RESTART);
 	}
 	{
-		extern void G_GunStancePlay(gentity_t * ent, int clip); // bg_pmove.cpp
 		G_GunStancePlay(ent, 4); // GUNCLIP_RELOAD: standing in a gun stance, the weapon set's whole-body reload (g_gunStance)
 	}
 	G_SoundOnEnt(ent, CHAN_WEAPON, "sound/weapons/reload.mp3");
