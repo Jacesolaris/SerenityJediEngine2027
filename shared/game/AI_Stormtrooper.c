@@ -2888,6 +2888,16 @@ qboolean NPC_CheckPlayerTeamStealth(void)
 	const qboolean cairn_dock1 = (Q_stricmp(level.mapname, "cairn_dock1") == 0) ? qtrue : qfalse;
 	const qboolean isYavin1b = (Q_stricmp(level.mapname, "yavin1b") == 0) ? qtrue : qfalse;
 
+	// (2026-12-20, Jace: an AT-ST on artus_topside "got stuck at the beginning") an NPC told to ignore enemies
+	// (ICARUS SET_IGNOREENEMIES) does not take one here either, as NPC_FindEnemy / NPC_CheckEnemy: it took a player
+	// it saw as its enemy, NPC_CheckEnemy dropped him again in the same frame (it ignores enemies), and its patrol
+	// stopped for the sighting - every frame, so a scripted walk (artus_topside atst_start: to atst_go1 and
+	// atst_go2, ignoring enemies) stood still for good while a player was in sight
+	if (NPCS.NPC->svFlags & SVF_IGNORE_ENEMIES)
+	{
+		return qfalse;
+	}
+
 	for (int i = 0; i < ENTITYNUM_WORLD; i++)
 	{
 		if (!PInUse(i))
@@ -2922,6 +2932,16 @@ qboolean NPC_CheckPlayerTeamStealth(void)
 	gentity_t* enemy = NULL;
 	const qboolean cairn_dock1 = (Q_stricmp(level.mapname, "cairn_dock1") == 0) ? qtrue : qfalse;
 	const qboolean isYavin1b = (Q_stricmp(level.mapname, "yavin1b") == 0) ? qtrue : qfalse;
+
+	// (2026-12-20, Jace: an AT-ST on artus_topside "got stuck at the beginning") an NPC told to ignore enemies
+	// (ICARUS SET_IGNOREENEMIES) does not take one here either, as NPC_FindEnemy / NPC_CheckEnemy: it took a player
+	// it saw as its enemy, NPC_CheckEnemy dropped him again in the same frame (it ignores enemies), and its patrol
+	// stopped for the sighting - every frame, so a scripted walk (artus_topside atst_start: to atst_go1 and
+	// atst_go2, ignoring enemies) stood still for good while a player was in sight
+	if (NPCS.NPCInfo->scriptFlags & SCF_IGNORE_ENEMIES)
+	{
+		return qfalse;
+	}
 
 	// in missions the closest ones first: by entity number he took the first he could notice, so with two players in
 	// sight always player 1 (the team, 2026-12-13: doom_comm's interrogation droids; their rule of 2026-12-12:

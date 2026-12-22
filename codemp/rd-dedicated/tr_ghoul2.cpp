@@ -3358,7 +3358,13 @@ void G2_GetBoltMatrixLow(CGhoul2Info& ghoul2, const int boltNum, const vec3_t sc
 		return;
 	}
 
-	assert(boltNum >= 0 && boltNum < static_cast<int>(boltList.size()));
+	// A model bolted to this one can point at a bolt index this model does not have; the assert does nothing in a
+	// release build and the bolt was read past the list (see codemp/rd-vanilla/tr_ghoul2.cpp, 2026-12-20)
+	if (boltNum < 0 || boltNum >= static_cast<int>(boltList.size()))
+	{
+		retMatrix = identityMatrix;
+		return;
+	}
 #if 0 //rwwFIXMEFIXME: Disable this before release!!!!!! I am just trying to find a crash bug.
 	if (boltNum < 0 || boltNum >= boltList.size())
 	{

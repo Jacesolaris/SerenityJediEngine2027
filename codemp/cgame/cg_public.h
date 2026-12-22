@@ -766,6 +766,7 @@ typedef struct cgameExport_s {
 	void			(*AutomapInput)				(void);
 	void			(*MiscEnt)					(void);
 	void			(*CameraShake)				(void);
+	void			(*DrawDataPad)				(int page); // (2026-12-22) SP's datapad, drawn for the UI. Kept last
 } cgameExport_t;
 
 //linking of cgame library

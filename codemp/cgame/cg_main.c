@@ -3614,6 +3614,8 @@ static void CG_AutomapInput(void)
 	}
 }
 
+extern void CG_DrawDataPad(int page); // (cg_newDraw.c: SP's datapad)
+
 static void CG_FX_CameraShake(void)
 {
 	TCGCameraShake* data = &cg.sharedBuffer.cameraShake;
@@ -3791,6 +3793,7 @@ Q_EXPORT cgameExport_t* QDECL GetModuleAPI(const int apiVersion, cgameImport_t* 
 	cge.AutomapInput = CG_AutomapInput;
 	cge.MiscEnt = CG_MiscEnt;
 	cge.CameraShake = CG_FX_CameraShake;
+	cge.DrawDataPad = CG_DrawDataPad;
 
 	return &cge;
 }

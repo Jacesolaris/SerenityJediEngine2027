@@ -29,6 +29,8 @@ typedef struct cgJoltRag_s
 	int pelvisBolt;
 } cgJoltRag_t;
 
+extern void CG_RagDollStop(centity_t* cent); // cg_players.c
+
 static cgJoltRag_t cg_jrag[MAX_GENTITIES];
 static short cg_jragPose[MAX_GENTITIES]; // a body's pose entity (0: none)
 typedef char cg_jragBonesMatch[JRP_BONES == MDR_TURNED ? 1 : -1]; // (the pose's bones are md_ragbody.h's turned ones)
@@ -136,7 +138,14 @@ static void CG_JoltRagBegin(centity_t* cent, cgJoltRag_t* j)
 	int first = 0, last = 0, flags = 0;
 	memset(j, 0, sizeof * j);
 	j->g2 = cent->ghoul2;
-	trap->G2API_SetRagDoll(cent->ghoul2, NULL); // (one of its own that ran: its bones are let go)
+	if (cent->currentState.eType == ET_BODY)
+	{
+		trap->G2API_SetRagDoll(cent->ghoul2, NULL); // (one of its own that ran: its bones are let go)
+	}
+	else
+	{
+		CG_RagDollStop(cent); // (... and they have his animation again: without it the frame below was 0, the T pose)
+	}
 	if (cent->ikStatus)
 	{
 		trap->G2API_SetBoneIKState(cent->ghoul2, cg.time, NULL, IKS_NONE, NULL);

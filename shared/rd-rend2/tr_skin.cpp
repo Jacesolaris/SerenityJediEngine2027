@@ -546,9 +546,12 @@ int RE_GetAnimationCFG(const char* psCFGFilename, char* psDest, const int iDestS
 R_InitSkins
 ===============
 */
+extern void G2_SkinCacheClear(); // tr_ghoul2.cpp (2026-12-21)
+
 void	R_InitSkins(void) {
 	skin_t* skin = nullptr;
 
+	G2_SkinCacheClear(); // the entries each skin remembered per model surface go with the skins
 	tr.numSkins = 1;
 
 	// make the default skin have all default shaders

@@ -1831,9 +1831,14 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input, const VertexArraysP
 		// r_ssr material mask (Jace 2026-11-04): grass, sand, mud... mark their pixels so r_ssr leaves them alone
 		// saber blades (2026-11-17): < 0 = "add your brightness" (-2: times alpha, for SRC_ALPHA blends)
 		const bool ssrMaskBlend = RB_SsrMaskBlend(stateBits, sp);
+		// (2026-12-20) r_ssr 1 (floors only): a character is no floor. The pass takes its normals from the depth buffer,
+		// so every part of a model that faces up took the floor's reflection as well: a robe or cape that lies on the
+		// ground when its wearer crouches, shoulders, a body on the floor. In this mode Ghoul2 models mark their pixels
+		// like matte ground does; r_ssr 2 (all surfaces) is as before.
+		const bool ssrNoModel = r_ssr->integer == 1 && backEnd.currentEntity && backEnd.currentEntity->e.ghoul2;
 		uniformDataWriter.SetUniformFloat(UNIFORM_SSRNOREFLECT, ssrMaskBlend
 			? (stateBits & GLS_SRCBLEND_BITS) == GLS_SRCBLEND_SRC_ALPHA ? -2.0f : -1.0f
-			: input->shader->noSsr ? 1.0f : 0.0f);
+			: input->shader->noSsr || ssrNoModel ? 1.0f : 0.0f);
 
 		if (input->fogNum
 			&& pStage->glslShaderGroup != tr.lightallShader

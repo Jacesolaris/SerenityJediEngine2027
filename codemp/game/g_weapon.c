@@ -1084,6 +1084,8 @@ static void WP_DisruptorMainFire(gentity_t* ent)
 	// (DH 2026-12-12)
 	vec3_t dir = { 0 };
 	AngleVectors(ent->client->ps.viewangles, dir, NULL, NULL);
+	// a player's (2026-12-21, g_aimConverge): along the ray through the middle of his screen, from his camera, as SP
+	G_PlayerAimRay(ent, start, dir);
 	VectorMA(start, shot_range, dir, end);
 
 	int ignore = ent->s.number;
@@ -1324,6 +1326,8 @@ static void WP_DisruptorAltFire(gentity_t* ent)
 		// and along the eyes' aim, as SP's alt shot (it starts at the eyes so it hits the crosshair): forward may be
 		// turned from the gun (G_AimFromMuzzle), and from the eyes it passed above the crosshair (DH 2026-12-12)
 		AngleVectors(ent->client->ps.viewangles, dir, NULL, NULL);
+		// a player's (2026-12-21, g_aimConverge): along the ray through the middle of his screen, as SP
+		G_PlayerAimRay(ent, start, dir);
 	}
 	else
 	{
@@ -6354,6 +6358,233 @@ static qboolean G_WeaponMuzzle(const gentity_t* ent, const qboolean left, vec3_t
 	return qtrue;
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// g_aimConverge (2026-12-21), as SP (g_weapon.cpp WP_PlayerAimRay / WP_PlayerAimAtCrosshair): a player's gun shoots
+// from its muzzle at what is in the middle of his screen, and his crosshair stays in the middle. Until now the game aimed
+// along the line from his eyes - in third person his camera sits above them (the shots went some 16 units below the
+// crosshair) and, with the aiming camera, over his right shoulder (some 40 pixels to the left). The game has no
+// picture: it rebuilds his camera as cg_view.c places it (without its damping) from what his cgame sends in the
+// userinfo (cg_camView: his view with a gun in hand and his camera settings, cg_view.c CG_UpdateCamView). His
+// crosshair takes the same ray from his real camera (cg_draw.c CG_PlayerAimRay).
+// ---------------------------------------------------------------------------------------------------------------
+#define AIM_CONVERGE_RANGE		8192.0f
+#define AIM_CONVERGE_MIN_AHEAD	48.0f	// a target nearer than this ahead of the muzzle: the view direction as before
+#define AIM_CONVERGE_MIN_DOT	0.819f	// the muzzle's line to the target more than 35 degrees off the view: as before
+#define AIM_CAMERA_CLIP			(MASK_SOLID | CONTENTS_PLAYERCLIP)	// cg_view.c MASK_CAMERACLIP
+#define AIM_CAMERA_BOX			4.0f	// cg_view.c CAMERA_SIZE
+
+static float G_AimCamClamp(const float value, const float low, const float high)
+{
+	return value < low ? low : value > high ? high : value;
+}
+
+// userinfo cg_camView: "third_person range vert horz angle pitch aim_horz shoulder aim_camera"
+void G_ParseCamView(const char* info, camView_t* cam)
+{
+	int third = 0, aim_camera = 0;
+	float range = 0.0f, vert = 0.0f, horz = 0.0f, angle = 0.0f, pitch = 0.0f, aim_horz = 0.0f, shoulder = 0.0f;
+
+	memset(cam, 0, sizeof * cam);
+	if (!info || !info[0] || sscanf(info, "%i %f %f %f %f %f %f %f %i", &third, &range, &vert, &horz, &angle, &pitch,
+		&aim_horz, &shoulder, &aim_camera) != 9)
+	{
+		return; // a bot or an old client: his eyes are his camera, as before
+	}
+	cam->known = qtrue;
+	cam->thirdPerson = third ? qtrue : qfalse;
+	cam->range = G_AimCamClamp(range, 0.0f, 1000.0f);
+	cam->vert = G_AimCamClamp(vert, -200.0f, 200.0f);
+	cam->horz = G_AimCamClamp(horz, -200.0f, 200.0f);
+	cam->angle = G_AimCamClamp(angle, -180.0f, 180.0f);
+	cam->pitch = G_AimCamClamp(pitch, -89.0f, 89.0f);
+	cam->aimHorz = G_AimCamClamp(aim_horz, -200.0f, 200.0f);
+	cam->shoulder = G_AimCamClamp(shoulder, 0.0f, 5.0f);
+	cam->aimCamera = aim_camera ? qtrue : qfalse;
+}
+
+// his aiming camera (CF_AIMINGGUN) blends in and out over CAMERA_BLEND_MS, as his cgame's cg_aimBlend
+// (cg_view.c CG_UpdateCameraBlends); stepped by his own command time after each Pmove
+void G_AimCamBlendUpdate(gentity_t* ent)
+{
+	gclient_t* client = ent->client;
+
+	if (!client || ent->s.number >= MAX_CLIENTS)
+	{
+		return;
+	}
+	int msec = client->ps.commandTime - client->aimCamBlendTime;
+	if (msec < 0 || msec > 100)
+	{
+		msec = 0;
+	}
+	client->aimCamBlendTime = client->ps.commandTime;
+
+	const camView_t* cam = &client->pers.camView;
+	if (!cam->known || !cam->thirdPerson || !cam->aimCamera || client->ps.zoomMode)
+	{
+		client->aimCamBlend = 0.0f; // first person or the camera option off: no blending
+		return;
+	}
+	const float step = msec / CAMERA_BLEND_MS;
+	if (client->ps.stats[STAT_HEALTH] > 0 && !client->ps.m_iVehicleNum
+		&& client->ps.communicatingflags & 1u << CF_AIMINGGUN)
+	{
+		client->aimCamBlend += step;
+		if (client->aimCamBlend > 1.0f)
+		{
+			client->aimCamBlend = 1.0f;
+		}
+		else if (client->aimCamBlend <= 0.0f)
+		{
+			client->aimCamBlend = 0.001f; // start blending on the first frame
+		}
+	}
+	else
+	{
+		client->aimCamBlend -= step;
+		if (client->aimCamBlend < 0.0f)
+		{
+			client->aimCamBlend = 0.0f;
+		}
+	}
+}
+
+// The ray a player aims his gun along: from his camera through the middle of his screen. qfalse: no convergence for
+// him or this gun now (a bot, an NPC, a vehicle, a turret, a thrown or placed thing).
+qboolean G_PlayerAimRay(const gentity_t* ent, vec3_t start, vec3_t dir)
+{
+	if (!g_aimConverge.integer || !ent || !ent->client || ent->s.number >= MAX_CLIENTS || ent->r.svFlags & SVF_BOT)
+	{
+		return qfalse;
+	}
+	const playerState_t* ps = &ent->client->ps;
+	if (!BG_PlayerAimsGun(ps->weapon) || ps->m_iVehicleNum || ps->emplacedIndex)
+	{
+		return qfalse;
+	}
+
+	vec3_t eye = { 0 }, view_dir = { 0 };
+	VectorCopy(ps->origin, eye);
+	eye[2] += ps->viewheight;
+	AngleVectors(ps->viewangles, view_dir, NULL, NULL);
+	VectorCopy(eye, start);
+	VectorCopy(view_dir, dir);
+
+	const camView_t* cam = &ent->client->pers.camView;
+	if (!cam->known || !cam->thirdPerson || ps->zoomMode || ps->stats[STAT_HEALTH] <= 0)
+	{
+		return qtrue; // first person (or a client that sends nothing): his eyes are his camera
+	}
+
+	// his third person camera, as cg_view.c places it (CG_CalcIdealThirdPersonViewTarget / ...ViewLocation,
+	// CG_OffsetThirdPersonView), blended toward the aiming camera as his is
+	const float blend = ent->client->aimCamBlend;
+	const float ease = blend * blend * (3.0f - 2.0f * blend);
+	float vert = cam->vert + (AIM_CAMERA_VERT - cam->vert) * ease;
+	const float range = cam->range + (AIM_CAMERA_RANGE - cam->range) * ease;
+	const float angle = cam->angle + (AIM_CAMERA_ANGLE - cam->angle) * ease;
+	const float pitch = cam->pitch + (AIM_CAMERA_PITCH - cam->pitch) * ease;
+	float horz = cam->horz;
+	if (blend > 0.0f)
+	{
+		const float shoulder = BG_AimShoulderOffset(cam->aimHorz, cam->shoulder, ent->r.maxs[0], ps->standheight,
+			ps->iModelScale);
+		horz = cam->horz + (shoulder - cam->horz) * ease;
+	}
+	if (ps->communicatingflags & 1u << CF_OVERSIZEDGUNNER)
+	{
+		vert = 30.0f;
+	}
+	else if (ps->communicatingflags & 1u << CF_UNDERSIZEDGUNNER)
+	{
+		vert = 0.0f;
+	}
+
+	const vec3_t box_mins = { -AIM_CAMERA_BOX, -AIM_CAMERA_BOX, -AIM_CAMERA_BOX };
+	const vec3_t box_maxs = { AIM_CAMERA_BOX, AIM_CAMERA_BOX, AIM_CAMERA_BOX };
+	vec3_t cam_angles = { 0 }, cam_fwd = { 0 }, cam_right = { 0 }, target = { 0 }, loc = { 0 }, cam_org = { 0 };
+	trace_t tr = { 0 };
+
+	cam_angles[PITCH] = AngleNormalize180(ps->viewangles[PITCH] + pitch);
+	cam_angles[YAW] = ps->viewangles[YAW] + angle;
+	if (cam_angles[PITCH] > 80.0f)
+	{
+		cam_angles[PITCH] = 80.0f;
+	}
+	else if (cam_angles[PITCH] < -80.0f)
+	{
+		cam_angles[PITCH] = -80.0f;
+	}
+	AngleVectors(cam_angles, cam_fwd, cam_right, NULL);
+
+	// the point it looks at, above his eyes (not into a low ceiling), and the camera behind it (not through a wall)
+	VectorCopy(eye, target);
+	target[2] += vert;
+	trap->Trace(&tr, eye, box_mins, box_maxs, target, ent->s.number, AIM_CAMERA_CLIP, qfalse, 0, 0);
+	if (tr.fraction < 1.0f && !tr.startsolid)
+	{
+		VectorCopy(tr.endpos, target);
+	}
+	VectorMA(target, -range, cam_fwd, loc);
+	trap->Trace(&tr, target, box_mins, box_maxs, loc, ent->s.number, AIM_CAMERA_CLIP, qfalse, 0, 0);
+	if (tr.fraction < 1.0f && !tr.startsolid)
+	{
+		VectorCopy(tr.endpos, loc);
+	}
+	// moved sideways (the view's left is -right): the aiming camera's shift stops at a wall, as in cg_view.c
+	VectorMA(loc, -horz, cam_right, cam_org);
+	if (blend > 0.0f)
+	{
+		trap->Trace(&tr, loc, box_mins, box_maxs, cam_org, ent->s.number, AIM_CAMERA_CLIP, qfalse, 0, 0);
+		if (tr.fraction < 1.0f && !tr.startsolid)
+		{
+			VectorCopy(tr.endpos, cam_org);
+		}
+	}
+
+	if (BG_AimRayFromCamera(eye, view_dir, cam_org, cam_fwd, start, dir) == 2)
+	{
+		// that point can sit in a low ceiling or a wall beside him: then from his eyes (SP)
+		trap->Trace(&tr, start, NULL, NULL, start, ent->s.number, MASK_SOLID, qfalse, 0, 0);
+		if (tr.startsolid || tr.allsolid)
+		{
+			VectorCopy(eye, start);
+		}
+	}
+	return qtrue;
+}
+
+// Call after the muzzle point is known: turns forward (and vright, up) from the muzzle to what the player aims at.
+// qfalse: not for him or this gun (G_PlayerAimRay), forward stays as it was.
+static qboolean G_AimAtCrosshair(const gentity_t* ent, const vec3_t muzzlePoint)
+{
+	vec3_t start = { 0 }, dir = { 0 }, end = { 0 }, to_target = { 0 }, aim_angles = { 0 };
+	trace_t tr = { 0 };
+
+	if (!G_PlayerAimRay(ent, start, dir))
+	{
+		return qfalse;
+	}
+	VectorMA(start, AIM_CONVERGE_RANGE, dir, end);
+	trap->Trace(&tr, start, NULL, NULL, end, ent->s.number, MASK_SHOT, qfalse, 0, 0);
+	if (tr.startsolid || tr.allsolid)
+	{
+		return qtrue;
+	}
+	VectorSubtract(tr.endpos, muzzlePoint, to_target);
+	const float ahead = DotProduct(to_target, dir);
+	if (ahead < AIM_CONVERGE_MIN_AHEAD || VectorNormalize(to_target) < 1.0f
+		|| DotProduct(to_target, dir) < AIM_CONVERGE_MIN_DOT)
+	{
+		return qtrue; // right at the muzzle or far off to the side of it: the view direction as before
+	}
+	// right and up follow, with no roll, as from the view angles (the spread of the bowcaster, flechette and the
+	// second gun use them)
+	vectoangles(to_target, aim_angles);
+	AngleVectors(aim_angles, forward, vright, up);
+	return qtrue;
+}
+
 // from the gun at what the eyes look at (the crosshair): forward is the eyes' aim until now
 static void G_AimFromMuzzle(const gentity_t* ent, const vec3_t muzzlePoint)
 {
@@ -7960,7 +8191,7 @@ static int G_AIClipSize(const gentity_t* ent)
 	return clip < 1 ? 1 : clip;
 }
 
-extern void G_GunStancePlay(gentity_t * ent, int clip); // bg_pmove.c
+extern void G_GunStancePlay(gentity_t* ent, int clip); // bg_pmove.c
 
 static void G_AIStartReload(gentity_t* ent)
 {
@@ -8383,7 +8614,15 @@ void FireWeapon(gentity_t* ent, const qboolean alt_fire)
 		{
 			G_WeaponMuzzle(ent, qtrue, muzzle2);
 		}
-		G_AimFromMuzzle(ent, muzzle);
+		// a player: at the middle of his screen (g_aimConverge); the others at what their eyes look at
+		if (!G_AimAtCrosshair(ent, muzzle))
+		{
+			G_AimFromMuzzle(ent, muzzle);
+		}
+	}
+	else
+	{
+		G_AimAtCrosshair(ent, muzzle); // from the old muzzle point too, as SP (2026-12-21)
 	}
 
 	if (!doesnot_drain_mishap(ent) && ent->client->ps.BlasterAttackChainCount <= BLASTERMISHAPLEVEL_FULL)
@@ -8669,6 +8908,8 @@ static qboolean G_EmplacedChairBolt(gentity_t* gun, const int bolt, vec3_t origi
 	return qtrue;
 }
 
+extern void ChangeWeapon(const gentity_t* ent, int new_weapon);
+
 // he gets off: back where he got on (or a free spot around the chair), his own weapon back
 static void G_EmplacedChairDetach(gentity_t* gun)
 {
@@ -8728,6 +8969,10 @@ static void G_EmplacedChairDetach(gentity_t* gun)
 		user->client->ps.weapon = gun->s.weapon;
 		gun->s.weapon = old_weap;
 	}
+	if (user->NPC && user->inuse && user->health > 0)
+	{
+		ChangeWeapon(user, user->client->ps.weapon); // (an NPC: his AI back on his own weapon)
+	}
 	user->r.ownerNum = ENTITYNUM_NONE;
 	user->client->ps.emplacedTime = level.time + 1000;
 	user->client->ps.emplacedIndex = 0;
@@ -8769,9 +9014,13 @@ void G_EmplacedChairThink(gentity_t* ent)
 static void G_EmplacedChairUse(gentity_t* self, gentity_t* activator)
 {
 	vec3_t v_len = { 0 };
+	// (2026-12-21) an NPC gets in too, as in SP g_emplaced.cpp: a script's "use" puts him in the seat from wherever he
+	// stands (ns_starpad's Reelo: his spawnscript uses the gun next to him, then he fires it at Lando from a cutscene).
+	// Only players had been let in, so he stayed on foot beside it.
+	const qboolean npc = activator && activator->s.number >= MAX_CLIENTS && activator->NPC ? qtrue : qfalse;
 
-	if (self->health <= 0 || self->activator || !activator || !activator->client || activator->s.number >= MAX_CLIENTS
-		|| activator->health <= 0)
+	if (self->health <= 0 || self->activator || !activator || !activator->client
+		|| (activator->s.number >= MAX_CLIENTS && !npc) || activator->health <= 0)
 	{
 		return;
 	}
@@ -8782,7 +9031,7 @@ static void G_EmplacedChairUse(gentity_t* self, gentity_t* activator)
 		return;
 	}
 	VectorSubtract(self->r.currentOrigin, activator->client->ps.origin, v_len);
-	if (VectorLength(v_len) > 96.0f)
+	if (!npc && VectorLength(v_len) > 96.0f)
 	{
 		return;
 	}
@@ -8793,6 +9042,10 @@ static void G_EmplacedChairUse(gentity_t* self, gentity_t* activator)
 		activator->client->ps.weapon = WP_EMPLACED_GUN;
 		activator->client->ps.weaponstate = WEAPON_READY;
 		BG_GiveWeapon(activator->client->ps.stats, WP_EMPLACED_GUN);
+		if (npc)
+		{
+			ChangeWeapon(activator, WP_EMPLACED_GUN); // (his AI's weapon too: burst, ammo, the weapon his moves carry)
+		}
 		self->s.weapon = old_weapon; // the gun keeps the weapon he had
 	}
 	activator->client->ps.emplacedIndex = self->s.number;

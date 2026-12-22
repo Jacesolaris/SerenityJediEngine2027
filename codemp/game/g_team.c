@@ -1601,6 +1601,14 @@ qboolean SPSpawnpointCheck(vec3_t spawnloc)
 	return qfalse;
 }
 
+// does this player start set anything off (its target names something on the map)? (2026-12-21) md_ga_sith has two starts:
+// one fires the map's opening, the other is left over, its target is nowhere on the map. Taken - it stands first - the
+// opening never ran: no character and no dark side for the player, his own droids took him for a Jedi
+static qboolean G_SpawnSpotFires(const gentity_t* spot)
+{
+	return spot && spot->target && spot->target[0] && G_Find(NULL, FOFS(targetname), spot->target) ? qtrue : qfalse;
+}
+
 //special spawnpoint selection code for CoOp mode.  We need this because SP
 //requires you to select the CLOSEST valid spawnpoint and because SP doesn't have enough
 //read spawnpoints to start with
@@ -1625,8 +1633,9 @@ gentity_t* SelectSPSpawnPoint(vec3_t origin, vec3_t angles)
 			continue;
 		}
 
-		// Pick the lowest sequence number
-		if (spot->genericValue1 < bestSeq)
+		// Pick the lowest sequence number (of two with the same one that which sets something off)
+		if (spot->genericValue1 < bestSeq
+			|| bestspot && spot->genericValue1 == bestSeq && !G_SpawnSpotFires(bestspot) && G_SpawnSpotFires(spot))
 		{
 			bestspot = spot;
 			bestSeq = spot->genericValue1;

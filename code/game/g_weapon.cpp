@@ -2255,7 +2255,7 @@ static int G_AIClipSize(const gentity_t* ent)
 	return clip < 1 ? 1 : clip;
 }
 
-extern void G_GunStancePlay(gentity_t * ent, int clip); // bg_pmove.cpp
+extern void G_GunStancePlay(gentity_t* ent, int clip); // bg_pmove.cpp
 
 static void G_AIStartReload(gentity_t* ent)
 {

@@ -120,8 +120,33 @@ static int G_ParseInfos(const char* buf, const int max, char* infos[])
 G_LoadArenasFromFile
 ===============
 */
+// (Jace 2026-12-20) A SOLO game (the menus' SOLO: ui_singlePlayerActive on a game that is not a dedicated server)
+// reads a scripts/<name>.arenasolo next to a scripts/<name>.arena in its place, as the SOLO menu's map list does
+// (ui_gameinfo.c UI_ArenaFileFor): a map only the solo list has is still a map of its game type here, with its bots.
+static char* G_ArenaFileFor(char* filename, char* solo, const int size)
+{
+	if (trap->Cvar_VariableIntegerValue("ui_singlePlayerActive") && !trap->Cvar_VariableIntegerValue("dedicated"))
+	{
+		fileHandle_t f = 0;
+		Com_sprintf(solo, size, "%ssolo", filename);
+		const int len = trap->FS_Open(solo, &f, FS_READ);
+		if (f)
+		{
+			trap->FS_Close(f);
+			if (len > 0)
+			{
+				return solo;
+			}
+		}
+	}
+	return filename;
+}
+
 static void G_LoadArenasFromFile(char* filename)
 {
+	char solo_name[MAX_QPATH];
+	filename = G_ArenaFileFor(filename, solo_name, sizeof solo_name); // (a SOLO game: <name>.arenasolo)
+
 	fileHandle_t f = 0;
 	static char buf[BOTINFO_FILE_MAX];
 

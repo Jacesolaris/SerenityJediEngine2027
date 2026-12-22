@@ -3624,12 +3624,12 @@ static int R_SliceOption(const int which)
 		cv[0] = ri.Cvar_Get("r_saberSliceInsideCull", "1", CVAR_ARCHIVE_ND, "Saber cuts: draw the inside of a cut body only where a cut crosses it (1 on, 0 every surface)");
 		cv[1] = ri.Cvar_Get("r_saberSliceCap", "1", CVAR_ARCHIVE_ND, "Saber cuts: close the cut with an exact flat cap (1 on, 0 off)");
 		cv[2] = ri.Cvar_Get("r_saberSliceSeam", "1", CVAR_ARCHIVE_ND, "Saber cuts: glowing band along the cut edge that cools with the cut (1 on, 0 off)");
-		cv[3] = ri.Cvar_Get("r_saberSliceFast", "31", CVAR_ARCHIVE_ND, "Saber cuts: the same picture with less work (bits) - 1 surfaces a cut took away whole are left out, 2 vertices no drawn triangle uses are left out, 4 the glow pass reuses the main pass, 8 bones decide for whole surfaces, 16 parts that did not move are not cut again; 31 all, 0 as before");
+		cv[3] = ri.Cvar_Get("r_saberSliceFast", "127", CVAR_ARCHIVE_ND, "Saber cuts: the same picture with less work (bits) - 1 surfaces a cut took away whole are left out, 2 vertices no drawn triangle uses are left out, 4 the glow pass reuses the main pass, 8 bones decide for whole surfaces, 16 parts that did not move are not cut again, 32 with 16: a move smaller than float rounding counts as none, 64 with 16: parts the memo gave back are not skinned ahead; 127 all, 0 as before");
 #else
 		cv[0] = ri.Cvar_Get("r_saberSliceInsideCull", "1", CVAR_ARCHIVE_ND);
 		cv[1] = ri.Cvar_Get("r_saberSliceCap", "1", CVAR_ARCHIVE_ND);
 		cv[2] = ri.Cvar_Get("r_saberSliceSeam", "1", CVAR_ARCHIVE_ND);
-		cv[3] = ri.Cvar_Get("r_saberSliceFast", "31", CVAR_ARCHIVE_ND);
+		cv[3] = ri.Cvar_Get("r_saberSliceFast", "127", CVAR_ARCHIVE_ND);
 #endif
 	}
 	return which >= 0 && which < 4 && cv[which] ? cv[which]->integer : 0;
@@ -6304,6 +6304,8 @@ static void RB_G2PreSkinGroups(const int begin, const int end)
 }
 
 // called by RB_DrawSurfs (backEnd.refdef is already this view's) before anything is drawn
+static bool RB_SliceMemoSkipsSkin(const trRefEntity_t* ent, const CRenderableSurface* cs); // SJE r_saberSliceFast 64
+
 void RB_G2PrepareDrawSurfs(drawSurf_t* drawSurfs, const int numDrawSurfs)
 {
 	if (R_SmpActive())
@@ -6359,6 +6361,10 @@ void RB_G2PrepareDrawSurfs(drawSurf_t* drawSurfs, const int numDrawSurfs)
 		if (entityNum == REFENTITYNUM_WORLD)
 		{
 			continue;
+		}
+		if (RB_SliceMemoSkipsSkin(&backEnd.refdef.entities[entityNum], cs))
+		{
+			continue;	// SJE r_saberSliceFast 64: the memo gave it back in the frame before - skinned when drawn, if a pass needs it
 		}
 		if (!s_g2PreIndex.emplace(cs, 0).second)
 		{
@@ -7763,6 +7769,14 @@ surface), a bolt-on (its modes come from where it sits on the body), r_smp, a pa
 go when not drawn for a while, and all of it at a renderer restart and a new level (surfaces and shaders may then be
 others at the same addresses). A pass is kept anew at most every 16th frame: one whose inputs keep changing (MP's
 ragdolls do not settle) was copied into the memo in every frame and hardly ever taken back.
+(2026-12-21) r_saberSliceFast 32: lying bodies and pieces are never quite still - their bone matrices and cut planes
+change in the last digits from frame to frame (2^-16 seen in the matrices).
+Five cut battle droids lying still: 140 passes a frame were clipped again for that alone (and 274 taken back).
+With bit 32 a pass is taken back when no value differs from the kept one by more than R_SLICE_MEMO_TURN (the
+turning part of a matrix, the plane's direction) or R_SLICE_MEMO_MOVE (a position, the plane's distance, in units):
+what is drawn then lies at most about 0.005 units from where the clipper would put it (a 50 unit body), far below
+a pixel, and it is always measured against the kept pass, so it does not add up. Anything that really moves is
+clipped anew as before.
 */
 struct sliceMemoKey_t
 {
@@ -7813,12 +7827,30 @@ struct sliceMemoPending_t // what RB_SliceMemoTake did not have, for RB_SliceMem
 };
 static sliceMemoPending_t s_smPending = {};
 
+/*
+(2026-12-21) r_saberSliceFast 64: RB_G2PrepareDrawSurfs skins every ghoul2 surface on the job workers before the list
+is drawn - also the surfaces of cut bodies whose passes the memo then gives back, so that skinning was thrown away.
+Five cut battle droids lying still: 117,000 vertices skinned ahead in every frame, 66,000 with this.
+Per surface of a cut body (bone cache, surface): the last frame one of its passes was given back and the last frame
+one was not. A surface whose passes were all given back in the frame before is left out of the skinning ahead; if
+a pass then needs it after all (the part moved), the surface is skinned when drawn, by the same G2_SkinSurface as
+on the workers - the same numbers, so the same picture either way. Not for cloth and the rest the memo leaves out
+(they are never given back), not with r_smp (no memo).
+*/
+struct sliceMemoUse_t
+{
+	int taken = -1;  // the last frame a pass was given back from the memo
+	int missed = -1; // the last frame a pass was not
+};
+static std::unordered_map<sliceMemoKey_t, sliceMemoUse_t, sliceMemoKeyHash_t> s_smUse; // shader left empty in the key
+
 void RB_SliceMemoClear()
 {
 	s_smMemo.clear();
 	s_smRefs.clear();
 	s_smNewest = s_smSwept = 0;
 	s_smPending = {};
+	s_smUse.clear();
 }
 
 // the bone references the vertices of a surface are skinned with - all that G2_SkinSurface reads of the bones
@@ -7860,6 +7892,22 @@ static int RB_SliceMemoOptions()
 	return (R_SliceOption(0) ? 1 : 0) | (R_SliceOption(1) ? 2 : 0) | (R_SliceOption(3) & (2 | 8)) << 2;
 }
 
+// (2026-12-21) r_saberSliceFast 32: rows of 4 floats (3 turning values, then a position / distance), compared within
+// float rounding; a NaN never counts as near
+#define R_SLICE_MEMO_TURN 1.0e-4f
+#define R_SLICE_MEMO_MOVE 1.0e-3f
+static bool RB_SliceMemoNear(const float* a, const float* b, const int n)
+{
+	for (int i = 0; i < n; i++)
+	{
+		if (!(fabsf(a[i] - b[i]) <= ((i & 3) == 3 ? R_SLICE_MEMO_MOVE : R_SLICE_MEMO_TURN)))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
 static bool RB_SliceMemoSame(const sliceMemo_t& e, CBoneCache* bones, const mdxmSurface_t* surface, const sliceModes_t* m, const int options)
 {
 	if (e.options != options || e.numCuts != m->numCuts || e.numBones != m->numBones)
@@ -7867,7 +7915,9 @@ static bool RB_SliceMemoSame(const sliceMemo_t& e, CBoneCache* bones, const mdxm
 		return false;
 	}
 	const size_t numCuts = static_cast<size_t>(m->numCuts);
-	if (memcmp(e.plane, m->plane, sizeof(float) * 4 * numCuts) || memcmp(e.sign, m->sign, sizeof(float) * numCuts))
+	const bool roundingOnly = (R_SliceOption(3) & 32) != 0; // (2026-12-21) within float rounding
+	if ((roundingOnly ? !RB_SliceMemoNear(&e.plane[0][0], &m->plane[0][0], static_cast<int>(4 * numCuts))
+		: memcmp(e.plane, m->plane, sizeof(float) * 4 * numCuts) != 0) || memcmp(e.sign, m->sign, sizeof(float) * numCuts))
 	{
 		return false;
 	}
@@ -7887,7 +7937,8 @@ static bool RB_SliceMemoSame(const sliceMemo_t& e, CBoneCache* bones, const mdxm
 	}
 	for (size_t i = 0; i < used.size(); i++)
 	{
-		if (memcmp(&e.boneMats[i * 12], bones->EvalRender(refs[used[i]]).matrix, sizeof(float) * 12))
+		const float* now = &bones->EvalRender(refs[used[i]]).matrix[0][0];
+		if (roundingOnly ? !RB_SliceMemoNear(&e.boneMats[i * 12], now, 12) : memcmp(&e.boneMats[i * 12], now, sizeof(float) * 12) != 0)
 		{
 			return false;
 		}
@@ -7953,6 +8004,14 @@ static bool RB_SliceMemoTake(const CRenderableSurface* surf, const mdxmSurface_t
 	const sliceModes_t* m = nullptr;
 	if (!RB_SliceMemoFor(surf, surface, isCloth, &m))
 	{
+		if (!s_smUse.empty() && backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_SABERSLICE) && surf)
+		{
+			const auto u = s_smUse.find({ surf->boneCache, surface, nullptr }); // (r_saberSliceFast 64) e.g. gore marks now
+			if (u != s_smUse.end())
+			{
+				u->second.missed = tr.frameCount;
+			}
+		}
 		return false;
 	}
 	if (tr.frameCount < s_smNewest)
@@ -7966,10 +8025,17 @@ static bool RB_SliceMemoTake(const CRenderableSurface* surf, const mdxmSurface_t
 		{
 			it = tr.frameCount - it->second.frame > 32 ? s_smMemo.erase(it) : std::next(it);
 		}
+		for (auto it = s_smUse.begin(); it != s_smUse.end();)
+		{
+			it = tr.frameCount - (std::max)(it->second.taken, it->second.missed) > 32 ? s_smUse.erase(it) : std::next(it);
+		}
 		s_smSwept = tr.frameCount;
 	}
 	const sliceMemoKey_t key = { surf->boneCache, surface, tess.shader };
 	const int options = RB_SliceMemoOptions();
+	sliceMemoUse_t& use = s_smUse[{ surf->boneCache, surface, nullptr }]; // (r_saberSliceFast 64)
+	const int missedBefore = use.missed;
+	use.missed = tr.frameCount; // unless it is given back below
 	const auto it = s_smMemo.find(key);
 	if (it == s_smMemo.end())
 	{
@@ -7989,6 +8055,8 @@ static bool RB_SliceMemoTake(const CRenderableSurface* surf, const mdxmSurface_t
 		}
 		return false;
 	}
+	use.missed = missedBefore;
+	use.taken = tr.frameCount;
 	RB_CheckOverflow(e.numVerts, e.numIdx);
 	const int baseVertex = tess.numVertexes, baseIndex = tess.numIndexes;
 	*outBaseVertex = baseVertex;
@@ -8083,6 +8151,19 @@ static void RB_SliceMemoKeep(const CRenderableSurface* surf, const mdxmSurface_t
 	{
 		e.seamK.clear();
 	}
+}
+
+// (2026-12-21) r_saberSliceFast 64: leave this surface out of the skinning ahead - every pass of it was given back
+// from the memo in the frame before, none was not
+static bool RB_SliceMemoSkipsSkin(const trRefEntity_t* ent, const CRenderableSurface* cs)
+{
+	if ((R_SliceOption(3) & (16 | 64)) != (16 | 64) || s_smUse.empty() || !ent || !(ent->e.renderfx & RF_SABERSLICE)
+		|| ent->e.sliceCount <= 0 || !cs->boneCache)
+	{
+		return false;
+	}
+	const auto u = s_smUse.find({ cs->boneCache, cs->surfaceData, nullptr });
+	return u != s_smUse.end() && u->second.taken >= tr.frameCount - 1 && u->second.missed < u->second.taken;
 }
 
 /*

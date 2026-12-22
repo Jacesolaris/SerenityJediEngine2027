@@ -796,6 +796,13 @@ static void Rancor_Swing(const int boltIndex, const qboolean try_grab)
 			continue;
 		}
 
+		if (radius_ents[i]->client->noclip)
+		{
+			// (2026-12-21) a player in noclip goes through everything: neither grabbed nor thrown (as SP's force
+			// powers leave him alone, wp_saber.cpp)
+			continue;
+		}
+
 		if (radius_ents[i]->s.eFlags & EF_NODRAW)
 		{
 			//not if invisible
@@ -920,6 +927,13 @@ static void Rancor_Swing(const int boltIndex, const qboolean try_grab)
 		if (radius_ent->client->ps.eFlags2 & EF2_HELD_BY_MONSTER)
 		{
 			//can't be one already being held
+			continue;
+		}
+
+		if (radius_ent->client->noclip)
+		{
+			// (2026-12-21) a player in noclip goes through everything: neither grabbed nor thrown (as SP's force
+			// powers leave him alone, wp_saber.cpp)
 			continue;
 		}
 

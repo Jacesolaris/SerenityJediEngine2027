@@ -2536,9 +2536,17 @@ static void FixRenderCommandList(const int newShader)
 
 		if (cmd_list) {
 			const void* cur_cmd = cmd_list->cmds;
+			// (2026-12-20) as rend2: the commands of the list that is being built end at "used"; behind it lie
+			// leftovers of older lists, and this walk read them as commands (a rend2 client crashed in its copy of
+			// this function, crash log of 2026-12-20)
+			const byte* const list_end = cmd_list->cmds + cmd_list->used;
 
 			while (true) {
 				cur_cmd = PADP(cur_cmd, sizeof(void*));
+
+				if (static_cast<const byte*>(cur_cmd) >= list_end) {
+					return;
+				}
 
 				switch (*static_cast<const int*>(cur_cmd)) {
 				case RC_SET_COLOR:

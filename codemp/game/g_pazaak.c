@@ -57,6 +57,11 @@ static void G_Shop_Init(void);
 static void Shop_ClientGone(int clientNum);
 static qboolean Shop_ClientCommand(gentity_t* ent, const char* cmd);
 
+// the bar patrons' question (2026-12-22, at the end of the file)
+static void Pzk_AskInit(void);
+static void Pzk_AskClientGone(int clientNum);
+static void Pzk_AskFrame(void);
+
 void G_Pazaak_Init(void)
 {
 	memset(pzkGames, 0, sizeof(pzkGames));
@@ -70,6 +75,7 @@ void G_Pazaak_Init(void)
 	memset(pzkBotGame, 0, sizeof(pzkBotGame));
 	memset(pzkBotSitAt, 0, sizeof(pzkBotSitAt));
 	G_Shop_Init();
+	Pzk_AskInit();
 }
 
 // Sits at a Pazaak match: a player at his board, or a bot who sits in for the AI
@@ -643,6 +649,7 @@ void G_Pazaak_ClientDisconnect(const int clientNum)
 		return;
 	}
 	Shop_ClientGone(clientNum); // the shop: his gun looks are forgotten (a bot may get this slot)
+	Pzk_AskClientGone(clientNum);
 	pzkChallenger[clientNum] = 0;
 	for (i = 0; i < MAX_CLIENTS; i++)
 	{
@@ -700,6 +707,7 @@ void G_Pazaak_RunFrame(void)
 	int i = 0;
 
 	Pzk_ExpireChallenges();
+	Pzk_AskFrame();
 
 	for (i = 0; i < MAX_CLIENTS; i++)
 	{
@@ -1496,6 +1504,12 @@ static qboolean Shop_CanTalk(gentity_t* player, gentity_t* other)
 	{
 		return qfalse;
 	}
+	// (2026-12-21) Missions: not with someone who is down, nor next to one, nor while USE is still held after a revive -
+	// USE revives then (held; the talk menu took the key: next to t2_rancor's downed prisoners "buy / pazaak" came up)
+	if (G_MissionIsDowned(other->s.number) || G_MissionUseIsRevive(player))
+	{
+		return qfalse;
+	}
 	if (other->s.eType == ET_NPC)
 	{
 		if (!other->NPC || other->client->playerTeam != player->client->playerTeam && other->client->playerTeam != NPCTEAM_NEUTRAL)
@@ -1562,19 +1576,36 @@ static void Shop_TalkHint(gentity_t* ent)
 	}
 }
 
-// g_utils.c TryUse: a friendly NPC or bot asks "challenge to pazaak / buy items / leave" (qtrue: asked)
-qboolean G_Shop_TryTalk(gentity_t* player, const gentity_t* npc)
+// what an NPC or bot is called in the menus: the Jedi Outcast types without their ending ("RodianJK2")
+static const char* Shop_TalkName(const gentity_t* other)
+{
+	static char name[64];
+	size_t len = 0;
+
+	if (other->s.number < MAX_CLIENTS)
+	{
+		return other->client->pers.netname;
+	}
+	if (other->fullName && other->fullName[0])
+	{
+		return other->fullName;
+	}
+	Q_strncpyz(name, other->NPC_type && other->NPC_type[0] ? other->NPC_type : "this character", sizeof(name));
+	len = strlen(name);
+	if (len > 3 && !Q_stricmp(name + len - 3, "jk2"))
+	{
+		name[len - 3] = 0;
+	}
+	return name;
+}
+
+// opens the talk question for the player ("challenge to pazaak / buy items / leave")
+static void Shop_SendTalk(const gentity_t* player, const gentity_t* other)
 {
 	char who[64] = { 0 };
 	char* q = NULL;
-	gentity_t* other = npc ? &g_entities[npc->s.number] : NULL;
 
-	if (!npc || !other || !Shop_CanTalk(player, other))
-	{
-		return qfalse;
-	}
-	Q_strncpyz(who, other->s.number < MAX_CLIENTS ? other->client->pers.netname : other->fullName && other->fullName[0]
-		? other->fullName : other->NPC_type && other->NPC_type[0] ? other->NPC_type : "this character", sizeof(who));
+	Q_strncpyz(who, Shop_TalkName(other), sizeof(who));
 	for (q = who; *q; q++)
 	{
 		if (*q == '"')
@@ -1582,13 +1613,25 @@ qboolean G_Shop_TryTalk(gentity_t* player, const gentity_t* npc)
 			*q = '\'';
 		}
 	}
-	shopTalkNPC[player->s.number] = npc->s.number + 1;
+	shopTalkNPC[player->s.number] = other->s.number + 1;
 	shopTalkTime[player->s.number] = level.time;
+	trap->SendServerCommand(player->s.number, va("pzk talk \"You are talking to %s^7. What do you want to do?\" 1", who));
+}
+
+// g_utils.c TryUse: a friendly NPC or bot asks "challenge to pazaak / buy items / leave" (qtrue: asked)
+qboolean G_Shop_TryTalk(gentity_t* player, const gentity_t* npc)
+{
+	gentity_t* other = npc ? &g_entities[npc->s.number] : NULL;
+
+	if (!npc || !other || !Shop_CanTalk(player, other))
+	{
+		return qfalse;
+	}
 	if (other->s.number < MAX_CLIENTS)
 	{
 		Pzk_Face(other, player); // a bot turns to him and stands still while they talk (G_Shop_BotTalkingTo)
 	}
-	trap->SendServerCommand(player->s.number, va("pzk talk \"You are talking to %s^7. What do you want to do?\" 1", who));
+	Shop_SendTalk(player, other);
 	return qtrue;
 }
 
@@ -1681,7 +1724,7 @@ static void Shop_TalkAnswer(gentity_t* ent, const int answer)
 		Pzk_StartMatch(ent, NULL, npc->client->pers.netname, npc);
 		return;
 	}
-	name = npc->fullName && npc->fullName[0] ? npc->fullName : npc->NPC_type && npc->NPC_type[0] ? npc->NPC_type : "AI";
+	name = Shop_TalkName(npc);
 	if (answer == 2)
 	{
 		Shop_Open(ent, va("%s^7 shows you the goods.", name));
@@ -1752,4 +1795,309 @@ static qboolean Shop_ClientCommand(gentity_t* ent, const char* cmd)
 		return qtrue;
 	}
 	return qfalse;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The bar patrons' question (2026-12-22, Jace: "add the pazaak / shop open feature when talking to patrons of the bar"),
+// as SP's challenge before a map's own scripts (code/game/g_pazaak.cpp G_Pazaak_InterceptScript; ns_streets' three tables).
+// SP's list: PZK_ASK_FILE, "<map> <script> [opponent targetname] [wager]"; without the file the same three tables.
+// SP holds the listed script until the answer. A server can't: the talk goes on, and the talk menu opens for the player
+// who came to the table, a moment later (Kyle's line comes first). Each player is asked once per table and map.
+// The listed scripts are run( ) by a trigger's script (bar_conv1 runs bar_conv1b), and the game only sees the trigger's:
+// it belongs to a line if it is the listed one or has its name in it. Missions only, bots are not asked.
+// ---------------------------------------------------------------------------------------------------------------
+#define PZK_ASK_FILE	"ext_data/sje_pazaak_challenges.dat"
+#define PZK_ASK_MAX		32		// lines for one map (a bit each in pzkAsked)
+#define PZK_ASK_DELAY	2500	// after the trigger: Kyle's line
+#define PZK_ASK_TIME	8000	// and no longer than this (he jumps about, another menu is open)
+#define PZK_ASK_RANGE	384		// still this close to the opponent
+
+typedef struct
+{
+	char script[MAX_QPATH];
+	char opponent[64];
+} pzkAsk_t;
+
+static pzkAsk_t pzkAsks[PZK_ASK_MAX];
+static int pzkNumAsks = -1;                  // -1 = the list was not read yet
+static signed char pzkAskOfEnt[MAX_GENTITIES]; // per trigger: line + 1, 0 = not looked up yet, -1 = none
+static unsigned int pzkAsked[MAX_CLIENTS];   // per client: the lines he was asked
+static int pzkAskPending[MAX_CLIENTS];       // per client: line + 1 of the question to open
+static int pzkAskAt[MAX_CLIENTS];            // ... and when
+
+static void Pzk_AskInit(void)
+{
+	pzkNumAsks = -1;
+	memset(pzkAskOfEnt, 0, sizeof(pzkAskOfEnt));
+	memset(pzkAsked, 0, sizeof(pzkAsked));
+	memset(pzkAskPending, 0, sizeof(pzkAskPending));
+	memset(pzkAskAt, 0, sizeof(pzkAskAt));
+}
+
+static void Pzk_AskClientGone(const int clientNum)
+{
+	if (clientNum >= 0 && clientNum < MAX_CLIENTS)
+	{
+		pzkAsked[clientNum] = 0;
+		pzkAskPending[clientNum] = 0;
+	}
+}
+
+// a script name as the list has it: lower case, no script folder, no extension, forward slashes
+static void Pzk_AskScriptName(const char* in, char* out, const int size)
+{
+	static const char* const folders[] = { "scriptsmp/", "scriptsjk2/", "scripts/" };
+	char tmp[MAX_QPATH] = { 0 };
+	const char* s = tmp;
+	char* c = NULL;
+	int i = 0;
+
+	Q_strncpyz(tmp, in, sizeof(tmp));
+	for (c = tmp; *c; c++)
+	{
+		*c = *c == '\\' ? '/' : (char)tolower((unsigned char)*c);
+	}
+	for (i = 0; i < (int)ARRAY_LEN(folders); i++)
+	{
+		if (!Q_strncmp(tmp, folders[i], strlen(folders[i])))
+		{
+			s = tmp + strlen(folders[i]);
+			break;
+		}
+	}
+	Q_strncpyz(out, s, size);
+	c = strrchr(out, '.');
+	if (c && !strchr(c, '/'))
+	{
+		*c = 0;
+	}
+}
+
+// reads a small file as text (its zero bytes, a script has them, become spaces); its length, 0 = none
+static int Pzk_AskReadFile(const char* name, char* buf, const int size)
+{
+	fileHandle_t f = 0;
+	int len = trap->FS_Open(name, &f, FS_READ);
+	int i = 0;
+
+	if (!f)
+	{
+		return 0;
+	}
+	if (len <= 0)
+	{
+		trap->FS_Close(f);
+		return 0;
+	}
+	if (len > size - 1)
+	{
+		len = size - 1;
+	}
+	trap->FS_Read(buf, len, f);
+	trap->FS_Close(f);
+	for (i = 0; i < len; i++)
+	{
+		if (!buf[i])
+		{
+			buf[i] = ' ';
+		}
+	}
+	buf[len] = 0;
+	return len;
+}
+
+static void Pzk_AskLoad(void)
+{
+	static const char* const tables =
+		"ns_streets ns_streets/bar_conv1b cinematic15_patron3\n"
+		"ns_streets ns_streets/bar_conv3b table2_thug\n"
+		"ns_streets ns_streets/bar_conv4b table3_thug\n";
+	static char buf[16384];
+	char map[MAX_QPATH] = { 0 };
+	const char* p = buf;
+
+	if (pzkNumAsks >= 0)
+	{
+		return;
+	}
+	pzkNumAsks = 0;
+	if (!Pzk_AskReadFile(PZK_ASK_FILE, buf, sizeof(buf)))
+	{
+		Q_strncpyz(buf, tables, sizeof(buf));
+	}
+	trap->Cvar_VariableStringBuffer("mapname", map, sizeof(map));
+	while (*p && pzkNumAsks < PZK_ASK_MAX)
+	{
+		char line[256] = { 0 }, lmap[MAX_QPATH] = { 0 }, script[MAX_QPATH] = { 0 }, opponent[64] = { 0 };
+		char* comment = NULL;
+		int n = 0;
+
+		while (*p && *p != '\n')
+		{
+			if (n < (int)sizeof(line) - 1)
+			{
+				line[n++] = *p;
+			}
+			p++;
+		}
+		if (*p)
+		{
+			p++;
+		}
+		comment = strstr(line, "//");
+		if (comment)
+		{
+			*comment = 0;
+		}
+		if (sscanf(line, "%63s %63s %63s", lmap, script, opponent) < 2 || Q_stricmp(lmap, map))
+		{
+			continue;
+		}
+		Pzk_AskScriptName(script, pzkAsks[pzkNumAsks].script, sizeof(pzkAsks[0].script));
+		Q_strncpyz(pzkAsks[pzkNumAsks].opponent, opponent[0] ? opponent : "*", sizeof(pzkAsks[0].opponent));
+		pzkNumAsks++;
+	}
+}
+
+// the line a trigger belongs to: its script is the listed one, or runs it (line + 1, -1 = none)
+static int Pzk_AskFind(const char* script)
+{
+	static const char* const folders[] = { "scriptsmp", "scriptsjk2", "scripts" };
+	static char buf[16384];
+	char name[MAX_QPATH] = { 0 };
+	int i = 0, k = 0;
+
+	Pzk_AskScriptName(script, name, sizeof(name));
+	for (i = 0; i < pzkNumAsks; i++)
+	{
+		if (!Q_stricmp(name, pzkAsks[i].script))
+		{
+			return i + 1;
+		}
+	}
+	for (k = 0; k < (int)ARRAY_LEN(folders); k++)
+	{
+		if (!Pzk_AskReadFile(va("%s/%s.IBI", folders[k], name), buf, sizeof(buf)))
+		{
+			continue;
+		}
+		for (i = 0; i < pzkNumAsks; i++)
+		{
+			if (Q_stristr(buf, pzkAsks[i].script))
+			{
+				return i + 1;
+			}
+		}
+		return -1;
+	}
+	return -1;
+}
+
+// g_trigger.c multi_trigger_run: a trigger is about to run its script. The players in it are asked (not its activator
+// alone: the trigger then waits for all, and the first one in it would be its activator each time).
+void G_Pazaak_TriggerRan(const gentity_t* trigger)
+{
+	int i = 0, ask = 0;
+
+	if (!G_IsMission() || !trigger || !trigger->behaviorSet[BSET_USE] || !trigger->behaviorSet[BSET_USE][0])
+	{
+		return;
+	}
+	Pzk_AskLoad();
+	if (pzkNumAsks <= 0)
+	{
+		return;
+	}
+	if (!pzkAskOfEnt[trigger->s.number])
+	{
+		pzkAskOfEnt[trigger->s.number] = (signed char)Pzk_AskFind(trigger->behaviorSet[BSET_USE]);
+	}
+	ask = pzkAskOfEnt[trigger->s.number];
+	if (ask <= 0)
+	{
+		return;
+	}
+	for (i = 0; i < MAX_CLIENTS; i++)
+	{
+		gentity_t* ent = &g_entities[i];
+
+		if (!ent->inuse || !Shop_IsHuman(ent) || pzkAskPending[i] || pzkAsked[i] & 1u << (ask - 1) || !Pzk_CanPlay(ent, qfalse)
+			|| ent != trigger->activator && !G_BoundsOverlap(ent->r.absmin, ent->r.absmax, trigger->r.absmin, trigger->r.absmax))
+		{
+			continue;
+		}
+		pzkAskPending[i] = ask;
+		pzkAskAt[i] = level.time + PZK_ASK_DELAY;
+	}
+}
+
+// may this one be asked for a match, or for his goods, now? (the map makes the patrons enemies who do nothing, and not solid)
+static qboolean Pzk_AskOpponentOK(const gentity_t* npc, const gentity_t* player)
+{
+	return npc && npc->inuse && npc->client && npc->NPC && npc->health > 0 && !(npc->s.eFlags & EF_NODRAW)
+		&& !(npc->r.svFlags & SVF_NOCLIENT) && !(npc->enemy && npc->enemy->health > 0) && !Shop_SilentClass(npc->client->NPC_class)
+		&& Distance(npc->r.currentOrigin, player->r.currentOrigin) <= PZK_ASK_RANGE ? qtrue : qfalse;
+}
+
+// the opponent of a line: the named NPC, or ("*") the nearest one
+static gentity_t* Pzk_AskOpponent(const pzkAsk_t* ask, const gentity_t* player)
+{
+	const qboolean any = !Q_stricmp(ask->opponent, "*") ? qtrue : qfalse;
+	gentity_t* best = NULL;
+	float best_dist = PZK_ASK_RANGE + 1.0f;
+	int i = 0;
+
+	for (i = MAX_CLIENTS; i < level.num_entities; i++)
+	{
+		gentity_t* npc = &g_entities[i];
+		float dist = 0.0f;
+
+		if (!Pzk_AskOpponentOK(npc, player)
+			|| !any && Q_stricmp(npc->targetname, ask->opponent) && Q_stricmp(npc->script_targetname, ask->opponent))
+		{
+			continue;
+		}
+		dist = Distance(npc->r.currentOrigin, player->r.currentOrigin);
+		if (dist < best_dist)
+		{
+			best_dist = dist;
+			best = npc;
+		}
+	}
+	return best;
+}
+
+// every frame: opens the questions that are due
+static void Pzk_AskFrame(void)
+{
+	int i = 0;
+
+	for (i = 0; i < MAX_CLIENTS; i++)
+	{
+		gentity_t* ent = &g_entities[i];
+		const int ask = pzkAskPending[i];
+		gentity_t* npc = NULL;
+
+		if (!ask || level.time < pzkAskAt[i])
+		{
+			continue;
+		}
+		if (!Shop_IsHuman(ent) || !Pzk_CanPlay(ent, qfalse) || !Shop_Cvar(&g_npcTalk) || level.time > pzkAskAt[i] + PZK_ASK_TIME)
+		{
+			pzkAskPending[i] = 0; // not now: he is asked when he comes to the table again
+			continue;
+		}
+		if (shopIsOpen[i] || Shop_BusyReason(ent))
+		{
+			continue; // in a moment
+		}
+		pzkAskPending[i] = 0;
+		npc = Pzk_AskOpponent(&pzkAsks[ask - 1], ent);
+		if (!npc)
+		{
+			continue; // he went away, or the patron did
+		}
+		pzkAsked[i] |= 1u << (ask - 1);
+		Shop_SendTalk(ent, npc);
+	}
 }

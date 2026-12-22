@@ -899,6 +899,35 @@ static void JoltRag_Dead(gentity_t* ent)
 	}
 }
 
+/*
+G_JoltRagDied - he dies now (g_combat.c player_die): his clients are told in the same snapshot that his body will be one of
+the physics (JoltRag_Dead did it a frame later, and one thrown by the blow that killed him was a ragdoll of the client's
+own till then: it began and was taken off again, 2026-12-22). What becomes of him is JoltRag_Dead's, as before
+*/
+void G_JoltRagDied(gentity_t* ent)
+{
+	joltRag_t* r = NULL;
+	if (!ent || !ent->client || ent->s.number < 0 || ent->s.number >= ENTITYNUM_WORLD || !ent->NPC && ent->s.number >= MAX_CLIENTS
+		|| !G_JoltRagsOn() || !JoltRag_Fits(ent))
+	{
+		return;
+	}
+	r = &s_jrag[ent->s.number];
+	if (r->state != JRAG_NONE)
+	{
+		return; // (one already: he was knocked down as one. Or left over: G_JoltRagBeforeStep's)
+	}
+	memset(r, 0, sizeof * r);
+	if (!JoltRag_Pose(r, ent, JRP_MARK_WAIT))
+	{
+		return;
+	}
+	r->state = JRAG_WAIT;
+	r->stamp = ent->freetime;
+	r->deadSeen = level.time;
+	JoltRag_LinkPose(&g_entities[r->pose], ent, ent->r.currentOrigin);
+}
+
 // The living who walk through a body that lies on the floor kick its limbs on (as single player JoltRag_Steps)
 #define JRAG_STEP_SPEED 60.0f
 #define JRAG_STEP_ALONG 0.6f

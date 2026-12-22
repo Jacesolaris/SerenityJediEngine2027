@@ -692,6 +692,17 @@ typedef struct clientSession_s
 #define MAX_NETNAME			72
 #define	MAX_VOTE_COUNT		3
 
+// (2026-12-21) a player's camera as his cgame sends it (userinfo cg_camView, cg_view.c CG_UpdateCamView): the game
+// rebuilds his view from it, so his guns shoot at the middle of his screen (g_weapon.c G_PlayerAimRay, g_aimConverge)
+typedef struct camView_s
+{
+	qboolean known; // sent (a bot or an old client: no - his eyes are taken)
+	qboolean thirdPerson; // his view with a gun in hand
+	float range, vert, horz, angle, pitch; // cg_thirdPersonRange, VertOffset, HorzOffset, Angle, PitchOffset
+	float aimHorz, shoulder; // cg_aimCamHorzOffset, cg_aimShoulder
+	qboolean aimCamera; // g_AimingCinematicCamera: the aiming camera (over the shoulder while he aims a gun)
+} camView_t;
+
 // client data that stays across multiple respawns, but is cleared
 // on each level change or team change at ClientBegin()
 typedef struct clientPersistant_s
@@ -706,6 +717,7 @@ typedef struct clientPersistant_s
 	char netname_nocolor[MAX_NETNAME];
 	int netnameTime; // Last time the name was changed
 	int maxHealth; // for handicapping
+	camView_t camView; // (2026-12-21) his camera (userinfo cg_camView)
 	int enterTime; // level.time the client entered the game
 	playerTeamState_t teamState; // status in teamplay games
 	qboolean teamInfo; // send team overlay updates?
@@ -863,6 +875,8 @@ struct gclient_s
 
 	int saberCycleQueue;
 	int saberBlasterLockEnemy; // SS_BLASTER (2026-10-14): saberlock enemy before this Pmove (lock shot target)
+	float aimCamBlend; // (2026-12-21) his aiming camera's blend 0..1, as his cgame's cg_aimBlend (g_weapon.c G_AimCamBlendUpdate)
+	int aimCamBlendTime; // the commandTime it was last stepped at
 	int saberStylesKnown; // (2026-10-15) 1 << SS_ bit per saber style this NPC / bot may use (NPC file saberStyle lines,
 	// bot class); 0 = no limit. As SP ps.saberStylesKnown - checked by G_ValidSaberStyle
 
@@ -1690,6 +1704,8 @@ qboolean G_IsOutcastMap(const char* mapname); // g_main.c: a Jedi Outcast map, S
 qboolean G_OutcastMapNow(void); // g_main.c: the map being loaded is one (also before level is set up)
 qboolean NPC_OutcastGame(void); // NPC_stats.c: a Jedi Outcast game for the NPCs (SP's is_outcast_map)
 qboolean G_MissionSceneActorSafe(const gentity_t* targ, const gentity_t* attacker); // g_ICARUScb.c: no hurt (2026-12-12)
+int G_MissionSideTeam(void); // g_ICARUScb.c: the NPC team a mission's players are on (NPCTEAM_PLAYER unless a script changed it, 2026-12-21)
+int G_MissionSideEnemy(void); // ... and the one they fight
 int G_NPCTeamForName(const char* name); // NPC_stats.c: a team name ("enemy", "TEAM_ENEMY", "NPCTEAM_ENEMY") to its NPCTEAM_, -1 if none (2026-11-19)
 
 void GetAnglesForDirection(const vec3_t p1, const vec3_t p2, vec3_t out);
@@ -1894,8 +1910,11 @@ void ClientSpawn(gentity_t* ent);
 void player_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker, const int damage, const int means_of_death);
 // Missions downed / revive (g_target.c)
 qboolean G_MissionDownPlayer(gentity_t* targ, const int mod);
+qboolean G_MissionCriticalNPC(const gentity_t* ent); // an NPC a mission fails without: put down, not killed
+qboolean G_OutcastKyleType(const char* type); // NPC_stats.c: Kyle as the player's stand-in on a Jedi Outcast map
 extern int g_disintegratingHit;	// set around a G_Damage that disintegrates this entity if it kills him (g_target.c)
 qboolean G_MissionIsDowned(int clientNum);
+qboolean G_MissionUseIsRevive(const gentity_t* player); // g_target.c: his USE is for reviving (someone down near)
 qboolean G_PlayerAimsAt(int entNum); // g_utils.c: a player's crosshair is on it (SP's g_crosshairEntNum)
 void G_MissionClearDown(int clientNum);
 void G_MissionDownThink(gentity_t* ent, usercmd_t* ucmd);
@@ -1949,6 +1968,9 @@ void G_AdminLoginGood(const char* ipstr);
 // g_weapon.c
 //
 void FireWeapon(gentity_t* ent, const qboolean alt_fire);
+qboolean G_PlayerAimRay(const gentity_t* ent, vec3_t start, vec3_t dir); // (2026-12-21) g_aimConverge: his screen's middle
+void G_AimCamBlendUpdate(gentity_t* ent); // his aiming camera's blend, after each Pmove
+void G_ParseCamView(const char* info, camView_t* cam); // userinfo cg_camView
 // weapon variants (2026-10-31, g_weapon.c): SJE guns on the base weapons, see bg_weapons.h
 int G_WeaponVariantDamage(const gentity_t* inflictor, const gentity_t* attacker, int damage, int mod);
 void G_WeaponVariantThink(gentity_t* ent);

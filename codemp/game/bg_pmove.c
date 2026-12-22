@@ -2926,6 +2926,15 @@ static void PM_FallToDeath(gentity_t* self)
 		return;
 	}
 
+	// (2026-12-22) not while a script waits for the legs anim it just set: the fall death anim took its place, the NPC hit
+	// the ground and died before that one was over, and the script never went on (yavin_swamp's intro: Kyle's jump off the
+	// ledge, the cutscene never ended). SP counts a frame less for a held anim, so there the script is done in time.
+	if (self->client->ps.legsTimer > 0
+		&& trap->ICARUS_TaskIDPending((sharedEntity_t*)self, TID_ANIM_LOWER))
+	{
+		return;
+	}
+
 	/*if ( PM_RocketeersAvoidDangerousFalls() )
 	{
 		return;
@@ -5436,6 +5445,11 @@ static qboolean PM_LedgeGrabsOn(void)
 	return PM_LedgeSetsOn() && PM_LedgeHasClips(BOTH_LEDGE_WALL_GRAB, BOTH_LEDGE_FREE_BIG_GRAB) ? qtrue : qfalse;
 }
 
+// What is a wall under a ledge: all he cannot go through but a body standing there - and the box of a crate (a solid
+// thing that is no figure counts as a body to a trace: CONTENTS_THINGBOX meets it). 2026-12-19, DH: on a crate the game
+// had made a thing (duel_hangar) he hung with the FREE set, his legs inside the crate. As SP.
+#define LEDGE_WALL_MASK ((pm->tracemask & ~CONTENTS_BODY) | CONTENTS_THINGBOX)
+
 // a wall under the ledge for the WALL set's feet: from the hang spot into the wall, at the balls of its feet and at its
 // knees, as far as the FREE set swings in behind the wall's face (a body standing there is no wall)
 static qboolean PM_LedgeWallUnder(const vec3_t hang, const vec3_t normal)
@@ -5451,7 +5465,7 @@ static qboolean PM_LedgeWallUnder(const vec3_t hang, const vec3_t normal)
 		VectorCopy(hang, from);
 		from[2] += PM_LedgeScaledHeight(i ? LEDGE_SET_KNEES : LEDGE_SET_FEET);
 		VectorMA(from, -reach, normal, to);
-		pm->trace(&tr, from, NULL, NULL, to, pm->ps->clientNum, pm->tracemask & ~CONTENTS_BODY);
+		pm->trace(&tr, from, NULL, NULL, to, pm->ps->clientNum, LEDGE_WALL_MASK);
 		if (tr.startsolid || tr.fraction < 1.0f)
 		{
 			return qtrue;
@@ -5475,7 +5489,7 @@ static qboolean PM_LedgeSwingBlocked(const vec3_t hang, const vec3_t normal)
 		VectorCopy(hang, from);
 		from[2] += PM_LedgeScaledHeight(heights[i]);
 		VectorMA(from, -reach, normal, to);
-		pm->trace(&tr, from, NULL, NULL, to, pm->ps->clientNum, pm->tracemask & ~CONTENTS_BODY);
+		pm->trace(&tr, from, NULL, NULL, to, pm->ps->clientNum, LEDGE_WALL_MASK);
 		if (tr.startsolid || tr.fraction < 1.0f)
 		{
 			return qtrue;
@@ -6654,7 +6668,6 @@ static qboolean PM_WallGoesOnUp(const vec3_t dir, const int contents)
 	// (in solid there: no room above him)
 	return !tr.allsolid && !tr.startsolid && tr.fraction < 1.0f ? qtrue : qfalse;
 }
-
 
 static qboolean PM_CheckJump(void)
 {
@@ -8497,7 +8510,7 @@ static void PM_WaterJumpMove(void)
 	}
 }
 
-extern float BG_WaterDeathFrame(const playerState_t * ps, const animation_t * anims);
+extern float BG_WaterDeathFrame(const playerState_t* ps, const animation_t* anims);
 
 /*
 ===================

@@ -9184,7 +9184,7 @@ static qboolean WP_SaberThrowerIsYoda(const gentity_t* owner)
 	return owner->client->NPC_class == CLASS_YODA ? qtrue : qfalse;
 }
 
-extern qboolean G_RagGripSwingPlace(const gentity_t * ent, vec3_t place);
+extern qboolean G_RagGripSwingPlace(const gentity_t* ent, vec3_t place);
 
 static qboolean WP_SaberBodyBoneFrame(gentity_t* victim, vec3_t org_out, vec3_t axis_out[3])
 {
@@ -32828,10 +32828,10 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
 				else
 				{
 					VectorCopy(grip_ent->currentOrigin, grip_ent_org);
-				if (grip_thing)
-				{
-					G_ThingMiddle(grip_ent, grip_ent_org);
-				}
+					if (grip_thing)
+					{
+						G_ThingMiddle(grip_ent, grip_ent_org);
+					}
 				}
 
 				//how far are they
@@ -32926,7 +32926,7 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
 							}
 						}
 					}
-				G_JoltRagLeadSpeed(grip_ent); // (a body the physics holds up: no faster than it can go)
+					G_JoltRagLeadSpeed(grip_ent); // (a body the physics holds up: no faster than it can go)
 					//stop them from thinking
 					grip_ent->client->ps.pm_time = 2000;
 					grip_ent->client->ps.pm_flags |= PMF_TIME_KNOCKBACK;
@@ -33012,11 +33012,11 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
 
 				if (self->client->ps.forcePowerDebounce[FP_GRIP] < level.time)
 				{
-				if (grip_thing)
-				{
-					// (a thing is held, not choked: no damage)
-				}
-				else if (!grip_ent->client
+					if (grip_thing)
+					{
+						// (a thing is held, not choked: no damage)
+					}
+					else if (!grip_ent->client
 						|| grip_ent->client->NPC_class != CLASS_VEHICLE
 						|| grip_ent->m_pVehicle
 						&& grip_ent->m_pVehicle->m_pVehicleInfo
@@ -33111,7 +33111,7 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
 				}
 				else
 				{
-				if (!grip_ent->enemy && !grip_thing)
+					if (!grip_ent->enemy && !grip_thing)
 					{
 						if (grip_ent->client
 							&& grip_ent->client->playerTeam == TEAM_PLAYER

@@ -54,11 +54,14 @@ static std::recursive_mutex s_weMutex;
 ////////////////////////////////////////////////////////////////////////////////////////
 #define GLS_ALPHA				(GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA)
 #define	MAX_WIND_ZONES			10
-#define MAX_WEATHER_ZONES		10
+// (2026-12-20, vjun1 in a mission: the rain fell indoors too) SP's numbers (code/rd-vanilla): 50 zones of
+// 32-unit cells. MP kept 10 of 96: vjun1 has 45 misc_weather_zone volumes, the 35 past the tenth were dropped, and a
+// point in no zone counts as outside - its acid rain fell in every hall of the west half.
+#define MAX_WEATHER_ZONES		50
 #define	MAX_PUFF_SYSTEMS		2
 #define	MAX_PARTICLE_CLOUDS		5
 
-#define POINTCACHE_CELL_SIZE	96.0f
+#define POINTCACHE_CELL_SIZE	32.0f
 
 ////////////////////////////////////////////////////////////////////////////////////////
 // Globals

@@ -1415,7 +1415,6 @@ int G_LimbBodyPointsMP(const gentity_t* ent, vec3_t* out, const int most)
 	return n;
 }
 
-
 // the old code's hooks have given the part a speed (epVelocity: kicked, pushed, let go). qtrue: the body takes it at its
 // next think - a body that flies gets the change of its speed, one that lies is set going.
 qboolean G_LimbBodyGoing(gentity_t* ent)

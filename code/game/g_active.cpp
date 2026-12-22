@@ -2189,7 +2189,7 @@ extern void WP_SabersDamageTrace(gentity_t* ent, qboolean no_effects = qfalse);
 extern void wp_saber_update_old_blade_data(gentity_t* ent);
 void cancel_firing(gentity_t* ent);
 
-extern void G_LimbFeet(const gentity_t * ent); // g_combat.cpp
+extern void G_LimbFeet(const gentity_t* ent); // g_combat.cpp
 
 static void ClientEvents(gentity_t* ent, const int old_event_sequence)
 {
@@ -6357,18 +6357,25 @@ static void G_CheckClientIdleSabers(gentity_t* ent, const usercmd_t* ucmd)
 		}
 		return;
 	}
+	// (2026-12-20) Choosing another weapon ends an idle gesture, like moving or pressing a button does. The gesture
+	// holds the torso (SETANIM_FLAG_HOLD) and PM_WeaponLightsaber starts a weapon change only while torsoAnimTimer
+	// is 0, so after standing still the mouse wheel and the weapon wheel did nothing until the gesture had played
+	// out (measured: 2 to 5 seconds). Player only: an NPC's command weapon is not a choice.
+	const bool wants_other_weapon = !ent->s.number && ucmd->weapon != ent->client->ps.weapon;
 
 	if (!VectorCompare(vec3_origin, ent->client->ps.velocity)
 		|| ucmd->buttons || ucmd->forwardmove || ucmd->rightmove || ucmd->upmove
 		|| !PM_StandingAnim(ent->client->ps.legsAnim)
 		|| ent->enemy
+		|| wants_other_weapon
 		|| ent->client->ps.legsAnimTimer
 		|| ent->client->ps.torsoAnimTimer)
 	{
 		//FIXME: also check for turning?
 		if (!VectorCompare(vec3_origin, ent->client->ps.velocity)
 			|| ucmd->buttons || ucmd->forwardmove || ucmd->rightmove || ucmd->upmove
-			|| ent->enemy)
+			|| ent->enemy
+			|| wants_other_weapon)
 		{
 			//if in an idle, break out
 			switch (ent->client->ps.legsAnim)
@@ -7014,6 +7021,7 @@ static void CommandNPCtoAttack(gentity_t* caller, gentity_t* ourFriend)
 
 	if (caller->s.number == 0)
 	{// caller is the player, so we want to order our friend to attack the enemy we are looking at
+		NPC_FollowerOrdered(ourFriend, tracedEnemy);
 		G_SetEnemy(ourFriend, tracedEnemy);
 	}
 
@@ -9154,10 +9162,10 @@ static void G_NoCrouchTaunt(gentity_t* ent, const usercmd_t* ucmd)
 	next_time = level.time + NOCROUCH_TAUNT_COOLDOWN;
 }
 
-extern qboolean G_JoltRagLeadBox(const gentity_t * ent, vec3_t mins, vec3_t maxs);
-extern qboolean G_JoltRagged(const gentity_t * ent);
-extern qboolean G_JoltRagLed(const gentity_t * ent);
-extern void G_JoltRagBox(gentity_t * ent, qboolean fresh);
+extern qboolean G_JoltRagLeadBox(const gentity_t* ent, vec3_t mins, vec3_t maxs);
+extern qboolean G_JoltRagged(const gentity_t* ent);
+extern qboolean G_JoltRagLed(const gentity_t* ent);
+extern void G_JoltRagBox(gentity_t* ent, qboolean fresh);
 
 static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
 {

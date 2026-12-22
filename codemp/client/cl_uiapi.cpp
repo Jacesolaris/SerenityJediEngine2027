@@ -23,6 +23,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "qcommon/stringed_ingame.h"
 #include "qcommon/timing.h"
 #include "client.h"
+#include "cl_cgameapi.h"
 #include "qcommon/q_padnames.h"
 #include "cl_lan.h"
 #include "botlib/botlib.h"
@@ -1626,6 +1627,7 @@ void CL_BindUI()
 		uii.ext.R_Font_StrLenPixels = re->ext.Font_StrLenPixels;
 		uii.ext.AddCommand = CL_AddUICommand;
 		uii.ext.RemoveCommand = UIVM_Cmd_RemoveCommand;
+		uii.CG_DrawDataPad = CGVM_DrawDataPad;
 
 		const auto GetUIAPI = reinterpret_cast<GetUIAPI_t>(uivm->GetModuleAPI);
 		uiExport_t* ret = GetUIAPI(UI_API_VERSION, &uii);

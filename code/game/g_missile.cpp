@@ -1648,7 +1648,7 @@ static void g_missile_add_alerts(gentity_t* ent)
 	}
 }
 
-extern int WP_SaberBlockCost(gentity_t * defender, const gentity_t * attacker, vec3_t hit_locs);
+extern int WP_SaberBlockCost(gentity_t* defender, const gentity_t* attacker, vec3_t hit_locs);
 
 //------------------------------------------------------
 static void G_MissileImpact(gentity_t* ent, trace_t* trace, const int hit_loc = HL_NONE)

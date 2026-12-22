@@ -176,6 +176,11 @@ qboolean NPC_JumpBackingUp(void);
 #define CHECK_VISRANGE	16
 extern qboolean CanSee(const gentity_t* ent);
 extern qboolean NPC_SeesThroughWalls(const gentity_t* self);
+extern qboolean NPC_FollowerMayFight(const gentity_t* enemy);
+extern qboolean NPC_FollowerHoldsBack(void);
+extern qboolean NPC_FollowerGivesUp(void);
+extern void NPC_FollowerThink(void);
+extern void NPC_FollowerOrdered(const gentity_t* ally, const gentity_t* enemy);
 extern qboolean InFOV(const gentity_t* ent, const gentity_t* from, int hFOV, int vFOV);
 extern qboolean InFOV2(vec3_t origin, const gentity_t* from, int hFOV, int vFOV);
 extern qboolean InFOV3(vec3_t spot, vec3_t from, vec3_t fromAngles, int hFOV, int vFOV);

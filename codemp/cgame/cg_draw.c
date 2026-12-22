@@ -5916,6 +5916,12 @@ static qboolean CG_TeamColorForEnt(const centity_t* cent, vec4_t colour)
 		{
 			c = COLOR_RED; // (as SP's crosshair: "evil player: everyone is red")
 		}
+		else if (CG_MissionSide() != NPCTEAM_PLAYER && (cent->currentState.teamowner == NPCTEAM_PLAYER
+			|| cent->currentState.teamowner == NPCTEAM_ENEMY))
+		{
+			// a mission played as a Sith: the other way round (2026-12-21)
+			c = cent->currentState.teamowner == CG_MissionSide() ? COLOR_GREEN : COLOR_RED;
+		}
 		else switch (cent->currentState.teamowner)
 		{
 		case NPCTEAM_PLAYER:
@@ -7371,11 +7377,18 @@ objective was shown, completed or failed, for 10 s or until the datapad opens (c
 =================
 */
 extern int cg_missionInfoUpdatedTime;
+extern qboolean CG_DatapadTrackPowers(void);
+extern void CG_DatapadClearNews(void);
 
 static void CG_DrawMissionInfoUpdated(void)
 {
 	char text[256] = { 0 };
 
+	// (a new force power too, as in SP; cg_newDraw.c)
+	if (CG_DatapadTrackPowers())
+	{
+		cg_missionInfoUpdatedTime = cg.time ? cg.time : 1;
+	}
 	if (!cg_missionInfoUpdatedTime)
 	{
 		return;
@@ -7383,6 +7396,7 @@ static void CG_DrawMissionInfoUpdated(void)
 	if (cg.time < cg_missionInfoUpdatedTime || cg.time - cg_missionInfoUpdatedTime > 10000)
 	{
 		cg_missionInfoUpdatedTime = 0; // time's up, they didn't read it (or a map restart)
+		CG_DatapadClearNews();
 		return;
 	}
 	if (cg.predictedPlayerState.pm_type == PM_DEAD || cg.predictedPlayerState.pm_type == PM_INTERMISSION)
@@ -8247,7 +8261,7 @@ static qboolean CG_TargetLockNPCEnemy(const centity_t* cent)
 {
 	const int me = cg.snap->ps.clientNum;
 	const int team = cent->currentState.teamowner;
-	const int pl_team = cgs.gametype == GT_SIEGE ? cg.predictedPlayerState.persistant[PERS_TEAM] : NPCTEAM_PLAYER;
+	const int pl_team = cgs.gametype == GT_SIEGE ? cg.predictedPlayerState.persistant[PERS_TEAM] : CG_MissionSide();
 
 	if (cent->currentState.eType != ET_NPC || cent->currentState.owner == me)
 	{
@@ -9018,6 +9032,36 @@ int cg_gunTargetLockEnt = ENTITYNUM_NONE;
 #define GUNLOCK_MAX_TURN	240.0f	// degrees per second
 #define GUNLOCK_DEADZONE	0.3f	// degrees
 
+// (2026-12-21) g_aimConverge (the server's), as SP (cg_draw.cpp, g_weapon.cpp WP_PlayerAimRay): the ray my gun's shot
+// goes along - from my camera through the middle of the screen, as the server rebuilds it (g_weapon.c G_PlayerAimRay).
+// The crosshair marks where it hits, so it stays in the middle. qfalse: not for this gun or view (the old ray).
+static qboolean CG_PlayerAimRay(vec3_t start, vec3_t dir)
+{
+	const playerState_t* ps = &cg.predictedPlayerState;
+	vec3_t eye = { 0 }, view_dir = { 0 };
+
+	if (!g_aimConverge.integer || !cg.snap || in_camera || cg.snap->ps.pm_flags & PMF_FOLLOW
+		|| ps->persistant[PERS_TEAM] == TEAM_SPECTATOR || ps->pm_type == PM_SPECTATOR || ps->stats[STAT_HEALTH] <= 0
+		|| !BG_PlayerAimsGun(ps->weapon) || ps->m_iVehicleNum || ps->emplacedIndex)
+	{
+		return qfalse;
+	}
+	VectorCopy(ps->origin, eye);
+	eye[2] += ps->viewheight;
+	AngleVectors(ps->viewangles, view_dir, NULL, NULL);
+	if (BG_AimRayFromCamera(eye, view_dir, cg.refdef.vieworg, cg.refdef.viewaxis[0], start, dir) == 2)
+	{
+		// that point can sit in a low ceiling or a wall beside me: then from my eyes (as the server)
+		trace_t tr;
+		CG_Trace(&tr, start, vec3_origin, vec3_origin, start, ps->clientNum, MASK_SOLID);
+		if (tr.startsolid || tr.allsolid)
+		{
+			VectorCopy(eye, start);
+		}
+	}
+	return qtrue;
+}
+
 static qboolean CG_GunLockWeapon(const int weapon)
 {
 	switch (weapon)
@@ -9216,8 +9260,13 @@ void CG_GunTargetLock(void)
 	{
 		// from the muzzle (2026-12-17, DH: the lock was off aim): the crosshair (CG_ScanForCrosshairEntity) and the
 		// shots go from the muzzle along the view angles, which sits beside the eyes
-		vec3_t from = { 0 };
-		if (!CG_CalcmuzzlePoint(cg.snap->ps.clientNum, from) || DistanceSquared(from, eye) > 64.0f * 64.0f)
+		vec3_t from = { 0 }, ray_dir = { 0 };
+		if (CG_PlayerAimRay(from, ray_dir))
+		{
+			// g_aimConverge (2026-12-21): the shot goes at what the middle of the screen is on - the camera's ray is
+			// turned onto it (from its point level with me, last frame's camera)
+		}
+		else if (!CG_CalcmuzzlePoint(cg.snap->ps.clientNum, from) || DistanceSquared(from, eye) > 64.0f * 64.0f)
 		{
 			VectorCopy(eye, from);
 		}
@@ -9568,7 +9617,7 @@ static void CG_DrawCrosshair(vec3_t world_point, const int ch_ent_valid)
 					}
 					else
 					{
-						pl_team = NPCTEAM_PLAYER;
+						pl_team = CG_MissionSide();
 					}
 
 					if (crossEnt->currentState.powerups & 1 << PW_CLOAKED)
@@ -10767,7 +10816,7 @@ static void CG_DrawRocketLocking(const int lock_ent_num)
 
 extern void CG_CalcVehMuzzle(Vehicle_t* p_veh, centity_t* ent, int muzzle_num);
 
-extern float CG_WalkerHeadYaw(const centity_t * veh);
+extern float CG_WalkerHeadYaw(const centity_t* veh);
 
 static qboolean CG_CalcVehiclemuzzlePoint(const int entityNum, vec3_t start, vec3_t d_f, vec3_t d_rt, vec3_t d_up)
 {
@@ -10916,6 +10965,12 @@ static void CG_ScanForCrosshairEntity(void)
 		{
 			// Locked into our e-web, calc the muzzle from it.
 			CG_CalcEWebmuzzlePoint(&cg_entities[cg.snap->ps.emplacedIndex], start, d_f, d_rt, d_up);
+		}
+		else if (CG_PlayerAimRay(start, d_f))
+		{
+			// g_aimConverge (2026-12-21): the shot goes at what the middle of the screen is on, so the crosshair marks
+			// that point (before: where a shot from the muzzle along the view angles would land, while the server aimed
+			// along the line from the eyes)
 		}
 		else
 		{
@@ -13470,7 +13525,8 @@ static qboolean CG_DynamicHudEnemyNear(void)
 					continue;
 				}
 			}
-			else if (es->teamowner != NPCTEAM_ENEMY && es->teamowner != NPCTEAM_SOLO)
+			else if (es->teamowner != (CG_MissionSide() == NPCTEAM_ENEMY ? NPCTEAM_PLAYER : NPCTEAM_ENEMY)
+				&& es->teamowner != NPCTEAM_SOLO)
 			{
 				continue;
 			}

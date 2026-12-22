@@ -61,7 +61,8 @@ const char* bgToggleableSurfaces[BG_NUM_TOGGLEABLE_SURFACES] =
 	"torso_tube6",
 	"r_arm", //10
 	"l_arm",
-	"torso_shield",
+	"torso_shield_off", // (2026-12-20) Galak's shield bubble under the galak_mech model's own name (was "torso_shield",
+	// a surface the model does not have: the bubble never switched in MP)
 	"torso_galaktorso",
 	"torso_collar",
 	"r_wing1", //15
@@ -71,7 +72,7 @@ const char* bgToggleableSurfaces[BG_NUM_TOGGLEABLE_SURFACES] =
 	"r_gear",
 	"l_gear", //20
 	"nose",
-	"blah4",
+	"torso_antenna", // (2026-12-20, was the spare "blah4") Galak's shield generator, gone once it is shot off as in SP
 	"blah5",
 	"l_hand",
 	"r_hand", //25
@@ -2243,17 +2244,17 @@ NOTENOTE This weapon is not yet complete.  Don't place it.
 //
 
 /*QUAKED ammo_force (.3 .3 1) (-16 -16 -16) (16 16 16) suspended
-Don't place this
+SP's force crystal (ext_data/items.dat): a shadowtrooper drops it (g_combat.c G_DropForceCrystal)
 */
 {
 	"ammo_force",
-	"sound/player/pickupenergy.wav",
+	"sound/player/enlightenment.wav",
 	{
-		"models/items/energy_cell.md3",
+		"models/items/forcegem.md3",
 		0, 0, 0
 	},
 	/* view */ NULL,
-	/* icon */ "gfx/hud/w_icon_blaster",
+	/* icon */ "gfx/hud/forcegem_icon2",
 	/* pickup */ //	"Force??",
 	100,
 	IT_AMMO,
@@ -3014,6 +3015,14 @@ qboolean BG_CanItemBeGrabbed(const int gametype, const entityState_t* ent, const
 	if (!ps)
 	{
 		return qfalse; // safety
+	}
+
+	// (2026-12-22) SP's force crystal (ammo_force): for whoever has the Force and has used some of it - with a saber too
+	// (below, a saber user takes no ammo outside the missions). forcePowerMax is not sent to the clients: 100 there
+	if (item->giType == IT_AMMO && item->giTag == AMMO_FORCE)
+	{
+		return !ps->duelInProgress && ps->fd.forcePowersKnown
+			&& ps->fd.forcePower < (ps->fd.forcePowerMax > 0 ? ps->fd.forcePowerMax : ammoData[AMMO_FORCE].max) ? qtrue : qfalse;
 	}
 
 	/*
@@ -4425,7 +4434,7 @@ int BG_ModelCache(const char* modelName, const char* skin_name)
 //#define MAX_POOL_SIZE 20971520   // 20 MB
 #elif defined(_CGAME)
 	// Client game: less needed, but still safe
-#define MAX_POOL_SIZE   8388608    // 8 MB (SJE: was 2.5 MB; MAX_ANIM_FILES 64 animation sets of about 32 KB each plus their event strings)
+#define MAX_POOL_SIZE   12582912   // 12 MB (SJE 2026-12-22: was 8 MB; MAX_ANIM_FILES 64 animation sets of about 32 KB each plus their event strings, the Master's copied per model: BG_CopyAnimEvents)
 #elif defined(UI_BUILD)
 	// UI: only G2 menu models + small allocations
 #define MAX_POOL_SIZE   4194304    // 4 MB (SJE 2026-12-02: was 1 MB; the merged _humanoid has 3042 animations, each UI animation set is about 27 KB)
@@ -4757,4 +4766,89 @@ char* G_NewString(const char* string)
 	}
 
 	return newb;
+}
+
+// (2026-12-21) g_aimConverge (as SP g_weapon.cpp WP_PlayerAimsGun): the guns whose shots go from the muzzle at what is in
+// the middle of the player's screen. Not thrown or placed things, not the melee weapons, and not the turrets and
+// vehicle guns, which keep their own aim.
+qboolean BG_PlayerAimsGun(const int weapon)
+{
+	switch (weapon)
+	{
+	case WP_NONE:
+	case WP_STUN_BATON:
+	case WP_MELEE:
+	case WP_SABER:
+	case WP_THERMAL:
+	case WP_TRIP_MINE:
+	case WP_DET_PACK:
+	case WP_TUSKEN_STAFF:
+	case WP_EMPLACED_GUN:
+	case WP_TURRET:
+	case WP_ATST_MAIN:
+	case WP_ATST_SIDE:
+		return qfalse;
+	default:
+		return weapon > WP_NONE && weapon < WP_NUM_WEAPONS ? qtrue : qfalse;
+	}
+}
+
+// The aiming camera's sideways offset (viewaxis[1] points left, so negative = over the right shoulder): shoulder
+// (cg_aimShoulder) x AIM_CAMERA_SHOULDER, scaled by the player's size (bbox half width against a normal 15, stand
+// height against 40, model scale) so a big model gets a bigger shift. shoulder 0 = the old centred camera (normal).
+float BG_AimShoulderOffset(const float normal, const float shoulder, const float half_width, const int standheight,
+	const int model_scale)
+{
+	float scale = (half_width > 0.0f ? half_width : 15.0f) / 15.0f;
+
+	if (standheight > 0 && standheight / (float)DEFAULT_MAXS_2 > scale)
+	{
+		scale = standheight / (float)DEFAULT_MAXS_2;
+	}
+	if (model_scale > 0 && model_scale / 100.0f > scale)
+	{
+		scale = model_scale / 100.0f;
+	}
+	if (scale < 0.5f)
+	{
+		scale = 0.5f;
+	}
+	else if (scale > 3.0f)
+	{
+		scale = 3.0f;
+	}
+	if (shoulder <= 0.0f)
+	{
+		return normal;
+	}
+	return normal - AIM_CAMERA_SHOULDER * shoulder * scale;
+}
+
+// The ray a player's gun aims along (as SP WP_PlayerAimRay): his camera's, when it is his own view - within 15 degrees
+// of where he looks and no further than 400 units from his eyes - starting level with him (a third person camera is
+// behind him, and what stands between it and him is not his target); otherwise from his eyes along his view.
+// Returns 0 (eyes), 1 (from the camera) or 2 (from the point level with him: the caller checks it for solid).
+int BG_AimRayFromCamera(const vec3_t eye, const vec3_t view_dir, const vec3_t cam_org, const vec3_t cam_fwd,
+	vec3_t start, vec3_t dir)
+{
+	vec3_t to_eye = { 0 };
+	float level_with;
+
+	VectorCopy(eye, start);
+	VectorCopy(view_dir, dir);
+	if (VectorLengthSquared(cam_fwd) < 0.5f || DotProduct(cam_fwd, view_dir) <= 0.966f
+		|| DistanceSquared(cam_org, eye) >= 400.0f * 400.0f)
+	{
+		return 0;
+	}
+	VectorCopy(cam_fwd, dir);
+	VectorSubtract(eye, cam_org, to_eye);
+	level_with = DotProduct(to_eye, dir);
+	if (level_with <= 0.0f)
+	{
+		VectorCopy(cam_org, start);
+		return 1;
+	}
+	VectorMA(cam_org, level_with, dir, start);
+	return 2;
 }

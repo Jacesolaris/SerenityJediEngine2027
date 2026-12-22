@@ -3230,7 +3230,6 @@ extern void NPC_PrecacheAnimationCFG(const char* NPC_type);
 
 void SP_misc_atst_drivable(gentity_t* ent)
 {
-
 	ent->s.modelindex = G_ModelIndex("models/players/atst/model.glm");
 	ent->playerModel = gi.G2API_InitGhoul2Model(ent->ghoul2, "models/players/atst/model.glm", ent->s.modelindex,
 		NULL_HANDLE, NULL_HANDLE, 0, 0);

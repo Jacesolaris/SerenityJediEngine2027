@@ -2581,6 +2581,10 @@ static void WP_GraspChokeAnim(gentity_t* ent, const int parts)
 	{
 		G_SetAnim(ent, NULL, parts, BOTH_CHOKE4, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD | SETANIM_FLAG_RESTART, 0);
 	}
+	// (2026-12-20) the cgame took this anim for grip's and drew grip's choke effects on him; he is grasped until the anim
+	// ends (it plays on a while after he is let go)
+	const int left = torso ? ent->client->ps.torsoTimer : ent->client->ps.legsTimer;
+	ent->client->ps.powerups[PW_GRASPED] = level.time + (left > 300 ? left : 300);
 }
 
 // every frame of the grip / grasp: hold the arc victims up (grasp: choking)
@@ -5714,7 +5718,7 @@ static void WP_AddAsMindtricked(forcedata_t* fd, const int entNum)
 extern qboolean G_IsMission(void);
 
 // the NPC team a mind trick reads its user as (2026-11-19): an NPC's own; in a mission a player is SP's player
-// (NPCTEAM_PLAYER): his session team is free (0), so every NPC, his allies too, counted as an enemy and a charmed one
+// (NPCTEAM_PLAYER, or the side the map's scripts put him on: G_MissionSideTeam): his session team is free (0), so every NPC, his allies too, counted as an enemy and a charmed one
 // turned neutral; in the team modes red stands for the Imperials (NPCTEAM_ENEMY) and blue for the Rebels
 // (NPCTEAM_PLAYER), as the level 3 turn below has them; in the other modes free, as before
 static int WP_MindTrickUserTeam(const gentity_t* self)
@@ -5725,7 +5729,7 @@ static int WP_MindTrickUserTeam(const gentity_t* self)
 	}
 	if (G_IsMission())
 	{
-		return NPCTEAM_PLAYER;
+		return G_MissionSideTeam();
 	}
 	return self->client->sess.sessionTeam;
 }
@@ -5849,8 +5853,8 @@ static qboolean ForceTelepathyCheckDirectNPCTarget(gentity_t* self, trace_t* tr,
 							if (G_IsMission())
 							{
 								//a mission's player: on his side, as SP (2026-11-19)
-								newPlayerTeam = NPCTEAM_PLAYER;
-								newEnemyTeam = NPCTEAM_ENEMY;
+								newPlayerTeam = G_MissionSideTeam();
+								newEnemyTeam = G_MissionSideEnemy();
 							}
 							else if (self->client->sess.sessionTeam == TEAM_BLUE)
 							{
@@ -9504,6 +9508,25 @@ qboolean G_IsForceProjection(const gentity_t* ent)
 		? qtrue : qfalse;
 }
 
+// (2026-12-20) Whose side a copy is on. In a mission (GT_SINGLE_PLAYER) it is on the players' side, as SP's copy is on
+// the player's team (code/game NPC_utils.c G_ValidEnemy): it fights the map's enemies and rampaging creatures and
+// leaves the other players, their allies (Jan, Chewbacca ...) and the neutrals alone. As a team of its own it went
+// for the allies too, and it stood over every kill with its saber off (the Jedi AI's gloat, not for the players'
+// team). Everywhere else it is a team of its own that fights anyone but its caster and (team games) his team mates.
+static void SJE_ProjectionSide(gentity_t* copy)
+{
+	if (level.gametype == GT_SINGLE_PLAYER)
+	{
+		copy->client->playerTeam = copy->s.teamowner = G_MissionSideTeam();
+		copy->client->enemyTeam = G_MissionSideEnemy();
+	}
+	else
+	{
+		copy->client->playerTeam = copy->s.teamowner = NPCTEAM_SOLO;
+		copy->client->enemyTeam = NPCTEAM_FREE;
+	}
+}
+
 // the copy is gone: killed and disintegrated (as the charged disruptor shot), no corpse left standing
 static void SJE_ProjectionVanish(gentity_t* copy)
 {
@@ -9547,12 +9570,33 @@ static qboolean SJE_ProjectionThink(gentity_t* copy)
 	copy->s.NPC_class = CLASS_PROJECTION; // the cgame draws its caster's blade colours (SJE_SpawnProjection)
 	copy->s.otherentityNum2 = caster->s.number;
 	copy->client->leader = caster;
-	copy->client->playerTeam = copy->s.teamowner = NPCTEAM_SOLO;
-	copy->client->enemyTeam = NPCTEAM_FREE;
+	SJE_ProjectionSide(copy);
+
+	// (2026-12-22, Jace: "the projected copy of the player is not attacking") it fights on its own. On the players' side in
+	// a mission NPC_Begin made it an ally who follows his leader: he leaves the enemies to the player and only joins in
+	// after up to 5 s (NPC_senses.c, G_CheckSaberAllyAttackDelay) - half its life or all of it
+	if (copy->NPC->behaviorState == BS_FOLLOW_LEADER || copy->NPC->defaultBehavior == BS_FOLLOW_LEADER
+		|| copy->NPC->behaviorState == BS_STAND_GUARD) // (g_noAutoFollow 1)
+	{
+		copy->NPC->defaultBehavior = copy->NPC->behaviorState = BS_DEFAULT;
+		copy->NPC->tempBehavior = BS_DEFAULT;
+		if (copy->NPC->goalEntity == caster)
+		{
+			copy->NPC->goalEntity = NULL; // it was on its way back to him
+		}
+	}
+	copy->NPC->scriptFlags |= SCF_CHASE_ENEMIES | SCF_LOOK_FOR_ENEMIES;
+	if (copy->enemy && copy->enemy->client && copy->enemy->s.eFlags & EF_NODRAW)
+	{
+		G_ClearEnemy(copy); // (a script keeps him hidden until his scene)
+	}
 
 	// never goes for its caster or (team games) his team mates, whatever made it angry (a hit, a sound)
+	// (2026-12-20) nor, in a mission, for anyone on the players' side (a stray shot of an ally made him its enemy)
 	if (copy->enemy && copy->enemy->client && (copy->enemy == caster
-		|| level.gametype >= GT_TEAM && copy->enemy->s.number < MAX_CLIENTS && OnSameTeam(caster, copy->enemy)))
+		|| level.gametype >= GT_TEAM && copy->enemy->s.number < MAX_CLIENTS && OnSameTeam(caster, copy->enemy)
+		|| level.gametype == GT_SINGLE_PLAYER && (copy->enemy->s.number < MAX_CLIENTS
+			|| (int)copy->enemy->client->playerTeam == G_MissionSideTeam())))
 	{
 		G_ClearEnemy(copy);
 	}
@@ -9681,8 +9725,7 @@ static void SJE_SpawnProjection(gentity_t* self)
 
 	copy->parent = self;
 	copy->client->leader = self;
-	copy->client->playerTeam = copy->s.teamowner = NPCTEAM_SOLO;
-	copy->client->enemyTeam = NPCTEAM_FREE;
+	SJE_ProjectionSide(copy);
 
 	// his sabers and saber skill
 	for (int s = 0; s < MAX_SABERS; s++)
@@ -10100,15 +10143,15 @@ static void SJE_MindPower(gentity_t* self, const forcePowers_t fp)
 			return;
 		}
 		if (fp == FP_INSANITY && lvl == FORCE_LEVEL_3 && !target->NPC->charmedTime
-			&& target->client->playerTeam != NPCTEAM_PLAYER)
+			&& (int)target->client->playerTeam != G_MissionSideTeam())
 		{
 			// dark charm: fights on the caster's side for a while (as mind trick's charm; G_CheckCharmed reverts it)
 			target->genericValue1 = target->client->playerTeam;
 			target->genericValue2 = target->client->enemyTeam;
 			target->genericValue3 = target->s.teamowner;
-			target->client->playerTeam = NPCTEAM_PLAYER;
-			target->client->enemyTeam = NPCTEAM_ENEMY;
-			target->s.teamowner = NPCTEAM_PLAYER;
+			target->client->playerTeam = G_MissionSideTeam(); // (NPCTEAM_PLAYER outside the missions)
+			target->client->enemyTeam = G_MissionSideEnemy();
+			target->s.teamowner = G_MissionSideTeam();
 			target->NPC->charmedTime = level.time + sjeMindTime[lvl];
 			G_ClearEnemy(target);
 			return;
@@ -11010,7 +11053,6 @@ static void DoGripAction(gentity_t* self, const forcePowers_t forcePower)
 		DoGripThingMP(self, gripEnt, forcePower);
 		return;
 	}
-
 
 	if (self->client->gripTargetSpawn && gripEnt->inuse && gripEnt->client
 		&& gripEnt->client->ps.persistant[PERS_SPAWN_COUNT] + 1 != self->client->gripTargetSpawn)

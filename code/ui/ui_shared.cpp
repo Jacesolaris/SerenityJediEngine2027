@@ -2584,7 +2584,7 @@ static qboolean Script_Transition3(itemDef_t* item, const char** args)
 }
 #endif
 
-extern void Item_RunScript(itemDef_t * item_item, const char* s); //from ui_shared;
+extern void Item_RunScript(itemDef_t* item_item, const char* s); //from ui_shared;
 
 //only works on some feeders
 static int GetCurrentFeederIndex(itemDef_t* item)

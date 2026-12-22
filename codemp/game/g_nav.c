@@ -189,6 +189,15 @@ qboolean NAV_HitNavGoal(vec3_t point, vec3_t mins, vec3_t maxs, vec3_t dest, int
 	if (radius & NAVGOAL_USE_RADIUS)
 	{
 		radius &= ~NAVGOAL_USE_RADIUS;
+		// (2026-12-22) as SP (STEER::Reached): he is there too when the goal is inside his box. A goal with a small radius
+		// (yavin_swamp's kyle_run_here: 2) was run past between two thinks - a running NPC does 10 units or more in one -
+		// and the script waited forever (Kyle ran off the ledge, the intro never ended)
+		if (dest[0] > point[0] + mins[0] && dest[0] < point[0] + maxs[0]
+			&& dest[1] > point[1] + mins[1] && dest[1] < point[1] + maxs[1]
+			&& dest[2] > point[2] + mins[2] && dest[2] < point[2] + maxs[2])
+		{
+			return qtrue;
+		}
 		//NOTE:  This needs to do a DistanceSquared on navgoals that had
 		//			a radius manually set! We can't do the smaller navgoals against
 		//			walls to get around this because player-sized traces to them

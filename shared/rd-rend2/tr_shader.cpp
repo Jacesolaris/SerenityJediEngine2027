@@ -1902,7 +1902,7 @@ static qboolean ParseStage(shaderStage_t* stage, const char** text)
 			else if (!Q_stricmp(token, "const"))
 			{
 				token = COM_ParseExt(text, qfalse);
-				stage->constantColor[3] = atof(token);
+				stage->constantColor[3] = Com_Clamp(0.0f, 1.0f, atof(token)); // (2026-12-20, SomaZ 40a7b96) saturate alphaGen const
 				stage->alphaGen = AGEN_CONST;
 			}
 			else if (!Q_stricmp(token, "identity"))
@@ -3737,9 +3737,20 @@ static void FixRenderCommandList(const int newShader) {
 
 		if (cmdList) {
 			const void* curCmd = cmdList->cmds;
+			// (2026-12-20) Only the commands of the list that is being built count, and they end at cmdList->used.
+			// The end mark is written when a list is sent (R_IssueRenderCommands); behind "used" lie leftovers of
+			// older lists. rend2 sends the scene at the end of RE_RenderScene, so while the HUD and the menus draw,
+			// this walk ran on into those leftovers on every shader registered in a running frame (measured: 400 of
+			// 400 calls) and read them as commands. One that reads as RC_DRAW_SURFS gives a wild drawSurfs pointer:
+			// client crash of 2026-12-20 (menu paint -> RE_RegisterShaderNoMip -> ... -> here).
+			const byte* const listEnd = cmdList->cmds + cmdList->used;
 
 			while (1) {
 				curCmd = PADP(curCmd, sizeof(void*));
+
+				if ((const byte*)curCmd >= listEnd) {
+					return;
+				}
 
 				switch (*(const int*)curCmd) {
 				case RC_SET_COLOR:

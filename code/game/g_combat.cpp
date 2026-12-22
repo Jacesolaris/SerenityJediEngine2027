@@ -3101,7 +3101,7 @@ static void G_RemoveWeaponsWithLimbs(gentity_t* ent, gentity_t* limb, const int 
 	}
 }
 
-extern qboolean G_RagGripSwingPlace(const gentity_t * ent, vec3_t place); // g_main.cpp
+extern qboolean G_RagGripSwingPlace(const gentity_t* ent, vec3_t place); // g_main.cpp
 
 // DH 2026-12-02: a held body that swings is drawn where its ragdoll was put, not where its entity is (g_main.cpp,
 // G_RagGripSwing) - in a swing up to a trunk's length or two from it -, and the game hits and cuts it where the entity

@@ -601,6 +601,289 @@ visibility_t NPC_CheckVisibility(const gentity_t* ent, const int flags)
 
 	return VIS_SHOOT;
 }
+
+// ---------------------------------------------------------------------------------------------
+// A saber ally that follows a player (BS_FOLLOW_LEADER) (2026-12-21). While he has an enemy he does not follow
+// (NPC_BSFollowLeader_AttackEnemy: BS_HUNT_AND_KILL), and a saber user has no distance limit: he took enemies through
+// walls (Force Sight 3) or the player's far ones, stood still for up to 5 s for each of them (allyJediDelay) and then
+// ran there, or stayed swinging at a ray shield they stood behind, while the player went on alone. So he
+//  - only takes an enemy near the player or himself, whom he sees or who is close by (NPC_FollowerMayFight)
+//  - goes on following while he still leaves the enemy to the player (NPC_FollowerHoldsBack)
+//  - lets go of an enemy who is out of that range or whom he can't get at, and of one with whom nothing happens
+//    while the player goes on (he stood before unarmed console droids for a long time) (NPC_FollowerGivesUp)
+//  - leaves enemies alone whom a script still keeps hidden
+// The player's order to attack somebody (use button) counts at any range as long as he gets somewhere with it
+// (NPC_FollowerOrdered). And when he can't get to the player (a door shut between them) he fights whom he sees, as
+// before (NPC_FollowerThink).
+// Not for an enemy a script locked him on, an ally order (another behaviour state) or an ally with a gun.
+// ---------------------------------------------------------------------------------------------
+#define FOLLOWER_REACH	256.0f	// an enemy this close to him is always his business
+#define FOLLOWER_NEAR	512.0f	// this close to him or to the player: he need not see him
+#define FOLLOWER_LEASH	1024.0f	// farther than this from the player: not his business
+#define FOLLOWER_SKIP	60000	// ms he leaves an enemy alone whom he could not get at
+#define FOLLOWER_ORDER	30000	// ms the player's order counts
+
+typedef struct followerFight_s
+{
+	int enemy; // entity number the values below are for
+	int thinkTime; // last NPC_FollowerGivesUp
+	int seenTime; // last time he saw him
+	int closerTime; // last time he had a free way to him, got closer or hurt him
+	int movedTime; // last time he got anywhere
+	int effectTime; // last time he hurt him or came nearer
+	int enemyHealth;
+	float closest;
+	float effectDist;
+	vec3_t spot;
+	int blocker; // brush entity he could not get past (a ray shield), 0 = none
+	int blockerTime; // when that was
+	int skipEnemy; // enemy he could not get at: only again with a free way to him, until skipTime
+	int skipTime;
+	int ordered; // enemy the player sent him after, until orderedTime
+	int orderedTime;
+	int followThink; // last NPC_FollowerThink
+	int followTime; // last time he got on while following, or was near the player
+	vec3_t followSpot;
+} followerFight_t;
+
+static followerFight_t follower_fights[MAX_GENTITIES];
+extern qboolean G_ControlledByPlayer(const gentity_t* self);
+
+static qboolean NPC_FollowsPlayer(void)
+{
+	const gentity_t* self = NPCS.NPC;
+	const gentity_t* leader = self->client ? self->client->leader : NULL;
+
+	if (!leader || !leader->client || leader->health <= 0 || self->client->ps.weapon != WP_SABER
+		|| NPCS.NPCInfo->behaviorState != BS_FOLLOW_LEADER)
+	{
+		return qfalse;
+	}
+	if (self->SHR_svFlags & SVF_LOCKEDENEMY)
+	{
+		return qfalse; // a script's enemy
+	}
+#ifndef SP_GAME
+	if (NPCS.NPCInfo->aiFlags2 & NPCAI2_LOCKEDENEMY)
+	{
+		return qfalse;
+	}
+#endif
+	return leader->s.number < MAX_CLIENTS || G_ControlledByPlayer(leader) ? qtrue : qfalse;
+}
+
+// What stands between him and that enemy: an entity number (ENTITYNUM_WORLD = the map), ENTITYNUM_NONE = nothing.
+// People don't count: with the player in between it is still the ray shield behind him that he can't get past.
+static int NPC_FollowerWayBlockedBy(const gentity_t* enemy)
+{
+	const gentity_t* self = NPCS.NPC;
+	trace_t tr = { qfalse };
+	vec3_t mins = { 0 };
+
+	VectorCopy(self->SHR_mins, mins);
+	mins[2] += 18.0f; // a step is no obstacle
+	SHR_Trace(&tr, self->SHR_currentOrigin, mins, self->SHR_maxs, enemy->SHR_currentOrigin, self->s.number,
+		self->clipmask & ~CONTENTS_BODY);
+	if (tr.startsolid || tr.fraction >= 1.0f || tr.entityNum == enemy->s.number)
+	{
+		return ENTITYNUM_NONE;
+	}
+	return tr.entityNum;
+}
+
+// (the times are checked both ways: level.time starts again on a new map)
+static qboolean NPC_FollowerHasOrder(const followerFight_t* fight, const gentity_t* enemy)
+{
+	return fight->ordered == enemy->s.number && fight->orderedTime > level.time
+		&& fight->orderedTime - level.time <= FOLLOWER_ORDER ? qtrue : qfalse;
+}
+
+// The player is far off and he can't get to him
+static qboolean NPC_FollowerLeftBehind(const followerFight_t* fight)
+{
+	return level.time - fight->followTime > 3000 ? qtrue : qfalse;
+}
+
+// Once per think while he follows
+void NPC_FollowerThink(void)
+{
+	const gentity_t* self = NPCS.NPC;
+
+	if (!NPC_FollowsPlayer())
+	{
+		return;
+	}
+	followerFight_t* fight = &follower_fights[self->s.number];
+
+	if (level.time < fight->followThink || level.time - fight->followThink > 500 // a new map; back from a fight
+		|| Distance(self->SHR_currentOrigin, fight->followSpot) > 96.0f
+		|| Distance(self->SHR_currentOrigin, self->client->leader->SHR_currentOrigin) <= FOLLOWER_NEAR)
+	{
+		fight->followTime = level.time;
+		VectorCopy(self->SHR_currentOrigin, fight->followSpot);
+	}
+	fight->followThink = level.time;
+}
+
+void NPC_FollowerOrdered(const gentity_t* ally, const gentity_t* enemy)
+{
+	followerFight_t* fight = &follower_fights[ally->s.number];
+
+	memset(fight, 0, sizeof * fight); // he tries again, also what he gave up before
+	fight->enemy = ENTITYNUM_NONE;
+	fight->followTime = level.time;
+	fight->ordered = enemy->s.number;
+	fight->orderedTime = level.time + FOLLOWER_ORDER;
+}
+
+qboolean NPC_FollowerMayFight(const gentity_t* enemy)
+{
+	if (!enemy || !enemy->client || !NPC_FollowsPlayer())
+	{
+		return qtrue;
+	}
+	if (enemy->s.eFlags & EF_NODRAW)
+	{
+		return qfalse; // a script keeps him hidden until his scene
+	}
+	const followerFight_t* fight = &follower_fights[NPCS.NPC->s.number];
+	const float dist = Distance(enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin);
+	const float leader_dist = Distance(enemy->SHR_currentOrigin, NPCS.NPC->client->leader->SHR_currentOrigin);
+	const qboolean ordered = NPC_FollowerHasOrder(fight, enemy);
+	const qboolean behind = NPC_FollowerLeftBehind(fight);
+	const qboolean blocker = fight->blocker && level.time >= fight->blockerTime ? qtrue : qfalse;
+	const qboolean skip = enemy->s.number == fight->skipEnemy && fight->skipTime > level.time
+		&& fight->skipTime - level.time <= FOLLOWER_SKIP ? qtrue : qfalse;
+
+	if ((dist > FOLLOWER_REACH || skip) && leader_dist > FOLLOWER_LEASH && !ordered && !behind)
+	{
+		return qfalse;
+	}
+	if (blocker || skip)
+	{
+		const int way = NPC_FollowerWayBlockedBy(enemy);
+
+		if (way != ENTITYNUM_NONE && (skip || way == fight->blocker))
+		{
+			return qfalse; // he was there already
+		}
+	}
+	if (ordered)
+	{
+		return qtrue;
+	}
+	return dist <= FOLLOWER_NEAR || leader_dist <= FOLLOWER_NEAR || CanSee(enemy) ? qtrue : qfalse;
+}
+
+qboolean NPC_FollowerHoldsBack(void)
+{
+	if (!NPCS.NPC->enemy || TIMER_Done(NPCS.NPC, "allyJediDelay") || !NPC_FollowsPlayer())
+	{
+		return qfalse;
+	}
+	if (NPCS.NPC->painDebounceTime > level.time || NPCS.NPC->client->ps.saberBlocked != BLOCKED_NONE
+		|| Distance(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin) <= FOLLOWER_REACH)
+	{
+		// the enemy is upon him: no more waiting
+		TIMER_Set(NPCS.NPC, "allyJediDelay", -level.time);
+		return qfalse;
+	}
+	return qtrue;
+}
+
+// Once per think while he is after an enemy
+qboolean NPC_FollowerGivesUp(void)
+{
+	const gentity_t* self = NPCS.NPC;
+	const gentity_t* enemy = self->enemy;
+
+	if (!enemy || !enemy->client || !NPC_FollowsPlayer())
+	{
+		return qfalse;
+	}
+	if (enemy->s.eFlags & EF_NODRAW)
+	{
+		return qtrue;
+	}
+	followerFight_t* fight = &follower_fights[self->s.number];
+	const float dist = Distance(enemy->SHR_currentOrigin, self->SHR_currentOrigin);
+	const float leader_dist = Distance(enemy->SHR_currentOrigin, self->client->leader->SHR_currentOrigin);
+	const int way = NPC_FollowerWayBlockedBy(enemy);
+
+	if (fight->enemy != enemy->s.number || level.time < fight->thinkTime || level.time - fight->thinkTime > 1000)
+	{
+		if (leader_dist > FOLLOWER_LEASH && NPC_FollowerLeftBehind(fight))
+		{
+			fight->ordered = enemy->s.number; // this one he may finish
+			fight->orderedTime = level.time + FOLLOWER_ORDER;
+		}
+		// a new one, or he was not after him for a while
+		fight->enemy = enemy->s.number;
+		fight->seenTime = fight->closerTime = fight->movedTime = fight->effectTime = level.time;
+		fight->effectDist = dist;
+		fight->enemyHealth = enemy->health;
+		fight->closest = dist;
+		VectorCopy(self->SHR_currentOrigin, fight->spot);
+	}
+	fight->thinkTime = level.time;
+	if (enemy->health < fight->enemyHealth || dist < fight->effectDist - 32.0f)
+	{
+		fight->effectTime = level.time;
+		fight->effectDist = dist;
+	}
+	if (CanSee(enemy))
+	{
+		fight->seenTime = level.time;
+	}
+	if (way == ENTITYNUM_NONE || dist < fight->closest - 32.0f || enemy->health < fight->enemyHealth)
+	{
+		fight->closerTime = level.time;
+		fight->closest = dist;
+	}
+	fight->enemyHealth = enemy->health;
+	const qboolean ordered = NPC_FollowerHasOrder(fight, enemy);
+	if (Distance(self->SHR_currentOrigin, fight->spot) > 96.0f)
+	{
+		fight->movedTime = level.time;
+		VectorCopy(self->SHR_currentOrigin, fight->spot);
+	}
+
+	if (self->client->ps.saberInFlight || self->client->ps.saberLockTime > level.time
+		|| self->client->ps.groundEntityNum == ENTITYNUM_NONE)
+	{
+		return qfalse; // not in the middle of that
+	}
+	if (dist > FOLLOWER_REACH && leader_dist > FOLLOWER_LEASH + 256.0f && !ordered)
+	{
+		return qtrue; // the player has left him behind
+	}
+	if (level.time - fight->effectTime > (ordered ? 8000 : 4000) && leader_dist > FOLLOWER_LEASH)
+	{
+		// the player goes on alone and nothing comes of this one
+		fight->ordered = ENTITYNUM_NONE;
+		fight->skipEnemy = enemy->s.number;
+		fight->skipTime = level.time + FOLLOWER_SKIP;
+		return qtrue;
+	}
+	if (level.time - fight->seenTime > 3000 && dist > FOLLOWER_NEAR && leader_dist > FOLLOWER_NEAR && !ordered)
+	{
+		return qtrue;
+	}
+	// no free way and not getting closer: 3 s at an obstacle he can't get past, 8 s if he is on his way around
+	if (level.time - fight->closerTime > (way < ENTITYNUM_WORLD || level.time - fight->movedTime > 2000 ? 3000 : 8000))
+	{
+		if (way < ENTITYNUM_WORLD)
+		{
+			fight->blocker = way;
+			fight->blockerTime = level.time;
+		}
+		fight->skipEnemy = enemy->s.number;
+		fight->skipTime = level.time + FOLLOWER_SKIP;
+		return qtrue;
+	}
+	return qfalse;
+}
+
 #ifdef SP_GAME
 
 /*

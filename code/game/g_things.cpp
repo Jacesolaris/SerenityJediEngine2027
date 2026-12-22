@@ -1138,7 +1138,7 @@ qboolean G_ThingHold(gentity_t* ent, const gentity_t* holder, const vec3_t to)
 	return qtrue;
 }
 
-extern qboolean G_ControlledByPlayer(const gentity_t * self);
+extern qboolean G_ControlledByPlayer(const gentity_t* self);
 
 // Things are for the player's hand (and for whom he leads): a Jedi the game plays grips his enemy, and when he cannot
 // reach him he does not pick up a crate instead.
@@ -1434,8 +1434,8 @@ static qboolean Jolt_KnockAsRag(const gentity_t* e)
 	return level.time >= off || off - level.time > THING_KNOCK_OFF_TIME ? qtrue : qfalse; // (a time of an earlier map)
 }
 
-extern qboolean G_RagDoll(gentity_t * ent, vec3_t forcedAngles);
-extern qboolean G_JoltRagged(const gentity_t * ent);
+extern qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles);
+extern qboolean G_JoltRagged(const gentity_t* ent);
 
 // he becomes a ragdoll of the physics now - before the next step, which the thing that knocks him then makes with his limbs
 static qboolean Jolt_RagNow(gentity_t* other)
@@ -1445,7 +1445,7 @@ static qboolean Jolt_RagNow(gentity_t* other)
 	return G_JoltRagged(other);
 }
 
-extern qboolean G_RagFalling(const gentity_t * ent);
+extern qboolean G_RagFalling(const gentity_t* ent);
 
 // is 'e' something a crate meets (and that the physics does not move)?
 static qboolean Jolt_Obstacle(const gentity_t* e)
@@ -1621,8 +1621,8 @@ static gentity_t* Thing_Blamed(const gentity_t* ent, const thing_t* t, gentity_t
 	return other;
 }
 
-extern qboolean G_RagFallStart(gentity_t * ent);
-extern void G_JoltRagStruck(const gentity_t * ent);
+extern qboolean G_RagFallStart(gentity_t* ent);
+extern void G_JoltRagStruck(const gentity_t* ent);
 
 static qboolean Jolt_KnockDown(const gentity_t* ent, const thing_t* t, gentity_t* other, const float speed,
 	const vec3_t normal_to_other, const qboolean resting = qfalse)
@@ -1712,7 +1712,7 @@ static qboolean Jolt_KnockDown(const gentity_t* ent, const thing_t* t, gentity_t
 	return qtrue;
 }
 
-extern qboolean PM_InKnockDown(const playerState_t * ps);
+extern qboolean PM_InKnockDown(const playerState_t* ps);
 
 // A heavy thing that lies on one's head knocks him down too (DH 2026-12-11: a crate put down on an NPC's head - "wenn ich
 // eine Kiste auf einen NPC lege sollte dieser geragdollt werden" - lay on it and he stood on: put down gently, it came down
@@ -1808,7 +1808,7 @@ qboolean G_ThingsShoveFrom(const gentity_t* who, const vec3_t at, const vec3_t m
 	return qfalse;
 }
 
-extern qboolean G_JoltRagUnder(const gentity_t * ent, const vec3_t centre, const vec3_t half, const vec3_t angles);
+extern qboolean G_JoltRagUnder(const gentity_t* ent, const vec3_t centre, const vec3_t half, const vec3_t angles);
 
 // Does a heavy thing (THING_PIN_MASS) lie on one knocked down, on his ragdoll's trunk or legs (G_RagFallFrame, g_main.cpp)?
 // He stays down till it is gone (DH 2026-12-12: "Soll ein Gegner unter einer schweren Kiste liegen bleiben, bis sie weg

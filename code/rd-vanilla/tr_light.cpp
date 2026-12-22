@@ -124,6 +124,58 @@ LIGHT SAMPLING
 extern	cvar_t* r_ambientScale;
 extern	cvar_t* r_directedScale;
 extern	cvar_t* r_debugLight;
+/*
+
+=================
+R_CrateLightModel, R_GridPointBlack
+
+(2026-12-20) One of the map's big crates the game draws as a model (models/md_crates/: md_brushcrates.cpp - a thing of
+g_things, or drawn where it stands by the client game). It would be lit at its middle, and that lies where the map had
+solid when it was compiled - its own brush, or the next crate's of a stack: the light grid's points in it have no light,
+those on its sides hardly any (a mapper's crate lies on the grid). A map compiler that marks them (LS_NONE) has them
+left out below; duel_hangar's did not, they are plain black. Its crates turned black as soon as they were pushed, and lit
+up and went black again as they moved (DH). So for such a model a black point counts as one in a wall, and it is lit by
+the light around it (R_SetupCrateLighting).
+=================
+*/
+static qboolean R_CrateLightModel(const trRefEntity_t* ent, vec3_t half)
+{
+	if (ent->e.reType != RT_MODEL || ent->e.hModel <= 0)
+	{
+		return qfalse;
+	}
+	const model_t* model = R_GetModelByHandle(ent->e.hModel);
+	if (!model || model->type != MOD_MESH || !model->md3[0] || Q_stricmpn(model->name, "models/md_crates/", 17) != 0)
+	{
+		return qfalse;
+	}
+	if (half)
+	{
+		// (its half size along its axes: the model's bounds, its middle is the model's origin)
+		const md3Header_t* header = model->md3[0];
+		const md3Frame_t* frame = reinterpret_cast<const md3Frame_t*>(reinterpret_cast<const byte*>(header) + header->ofsFrames);
+		const vec3_t* bounds = frame->bounds;
+		for (int c = 0; c < 3; c++)
+		{
+			const float lo = fabsf(bounds[0][c]), hi = fabsf(bounds[1][c]);
+			half[c] = lo > hi ? lo : hi;
+		}
+	}
+	return qtrue;
+}
+
+static qboolean R_GridPointBlack(const mgrid_t* data)
+{
+	for (int j = 0; j < MAXLIGHTMAPS && data->styles[j] != LS_NONE; j++)
+	{
+		if (data->ambientLight[j][0] | data->ambientLight[j][1] | data->ambientLight[j][2]
+			| data->directLight[j][0] | data->directLight[j][1] | data->directLight[j][2])
+		{
+			return qfalse;
+		}
+	}
+	return qtrue;
+}
 
 /*
 =================
@@ -131,7 +183,7 @@ R_SetupEntityLightingGrid
 
 =================
 */
-static void R_SetupEntityLightingGrid(trRefEntity_t* ent)
+static float R_SetupEntityLightingGrid(trRefEntity_t* ent)
 {
 	vec3_t			lightOrigin;
 	int				pos[3]{};
@@ -147,7 +199,7 @@ static void R_SetupEntityLightingGrid(trRefEntity_t* ent)
 		ent->ambientLight[0] = ent->ambientLight[1] = ent->ambientLight[2] = 255.0;
 		ent->directedLight[0] = ent->directedLight[1] = ent->directedLight[2] = 255.0;
 		VectorCopy(tr.sunDirection, ent->lightDir);
-		return;
+		return 1.0f;
 	}
 
 	if (ent->e.renderfx & RF_LIGHTING_ORIGIN)
@@ -200,6 +252,7 @@ static void R_SetupEntityLightingGrid(trRefEntity_t* ent)
 #endif
 
 	total_factor = 0;
+	const qboolean inSolid = R_CrateLightModel(ent, nullptr);
 	for (i = 0; i < 8; i++) {
 		float			factor = 0.0f;
 		mgrid_t* data = nullptr;
@@ -235,6 +288,10 @@ static void R_SetupEntityLightingGrid(trRefEntity_t* ent)
 		if (data->styles[0] == LS_NONE)
 		{
 			continue;	// ignore samples in walls
+		}
+		if (inSolid && R_GridPointBlack(data))
+		{
+			continue;	// (not marked, but black: R_CrateLightModel)
 		}
 
 #if 0
@@ -320,6 +377,8 @@ static void R_SetupEntityLightingGrid(trRefEntity_t* ent)
 #endif
 	}
 
+	const float lit = total_factor; // (how much of the cell had light)
+
 	if (total_factor > 0 && total_factor < 0.99)
 	{
 		total_factor = 1.0 / total_factor;
@@ -331,6 +390,51 @@ static void R_SetupEntityLightingGrid(trRefEntity_t* ent)
 	VectorScale(ent->directedLight, r_directedScale->value, ent->directedLight);
 
 	VectorNormalize2(direction, ent->lightDir);
+	return lit;
+}
+
+/*
+=================
+R_SetupCrateLighting
+
+(2026-12-20) One of the map's crates (R_CrateLightModel): the light around it - at its middle and a step of the grid
+off each of its six sides, each as much as it has light (a point in the next crate, in the floor has none).
+=================
+*/
+static void R_SetupCrateLighting(trRefEntity_t* ent, const vec3_t lightOrigin, const vec3_t half)
+{
+	vec3_t ambient = { 0, 0, 0 }, directed = { 0, 0, 0 }, dir = { 0, 0, 0 };
+	float total = 0.0f;
+
+	for (int p = 0; p < 7; p++)
+	{
+		trRefEntity_t probe = *ent;
+		probe.e.renderfx |= RF_LIGHTING_ORIGIN;
+		VectorCopy(lightOrigin, probe.e.lightingOrigin);
+		if (p < 6)
+		{
+			const int k = p >> 1;
+			const float out = (half[k] + tr.world->lightGridSize[0]) * (p & 1 ? -1.0f : 1.0f);
+			VectorMA(lightOrigin, out, ent->e.axis[k], probe.e.lightingOrigin);
+		}
+		if (R_SetupEntityLightingGrid(&probe) <= 0.0f)
+		{
+			continue;
+		}
+		const float weight = VectorLength(probe.ambientLight) + VectorLength(probe.directedLight);
+		VectorMA(ambient, weight, probe.ambientLight, ambient);
+		VectorMA(directed, weight, probe.directedLight, directed);
+		VectorMA(dir, weight * VectorLength(probe.directedLight), probe.lightDir, dir);
+		total += weight;
+	}
+	if (total <= 0.0f)
+	{
+		R_SetupEntityLightingGrid(ent); // (dark all around)
+		return;
+	}
+	VectorScale(ambient, 1.0f / total, ent->ambientLight);
+	VectorScale(directed, 1.0f / total, ent->directedLight);
+	VectorNormalize2(dir, ent->lightDir);
 }
 
 /*
@@ -405,7 +509,15 @@ void R_SetupEntityLighting(const trRefdef_t* refdef, trRefEntity_t* ent)
 	if (!(refdef->rdflags & RDF_NOWORLDMODEL)
 		&& tr.world->lightGridData)
 	{
-		R_SetupEntityLightingGrid(ent);
+		vec3_t crateHalf;
+		if (R_CrateLightModel(ent, crateHalf))
+		{
+			R_SetupCrateLighting(ent, lightOrigin, crateHalf); // (one of the map's crates: the light around it)
+		}
+		else
+		{
+			R_SetupEntityLightingGrid(ent);
+		}
 	}
 	else {
 		ent->ambientLight[0] = ent->ambientLight[1] =

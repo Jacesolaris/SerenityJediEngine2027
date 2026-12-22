@@ -4976,7 +4976,14 @@ extern int G_NPCDownedTime(int entNum);
 static void CG_DrawDownedNPCs()
 {
 	static qhandle_t icon = 0;
+	static int iconEpoch = 0;
 	const float pulse = 0.7f + 0.3f * sinf(cg.time * 0.008f);
+
+	if (iconEpoch != cg_mediaEpoch)
+	{	// (2026-12-20) after a vid_restart the old handle is another shader's (cg_mediaEpoch)
+		iconEpoch = cg_mediaEpoch;
+		icon = 0;
+	}
 
 	for (int n = 1; n < MAX_GENTITIES; n++)
 	{

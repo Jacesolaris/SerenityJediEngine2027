@@ -3761,8 +3761,8 @@ static int AG_SeedNode(const vec3_t point, const float spacing)
 	{
 		return -1;
 	}
-	static const int cells[16][2] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 }, { -1, 0 }, { -1, 1 }, { 2, 0 }, { 2, 1 },
-		{ 0, -1 }, { 1, -1 }, { 0, 2 }, { 1, 2 }, { -1, -1 }, { 2, -1 }, { -1, 2 }, { 2, 2 } };
+	static const int cells[16][2] = { { 0, 0 },{ 1, 0 },{ 0, 1 },{ 1, 1 },{ -1, 0 },{ -1, 1 },{ 2, 0 },{ 2, 1 },
+		{ 0, -1 },{ 1, -1 },{ 0, 2 },{ 1, 2 },{ -1, -1 },{ 2, -1 },{ -1, 2 },{ 2, 2 } };
 	const int gx0 = (int)floorf(floorOrg[0] / spacing), gy0 = (int)floorf(floorOrg[1] / spacing);
 	for (int c = 0; c < 16; c++)
 	{

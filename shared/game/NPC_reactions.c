@@ -795,7 +795,16 @@ static void NPC_ChoosePainAnimation(gentity_t* self, const gentity_t* other, vec
 				pain_anim = PM_PickAnim(self->localAnimIndex, BOTH_PAIN1, BOTH_PAIN18);
 			}
 
-			self->client->ps.fd.saberAnimLevel = SS_FAST;
+			// as SP (2026-12-21): only if he knows the fast style, and a staff stays a staff
+			// (SJE: saberStylesKnown 0 = nobody gave him any styles)
+			if (self->client->saberStylesKnown ? self->client->saberStylesKnown & 1 << SS_FAST : !self->client->saber[1].model[0])
+			{
+				self->client->ps.fd.saberAnimLevel = SS_FAST; //next attack must be a quick attack
+			}
+			if (self->client->saber[0].type == SABER_STAFF)
+			{
+				self->client->ps.fd.saberAnimLevel = SS_STAFF;
+			}
 			self->client->ps.saberMove = LS_READY;
 
 			int parts = SETANIM_BOTH;

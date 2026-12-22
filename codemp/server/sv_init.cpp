@@ -760,7 +760,6 @@ void SV_SpawnServer(char* server, const qboolean killBots, const ForceReload_e e
 	// that game (files.cpp FS_OutcastData)
 	Cvar_Set("sv_outcast", va("%i", Cvar_VariableIntegerValue("com_outcast")));
 
-
 	// save systeminfo and serverinfo strings
 	Q_strncpyz(sv_systemInfoBuffer, Cvar_InfoString_Big(CVAR_SYSTEMINFO), sizeof(sv_systemInfoBuffer));
 	cvar_modifiedFlags &= ~CVAR_SYSTEMINFO;

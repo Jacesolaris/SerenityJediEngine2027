@@ -184,7 +184,11 @@ static void CON_Show(void)
 	COORD cursorPos{};
 	CHAR_INFO line[MAX_EDIT_LINE]{};
 
-	GetConsoleScreenBufferInfo(qconsole_hout, &binfo);
+	// (2026-12-20) Without a console of its own (output sent to a file or a pipe, started by a service or a tool)
+	// this call fails and binfo stayed unset. Its window width could then be negative, and the write below read far
+	// outside line[]: the dedicated server crashed in a print (seen when the first client connected).
+	if (!GetConsoleScreenBufferInfo(qconsole_hout, &binfo))
+		return;
 
 	// if we're in the middle of printf, don't bother writing the buffer
 	if (!qconsole_drawinput)

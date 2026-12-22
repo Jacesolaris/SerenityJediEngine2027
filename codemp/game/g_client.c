@@ -670,24 +670,10 @@ qboolean SpotWouldTelefrag2(const gentity_t* mover, vec3_t dest)
 		if (hit == mover)
 			continue;
 
-		if (!hit->r.linked)
-			continue;
-
-		if (hit->r.contents == 0)
-			continue;
-
-		if (hit->client)
-		{
-			if (hit->client->ps.stats[STAT_HEALTH] <= 0)
-				continue;
-
-			return qtrue;
-		}
-
-		if (hit->r.contents & CONTENTS_SOLID)
-			return qtrue;
-
-		if (hit->r.contents & CONTENTS_PLAYERCLIP)
+		// as SP (2026-12-21): only what is solid the way he is - another body. A brush whose box he is in does not count:
+		// md_dotf's clip walls (func_wall round a catwalk or a pillar) have a box over the whole walkway, so a script's
+		// SET_SOLID never took hold there and Maul stayed without contents - no blade, no kick hit him, the map stood still
+		if (hit->r.contents & mover->r.contents)
 			return qtrue;
 	}
 
@@ -1412,7 +1398,7 @@ static void BodyRag(gentity_t* body)
 	}
 }
 
-extern void G_JoltRagToBody(gentity_t * ent, gentity_t * body);
+extern void G_JoltRagToBody(gentity_t* ent, gentity_t* body);
 
 /*
 =============
@@ -3164,6 +3150,7 @@ qboolean WinterGear = qfalse; //sets weither or not the models go for winter gea
 // respawns with the new setup (force powers and sabers are applied at spawn).
 static char s_lastForcePowers[MAX_CLIENTS][FORCEPOWERS_MAX_LEN + 1];
 static char s_lastSabers[MAX_CLIENTS][MAX_QPATH * 2 + 2];
+extern void WP_PlayerSaberNames(const char* saber1, const char* saber2, char* names, int size);
 
 // the saber builder (from JA Enhanced): a built hilt's parts "p1|p2|p3|p4|p5" from the userinfo (saber1_skin /
 // saber2_skin), only the characters a skin file name can have
@@ -3261,6 +3248,9 @@ qboolean client_userinfo_changed(const int clientNum)
 	s = Info_ValueForKey(userinfo, "ip");
 	if (strcmp(s, "localhost") == 0 && !(ent->r.svFlags & SVF_BOT))
 		client->pers.localClient = qtrue;
+
+	// his camera (2026-12-21): the game rebuilds his view from it for the aim of his guns (g_weapon.c G_PlayerAimRay)
+	G_ParseCamView(ent->r.svFlags & SVF_BOT ? "" : Info_ValueForKey(userinfo, "cg_camView"), &client->pers.camView);
 
 	// check the item prediction
 	s = Info_ValueForKey(userinfo, "cg_predictItems");
@@ -3396,7 +3386,12 @@ qboolean client_userinfo_changed(const int clientNum)
 	{
 		char sabers[MAX_QPATH * 2 + 2] = { 0 };
 
-		Com_sprintf(sabers, sizeof sabers, "%s|%s", Info_ValueForKey(userinfo, "saber1"), Info_ValueForKey(userinfo, "saber2"));
+		// The sabers he gets, not the names his client sends (2026-12-21). ClientSpawn writes what he got into the server's
+		// copy: after a map_restart his client's own names came in again with the next change of anything in the userinfo
+		// (the camera, cg_camView), counted as another saber and killed him.
+		char saber1[MAX_QPATH] = { 0 };
+		Q_strncpyz(saber1, Info_ValueForKey(userinfo, "saber1"), sizeof saber1);
+		WP_PlayerSaberNames(saber1, Info_ValueForKey(userinfo, "saber2"), sabers, sizeof sabers);
 
 		const qboolean forceChanged = s_lastForcePowers[clientNum][0] && forcePowers[0] &&
 			Q_stricmp(forcePowers, s_lastForcePowers[clientNum]) ? qtrue : qfalse;
@@ -4840,7 +4835,7 @@ extern qboolean G_MissionLateStart(const gentity_t* ent);
 extern void G_MissionStoryGearSpawn(gentity_t* ent, const gentity_t* spot);
 extern void G_MissionGiveMindTrick(gentity_t* ent);
 extern gentity_t* G_MissionSpawnPoint(const gentity_t* ent, vec3_t origin, vec3_t angles);
-extern void G_MissionDarkSidePlayer(gentity_t* ent);
+extern void G_MissionPlayerSide(gentity_t* ent);
 extern void G_MissionStoryGearSave(const gentity_t* ent);
 void ClientSpawn(gentity_t* ent)
 {
@@ -7710,8 +7705,9 @@ spawn_done:
 		client->enemyTeam = NPCTEAM_ENEMY;
 	}
 	{
-		// (Missions: on the dark side he is nobody's friend, as SP G_CheckPlayerDarkSide: g_ICARUScb.c)
-		G_MissionDarkSidePlayer(ent);
+		// (Missions: the side the map's scripts put the players on, 2026-12-21; on the dark side he is nobody's friend, as
+		// SP G_CheckPlayerDarkSide: g_ICARUScb.c)
+		G_MissionPlayerSide(ent);
 	}
 
 	if (level.gametype == GT_SINGLE_PLAYER)

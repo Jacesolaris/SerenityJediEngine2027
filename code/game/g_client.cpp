@@ -372,6 +372,21 @@ static gentity_t* SelectRandomDeathmatchSpawnPoint(team_t team)
 		count++;
 	}
 
+	// (2026-12-21) starts that set something off go before those that do not: md_ga_sith has a left over one, its target is
+	// nowhere on the map. Who got that one (one time in four) stood on the map without its opening
+	int fires = 0;
+	for (int i = 0; i < count; i++)
+	{
+		if (spots[i]->target && spots[i]->target[0] && G_Find(nullptr, FOFS(targetname), spots[i]->target))
+		{
+			spots[fires++] = spots[i];
+		}
+	}
+	if (fires)
+	{
+		count = fires;
+	}
+
 	if (!count)
 	{
 		// no spots that won't telefrag
@@ -2980,8 +2995,30 @@ static void G_RememberSaberSet(gentity_t* ent, saberSetBefore_t* before)
 	}
 }
 
+// (2026-12-20) A player who starts a map without the saber has no saber entity: ClientSpawn only sets one up for a player
+// that spawns with it (Jedi Outcast's first levels start without: kejim_post, kejim_base, artus_mine ...). Changed into a
+// saber character there (playermodel, the character menu) he held a saber without that entity (ps.saberEntityNum 0), and
+// PM_WeaponLightsaber only lets him put the saber away "if we have our saber with us": the mouse wheel, the weapon wheel
+// and the number keys moved the HUD's choice, the weapon in his hand never changed, and the saber could not be thrown.
+// Set it up as the spawn does. A saber that is there (or thrown) is left alone.
+static void G_GiveSaberEntity(gentity_t* ent)
+{
+	if (!(ent->client->ps.stats[STAT_WEAPONS] & 1 << WP_SABER))
+	{
+		return;
+	}
+	const int saber_ent_num = ent->client->ps.saberEntityNum;
+	if (saber_ent_num > 0 && saber_ent_num < ENTITYNUM_WORLD)
+	{
+		return;
+	}
+	wp_saber_init_blade_data(ent);
+}
+
 static void G_SettleSaberBlades(gentity_t* ent, const saberSetBefore_t* before)
 {
+	G_GiveSaberEntity(ent); // (before the blades are settled: it starts them at length 0)
+
 	qboolean changed = static_cast<qboolean>(before->dual != ent->client->ps.dualSabers);
 
 	for (int saber_num = 0; saber_num < MAX_SABERS && !changed; saber_num++)

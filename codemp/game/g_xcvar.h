@@ -77,10 +77,9 @@ XCVAR_DEF(g_allowDuelSuicide, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_allowHighPingDuelist, "1", NULL, CVAR_NONE, qtrue)
 XCVAR_DEF(g_AIsurrender, "1", NULL, CVAR_CHEAT, qfalse) // non-jawa / ugnaught NPCs surrender (SP)
 XCVAR_DEF(g_allowNPC, "1", NULL, CVAR_ARCHIVE | CVAR_SERVERINFO, qtrue) // (serverinfo: the admin menu shows it, 2026-12-12)
-XCVAR_DEF(g_missionCutscenes, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions (2026-11-16): 1 = every player watches the cutscenes (the MP camera), 0 = they play out unseen
-XCVAR_DEF(g_mdMapCutscenes, "1", NULL, CVAR_ARCHIVE, qfalse) // Missions on MD's own md_ maps (DH 2026-12-12): 1 = every player watches their cutscenes (any player's key skips them for all), whatever g_missionCutscenes says; 0 = as g_missionCutscenes
+XCVAR_DEF(g_missionCutscenes, "1", NULL, CVAR_ARCHIVE, qfalse) // Missions, a SOLO game: 1 = the cutscenes play as in SP, 0 = each jumps to its end, as if skipped; any other mission game always skips them (Jace 2026-12-22)
 XCVAR_DEF(g_missionGather, "1", NULL, CVAR_ARCHIVE, qfalse) // Missions: when a script puts the lead somewhere else, the players far from him are put next to him (0 = never)
-XCVAR_DEF(g_missionSkipIntro, "1", NULL, CVAR_ARCHIVE, qfalse) // Missions: each map's intro is skipped from the start (ext_data/mission_intros.dat; 0 = it plays out unseen)
+XCVAR_DEF(g_missionSkipIntro, "0", NULL, CVAR_ARCHIVE, qfalse) // Missions, a SOLO game: 0 = the intros (videos too) play as in SP, 1 = they jump to their end, as if skipped (ext_data/mission_intros.dat); any other mission game always skips them
 XCVAR_DEF(g_missionSpawnAtTeam, "1", NULL, CVAR_ARCHIVE, qfalse) // Missions: who comes into a mission under way (late join, slower load, back after his death) starts next to the lead / a living team mate (0 = at the map's start, as before)
 XCVAR_DEF(g_missionMaxPlayers, "4", NULL, CVAR_ARCHIVE | CVAR_SERVERINFO, qtrue) // Missions (2026-11-25): players in a mission at most (1-4); more wait in a queue as spectators
 XCVAR_DEF(g_missionBots, "0", NULL, CVAR_ARCHIVE, qtrue) // Missions (2026-11-25): 1 = bots may fill the squad (a waiting human takes a bot's place), 0 = no bots in missions
@@ -284,6 +283,7 @@ XCVAR_DEF(g_deathfx, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_droidBodyVanish, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_droidCutStays, "1", NULL, CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_muzzleFromWeapon, "1", NULL, CVAR_ARCHIVE, qtrue) // shots come from the gun's "*flash" tag, not the eyes (0 = old)
+XCVAR_DEF(g_aimConverge, "1", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // (2026-12-21) as SP: a player's gun shoots at what is in the middle of his screen, from his camera (third person too), and his crosshair stays there (g_weapon.c G_PlayerAimRay); 0 = along the line from his eyes as before; sent to the clients for the crosshair
 XCVAR_DEF(g_monsterGrab, "1", NULL, CVAR_ARCHIVE, qtrue) // wampa / rancor players and bots grab, hold and eat like SP (0 = off)
 XCVAR_DEF(g_rancorPit, "1", NULL, CVAR_ARCHIVE, qtrue) // a rancor always lives on g_rancorPitMap and respawns after it dies (0 = off)
 XCVAR_DEF(g_rancorPitMap, "mp/duel7", NULL, CVAR_ARCHIVE, qfalse) // only when ext_data/sje_ambient.dat is missing (2026-11-26)

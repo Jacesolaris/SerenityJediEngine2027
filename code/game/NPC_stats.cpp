@@ -415,6 +415,12 @@ static int CG_CheckAnimFrameForEventType(const animevent_t* animEvents, const in
 {
 	for (int i = 0; i < MAX_ANIM_EVENTS; i++)
 	{
+		// (2026-12-22, from MD9) the events fill the block from the start without gaps: the first empty one is the end,
+		// no need to walk the rest of the (now 2048) slots for every event read
+		if (animEvents[i].eventType == AEV_NONE)
+		{
+			break;
+		}
 		if (animEvents[i].keyFrame == key_frame)
 		{
 			//there is an animevent on this frame already

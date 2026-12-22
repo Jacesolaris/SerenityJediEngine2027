@@ -734,8 +734,8 @@ static qboolean pas_find_enemies(gentity_t* self)
 		if (target->client)
 		{
 			if (target->NPC &&
-				target->client->playerTeam == NPCTEAM_PLAYER &&
-				target->client->enemyTeam == NPCTEAM_ENEMY)
+				(int)target->client->playerTeam == G_MissionSideTeam() && // (NPCTEAM_PLAYER outside the missions)
+				(int)target->client->enemyTeam == G_MissionSideEnemy())
 			{
 				continue;
 			}
@@ -1173,7 +1173,7 @@ static void turret_free(gentity_t* self)
 
 static int MapSentry_NPCTeam(const gentity_t* ent)
 {
-	return ent->NPC ? (int)ent->client->playerTeam : NPCTEAM_PLAYER;
+	return ent->NPC ? (int)ent->client->playerTeam : G_MissionSideTeam();
 }
 
 static void MapSentry_AimPoint(const gentity_t* target, vec3_t org, const float drop)
@@ -3530,6 +3530,16 @@ static int Pickup_Ammo(const gentity_t* ent, const gentity_t* other)
 {
 	int quantity = 0;
 
+	if (ent->item->giTag == AMMO_FORCE)
+	{
+		// (2026-12-22) SP's force crystal: his Force is full again
+		if (other->client->ps.fd.forcePower < other->client->ps.fd.forcePowerMax)
+		{
+			other->client->ps.fd.forcePower = other->client->ps.fd.forcePowerMax;
+		}
+		return adjustRespawnTime(RESPAWN_AMMO, ent->item->giType, ent->item->giTag);
+	}
+
 	if (ent->count)
 	{
 		quantity = ent->count;
@@ -4144,7 +4154,10 @@ void Touch_Item(gentity_t* ent, gentity_t* other, trace_t* trace)
 		{
 			G_AddPredictableEvent(other, EV_ITEM_PICKUP, ent->s.number);
 		}
-		NPC_SetAnim(other, SETANIM_TORSO, BOTH_BUTTON2, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+		if (!(ent->item->giType == IT_AMMO && ent->item->giTag == AMMO_FORCE)) // (the crystal is touched: no reaching for it in a saber fight)
+		{
+			NPC_SetAnim(other, SETANIM_TORSO, BOTH_BUTTON2, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+		}
 	}
 	else
 	{
@@ -4607,6 +4620,8 @@ void G_CheckTeamItems(void)
 	}
 }
 
+extern gitem_t* BG_FindItemForAmmo(ammo_t ammo);
+
 /*
 ==============
 ClearRegisteredItems
@@ -4615,6 +4630,8 @@ ClearRegisteredItems
 void clear_registered_items(void)
 {
 	memset(itemRegistered, 0, sizeof itemRegistered);
+
+	RegisterItem(BG_FindItemForAmmo(AMMO_FORCE)); // (2026-12-22) the force crystal a shadowtrooper drops
 
 	// players always start with the base weapon
 	RegisterItem(BG_FindItemForWeapon(WP_BRYAR_PISTOL));

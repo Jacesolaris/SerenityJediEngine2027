@@ -99,6 +99,8 @@ XCVAR_DEF(cg_dynamicCrosshair, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_adaptiveCrosshair, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(g_saberTargetLock, "0", NULL, CVAR_ARCHIVE) // hold block with a saber: the view turns to the enemy nearest the crosshair (cg_draw.c CG_SaberTargetLock)
 XCVAR_DEF(g_vehicleTargetLock, "0", NULL, CVAR_ARCHIVE) // hold block piloting an armed vehicle: it steers gently to the enemy nearest the crosshair (cg_draw.c CG_VehicleTargetLock)
+XCVAR_DEF(g_aimConverge, "1", NULL, CVAR_SYSTEMINFO) // (2026-12-21) the server's: my gun shoots at the middle of my screen, the crosshair stays there (cg_draw.c CG_PlayerAimRay); the same default as the game's (one cvar on a listen server)
+XCVAR_DEF(cg_camView, "", NULL, CVAR_ARCHIVE | CVAR_USERINFO) // (2026-12-21) my view with a gun in hand and my camera settings, for the server's aim (cg_view.c CG_UpdateCamView); set by the cgame
 XCVAR_DEF(g_gunTargetLock, "0", NULL, CVAR_ARCHIVE) // 1: aiming a gun (walk + block), 2: any gun in the hand - the aim is pulled onto the enemy nearest the crosshair in a small arc (cg_draw.c CG_GunTargetLock)
 XCVAR_DEF(cg_dynamicCrosshairPrecision, "1", NULL, CVAR_ARCHIVE)
 XCVAR_DEF(cg_debugAnim, "0", NULL, CVAR_CHEAT)

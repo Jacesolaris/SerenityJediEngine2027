@@ -3040,7 +3040,7 @@ static void Cmd_AllyOrder_f(gentity_t* player, const allyOrder_t order)
 	}
 }
 
-extern qboolean G_FighterRoute_ClientCommand(const gentity_t * ent, const char* cmd);
+extern qboolean G_FighterRoute_ClientCommand(const gentity_t* ent, const char* cmd);
 
 void ClientCommand(const int clientNum)
 {

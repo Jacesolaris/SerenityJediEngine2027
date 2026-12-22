@@ -856,6 +856,12 @@ int NPC_SaberConfigIndex(const gentity_t* npc, const int saberNum)
 	return used < MAX_MODELS - 32 ? G_model_index(cs) : G_model_index(va("@%s", saber->name));
 }
 
+// Jedi Outcast's stand-in for the player in its scenes: Kyle, by the NPC's type, on one of its maps (2026-12-20)
+qboolean G_OutcastKyleType(const char* type)
+{
+	return level.is_outcast_map && type && (!Q_stricmp(type, "kyle") || !Q_stricmp(type, "kylejk2")) ? qtrue : qfalse;
+}
+
 qboolean NPC_ParseParms(const char* npc_name, gentity_t* npc)
 {
 	const char* value = NULL;
@@ -2653,6 +2659,12 @@ qboolean NPC_ParseParms(const char* npc_name, gentity_t* npc)
 
 				WP_SaberParseParms(saber_name, &npc->client->saber[0]);
 				npcSaber1 = G_model_index(va("@%s", saber_name));
+				//if it requires a specific style, make sure we know how to use it (as SP, 2026-12-21)
+				npc->client->saberStylesKnown |= npc->client->saber[0].stylesLearned;
+				if (npc->client->saber[0].singleBladeStyle != SS_NONE)
+				{
+					npc->client->saberStylesKnown |= 1 << npc->client->saber[0].singleBladeStyle;
+				}
 
 				BG_TempFree(4096);
 				continue;
@@ -2682,6 +2694,11 @@ qboolean NPC_ParseParms(const char* npc_name, gentity_t* npc)
 					{
 						//NPC->client->ps.dualSabers = qtrue;
 						npcSaber2 = G_model_index(va("@%s", saber_name));
+						npc->client->saberStylesKnown |= npc->client->saber[1].stylesLearned;
+						if (npc->client->saber[1].singleBladeStyle != SS_NONE)
+						{
+							npc->client->saberStylesKnown |= 1 << npc->client->saber[1].singleBladeStyle;
+						}
 					}
 					BG_TempFree(4096);
 				}
@@ -3502,6 +3519,19 @@ qboolean NPC_ParseParms(const char* npc_name, gentity_t* npc)
 	{
 		qboolean setTypeBack = qfalse;
 
+		// (2026-12-20, Jace) Jedi Outcast's maps: Kyle in a scripted scene is the player's stand-in (NPC_Kyle and the
+		// spawners of "kyle" / "kylejk2": fake_kyle, cinematic12_kyle, cockpit_kyle ... 45 on its maps). He takes the look
+		// of the player who leads the game - in a SOLO game, the only one that shows the scenes, the one who started it -
+		// as Jedi Academy's stand-in does (NPC_type "player", just below). With no player there yet he stays Kyle.
+		// (Jace 2026-12-20) Only with the menus' "Story Gear" off (g_missionStoryGearAuto 0). With it on, the maps go as
+		// SP's story, and so does Kyle: the model of his NPC file ("kyle" / "kylejk2").
+		if (G_OutcastKyleType(npc_name) && !g_missionStoryGearAuto.integer
+			&& G_Find(NULL, FOFS(script_targetname), "player"))
+		{
+			Q_strncpyz(playerModel, "player", sizeof playerModel);
+			customSkin[0] = 0;
+		}
+
 		if (Q_stricmp("player", playerModel) == 0)
 		{
 			//set up the playerModel to be the playerModel of the entity with the player script_targetname
@@ -3770,7 +3800,11 @@ static const char* NPC_ParmsFor(const char* npc_name)
 {
 	const char* p = NULL;
 
-	if (npcSPParmsLen > 0)
+	// (2026-12-20) Not the Force Projection copies: MP's own code makes them (w_force.c SJE_SpawnProjection) from MP's
+	// own definition, a Jedi with a saber. SP's file has the same three names (ext_data/npcs/projection.npc) for SP's
+	// code, which arms its copy itself and gives no weapon line. Taken in a mission since the SP definitions came first
+	// (2026-12-09), the copy stood there with no weapon and never fought.
+	if (npcSPParmsLen > 0 && Q_stricmpn(npc_name, "projection_", 11))
 	{
 		p = NPC_FindParms(npcSPParms, npc_name);
 	}
@@ -3817,6 +3851,40 @@ int NPC_ForceLevelsOf(const char* npc_name, int levels[NUM_FORCE_POWERS])
 		count++;
 	}
 	return count;
+}
+
+// The side of an NPC type: its definition's playerTeam and enemyTeam, each left as it is if there is no such line.
+// Missions: the players are on the side of the character a script makes them (g_ICARUScb.c SET_PLAYERMODEL, 2026-12-21).
+void NPC_TeamsOf(const char* npc_name, int* team, int* enemy)
+{
+	const char* p = npc_name && npc_name[0] ? NPC_ParmsFor(npc_name) : NULL;
+
+	COM_BeginParseSession("NPC_TeamsOf");
+	if (!p || BG_ParseLiteral(&p, "{"))
+	{
+		return;
+	}
+	while (1)
+	{
+		const char* token = COM_ParseExt(&p, qtrue);
+		const char* value = NULL;
+
+		if (!token[0] || !Q_stricmp(token, "}"))
+		{
+			break;
+		}
+		int* which = !Q_stricmp(token, "playerTeam") ? team : !Q_stricmp(token, "enemyTeam") ? enemy : NULL;
+		if (!which || COM_ParseString(&p, &value))
+		{
+			SkipRestOfLine(&p); // another key and its value(s)
+			continue;
+		}
+		const int named = G_NPCTeamForName(value);
+		if (named >= 0)
+		{
+			*which = named;
+		}
+	}
 }
 
 // an NPC type NPCParms doesn't have, looked for in SP's NPC folders and added to NPCParms; qtrue: it's there now

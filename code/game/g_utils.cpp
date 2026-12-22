@@ -1188,6 +1188,20 @@ void G_FreeEntity(gentity_t* ed)
 	// remove any ghoul2 models here
 	gi.G2API_CleanGhoul2Models(ed->ghoul2);
 
+	// (2026-12-20) a body goes: its limbs and cut pieces that still wait for their first CG_Limb (one out of sight) must not
+	// work on whatever takes this slot next - a new NPC would lose that arm, a piece without a client crashed the cgame
+	if (ed->client)
+	{
+		for (int i = 0; i < globals.num_entities; i++)
+		{
+			gentity_t* limb = &g_entities[i];
+			if (limb->inuse && limb->owner == ed && limb->e_clThinkFunc == clThinkF_CG_Limb)
+			{
+				limb->e_clThinkFunc = clThinkF_NULL;
+			}
+		}
+	}
+
 	if (ed->client && ed->client->NPC_class == CLASS_VEHICLE)
 	{
 		Vehicle_Remove(ed);

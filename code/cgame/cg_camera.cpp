@@ -77,7 +77,7 @@ CGCam_Enable
 */
 extern void CG_CalcVrect();
 
-extern void WP_ForcePowerStop(gentity_t * self, forcePowers_t forcePower);
+extern void WP_ForcePowerStop(gentity_t* self, forcePowers_t forcePower);
 
 void CGCam_Enable()
 {

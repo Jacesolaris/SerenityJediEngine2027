@@ -430,7 +430,8 @@ static void NPC_BSFollowLeader_UpdateEnemy()
 					if (!level.alertEvents[event_id].owner ||
 						!level.alertEvents[event_id].owner->client ||
 						level.alertEvents[event_id].owner->health <= 0 ||
-						level.alertEvents[event_id].owner->client->playerTeam != NPC->client->enemyTeam)
+						level.alertEvents[event_id].owner->client->playerTeam != NPC->client->enemyTeam ||
+						!NPC_FollowerMayFight(level.alertEvents[event_id].owner))
 					{
 						//not an enemy
 					}
@@ -454,7 +455,8 @@ static void NPC_BSFollowLeader_UpdateEnemy()
 					->enemyTeam
 					|| NPC->client->leader->enemy->svFlags & SVF_NONNPC_ENEMY && NPC->client->leader->enemy->
 					noDamageTeam == NPC->client->enemyTeam)
-				&& NPC->client->leader->enemy->health > 0)
+				&& NPC->client->leader->enemy->health > 0
+				&& NPC_FollowerMayFight(NPC->client->leader->enemy))
 			{
 				G_SetEnemy(NPC, NPC->client->leader->enemy);
 				NPCInfo->enemyCheckDebounceTime = level.time + Q_irand(3000, 10000);
@@ -464,7 +466,7 @@ static void NPC_BSFollowLeader_UpdateEnemy()
 	}
 	else
 	{
-		if (NPC->enemy->health <= 0 || NPC->enemy->flags & FL_NOTARGET)
+		if (NPC->enemy->health <= 0 || NPC->enemy->flags & FL_NOTARGET || !NPC_FollowerMayFight(NPC->enemy))
 		{
 			G_ClearEnemy(NPC);
 			if (NPCInfo->enemyCheckDebounceTime > level.time + 1000)
@@ -696,11 +698,12 @@ void NPC_BSFollowLeader()
 
 	// Update The Enemy
 	//------------------
+	NPC_FollowerThink();
 	NPC_BSFollowLeader_UpdateEnemy();
 
 	// Do Any Attacking
 	//------------------
-	if (NPC_BSFollowLeader_CanAttack())
+	if (NPC_BSFollowLeader_CanAttack() && !NPC_FollowerHoldsBack())
 	{
 		if (NPC_BSFollowLeader_AttackEnemy())
 		{

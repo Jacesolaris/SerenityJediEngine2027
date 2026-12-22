@@ -1945,6 +1945,11 @@ gentity_t* NPC_PickEnemy(const gentity_t* closestTo, const int enemyTeam, const 
 						}
 					}
 
+					if (!NPC_FollowerMayFight(newenemy))
+					{
+						continue; // he follows the player: too far off or not to be got at (2026-12-21)
+					}
+
 					if (newenemy != NPC->lastEnemy)
 					{
 						//Make sure we're not just going back and forth here
@@ -3754,6 +3759,7 @@ qboolean G_TeamEnemy(const gentity_t* self)
 	return qfalse;
 }
 
+extern qboolean G_IsForceProjection(const gentity_t* ent); // w_force.c
 static qboolean G_CheckSaberAllyAttackDelay(const gentity_t* self, const gentity_t* enemy)
 {
 	//sets a delay for attacking non-saber attackers when we're a saber user
@@ -3772,6 +3778,10 @@ static qboolean G_CheckSaberAllyAttackDelay(const gentity_t* self, const gentity
 	{
 		//assisting the player and I'm using a saber and my enemy is not
 		TIMER_Set(self, "allyJediDelay", -level.time);
+		if (G_IsForceProjection(self))
+		{
+			return qtrue; // a Force Projection copy (w_force.c): it lives a few seconds and is there to fight at once
+		}
 		//use the distance to the enemy to determine how long to delay
 		const float distance = Distance(enemy->r.currentOrigin, self->r.currentOrigin);
 		if (distance < 256)
@@ -5169,7 +5179,7 @@ float NPC_MaxDistSquaredForWeapon(void)
 	}
 }
 
-extern qboolean G_IsForceProjection(const gentity_t * ent); // w_force.c
+extern qboolean G_IsForceProjection(const gentity_t* ent); // w_force.c
 
 //This replaces ValidEnemy.
 qboolean G_ValidEnemy(const gentity_t* self, const gentity_t* enemy)
@@ -5539,6 +5549,11 @@ gentity_t* NPC_PickEnemy(const gentity_t* closestTo, const int enemyTeam, const 
 						if (!trap->InPVS(newenemy->r.currentOrigin, NPCS.NPC->r.currentOrigin))
 						{
 							continue;
+						}
+
+						if (!NPC_FollowerMayFight(newenemy))
+						{
+							continue; // he follows the player: too far off or not to be got at (2026-12-21)
 						}
 
 						if (NPCS.NPCInfo->behaviorState == BS_INVESTIGATE || NPCS.NPCInfo->behaviorState

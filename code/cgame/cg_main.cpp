@@ -3310,9 +3310,12 @@ CG_Init
 Called after every level change or subsystem restart
 =================
 */
+int cg_mediaEpoch = 0; // (cg_local.h)
+
 void CG_Init(const int serverCommandSequence)
 {
 	cgs.serverCommandSequence = serverCommandSequence;
+	cg_mediaEpoch++; // the renderer's handles are new from here on: statics that keep one register again
 	CG_MDWheel_Reset();
 	CG_ClothWindZonesReset();	// a new map or renderer: the pushers' wind zones are sent again (cg_clothFans)
 	CG_ClothMapBlastUp(qtrue);	// the map's explosions may blow mesh cloth now (cg_clothMapExplosion)

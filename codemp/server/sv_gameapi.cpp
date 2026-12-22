@@ -1790,7 +1790,7 @@ static void SV_G2API_SetGhoul2model_indexes(void* ghoul2, qhandle_t* modelList, 
 
 static qboolean SV_G2API_HaveWeGhoul2Models(void* ghoul2)
 {
-	if (!ghoul2) return qfalse;
+	if (!ghoul2 || !re) return qfalse; // (no renderer: a fatal error has shut it down before the game)
 	return re->G2API_HaveWeGhoul2Models(*((CGhoul2Info_v*)ghoul2));
 }
 

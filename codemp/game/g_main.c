@@ -4590,6 +4590,16 @@ void G_RunFrame(const int levelTime)
 	if (inGameCinematic)
 	{
 		//don't update the game world if an ROQ files is running.
+		// (2026-12-20) But its clock goes on, as the server's does: left standing, it jumped by the video's length in
+		// the first frame after it - 81 s for the text crawl of kejim_post and yavin1. The player's first command after
+		// the video was cut back to that old time (ClientThink_real: no more than 200 ms ahead of level.time), and one
+		// frame later that looked like 81 s without a command from him: over g_timeouttospec's 70 s, so he was killed
+		// and made a spectator (G_CheckClientTimeouts). The cockpit cutscene then stood still at the first thing its
+		// script does on the player, and once skipped he had no model. That frame also ran the crates' physics, the
+		// blocked movers and the camera with a step of 81 s.
+		level.previousTime = level.time;
+		level.time = levelTime;
+		g_LastFrameTime = level.time;
 		return;
 	}
 	if (G_IsMission())

@@ -719,7 +719,6 @@ qboolean FS_FilenameCompare(const char* s1, const char* s2);
 qboolean FS_OutcastData(void);
 // (2026-12-11) sounds and music: Jedi Outcast's copies are in force, else Jedi Academy's (files.cpp FS_OtherGameSound)
 
-
 const char* FS_LoadedPakNames();
 const char* FS_LoadedPakChecksums();
 const char* FS_LoadedPakPureChecksums();

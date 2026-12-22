@@ -1494,6 +1494,11 @@ void RB_SurfaceWeather(srfWeather_t* surf)
 		DrawItem item = {};
 
 		item.renderState.stateBits = stateBits;
+		// (2026-12-21) Fog lies hundreds of quads deep over every pixel, and each layer was blended into two RGBA16F
+		// buffers (times the MSAA samples): the picture and the glow attachment. The weather's glow is black, so added on
+		// top (GL_ONE, GL_ONE) it never changed that buffer: not writing it is the same picture for half the time. Sand
+		// blends with its alpha and dims the glow behind it: it still writes.
+		item.renderState.noGlowWrite = weatherType != WEATHER_SAND;
 		item.renderState.cullType = CT_TWO_SIDED;
 		item.renderState.depthRange = { 0.0f, 1.0f };
 		item.program = &tr.weatherShader;

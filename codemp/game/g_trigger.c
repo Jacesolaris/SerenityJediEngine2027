@@ -23,6 +23,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 #include "g_local.h"
 #include "bg_saga.h"
+#include "g_pazaak.h"
 
 int gTrigFallSound;
 
@@ -62,6 +63,7 @@ void multi_trigger_run(gentity_t* ent)
 {
 	ent->think = 0;
 
+	G_Pazaak_TriggerRan(ent); // (missions: a bar table asks "pazaak / shop", g_pazaak.c)
 	G_ActivateBehavior(ent, BSET_USE);
 
 	if (ent->soundSet && ent->soundSet[0])

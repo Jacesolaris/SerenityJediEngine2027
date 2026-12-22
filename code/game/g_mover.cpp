@@ -270,6 +270,138 @@ static qboolean G_TryPushingEntity(gentity_t* check, gentity_t* pusher, vec3_t m
 }
 
 /*
+(2026-12-20, Jace) A lift that comes down on an NPC disintegrates him and goes on, as in MP (codemp/game/g_mover.c). He
+blocked it: a lift made of a door went back up, waited, came down again and took its 2 damage off him each time, a
+mover with no blocked function stood still for good. The lift never arrived and the level hung.
+A lift is: a brush mover that comes straight down, with him standing under its underside and not riding it, and
+- a func_door that travels clearly further than it is high (more than 1.25 times and 16 units; a door travels its
+  own height less its lip), or
+- any other mover with room to stand on (48 units each way).
+So a door that closes on someone in its doorway opens again as ever. A vehicle with somebody in it blocks it as before.
+An NPC that can not die (undying, god mode) is put aside instead (DH 2026-12-20: "ja"), as in MP: next to the lift, on
+the nearest side that has nothing solid between him and it, room for him and ground to stand on. Only if there is no
+such place does he block it. (The mover's own damage has hit him once by then, as ever: G_TryPushingEntity.)
+*/
+static qboolean G_LiftPutsAsideNPC(const gentity_t* pusher, gentity_t* check)
+{
+	static const float margins[3] = { 4.0f, 28.0f, 56.0f };
+	static const float lifts[2] = { 18.0f, 40.0f }; // (the floor next to a lift is often a step higher than its pit)
+	vec3_t best = { 0 };
+	float best_dist = 0.0f;
+	qboolean found = qfalse;
+
+	for (int m = 0; m < 3 && !found; m++)
+	{
+		for (int side = 0; side < 4; side++)
+		{
+			vec3_t spot = { 0 };
+			trace_t tr;
+
+			VectorCopy(check->currentOrigin, spot);
+			switch (side)
+			{
+			case 0: spot[0] = pusher->absmin[0] - check->maxs[0] - margins[m]; break;
+			case 1: spot[0] = pusher->absmax[0] - check->mins[0] + margins[m]; break;
+			case 2: spot[1] = pusher->absmin[1] - check->maxs[1] - margins[m]; break;
+			default: spot[1] = pusher->absmax[1] - check->mins[1] + margins[m]; break;
+			}
+			// (a shaft's wall between him and the place: it would be in another room, or in none)
+			gi.trace(&tr, check->currentOrigin, vec3_origin, vec3_origin, spot, check->s.number, MASK_SOLID,
+				static_cast<EG2_Collision>(0), 0);
+			if (tr.fraction < 1.0f || tr.startsolid || tr.allsolid)
+			{
+				continue;
+			}
+			for (int l = 0; l < 2; l++)
+			{
+				vec3_t top = { 0 }, bottom = { 0 };
+
+				VectorCopy(spot, top);
+				top[2] += lifts[l];
+				VectorCopy(spot, bottom);
+				bottom[2] -= 64.0f;
+				gi.trace(&tr, top, check->mins, check->maxs, bottom, check->s.number,
+					check->clipmask ? check->clipmask : MASK_NPCSOLID, static_cast<EG2_Collision>(0), 0);
+				if (tr.startsolid || tr.allsolid || tr.fraction >= 1.0f)
+				{
+					continue; // (no room, or nothing to stand on)
+				}
+				const float dist = DistanceSquared(check->currentOrigin, tr.endpos);
+				if (!found || dist < best_dist)
+				{
+					found = qtrue;
+					best_dist = dist;
+					VectorCopy(tr.endpos, best);
+				}
+				break;
+			}
+		}
+	}
+	if (!found)
+	{
+		return qfalse;
+	}
+	G_SetOrigin(check, best);
+	VectorCopy(best, check->client->ps.origin);
+	VectorClear(check->client->ps.velocity);
+	check->client->ps.eFlags ^= EF_TELEPORT_BIT; // (he is not drawn sliding there)
+	gi.linkentity(check);
+	return qtrue;
+}
+
+static qboolean G_LiftDisintegratesNPC(gentity_t* pusher, gentity_t* check, const vec3_t move)
+{
+	if (move[2] >= 0.0f || move[0] || move[1] || !pusher->bmodel || !check->s.number || !check->client || !check->NPC
+		|| check->health <= 0 || check->s.groundEntityNum == pusher->s.number
+		|| check->currentOrigin[2] >= pusher->absmin[2])
+	{
+		return qfalse;
+	}
+	if (pusher->classname && !Q_stricmp(pusher->classname, "func_door"))
+	{
+		if (fabs(pusher->pos2[2] - pusher->pos1[2]) <= (pusher->maxs[2] - pusher->mins[2]) * 1.25f + 16.0f)
+		{
+			return qfalse; // a door
+		}
+	}
+	else if (pusher->maxs[0] - pusher->mins[0] < 48.0f || pusher->maxs[1] - pusher->mins[1] < 48.0f)
+	{
+		return qfalse;
+	}
+	if (check->m_pVehicle && check->m_pVehicle->m_pPilot)
+	{
+		return qfalse;
+	}
+	if (check->flags & (FL_GODMODE | FL_UNDYING))
+	{
+		return G_LiftPutsAsideNPC(pusher, check);
+	}
+
+	G_Damage(check, pusher, pusher, nullptr, nullptr, 99999, DAMAGE_NO_PROTECTION | DAMAGE_NO_KNOCKBACK, MOD_CRUSH);
+	if (check->health > 0)
+	{
+		return qfalse;
+	}
+	// gone as by a full sniper shot (player_die, MOD_SNIPER)
+	check->flags |= FL_DISINTEGRATED;
+	check->svFlags |= SVF_BROADCAST;
+	gentity_t* tent = G_TempEntity(check->currentOrigin, EV_DISINTEGRATION);
+	tent->s.eventParm = PW_DISRUPTION;
+	tent->svFlags |= SVF_BROADCAST;
+	tent->owner = check;
+	if (check->playerModel >= 0)
+	{
+		gi.G2API_PauseBoneAnimIndex(&check->ghoul2[check->playerModel], check->rootBone, cg.time);
+		gi.G2API_PauseBoneAnimIndex(&check->ghoul2[check->playerModel], check->motionBone, cg.time);
+		gi.G2API_PauseBoneAnimIndex(&check->ghoul2[check->playerModel], check->lowerLumbarBone, cg.time);
+	}
+	check->contents = 0;
+	check->maxs[2] = -8;
+	check->NPC->timeOfDeath = level.time + 2000; // the cgame's disruptor effect length
+	return qtrue;
+}
+
+/*
 ============
 G_MoverPush
 
@@ -466,6 +598,12 @@ static qboolean G_MoverPush(gentity_t* pusher, vec3_t move, vec3_t amove, gentit
 		{
 			// nuke sticky so it doesn't block us anymore
 			G_Damage(check, pusher, pusher, nullptr, nullptr, 99999, 0, MOD_CRUSH);
+			continue;
+		}
+
+		// (2026-12-20) a lift takes the NPC under it away and goes on; the body that is going blocks nothing
+		if (check->flags & FL_DISINTEGRATED || G_LiftDisintegratesNPC(pusher, check, move))
+		{
 			continue;
 		}
 

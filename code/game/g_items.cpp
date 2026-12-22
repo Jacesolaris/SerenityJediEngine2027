@@ -1294,10 +1294,15 @@ void FinishSpawningItem(gentity_t* ent)
 		ent->item = item;
 
 		// ------------------------------------------------
-		// 2. JO bounding box (smaller than JA)
+		// 2. Bounding box: the item's own out of items.dat, as Jedi Outcast itself (2026-12-19; see 7.)
 		// ------------------------------------------------
-		VectorSet(ent->mins, -12, -12, -4);
-		VectorSet(ent->maxs, 12, 12, 8);
+		VectorCopy(item->mins, ent->mins);
+		VectorCopy(item->maxs, ent->maxs);
+		if (VectorCompare(ent->mins, vec3_origin) && VectorCompare(ent->maxs, vec3_origin))
+		{
+			VectorSet(ent->mins, -ITEM_RADIUS, -ITEM_RADIUS, -2);
+			VectorSet(ent->maxs, ITEM_RADIUS, ITEM_RADIUS, ITEM_RADIUS);
+		}
 
 		// ------------------------------------------------
 		// 3. Quantity (ammo / battery)
@@ -1340,14 +1345,47 @@ void FinishSpawningItem(gentity_t* ent)
 		// ------------------------------------------------
 		// 7. Drop or suspend
 		// ------------------------------------------------
-		ent->s.origin[2] += 4; // JO offset
-
-		if (ent->spawnflags & ITMSF_SUSPEND)
+		// (2026-12-19) First as Jedi Outcast itself did it (its g_items.c): the item's own box, 1 unit over the map's
+		// place, dropped to the floor. Raven built the maps for exactly that - the goodie crates of kejim_post slide a
+		// bacta canister out on a shelf over the crate's opened door with nothing to spare. With one box of 24 x 24 x 12
+		// for every item, 4 units up, the door held the canister back, the shelf went from under it and it stayed in
+		// the crate, fallen over. Only an item that starts in solid the Outcast way gets that box, the 4 units and the
+		// nudge (7A, 7B) as before.
+		qboolean asOutcast = qfalse;
 		{
-			G_SetOrigin(ent, ent->s.origin);
+			vec3_t start = {};
+			VectorCopy(ent->s.origin, start);
+			start[2] += 1;
+			if (ent->spawnflags & ITMSF_SUSPEND)
+			{
+				VectorCopy(start, ent->s.origin);
+				G_SetOrigin(ent, ent->s.origin);
+				asOutcast = qtrue;
+			}
+			else
+			{
+				VectorSet(dest, start[0], start[1], MIN_WORLD_COORD);
+				gi.trace(&tr, start, ent->mins, ent->maxs, dest, ent->s.number, MASK_SOLID | CONTENTS_PLAYERCLIP, G2_NOCOLLIDE, 0);
+				if (!tr.startsolid)
+				{
+					VectorCopy(start, ent->s.origin);
+					ent->s.groundEntityNum = tr.entityNum; // (it rides the mover it stands on)
+					G_SetOrigin(ent, tr.endpos);
+					asOutcast = qtrue;
+				}
+			}
+		}
+
+		if (asOutcast)
+		{
+			// (placed)
 		}
 		else
 		{
+			VectorSet(ent->mins, -12, -12, -4);
+			VectorSet(ent->maxs, 12, 12, 8);
+			ent->s.origin[2] += 4; // JO offset
+
 			VectorSet(dest, ent->s.origin[0], ent->s.origin[1], MIN_WORLD_COORD);
 
 			gi.trace(

@@ -463,7 +463,6 @@ void BG_ReduceSaberMishapLevel(playerState_t* ps)
 		}
 	}
 
-
 	// If somehow below NONE, clamp
 	ps->saberFatigueChainCount = MISHAPLEVEL_NONE;
 }
@@ -1220,24 +1219,32 @@ static QINLINE void G_G2NPCAngles(gentity_t* ent, matrix3_t legs, vec3_t angles)
 	view_angles[PITCH] *= 0.5f; // droids pitch slower
 	VectorCopy(view_angles, look_angles);
 
-	// Droids cannot roll or pitch their head
-	look_angles[PITCH] = 0.0f;
-	look_angles[ROLL] = 0.0f;
-
 	//===========================
 	// AT‑ST special torso pitch
 	//===========================
 	if (npcClass == CLASS_ATST)
 	{
-		const char* thoracic_bone = "thoracic";
-		NPC_SetBoneAngles(ent, thoracic_bone, look_angles);
+		// (2026-12-20, Jace: "AT ST bugging out. The head turns in the wrong way") only the body's pitch here, half the
+		// view's, no yaw (as the original and SP, cg_players.cpp). Its yaw came along: the cgame draws the whole walker
+		// turned to its yaw already (cg_players.c CG_G2PlayerAngles), so the cockpit was turned by the world yaw once
+		// more (walking at a player at yaw 135 it looked to the side), and it could not tilt down at an enemy at its feet
+		vec3_t body_pitch = { view_angles[PITCH], 0.0f, 0.0f };
+		NPC_SetBoneAngles(ent, "thoracic", body_pitch);
 	}
+
+	// Droids cannot roll or pitch their head
+	look_angles[PITCH] = 0.0f;
+	look_angles[ROLL] = 0.0f;
 
 	//===========================
 	// AT‑ST trailing legs logic
 	//===========================
 	if (npcClass == CLASS_ATST)
 	{
+		// (2026-12-20) its legs are where the cgame draws them, at its yaw (SP's CG_ATSTLegsYaw lets them trail behind;
+		// MP's cgame turns the whole walker): the head below turns relative to them, as SP's does to its legs. With yaw
+		// 0 here it got the world yaw as its turn
+		trailing_legs_angles[YAW] = ent->client->ps.viewangles[YAW];
 		AnglesToAxis(trailing_legs_angles, legs);
 	}
 	else
@@ -8061,7 +8068,6 @@ void wp_saber_start_missile_block_check(gentity_t* self, usercmd_t* ucmd)
 		return;
 	}
 
-
 	//keep this updated even if we don't get below
 	if (!(self->client->ps.eFlags2 & EF2_HELD_BY_MONSTER))
 	{
@@ -8078,7 +8084,9 @@ void wp_saber_start_missile_block_check(gentity_t* self, usercmd_t* ucmd)
 		{
 			const gentity_t* look_ent = &g_entities[self->client->renderInfo.lookTarget];
 
-			if (look_ent->inuse && look_ent->client)
+			// (or a script's marker, camera, ship ... that every client gets: Q3_LookTarget)
+			if (look_ent->inuse && (look_ent->client || look_ent->r.linked && look_ent->r.svFlags & SVF_BROADCAST
+				&& !(look_ent->r.svFlags & SVF_NOCLIENT) && !VectorCompare(look_ent->r.currentOrigin, vec3_origin)))
 			{
 				self->client->ps.hasLookTarget = qtrue;
 				self->client->ps.lookTarget = look_ent->s.number;
@@ -10358,7 +10366,6 @@ static void WP_SaberThrowPlayerEnd(gentity_t* saberent, gentity_t* saber_own)
 	}
 }
 
-
 static void WP_saberFirstThrown(gentity_t* saberent)
 {
 	vec3_t v_sub = { 0 };
@@ -12626,7 +12633,7 @@ static void G_GrabSomeMofos(gentity_t* self)
 	}
 }
 
-extern void G_LimbSaberSweep(const gentity_t * owner, const vec3_t base, const vec3_t tip, const vec3_t tip_old, float dt);
+extern void G_LimbSaberSweep(const gentity_t* owner, const vec3_t base, const vec3_t tip, const vec3_t tip_old, float dt);
 
 void WP_SaberPositionUpdate(gentity_t* self, usercmd_t* ucmd)
 {

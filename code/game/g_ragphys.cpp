@@ -960,7 +960,7 @@ static int JoltRag_LeadPart(const joltRag_t& r)
 	return MDR_PELVIS;
 }
 
-extern qboolean G_ReleaseEntity(const gentity_t * grabber);
+extern qboolean G_ReleaseEntity(const gentity_t* grabber);
 
 // before the world's step: held ones are led, cut limbs taken out, a dying body's hold fades
 void G_JoltRagBeforeStep(const float frame)

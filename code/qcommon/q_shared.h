@@ -620,7 +620,6 @@ inline float sg_float_or_whole(const int32_t bits)
 	return f;
 }
 
-
 // trace->entityNum can also be 0 to (MAX_GENTITIES-1)
 // or ENTITYNUM_NONE, ENTITYNUM_WORLD
 

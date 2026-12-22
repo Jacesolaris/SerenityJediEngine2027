@@ -781,7 +781,9 @@ public:
 // animation_t
 
 #define MAX_ANIM_FILES	32
-constexpr auto MAX_ANIM_EVENTS = 1200;
+// per block (UPPEREVENTS / LOWEREVENTS) of an animation set. (2026-12-22, from MD9) 1200 -> 2048, as MP. Every
+// animFileSet_t is in level and in the save game: saves made before this do not load.
+constexpr auto MAX_ANIM_EVENTS = 2048;
 
 //size of Anim eventData array...
 constexpr auto MAX_RANDOM_ANIM_SOUNDS = 8;

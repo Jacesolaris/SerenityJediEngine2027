@@ -1591,7 +1591,6 @@ qboolean G_MissileImpact(gentity_t* ent, trace_t* trace)
 					distance = 999999.0f;
 				}
 
-
 				if (distance <= 100.0f)
 				{
 					G_Damage(other, ent, owner,

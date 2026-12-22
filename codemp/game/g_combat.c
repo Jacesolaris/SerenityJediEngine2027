@@ -632,6 +632,32 @@ static int WeaponRemovalTime()
 extern gitem_t* BG_FindItemForAmmo(const ammo_t ammo);
 extern gentity_t* WP_DropThermal(gentity_t* ent);
 
+// (2026-12-22, as SP player_die) a shadowtrooper - an NPC, or a bot of that class - drops a force crystal: the one who
+// touches it has his Force full again (g_items.c Pickup_Ammo)
+static void G_DropForceCrystal(gentity_t* self)
+{
+	qboolean shadow = qfalse;
+	if (self->s.eType == ET_NPC)
+	{
+		shadow = self->client->NPC_class == CLASS_SHADOWTROOPER && self->NPC_type
+			&& !Q_stricmpn("shadowtrooper", self->NPC_type, 13) ? qtrue : qfalse;
+	}
+	else if (self->r.svFlags & SVF_BOT)
+	{
+		shadow = self->client->pers.botclass == BCLASS_SHADOWTROOPER ? qtrue : qfalse;
+	}
+	gitem_t* item = shadow ? BG_FindItemForAmmo(AMMO_FORCE) : NULL;
+	if (!item)
+	{
+		return;
+	}
+	gentity_t* crystal = Drop_Item(self, item, 0);
+	if (crystal)
+	{
+		crystal->s.angles[PITCH] = crystal->s.angles[ROLL] = 0.0f; // (it stands: LaunchItem lays a gun on its side)
+	}
+}
+
 void TossClientItems(gentity_t* self)
 {
 	gitem_t* item = NULL;
@@ -654,6 +680,8 @@ void TossClientItems(gentity_t* self)
 		// these things are so small that they shouldn't bother throwing anything
 		return;
 	}
+	G_DropForceCrystal(self);
+
 	// drop the weapon if not a saber or enemy-only weapon
 	int weapon = self->s.weapon;
 
@@ -3423,7 +3451,7 @@ qboolean G_RagFallStart(gentity_t* ent)
 	return g_thingRagFall.integer ? G_RagFallBegin(ent, RAGFALL_LEAST_MS) : qfalse;
 }
 
-extern int G_MinGetUpTime(playerState_t * ps);
+extern int G_MinGetUpTime(playerState_t* ps);
 extern qboolean PM_KnockDownAnim(int anim);
 
 static void G_RagFallKnocked(gentity_t* ent, const int anim_was)
@@ -3633,10 +3661,12 @@ void G_RagFallFrame(gentity_t* ent)
 
 extern void G_Shop_Died(gentity_t* victim, gentity_t* attacker);
 
+void G_JoltRagDied(gentity_t* ent); // g_ragphys.c
 extern void G_DynDiffDeath(const gentity_t* self, const gentity_t* attacker); // w_saberblocking.c
 qboolean G_SaberSliceHitPending(const gentity_t* victim);
 
 extern qboolean in_camera;
+extern qboolean G_MissionFastSkip(void); // g_ICARUScb.c
 extern vmCvar_t d_slowmodeath;
 extern vmCvar_t d_slowmoaction;
 
@@ -3745,7 +3775,7 @@ void G_RunMatrixEffect(void)
 	}
 	const gentity_t* focus = &g_entities[g_matrixEffect.focus];
 	const int total = level.time - g_matrixEffect.start;
-	qboolean stop = total > g_matrixEffect.length || in_camera || level.intermissiontime
+	qboolean stop = total > g_matrixEffect.length || in_camera || G_MissionFastSkip() || level.intermissiontime
 		|| !focus->inuse ? qtrue : qfalse;
 
 	if (!stop && g_matrixEffect.flags & MEF_HIT_GROUND_STOP && focus->client)
@@ -4956,6 +4986,8 @@ void player_die(gentity_t* self, const gentity_t* inflictor, gentity_t* attacker
 		//It won't gib, it will disintegrate (because this is Star Wars).
 		self->takedamage = qtrue;
 
+		G_JoltRagDied(self); // (2026-12-22: his clients make no ragdoll of their own for him - g_ragphys.c)
+
 		// globally cycle through the different death animations
 		death_anim = (death_anim + 1) % 3;
 	}
@@ -5538,7 +5570,8 @@ void G_ApplyKnockback(gentity_t* targ, vec3_t new_dir, float knockback)
 	if (g_gravity.value > 0.0f)
 	{
 		VectorScale(new_dir, g_knockback.value * knockback / mass * 0.8f, kvel);
-		kvel[2] = new_dir[2] * g_knockback.value * knockback / mass * 1.5f;
+		// as SP (2026-12-21), it was mass * 1.5 the other way round and without the little hop
+		kvel[2] = new_dir[2] * (g_knockback.value * knockback) / (mass * 1.5f) + 20.0f;
 	}
 	else
 	{
@@ -6995,6 +7028,15 @@ void G_Dismember(const gentity_t* ent, const gentity_t* enemy, vec3_t point, con
 	}
 
 	VectorMA(vel, 80.0f, dir, limb->epVelocity);
+
+	// (2026-12-20, Jace: "FP_BLAST at an NPC") the part of a body that is under way - knocked back or thrown by the blow
+	// that killed him (G_DeathImpulse), falling - moves from its first frame on, as single player's part does (TR_GRAVITY
+	// from the cut). With its first think FRAMETIME away it stood in the air for 100 ms where it was cut, and the rest
+	// of the body flew on without it. The part of a body that stands keeps the old start.
+	if (VectorLengthSquared(vel) > 150.0f * 150.0f)
+	{
+		limb->nextthink = level.time;
+	}
 
 	// Add some vertical velocity for head/waist
 	if (limb_type == G2_MODELPART_HEAD ||
@@ -9709,6 +9751,13 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 		return;
 	}
 
+	if (G_MissionFastSkip() && !(dflags & DAMAGE_NO_PROTECTION) && mod != MOD_FALLING
+		&& (targ->s.number < MAX_CLIENTS && targ->client
+			|| targ->s.eType == ET_NPC && targ->s.NPC_class == CLASS_VEHICLE && targ->m_pVehicle && targ->m_pVehicle->m_pPilot))
+	{
+		return; // (Missions: a cutscene runs on fast in co-op, the players are held behind a black screen, g_ICARUScb.c)
+	}
+
 	if (G_MissionSceneActorSafe(targ, attacker))
 	{
 		return; // (Missions: an actor of a cutscene that goes on without its camera, g_ICARUScb.c)
@@ -10137,7 +10186,27 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 		knockback *= 3.5;
 	}
 
-	if (knockback && targ->client)
+	// (2026-12-21) a shot marked DAMAGE_DEATH_KNOCKBACK does not push the living, as in SP: it pushes whoever it kills, below.
+	// Every bolt shoved its target about and lifted it off the ground; in a kata the legs went into the jump and then stood
+	// still while the arms went on with it, and he could not move until it was over. G_Missile_Impact does not hand the flags
+	// of the missile on, so ask the missile too. Its blast (DAMAGE_RADIUS) still pushes, as in SP, and so does the hit of a
+	// missile that explodes (rocket, concussion), but not out of a kata.
+	qboolean no_push = qfalse;
+
+	if (targ->client && targ->health > 0)
+	{
+		const qboolean missile = !(dflags & DAMAGE_RADIUS) && inflictor && !inflictor->client ? qtrue : qfalse;
+
+		if (dflags & DAMAGE_DEATH_KNOCKBACK || missile && inflictor->dflags & DAMAGE_DEATH_KNOCKBACK)
+		{
+			no_push = !(missile && inflictor->splashDamage > 0)
+				|| PM_SaberInKata(targ->client->ps.saberMove)
+				|| PM_InKataAnim(targ->client->ps.torsoAnim)
+				|| PM_InKataAnim(targ->client->ps.legsAnim) ? qtrue : qfalse;
+		}
+	}
+
+	if (knockback && targ->client && !no_push)
 	{
 		vec3_t kvel = { 0 };
 		float mass = 0.0f;
@@ -10235,6 +10304,13 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 		targ->client->ps.otherKiller = attacker->s.number;
 		targ->client->ps.otherKillerTime = level.time + 25000;
 		targ->client->ps.otherKillerDebounceTime = level.time + 25000;
+	}
+	else if (knockback && targ->client && attacker && attacker->client && attacker != targ)
+	{
+		// not pushed, but shot: a fall in the next seconds is still his
+		targ->client->ps.otherKiller = attacker->s.number;
+		targ->client->ps.otherKillerTime = level.time + 5000;
+		targ->client->ps.otherKillerDebounceTime = level.time + 100;
 	}
 
 	if ((g_jediVmerc.integer || level.gametype == GT_SIEGE)
@@ -10468,7 +10544,8 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 		// (g_items.c Pickup_Armor), so a player with any shield left fell into bespin_undercity's and t2_dpred's pits and
 		// stood at the bottom, alive and stuck (the team, 2026-12-13).
 		const qboolean deathPit = mod == MOD_FALLING && attacker && !attacker->client && attacker->classname
-			&& !Q_stricmp(attacker->classname, "trigger_hurt") ? qtrue : qfalse;
+			&& (!Q_stricmp(attacker->classname, "trigger_hurt")
+				|| !Q_stricmp(attacker->classname, "target_kill")) ? qtrue : qfalse; // (ns_hideout's pit)
 		if (!deathPit && (dflags & DAMAGE_RADIUS || mod == MOD_FALLING))
 		{
 			return;
@@ -11263,7 +11340,7 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, vec3_t
 
 		if (targ->health <= 0)
 		{
-			if (knockback && dflags & DAMAGE_DEATH_KNOCKBACK)
+			if (knockback && (no_push || !targ->client && dflags & DAMAGE_DEATH_KNOCKBACK))
 			{
 				//only do knockback on death
 				if (mod == MOD_BLASTER)
@@ -11543,9 +11620,9 @@ void Do_DustFallNear(const vec3_t origin, const int dustcount)
 	}
 }
 
-extern void G_ThingBlast(gentity_t * ent, const vec3_t origin, float points);
+extern void G_ThingBlast(gentity_t* ent, const vec3_t origin, float points);
 extern void G_ThingStaticsBlast(const vec3_t origin, float radius);
-extern qboolean G_ThingBlastable(const gentity_t * ent);
+extern qboolean G_ThingBlastable(const gentity_t* ent);
 
 qboolean g_radius_damage(vec3_t origin, gentity_t* attacker, const float damage, float radius, const gentity_t* ignore,
 	gentity_t* missile, const int mod)
@@ -11600,7 +11677,6 @@ qboolean g_radius_damage(vec3_t origin, gentity_t* attacker, const float damage,
 	{
 		G_ThingStaticsBlast(origin, radius);
 	}
-
 
 	const int num_listed_entities = trap->EntitiesInBox(mins, maxs, entity_list, MAX_GENTITIES);
 	if (num_listed_entities < 0 || num_listed_entities > MAX_GENTITIES)

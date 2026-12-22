@@ -24,6 +24,10 @@ void R_PushDebugGroup(annotationLayer_t layer, const char* name)
 	// Track current debug layer
 	static GLuint currentLayer = (GLuint)AL_NONE;
 
+	// (2026-12-20, SomaZ 8022008 / TaystJK) without GL_KHR_debug the qgl*DebugGroupKHR pointers are NULL
+	if (!glRefConfig.annotateResources)
+		return;
+
 	// ----------------------------------------------------------------------
 	// Safety: validate layer ordering
 	// ----------------------------------------------------------------------

@@ -220,6 +220,9 @@ namespace {
 		std::vector<int>					linkA, linkB;
 		std::vector<char>					linkBend;
 		std::vector<int>					tris;			// particle indices
+		// (2026-12-20) the triangles the normals are summed from: 'tris' and 'drawTris' without the backs of a
+		// two-sided sheet (NormalTris). Empty = not made: all of them, as before.
+		std::vector<int>					nrmTris, drawNrmTris;
 		// SJE: isometric bending (r_meshClothBendModel 1, Bergou et al. 2006 quadratic bending): one stencil per
 		// edge shared by two triangles - the edge's two points, then the two opposite points - with its
 		// cotangent weights from the bind pose. Built lazily on the main thread (MC_Prepare).
@@ -610,6 +613,96 @@ namespace {
 		for (int p = 0; p < g->numParticles; p++) if (g->lraAnchor[p] < 0) g->lraLen[p] = 0.0f;
 	}
 
+	// (2026-12-20) The triangles a point's normal is summed from. A cape modelled two-sided has its triangles twice,
+	// front and back, and the welding puts both on the same cloth points. Summed into a point's normal the two
+	// cancel exactly, and what was left of the sum was rounding noise: a direction that changed with every frame
+	// though the cloth hardly moved. On such capes about half the drawn normals changed sides each frame (Baylan's
+	// cape: 166 of 499 triangles are backs, 90 of its 147 free points had no normal; light and dark patches jumped
+	// over the cloth, "shadows in the cape"), and the air model, which goes by the same normals, pushed those points
+	// about at random. Of each such pair (the same three points, wound the other way) one triangle is left out: the
+	// one wound against its neighbours, so what is kept is one sheet wound one way. Which side a drawn vertex shows
+	// is settled afterwards from its skinned normal, as before (MC_Run). A mesh without such pairs gives the same
+	// list back, triangle for triangle: single-sided cloth is summed exactly as before.
+	static void NormalTris(const std::vector<int>& tris, std::vector<int>& out) {
+		const int nt = (int)(tris.size() / 3);
+		out = tris;
+		if (nt < 2) return;
+		// the same three points: key by the sorted triple; the winding by the point that follows the lowest
+		std::unordered_map<unsigned long long, std::vector<int>> sets;
+		std::vector<int> turn((size_t)nt, 0);
+		bool any = false;
+		for (int t = 0; t < nt; t++) {
+			const int a = tris[(size_t)t * 3], b = tris[(size_t)t * 3 + 1], c = tris[(size_t)t * 3 + 2];
+			if (a == b || b == c || a == c) continue;
+			const int lo = a < b ? (a < c ? a : c) : (b < c ? b : c), hi = a > b ? (a > c ? a : c) : (b > c ? b : c);
+			const int mid = a + b + c - lo - hi;
+			turn[t] = a == lo ? b : (b == lo ? c : a);	// the point after the lowest
+			std::vector<int>& v = sets[((unsigned long long)lo << 42) ^ ((unsigned long long)mid << 21) ^ (unsigned long long)hi];
+			if (!v.empty()) any = true;
+			v.push_back(t);
+		}
+		if (!any) return;
+		// pair each triangle with one of the same points wound the other way
+		std::vector<int> twin((size_t)nt, -1);
+		int pairs = 0;
+		for (int t = 0; t < nt; t++) {
+			const int a = tris[(size_t)t * 3], b = tris[(size_t)t * 3 + 1], c = tris[(size_t)t * 3 + 2];
+			if (twin[t] >= 0 || a == b || b == c || a == c) continue;
+			const int lo = a < b ? (a < c ? a : c) : (b < c ? b : c), hi = a > b ? (a > c ? a : c) : (b > c ? b : c);
+			const int mid = a + b + c - lo - hi;
+			const std::vector<int>& v = sets[((unsigned long long)lo << 42) ^ ((unsigned long long)mid << 21) ^ (unsigned long long)hi];
+			for (const int o : v) {
+				if (o == t || twin[o] >= 0 || turn[o] == turn[t]) continue;
+				twin[t] = o; twin[o] = t; pairs++;
+				break;
+			}
+		}
+		if (!pairs) return;
+		// keep[t]: 1 = in the list, 0 = left out, -1 = one of a pair not settled yet
+		std::vector<signed char> keep((size_t)nt, 1);
+		for (int t = 0; t < nt; t++) if (twin[t] >= 0) keep[t] = -1;
+		std::unordered_map<unsigned long long, char> edges;	// the directed edges of the kept triangles
+		auto ekey = [](const int a, const int b) { return ((unsigned long long)(unsigned)a << 32) | (unsigned long long)(unsigned)b; };
+		auto take = [&](const int t) {
+			keep[t] = 1;
+			if (twin[t] >= 0) keep[twin[t]] = 0;
+			for (int k = 0; k < 3; k++) edges[ekey(tris[(size_t)t * 3 + k], tris[(size_t)t * 3 + (k + 1) % 3])] = 1;
+			};
+		for (int t = 0; t < nt; t++) if (keep[t] == 1) take(t);
+		// a neighbour wound the same way has the shared edge the other way round
+		auto score = [&](const int t) {
+			int s = 0;
+			for (int k = 0; k < 3; k++) {
+				const int a = tris[(size_t)t * 3 + k], b = tris[(size_t)t * 3 + (k + 1) % 3];
+				if (edges.count(ekey(b, a))) s++;
+				if (edges.count(ekey(a, b))) s--;
+			}
+			return s;
+			};
+		int left = pairs;
+		while (left > 0) {
+			bool moved = false;
+			for (int t = 0; t < nt; t++) {
+				if (keep[t] != -1 || twin[t] < t) continue;	// each pair once, at its first triangle
+				const int s = score(t);
+				if (s == 0) continue;
+				take(s > 0 ? t : twin[t]);
+				left--; moved = true;
+			}
+			if (moved) continue;
+			// a sheet that is two-sided all over, or a tie: its first triangle as the mesh has it, and on from there
+			for (int t = 0; t < nt; t++) {
+				if (keep[t] != -1) continue;
+				take(t);
+				left--;
+				break;
+			}
+		}
+		out.clear();
+		out.reserve(tris.size() - (size_t)pairs * 3);
+		for (int t = 0; t < nt; t++) if (keep[t] == 1) for (int k = 0; k < 3; k++) out.push_back(tris[(size_t)t * 3 + k]);
+	}
+
 	// Drawn points = particles (no simulation grid).
 	void IdentityDraw(mcGroup_t* g) {
 		g->proxied = false;
@@ -618,6 +711,8 @@ namespace {
 		g->drawFree = g->freedom;
 		g->drawHangs = g->hangs;
 		g->drawTris = g->tris;
+		NormalTris(g->tris, g->nrmTris);	// (2026-12-20)
+		g->drawNrmTris = g->nrmTris;
 		g->drawIdx.assign((size_t)g->numParticles * 4, -1);
 		g->drawW.assign((size_t)g->numParticles * 4, 0.0f);
 		g->seedDraw.resize(g->numParticles);
@@ -759,6 +854,8 @@ namespace {
 		g->drawFree = r->freedom;
 		g->drawHangs = r->hangs;
 		g->drawTris = r->tris;
+		NormalTris(g->drawTris, g->drawNrmTris);	// (2026-12-20)
+		NormalTris(g->tris, g->nrmTris);
 		g->seedDraw = seeds;
 		// a drawn point close to an attached one (the attached edge, or a seam with
 		// a rigid piece in the middle of the cloth) can't follow the grid fully: the
@@ -1163,14 +1260,15 @@ namespace {
 
 	void DrawNormals(const mcGroup_t* g, const std::vector<float>& pos, std::vector<float>& n) {
 		n.assign((size_t)g->numDraw * 3, 0.0f);
-		for (size_t t = 0; t + 2 < g->drawTris.size(); t += 3) {
-			const float* a = &pos[static_cast<size_t>(g->drawTris[t]) * 3], * b = &pos[static_cast<size_t>(g->drawTris[t + 1]) * 3], * c = &pos[static_cast<size_t>(g->drawTris[t + 2]) * 3];
+		const std::vector<int>& tr = g->drawNrmTris.empty() ? g->drawTris : g->drawNrmTris;	// (2026-12-20) without the backs of a two-sided sheet
+		for (size_t t = 0; t + 2 < tr.size(); t += 3) {
+			const float* a = &pos[static_cast<size_t>(tr[t]) * 3], * b = &pos[static_cast<size_t>(tr[t + 1]) * 3], * c = &pos[static_cast<size_t>(tr[t + 2]) * 3];
 			vec3_t e1, e2, fn;
 			mcSub(b, a, e1);
 			mcSub(c, a, e2);
 			mcCross(e1, e2, fn);
 			for (int k = 0; k < 3; k++) {
-				float* d = &n[static_cast<size_t>(g->drawTris[t + k]) * 3];
+				float* d = &n[static_cast<size_t>(tr[t + k]) * 3];
 				mcAdd(d, fn, d);
 			}
 		}
@@ -1179,14 +1277,15 @@ namespace {
 
 	void ParticleNormals(const mcGroup_t* g, const std::vector<float>& pos, std::vector<float>& n) {
 		n.assign((size_t)g->numParticles * 3, 0.0f);
-		for (size_t t = 0; t + 2 < g->tris.size(); t += 3) {
-			const float* a = &pos[static_cast<size_t>(g->tris[t]) * 3], * b = &pos[static_cast<size_t>(g->tris[t + 1]) * 3], * c = &pos[static_cast<size_t>(g->tris[t + 2]) * 3];
+		const std::vector<int>& tr = g->nrmTris.empty() ? g->tris : g->nrmTris;	// (2026-12-20) without the backs of a two-sided sheet
+		for (size_t t = 0; t + 2 < tr.size(); t += 3) {
+			const float* a = &pos[static_cast<size_t>(tr[t]) * 3], * b = &pos[static_cast<size_t>(tr[t + 1]) * 3], * c = &pos[static_cast<size_t>(tr[t + 2]) * 3];
 			vec3_t e1, e2, fn;
 			mcSub(b, a, e1);
 			mcSub(c, a, e2);
 			mcCross(e1, e2, fn);
 			for (int k = 0; k < 3; k++) {
-				float* d = &n[static_cast<size_t>(g->tris[t + k]) * 3];
+				float* d = &n[static_cast<size_t>(tr[t + k]) * 3];
 				mcAdd(d, fn, d);
 			}
 		}

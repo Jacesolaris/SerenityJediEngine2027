@@ -356,6 +356,21 @@ void CGVM_CameraShake(void)
 	cge->CameraShake();
 }
 
+// the UI's datapad menus: the cgame draws what the page shows, as SP's (2026-12-22)
+void CGVM_DrawDataPad(const int page)
+{
+	if (!cgvm || !cls.cgameStarted || cls.state != CA_ACTIVE || cgvm->isLegacy)
+	{
+		return;
+	}
+	VMSwap v(cgvm);
+
+	if (cge && cge->DrawDataPad)
+	{
+		cge->DrawDataPad(page);
+	}
+}
+
 //
 // cgame syscalls
 //	only used by legacy mods!

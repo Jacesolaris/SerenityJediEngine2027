@@ -512,8 +512,12 @@ static void NPC_SetMiscDefaultData(gentity_t* ent)
 	}
 	if (ent->client->ps.fd.forcePowersKnown != 0)
 	{
+		// (2026-12-21) WP_InitForcePowers puts the session's saber level (a player's) over the style of his NPC file
+		const int file_style = ent->client->ps.fd.saberAnimLevel;
+
 		WP_InitForcePowers(ent);
 		WP_SpawnInitForcePowers(ent); //rww
+		ent->client->ps.fd.saberAnimLevel = file_style;
 	}
 	//allocate the NPC's skills based on their weapon selection
 	if (ent->client->ps.weapon == WP_BLASTER)
@@ -1016,6 +1020,12 @@ NPC_WeaponsForTeam
 
 int NPC_WeaponsForTeam(const npcteam_t team, const int spawnflags, const char* NPC_type)
 {
+	// a Force Projection copy (w_force.c) whose definition has no weapon line: as a rebel it got a blaster (2026-12-22)
+	if (NPC_type && !Q_stricmpn(NPC_type, "projection_", 11))
+	{
+		return 1 << WP_SABER;
+	}
+
 	//*** not sure how to handle this, should I pass in class instead of team and go from there? - dmv
 	switch (team)
 	{
@@ -1353,6 +1363,7 @@ static qboolean NPC_SpotWouldTelefrag(const gentity_t* npc)
 }
 
 extern qboolean G_MissionSkipsCutscenes(void);
+extern qboolean G_MissionSceneActor(const gentity_t* ent); // g_ICARUScb.c
 
 /*
 Missions, co-op (2026-12-14): a script's stand-in for the player (NPC_type "player") does not wait for a player to
@@ -1366,11 +1377,86 @@ nothing changes there.
 */
 static qboolean NPC_MissionStandInUnseen(const gentity_t* ent)
 {
-	return ent->NPC_type && !Q_stricmp(ent->NPC_type, "player") && G_MissionSkipsCutscenes() ? qtrue : qfalse;
+	return G_MissionSceneActor(ent) && G_MissionSkipsCutscenes() ? qtrue : qfalse;
 }
 
 extern qboolean G_ValidSaberStyle(const gentity_t* ent, int saber_style);
 extern qboolean WP_SaberCanTurnOffSomeBlades(const saberInfo_t* saber);
+extern qboolean WP_SaberStyleValidForSaber(const saberInfo_t* saber1, const saberInfo_t* saber2, int saberHolstered, int saberAnimLevel);
+
+/*
+-------------------------
+npc_start_saber_style
+
+(2026-12-21) The saber style an NPC starts in, as SP: the last saberStyle of his NPC file; without one, by his class and
+rank (WP_SaberInitBladeData). His sabers may not allow it: two sabers then need the dual style, a double blade the staff one.
+-------------------------
+*/
+static int npc_start_saber_style(const gentity_t* ent)
+{
+	const gclient_t* client = ent->client;
+	int style = client->ps.fd.saberAnimLevel;
+
+	if (style < SS_FAST || style >= SS_NUM_SABER_STYLES)
+	{
+		const qboolean enemy = client->playerTeam == NPCTEAM_ENEMY ? qtrue : qfalse;
+		const int rank = ent->NPC ? ent->NPC->rank : RANK_CIVILIAN;
+
+		if (client->NPC_class == CLASS_DESANN || client->NPC_class == CLASS_VADER)
+		{
+			style = SS_DESANN;
+		}
+		else if (client->NPC_class == CLASS_TAVION || client->NPC_class == CLASS_YODA)
+		{
+			style = SS_TAVION;
+		}
+		else if (client->NPC_class == CLASS_ALORA)
+		{
+			style = SS_DUAL;
+		}
+		else if (client->NPC_class == CLASS_GALEN)
+		{
+			style = SS_STAFF;
+		}
+		else if (ent->NPC_type && !Q_stricmpn("cultist", ent->NPC_type, 7))
+		{
+			style = Q_irand(SS_FAST, SS_STRONG);
+		}
+		else if (enemy && (rank == RANK_CIVILIAN || rank == RANK_LT_JG))
+		{
+			//grunt and fencer always uses quick attacks
+			style = SS_FAST;
+		}
+		else if (enemy && (rank == RANK_CREWMAN || rank == RANK_ENSIGN))
+		{
+			//acrobat & force-users always use medium attacks
+			style = SS_MEDIUM;
+		}
+		else if (enemy && client->NPC_class != CLASS_SHADOWTROOPER && rank == RANK_LT)
+		{
+			//boss always starts with strong attacks
+			style = SS_STRONG;
+		}
+		else
+		{
+			style = Q_irand(SS_FAST, SS_STRONG);
+		}
+	}
+
+	if (!WP_SaberStyleValidForSaber(&client->saber[0], &client->saber[1], 0, style))
+	{
+		if (client->saber[0].model[0] && client->saber[1].model[0])
+		{
+			style = SS_DUAL;
+		}
+		else if (client->saber[0].numBlades > 1 && WP_SaberCanTurnOffSomeBlades(&client->saber[0]))
+		{
+			style = SS_STAFF;
+		}
+	}
+	return style;
+}
+
 //--------------------------------------------------------------
 void NPC_Begin(gentity_t* ent)
 {
@@ -1725,43 +1811,12 @@ void NPC_Begin(gentity_t* ent)
 	}
 	else
 	{
-		int newLevel = Q_irand(SS_FAST, SS_STAFF);
-		ent->client->ps.fd.saber_anim_levelBase = SS_MEDIUM;
+		// (2026-12-21) no style of his own: by his class and rank, as SP. He got a random one of all seven, the dual and the
+		// staff style too, and the AI does not switch away from these two: many with a single saber stood in the staff style
+		const int style = npc_start_saber_style(ent);
 
-		//new validation technique.
-		if (!G_ValidSaberStyle(ent, newLevel))
-		{
-			//had an illegal style, revert to a valid one
-			for (int count = SS_FAST; count < SS_STAFF; count++)
-			{
-				newLevel++;
-				if (newLevel > SS_STAFF)
-				{
-					if (ent->client->saber[0].type == SABER_SINGLE_BACKHAND
-						|| ent->client->saber[0].type == SABER_SINGLE_ASBACKHAND)
-					{
-						newLevel = SS_STAFF;
-					}
-					else if (ent->client->saber[0].type == SABER_STAFF
-						|| ent->client->saber[0].type == SABER_STAFF_UNSTABLE
-						|| ent->client->saber[0].type == SABER_STAFF_THIN)
-					{
-						newLevel = SS_TAVION;
-					}
-					else
-					{
-						newLevel = SS_FAST;
-					}
-				}
-
-				if (G_ValidSaberStyle(ent, newLevel))
-				{
-					break;
-				}
-			}
-		}
-
-		ent->client->ps.fd.saberAnimLevel = newLevel;
+		ent->client->ps.fd.saberAnimLevel = style;
+		ent->client->ps.fd.saber_anim_levelBase = style == SS_DUAL || style == SS_STAFF ? style : SS_MEDIUM;
 	}
 
 	if (!(ent->spawnflags & SFB_STARTINSOLID))

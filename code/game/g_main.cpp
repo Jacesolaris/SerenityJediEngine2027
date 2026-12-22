@@ -1716,7 +1716,7 @@ extern void PM_SetTorsoAnimTimer(gentity_t* ent, int* torsoAnimTimer, int time);
 extern void PM_SetLegsAnimTimer(gentity_t* ent, int* legsAnimTimer, int time);
 extern qboolean G_ReleaseEntity(const gentity_t* grabber);
 
-extern qboolean G_JoltRagged(const gentity_t * ent);
+extern qboolean G_JoltRagged(const gentity_t* ent);
 
 static void G_BodyDragUpdate(const gentity_t* ent, const gentity_t* dragger)
 {
@@ -2681,7 +2681,7 @@ qboolean G_RagFalling(const gentity_t* ent)
 	return f.start && f.start <= level.time && f.life == ent->freetime ? qtrue : qfalse;
 }
 
-extern qboolean PM_InKnockDown(const playerState_t * ps);
+extern qboolean PM_InKnockDown(const playerState_t* ps);
 
 static qboolean G_RagFallBegin(gentity_t* ent, const int least)
 {
@@ -2716,7 +2716,7 @@ qboolean G_RagFallStart(gentity_t* ent)
 
 extern qboolean PM_KnockDownAnim(int anim);
 extern qboolean G_JoltRagsOn();
-extern int G_MinGetUpTime(gentity_t * ent);
+extern int G_MinGetUpTime(gentity_t* ent);
 
 static void G_RagFallKnocked(gentity_t* ent, const int anim_was)
 {
@@ -2738,7 +2738,7 @@ static void G_RagFallKnocked(gentity_t* ent, const int anim_was)
 	G_RagFallBegin(ent, least);
 }
 
-extern void G_JoltRagRise(gentity_t * ent, const float* from, qboolean forget);
+extern void G_JoltRagRise(gentity_t* ent, const float* from, qboolean forget);
 
 static void G_RagFallEndRag(gentity_t* ent, const qboolean forget = qfalse)
 {
@@ -2972,7 +2972,7 @@ static void G_RagFallFront(gentity_t* ent, const vec3_t angles, const vec3_t ori
 	CrossProduct(spine, across, front);
 }
 
-extern qboolean G_JoltRagLies(const gentity_t * ent, vec3_t hips, vec3_t chest, vec3_t front);
+extern qboolean G_JoltRagLies(const gentity_t* ent, vec3_t hips, vec3_t chest, vec3_t front);
 
 static void G_RagFallGetUp(gentity_t* ent)
 {
@@ -3041,9 +3041,9 @@ static void G_RagFallGetUp(gentity_t* ent)
 	}
 }
 
-extern qboolean G_ThingsPinning(const gentity_t * who);
-extern qboolean G_ThingsShoveFrom(const gentity_t * who, const vec3_t at, const vec3_t mins, const vec3_t maxs);
-extern qboolean G_JoltRagStandAt(const gentity_t * ent, const float* from, vec3_t place, vec3_t mins, vec3_t maxs);
+extern qboolean G_ThingsPinning(const gentity_t* who);
+extern qboolean G_ThingsShoveFrom(const gentity_t* who, const vec3_t at, const vec3_t mins, const vec3_t maxs);
+extern qboolean G_JoltRagStandAt(const gentity_t* ent, const float* from, vec3_t place, vec3_t mins, vec3_t maxs);
 
 void G_RagFallFrame(gentity_t* ent)
 {
@@ -3134,9 +3134,9 @@ void G_RagFallFrame(gentity_t* ent)
 	}
 }
 
-extern float PM_WaterDeathFrame(const gentity_t * gent);
-extern qboolean G_JoltRagWanted(gentity_t * ent);
-extern qboolean G_JoltRag(gentity_t * ent, const vec3_t angles, const vec3_t origin);
+extern float PM_WaterDeathFrame(const gentity_t* gent);
+extern qboolean G_JoltRagWanted(gentity_t* ent);
+extern qboolean G_JoltRag(gentity_t* ent, const vec3_t angles, const vec3_t origin);
 extern qboolean G_LimbPhysicsOn(); // g_combat.cpp (g_limbPhysics)
 
 qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
@@ -3170,7 +3170,6 @@ qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
 			return qfalse;
 		}
 	}
-
 
 	// ------------------------------------------------------------
 	// Eligibility checks for entering ragdoll
@@ -3755,7 +3754,6 @@ static qboolean G_CorpseThingAhead(const gentity_t* thing, const vec3_t mins, co
 	}
 	return qtrue;
 }
-
 
 static void G_CorpseTouchPush(gentity_t* corpse)
 {

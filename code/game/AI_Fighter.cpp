@@ -196,7 +196,11 @@ static qboolean Fighter_PlayerHasShip(const gentity_t* except)
 	{
 		const gentity_t* ship = &g_entities[i];
 		if (ship == except || !Fighter_IsFighter(ship) || ship->health <= 0 || ship->m_pVehicle->m_pPilot
-			|| ship->client->playerTeam != TEAM_PLAYER || VectorLength(ship->client->ps.velocity) > 50.0f)
+			|| ship->client->playerTeam != TEAM_PLAYER
+			|| ship->client->ps.velocity[0] * ship->client->ps.velocity[0]
+			+ ship->client->ps.velocity[1] * ship->client->ps.velocity[1] > 50.0f * 50.0f)
+			// (moving across: one still settling onto the hangar floor is standing - with the whole speed, every new
+			// X-wing was still dropping when the next was made, none counted, and all were left for the player)
 		{
 			continue;
 		}
@@ -1371,6 +1375,21 @@ fight or follow the route (its pilot would turn after an enemy into a wall). qtr
 are set). A ship in a hangar that is a hyperspace tunnel (the Rebels') flies on into the jump.
 -------------------------
 */
+// a ship leaving its hangar is never faster than max: its throttle alone did not hold it (deathstar_trench_v1,
+// 2026-12-19: the TIEs crossed the trench at 5000 and hit its far wall 2.5 s after boarding)
+static void Fighter_ExitSpeedClamp(const gentity_t* ship, const float max)
+{
+	const float speed = VectorLength(ship->client->ps.velocity);
+	if (speed > max)
+	{
+		VectorScale(ship->client->ps.velocity, max / speed, ship->client->ps.velocity);
+	}
+	if (ship->client->ps.speed > max)
+	{
+		ship->client->ps.speed = max;
+	}
+}
+
 static qboolean Fighter_HangarExit(const gentity_t* ship, const Vehicle_t* p_veh, const vec3_t my_pos,
 	const float max_step)
 {
@@ -1396,7 +1415,7 @@ static qboolean Fighter_HangarExit(const gentity_t* ship, const Vehicle_t* p_veh
 	trace_t tr;
 	vec3_t end = {};
 	VectorCopy(my_pos, end);
-	end[2] += 1500.0f;
+	end[2] += 1000.0f; // (with 1500 something high over the trench still counted as a roof: on level into the far wall)
 	gi.trace(&tr, my_pos, nullptr, nullptr, end, ship->s.number, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
 	vec3_t want = {};
 	VectorCopy(out_dir, want);
@@ -1427,6 +1446,7 @@ static qboolean Fighter_HangarExit(const gentity_t* ship, const Vehicle_t* p_veh
 		step = max_step * 1.5f;
 		cruise = FIGHTER_EXIT_SPEED_CLIMB;
 	}
+	Fighter_ExitSpeedClamp(ship, static_cast<float>(cruise + 300));
 	// the throttle: on to its speed, back off above it (not so slow it would land)
 	const int speed_now = static_cast<int>(ship->client->ps.speed);
 	if (speed_now > cruise + 150 && speed_now > 400)
@@ -1574,6 +1594,10 @@ qboolean NPC_FighterAI()
 			{
 				ucmd.upmove = 127; // lifting off the hangar floor (in the air upmove is turbo)
 			}
+		}
+		if (fighter_exit_until[NPC->s.number]) // (a hangar map: out of the hangar at its leaving speed)
+		{
+			Fighter_ExitSpeedClamp(ship, static_cast<float>(FIGHTER_EXIT_SPEED_HANGAR + 300));
 		}
 		Fighter_TurnTowards(fwd, max_step);
 		VectorCopy(my_pos, NPC->pos4); // home is where it is out of the hangar, not in it

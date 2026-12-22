@@ -4288,7 +4288,10 @@ static qboolean PM_CanDoKata(void)
 		&& pm->ps->groundEntityNum != ENTITYNUM_NONE //not in the air
 		&& pm->cmd.buttons & BUTTON_ATTACK //pressing attack
 		&& pm->cmd.buttons & BUTTON_ALT_ATTACK //pressing alt attack
-		&& !pm->cmd.forwardmove //not moving f/b
+		// (2026-12-20) as SP (bg_pmove.cpp PM_CanDoKata: "used to be !pm->cmd.forwardmove"): a kata also starts while
+		// running or walking forward. Here it started only standing still, so in MP the same key press gave a normal
+		// swing whenever the player was on his way to the enemy - measured: SP kata, MP swing.
+		&& pm->cmd.forwardmove >= 0 //not moving back
 		&& !pm->cmd.rightmove //not moving r/l
 		&& pm->cmd.upmove <= 0 //not jumping...?
 		&& BG_EnoughForcePowerForMove(SABER_KATA_ATTACK_POWER, isPlayer)) // have enough power

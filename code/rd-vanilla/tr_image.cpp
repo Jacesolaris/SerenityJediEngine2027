@@ -1103,6 +1103,15 @@ image_t* R_FindImageFile(const char* name, const qboolean mipmap, const qboolean
 		return nullptr;
 	}
 
+	// (2026-12-20, from NicJK) a name that does not fit is a broken shader or material script, not a reason to drop
+	// out of the game: R_CreateImage would ERR_DROP. Warn, load nothing; the stage gets the default image.
+	if (strlen(name) >= MAX_QPATH)
+	{
+		ri.Printf(PRINT_WARNING, "WARNING: image name \"%s\" is too long (%i characters, the limit is %i): not loaded\n",
+			name, static_cast<int>(strlen(name)), MAX_QPATH - 1);
+		return nullptr;
+	}
+
 	// need to do this here as well as in R_CreateImage, or R_FindImageFile_NoLoad() may complain about
 	//	different clamp parms used...
 	//

@@ -229,7 +229,6 @@ typedef struct pack_s {
 #define FS_DATA_JKA		1
 #define FS_DATA_JKO		2
 
-
 typedef struct directory_s {
 	char		path[MAX_OSPATH];		// c:\jediacademy\gamedata
 	char		fullpath[MAX_OSPATH];	// c:\jediacademy\gamedata\base
@@ -1503,7 +1502,6 @@ static qboolean FS_OtherGameSound(const searchpath_t* hit, const char* filename)
 	}
 	return qfalse;
 }
-
 
 /*
 ===========
@@ -3596,7 +3594,6 @@ static void FS_Startup(const char* gameName)
 	fs_comOutcast = Cvar_Get("com_outcast", "0", CVAR_ARCHIVE);
 	fs_svOutcast = Cvar_Get("sv_outcast", "0", CVAR_SYSTEMINFO | CVAR_ROM, "The server's com_outcast (1: a Jedi Outcast map), sent to the clients");
 	fs_gameDataSet = qfalse;
-
 
 	// add search path elements in reverse priority order (lowest priority first)
 	if (fs_cdpath->string[0]) {

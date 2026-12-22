@@ -4664,6 +4664,28 @@ static int CG_MDWheel_ForceLevel(const int fp)
 	return mdWheel.forceLevelsKnown ? mdWheel.forceLevels[fp] : cg.predictedPlayerState.fd.forcePowerLevel[fp];
 }
 
+// the same for the datapad (cg_newDraw.c): the level of one of the powers of the player he sees. known: qfalse when only the
+// snapshot's three are there yet - the server is asked then
+int CG_ForcePowerLevel(const int fp, qboolean* known)
+{
+	const qboolean own = cg.snap && cg.snap->ps.clientNum == cg.clientNum ? qtrue : qfalse;
+
+	if (own && !mdWheel.forceLevelsKnown && cg.time >= mdWheel.forceLevelsAsked)
+	{
+		trap->SendClientCommand("mdfplv");
+		mdWheel.forceLevelsAsked = cg.time + 3000;
+	}
+	if (known)
+	{
+		*known = own && mdWheel.forceLevelsKnown ? qtrue : qfalse;
+	}
+	if (own || !cg.snap || fp < 0 || fp >= NUM_FORCE_POWERS)
+	{
+		return CG_MDWheel_ForceLevel(fp);
+	}
+	return cg.snap->ps.fd.forcePowerLevel[fp];
+}
+
 // a force power with a slot on the wheel: the passive ones are never selected (as ForcePower_Valid, cg_draw.c)
 static qboolean CG_MDWheel_ForceSlot(const int fp)
 {

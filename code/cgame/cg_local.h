@@ -605,6 +605,11 @@ using screengraphics_s = struct
 };
 
 extern cg_t cg;
+// Counts the runs of CG_Init (2026-12-20). The SP game DLL, with the cgame in it, stays loaded over a vid_restart, so a
+// function's static keeps its value while the new renderer numbers its shaders and models anew: a handle kept in a
+// static is another shader's afterwards (the droid wreck smoke was drawn with a lamp texture of the map). Whoever
+// keeps a handle outside cgs.media compares this with the value it registered at and registers again when they differ.
+extern int cg_mediaEpoch;
 extern centity_t cg_entities[MAX_GENTITIES];
 
 extern centity_t* cg_permanents[MAX_GENTITIES];

@@ -8631,7 +8631,7 @@ int CQuake3GameInterface::GetTag(const int entID, const char* name, const int lo
 	return false;
 }
 
-extern void Saboteur_Cloak(gentity_t * self);
+extern void Saboteur_Cloak(gentity_t* self);
 
 void CQuake3GameInterface::Set(const int taskID, const int entID, const char* type_name, const char* data)
 {

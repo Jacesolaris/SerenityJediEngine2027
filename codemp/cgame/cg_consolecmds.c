@@ -348,6 +348,13 @@ static int cmdcmp(const void* a, const void* b)
 	return Q_stricmp(a, ((consoleCommand_t*)b)->cmd);
 }
 
+// SP's datapad: the arrows of its menus (cg_newDraw.c)
+extern void CG_DPNextWeapon_f(void);
+extern void CG_DPPrevWeapon_f(void);
+extern void CG_DPNextInventory_f(void);
+extern void CG_DPPrevInventory_f(void);
+extern void CG_DPNextForcePower_f(void);
+extern void CG_DPPrevForcePower_f(void);
 extern void CG_MissionObjectives_f(void); // (cg_servercmds.c: Missions, the objective list)
 extern void CG_VehicleCam_f(void); // (2026-12-14) cg_view.c
 
@@ -362,6 +369,12 @@ static consoleCommand_t commands[] = {
 	{ "-scores", CG_ScoresUp_f },
 	{ "briefing", CG_SiegeBriefing_f },
 	{ "clientlist", CG_ClientList_f },
+	{ "dpforcenext", CG_DPNextForcePower_f },
+	{ "dpforceprev", CG_DPPrevForcePower_f },
+	{ "dpinvnext", CG_DPNextInventory_f },
+	{ "dpinvprev", CG_DPPrevInventory_f },
+	{ "dpweapnext", CG_DPNextWeapon_f },
+	{ "dpweapprev", CG_DPPrevWeapon_f },
 	{ "forcenext", CG_NextForcePower_f },
 	{ "forceprev", CG_PrevForcePower_f },
 	{ "invnext", cg_next_inventory_f },

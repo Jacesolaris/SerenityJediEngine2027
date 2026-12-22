@@ -863,7 +863,6 @@ int CG_JoltRagState(const centity_t* cent);
 qboolean CG_JoltRagPlace(const centity_t* cent, vec3_t origin);
 qboolean CG_JoltRagDrawn(const centity_t* cent);
 
-
 static void CG_General(centity_t* cent)
 {
 	refEntity_t ent = { 0 };
@@ -1356,6 +1355,31 @@ static void CG_General(centity_t* cent)
 
 				CG_LimbBodyForget(cent); // (a new model: not the old part's body)
 				trap->G2API_DuplicateGhoul2Instance(cl_ent->ghoul2, &cent->ghoul2);
+				// (2026-12-20, Jace: "FP_BLAST at an NPC: T pose when being killed") the copy of a body whose own ragdoll
+				// runs (CG_RagDoll; not one the server's physics moves) is no ragdoll: nothing moves its bones, and the ones
+				// the ragdoll held stay as it had set them up - the cut-off upper half hung and flew with its arms straight
+				// out to the sides. The copy is no ragdoll and plays the death animation, as the part of a body does that
+				// is not a ragdoll yet.
+				if (cent->ghoul2 && cl_ent->isRagging && !CG_JoltRagState(cl_ent))
+				{
+					const animation_t* legs = &CG_EntAnims(cl_ent)[cl_ent->currentState.legsAnim];
+					const animation_t* torso = &CG_EntAnims(cl_ent)[cl_ent->currentState.torsoAnim];
+
+					trap->G2API_SetRagDoll(cent->ghoul2, NULL); // (with no parms: no ragdoll, its bone list is new)
+					if (legs->numFrames > 0 && legs->frameLerp)
+					{
+						trap->G2API_SetBoneAnim(cent->ghoul2, 0, "model_root", legs->firstFrame, legs->firstFrame + legs->numFrames,
+							BONE_ANIM_OVERRIDE_FREEZE, 50.0f / (float)abs(legs->frameLerp), cg.time, -1, 0);
+					}
+					if (torso->numFrames > 0 && torso->frameLerp)
+					{
+						trap->G2API_SetBoneAnim(cent->ghoul2, 0, "lower_lumbar", torso->firstFrame,
+							torso->firstFrame + torso->numFrames, BONE_ANIM_OVERRIDE_FREEZE, 50.0f / (float)abs(torso->frameLerp),
+							cg.time, -1, 0);
+						trap->G2API_SetBoneAnim(cent->ghoul2, 0, "Motion", torso->firstFrame, torso->firstFrame + torso->numFrames,
+							BONE_ANIM_OVERRIDE_FREEZE, 50.0f / (float)abs(torso->frameLerp), cg.time, -1, 0);
+					}
+				}
 			}
 
 			if (!cent->ghoul2)

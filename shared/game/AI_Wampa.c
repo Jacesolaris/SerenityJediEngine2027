@@ -1278,7 +1278,8 @@ static qboolean Wampa_TryGrab(void)
 	// the same moment both grabbed him: he belonged to the second (his activator), the first went on holding him -
 	// it mauled him wherever he was, put him into the hanging pain anim, and could not die (it "could not release"
 	// him), even after the second one was killed and had let him go. The MP wampa has this test (G_MonsterCanGrab).
-	if (NPCS.NPC->enemy->client->ps.eFlags & (EF_HELD_BY_WAMPA | EF_HELD_BY_RANCOR | EF_HELD_BY_SAND_CREATURE))
+	if (NPCS.NPC->enemy->client->ps.eFlags & (EF_HELD_BY_WAMPA | EF_HELD_BY_RANCOR | EF_HELD_BY_SAND_CREATURE)
+		|| NPCS.NPC->enemy->client->noclip) // (2026-12-21) a player in noclip goes through everything: not held
 	{
 		return qfalse;
 	}
@@ -1899,7 +1900,8 @@ static qboolean G_MonsterCanGrab(const gentity_t* self, const gentity_t* targ)
 	}
 	if (targ->client->ps.eFlags2 & EF2_HELD_BY_MONSTER || targ->client->ps.m_iVehicleNum
 		|| targ->client->sess.sessionTeam == TEAM_SPECTATOR || targ->client->tempSpectate >= level.time
-		|| targ->client->ps.eFlags & EF_NODRAW)
+		|| targ->client->ps.eFlags & EF_NODRAW
+		|| targ->client->noclip) // (2026-12-21) a player in noclip goes through everything: no monster holds him
 	{
 		return qfalse;
 	}

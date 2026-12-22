@@ -6201,22 +6201,29 @@ static void Item_TextScroll_Paint(itemDef_t* item)
 	// draw scrollbar to right side of the window
 	float x = item->window.rect.x + item->window.rect.w - SCROLLBAR_SIZE - 1;
 	float y = item->window.rect.y + 1;
-	DC->drawHandlePic(x, y, SCROLLBAR_SIZE, SCROLLBAR_SIZE, DC->Assets.scrollBarArrowUp);
-	y += SCROLLBAR_SIZE - 1;
+	float size = item->window.rect.h - 2;
+	const menuDef_t* menu = item->parent;
 
-	scrollPtr->endPos = scrollPtr->startPos;
-	float size = item->window.rect.h - SCROLLBAR_SIZE * 2;
-	DC->drawHandlePic(x, y, SCROLLBAR_SIZE, size + 1, DC->Assets.scrollBar);
-	y += size - 1;
-	DC->drawHandlePic(x, y, SCROLLBAR_SIZE, SCROLLBAR_SIZE, DC->Assets.scrollBarArrowDown);
-
-	// thumb
-	float thumb = Item_TextScroll_ThumbDrawPosition(item);
-	if (thumb > y - SCROLLBAR_SIZE - 1)
+	// SP's datapad: no scroll bar when the text fits, as in SP (2026-12-22)
+	if (!(menu && menu->window.name && !Q_stricmpn(menu->window.name, "datapad", 7)) || count * scrollPtr->lineHeight > size)
 	{
-		thumb = y - SCROLLBAR_SIZE - 1;
+		DC->drawHandlePic(x, y, SCROLLBAR_SIZE, SCROLLBAR_SIZE, DC->Assets.scrollBarArrowUp);
+		y += SCROLLBAR_SIZE - 1;
+
+		scrollPtr->endPos = scrollPtr->startPos;
+		size = item->window.rect.h - SCROLLBAR_SIZE * 2;
+		DC->drawHandlePic(x, y, SCROLLBAR_SIZE, size + 1, DC->Assets.scrollBar);
+		y += size - 1;
+		DC->drawHandlePic(x, y, SCROLLBAR_SIZE, SCROLLBAR_SIZE, DC->Assets.scrollBarArrowDown);
+
+		// thumb
+		float thumb = Item_TextScroll_ThumbDrawPosition(item);
+		if (thumb > y - SCROLLBAR_SIZE - 1)
+		{
+			thumb = y - SCROLLBAR_SIZE - 1;
+		}
+		DC->drawHandlePic(x, thumb, SCROLLBAR_SIZE, SCROLLBAR_SIZE, DC->Assets.scrollBarThumb);
 	}
-	DC->drawHandlePic(x, thumb, SCROLLBAR_SIZE, SCROLLBAR_SIZE, DC->Assets.scrollBarThumb);
 
 	if (item->cvar)
 	{

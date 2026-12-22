@@ -3611,6 +3611,115 @@ static void G2_ProcessGeneratedSurfaceBolts(CGhoul2Info& ghoul2, mdxaBone_v& bon
 }
 #endif
 
+// (2026-12-21) which entry of a skin gives a model surface its shader. RenderSurfaces compared the surface's name
+// with every entry of the skin, for every drawn surface of every model in every view of the frame: the main view,
+// the sun's shadow cascades and six faces per shadowed dynamic light. A battle droid has 125 surfaces and 78 skin
+// entries - near 10,000 string compares per droid and view (md_roc_jedi's hangar fight: about 0.3 - 0.6 ms a
+// frame). Each skin now remembers the entry it found per surface number; a remembered entry is used only after the
+// one compare that proves it (same name), so a skin or model loaded later over the same memory can't give a wrong
+// shader - it is simply looked up again. Surfaces with no entry are looked up each time, as before.
+// r_g2SkinCache 0 = the old search each time, 2 = a check (both ways, counts any difference).
+#define G2_SKINCACHE_SLOTS	1024	// skins remembered (power of two)
+#define G2_SKINCACHE_SURFS	256		// surface numbers per skin
+#define G2_SKINCACHE_NONE	255		// no entry remembered for that surface
+struct g2SkinCacheSlot_t
+{
+	const void* skin;
+	unsigned char entry[G2_SKINCACHE_SURFS];
+};
+static g2SkinCacheSlot_t s_g2SkinCache[G2_SKINCACHE_SLOTS];
+
+// R_InitSkins: the skins go, and with them every remembered entry
+void G2_SkinCacheClear()
+{
+	memset(s_g2SkinCache, 0, sizeof s_g2SkinCache);
+}
+
+static g2SkinCacheSlot_t* G2_SkinCacheSlot(const void* skin)
+{
+	const uintptr_t key = reinterpret_cast<uintptr_t>(skin);
+	unsigned int slot = static_cast<unsigned int>((key >> 4) * 2654435761u) & (G2_SKINCACHE_SLOTS - 1);
+	for (int probe = 0; probe < 8; probe++, slot = (slot + 1) & (G2_SKINCACHE_SLOTS - 1))
+	{
+		g2SkinCacheSlot_t& s = s_g2SkinCache[slot];
+		if (s.skin == skin)
+		{
+			return &s;
+		}
+		if (!s.skin)
+		{
+			s.skin = skin;
+			memset(s.entry, G2_SKINCACHE_NONE, sizeof s.entry);
+			return &s;
+		}
+	}
+	return nullptr; // crowded here: this skin searches as before
+}
+
+// the entry of 'skin' named 'name' (both lowercased), -1 = none
+static int G2_SkinEntryForSurface(const skin_t* skin, const int surfaceNum, const char* name)
+{
+	static cvar_t* skinCache = nullptr;
+	if (!skinCache)
+	{
+#ifdef REND2_SP
+		skinCache = ri.Cvar_Get("r_g2SkinCache", "1", CVAR_ARCHIVE_ND);
+#else
+		skinCache = ri.Cvar_Get("r_g2SkinCache", "1", CVAR_ARCHIVE_ND, "Ghoul2 models: each skin remembers which of its entries a surface uses (the same shaders, found faster); 0 = search the skin every time");
+#endif
+	}
+	g2SkinCacheSlot_t* slot = nullptr;
+	int remembered = -1;
+	if (skinCache->integer && surfaceNum >= 0 && surfaceNum < G2_SKINCACHE_SURFS && !qjobs::OnWorkerThread())
+	{
+		slot = G2_SkinCacheSlot(skin);
+		if (slot)
+		{
+			const int j = slot->entry[surfaceNum];
+			if (j != G2_SKINCACHE_NONE && j < skin->numSurfaces && !strcmp(skin->surfaces[j]->name, name))
+			{
+				if (skinCache->integer != 2)
+				{
+					return j;
+				}
+				remembered = j;
+			}
+		}
+	}
+	int found = -1;
+	for (int j = 0; j < skin->numSurfaces; j++)
+	{
+		if (!strcmp(skin->surfaces[j]->name, name))
+		{
+			found = j;
+			break;
+		}
+	}
+	if (slot && found >= 0 && found < G2_SKINCACHE_NONE)
+	{
+		slot->entry[surfaceNum] = static_cast<unsigned char>(found);
+	}
+	if (skinCache->integer == 2 && slot)
+	{
+		// r_g2SkinCache 2: a check - both ways each time, and how often the remembered entry would have differed
+		static int checked = 0, fromCache = 0, differ = 0;
+		checked++;
+		if (remembered >= 0)
+		{
+			fromCache++;
+			if (remembered != found)
+			{
+				differ++;
+			}
+		}
+		if (checked % 200000 == 0)
+		{
+			ri.Printf(PRINT_ALL, "G2 skin cache check: %d lookups, %d from the cache, %d differ\n", checked, fromCache, differ);
+		}
+	}
+	return found;
+}
+
 static void RenderSurfaces(CRenderSurface& RS, const trRefEntity_t* ent, int entityNum)
 {
 #ifdef G2_PERFORMANCE_ANALYSIS
@@ -3655,22 +3764,17 @@ static void RenderSurfaces(CRenderSurface& RS, const trRefEntity_t* ent, int ent
 		}
 		else if (RS.skin)
 		{
-			int		j = 0;
-
 			// match the surface name to something in the skin file
 #ifdef REND2_SP
 			shader = R_GetShaderByHandle(surfInfo->shaderIndex);
 #else
 			shader = tr.defaultShader;
 #endif
-			for (j = 0; j < RS.skin->numSurfaces; j++)
+			// the names have both been lowercased
+			const int j = G2_SkinEntryForSurface(RS.skin, surface->thisSurfaceIndex, surfInfo->name);
+			if (j >= 0)
 			{
-				// the names have both been lowercased
-				if (!strcmp(RS.skin->surfaces[j]->name, surfInfo->name))
-				{
-					shader = (shader_t*)RS.skin->surfaces[j]->shader;
-					break;
-				}
+				shader = (shader_t*)RS.skin->surfaces[j]->shader;
 			}
 		}
 		else

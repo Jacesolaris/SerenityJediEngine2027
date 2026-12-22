@@ -1051,7 +1051,6 @@ void CG_PredictPlayerState(void)
 		}
 	}
 
-
 	// non-predicting local movement will grab the latest angles
 	if (cg_noPredict.integer || g_synchronousClients.integer || CG_UsingEWeb())
 	{

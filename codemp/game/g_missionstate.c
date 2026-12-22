@@ -45,6 +45,7 @@ g_missionCheckpointState 0: none of this.
 #define MS_MAX_SPAWN		8192		// a map's entity blocks that are kept track of
 #define MS_SETTLE_TIME		1000		// ms after a map start: its own start is over (start scripts, entities that go)
 #define MS_WRITE_DELAY		200			// a checkpoint's state is taken this much later (SP: "wait 2;save auto")
+#define MS_SCENE_MAX		180000		// ... or once the cutscene it was reached in is over, but no later than this
 #define MS_RECREATE_TIME	250			// the NPCs of the state come back (the map's own auto-spawners: 200 ms)
 #define MS_FIX_TIMEOUT		60000		// ... and get their state as soon as they have begun (NPC_Begin waits while a
 // player stands in its place), within this
@@ -58,6 +59,7 @@ extern void Think_Target_Delay(gentity_t* ent);
 extern void trigger_push_net(gentity_t* self);
 extern void G_MissionDoorRestore(gentity_t* ent, int state);
 extern const char* G_MissionCampaign(const char* map);
+extern qboolean G_MissionSceneUnsettled(void);
 extern void G_MissionCheckpointWrite(const vec3_t spot, float yaw, int stateId);
 extern int G_MissionVarCount(void);
 extern qboolean G_MissionVarGet(int i, const char** name, const char** data);
@@ -170,6 +172,7 @@ static gentity_t* ms_lastSpawned;			// the NPC NPC_Spawn_Do just made
 
 // a checkpoint waiting to be written
 static qboolean ms_pending;
+static int ms_pendingSince;
 static int ms_pendingTime;
 static vec3_t ms_pendingSpot;
 static float ms_pendingYaw;
@@ -652,12 +655,23 @@ qboolean G_MissionStateDefer(const vec3_t spot, const float yaw)
 	ms_pending = qtrue;
 	VectorCopy(spot, ms_pendingSpot);
 	ms_pendingYaw = yaw;
+	ms_pendingSince = level.time;
 	ms_pendingTime = level.time + MS_WRITE_DELAY;
 	if (ms_pendingTime < level.startTime + MS_SETTLE_TIME + FRAMETIME)
 	{
 		ms_pendingTime = level.startTime + MS_SETTLE_TIME + FRAMETIME; // (what the map's start was is known then)
 	}
 	return qtrue;
+}
+
+// g_ICARUScb.c G_MissionRespawnThink: a script has put the lead somewhere else while a checkpoint is still waiting
+void G_MissionStateSpotMoved(const vec3_t spot, const float yaw)
+{
+	if (ms_pending)
+	{
+		VectorCopy(spot, ms_pendingSpot);
+		ms_pendingYaw = yaw;
+	}
 }
 
 // g_target.c G_MissionLevelChange: the next map's save is newer than a checkpoint still waiting
@@ -1665,7 +1679,8 @@ void G_MissionStateThink(void)
 			}
 		}
 	}
-	if (ms_pending && level.time >= ms_pendingTime && ms_settled)
+	if (ms_pending && level.time >= ms_pendingTime && ms_settled
+		&& (!G_MissionSceneUnsettled() || level.time - ms_pendingSince >= MS_SCENE_MAX))
 	{
 		char mapname[MAX_QPATH] = { 0 };
 		ms_pending = qfalse;

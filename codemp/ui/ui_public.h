@@ -381,6 +381,9 @@ typedef struct uiImport_s {
 		void			(*AddCommand)							(const char* cmd_name);
 		void			(*RemoveCommand)						(const char* cmd_name);
 	} ext;
+
+	// (2026-12-22) SP's datapad: the cgame draws the page (0 mission, 1 weapons, 2 inventory, 3 force). Kept last
+	void			(*CG_DrawDataPad)						(int page);
 } uiImport_t;
 
 typedef struct uiExport_s {

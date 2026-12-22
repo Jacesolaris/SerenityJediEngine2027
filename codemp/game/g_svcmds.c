@@ -1530,9 +1530,9 @@ static void MissionEnts_Line(const gentity_t* ent)
 		{
 			trap->Print("  powerups %x", ent->s.powerups); // (bits: 1 << PW_...)
 		}
+		trap->Print("  team %i/%i", ent->client->playerTeam, ent->client->enemyTeam); // (a mission's players too, 2026-12-21)
 		if (ent->s.eType == ET_NPC)
 		{
-			trap->Print("  team %i/%i", ent->client->playerTeam, ent->client->enemyTeam);
 			if (ent->NPC && ent->NPC->behaviorState == BS_CINEMATIC)
 			{
 				// (a cutscene's actor: players can't hurt it while its cutscene runs, g_ICARUScb.c G_MissionSceneActorSafe)

@@ -380,9 +380,9 @@ void CG_AddBracketedEnt(const centity_t* cent)
 
 extern qboolean CG_InFighter();
 
-extern qboolean WP_SaberBodyStuckDrawn(gentity_t * saber, vec3_t origin, vec3_t angles); // wp_saber.cpp
-extern void G_LimbBodyDrawPose(gentity_t * ent, int draw_time); // g_combat.cpp (g_limbbody.h)
-extern void G_SaberSlicePieceRagDoll(gentity_t * piece, const vec3_t angles, const vec3_t origin);
+extern qboolean WP_SaberBodyStuckDrawn(gentity_t* saber, vec3_t origin, vec3_t angles); // wp_saber.cpp
+extern void G_LimbBodyDrawPose(gentity_t* ent, int draw_time); // g_combat.cpp (g_limbbody.h)
+extern void G_SaberSlicePieceRagDoll(gentity_t* piece, const vec3_t angles, const vec3_t origin);
 
 /*
 ==================
@@ -2396,6 +2396,16 @@ void CG_Limb(const centity_t* cent)
 	if (cent->gent && cent->gent->owner && cent->gent->owner->ghoul2.size())
 	{
 		gentity_t* owner = cent->gent->owner;
+
+		// (2026-12-20, a crash after cutting battle droids apart) the body this limb came from can be gone: freed while the
+		// limb was out of sight (its first frame here not run yet), and its slot taken by something with a ghoul2 model but
+		// no client - another cut piece. Nothing of that body is left to change.
+		if (!owner->inuse || !owner->client)
+		{
+			cent->gent->e_clThinkFunc = clThinkF_NULL;
+			return;
+		}
+
 		if (cent->gent->aimDebounceTime)
 		{
 			//done with dismemberment, just waiting to mark owner dismemberable again

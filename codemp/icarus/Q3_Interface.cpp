@@ -262,7 +262,18 @@ static sharedEntity_t* Q3_GetEntityByName(const char* name)
 	strncpy(temp, name, sizeof temp);
 	temp[sizeof temp - 1] = 0;
 
-	const auto ei = ICARUS_EntList.find(Q_strupr(temp));
+	auto ei = ICARUS_EntList.find(Q_strupr(temp));
+
+	if (ei == ICARUS_EntList.end() && !strcmp(temp, "KYLE") && Cvar_VariableIntegerValue("com_outcast") == 1)
+	{
+		// (2026-12-20) Jedi Outcast's scripts call the player "kyle". MD's SP copies were recompiled with "player", the
+		// MP set (scriptsmp) still holds about 80 of the originals. Their affect("kyle") found nobody, and ICARUS drops
+		// such a block with everything nested in it: cinematics/cinematic32 on doom_shields lost its second half that
+		// way (the shield generator never blew, Galak's mech never spawned, the camera stayed on). On an Outcast map
+		// (com_outcast 1, set by the game module from the map name) a "kyle" that no entity carries is the player.
+		// Jedi Academy's maps keep the name for the NPC.
+		ei = ICARUS_EntList.find("PLAYER");
+	}
 
 	if (ei == ICARUS_EntList.end())
 		return nullptr;

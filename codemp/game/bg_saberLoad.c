@@ -3534,7 +3534,7 @@ void WP_SaberLoadParms()
 #endif
 }
 
-#ifdef UI_BUILD
+#if defined(UI_BUILD) || defined(_GAME)
 static qboolean WP_IsSaberTwoHanded(const char* saber_name)
 {
 	char twoHandedString[8] = { 0 };
@@ -3547,6 +3547,36 @@ static qboolean WP_IsSaberTwoHanded(const char* saber_name)
 	const int twoHanded = atoi(twoHandedString);
 	return twoHanded != 0;
 }
+#endif
+
+#ifdef _GAME
+// "saber1|saber2" as a player gets them for the two names in his userinfo (G_SetSaber, WP_SetSaber): a saber he can't have
+// is the default one, a two-handed one has no second (2026-12-21)
+void WP_PlayerSaberNames(const char* saber1, const char* saber2, char* names, const int size)
+{
+	if (WP_SaberNotForPlayerInMP(saber1))
+	{
+		saber1 = DEFAULT_SABER;
+	}
+	if (!Q_stricmp("none", saber2) || !Q_stricmp("remove", saber2))
+	{
+		saber2 = "none";
+	}
+	else if (WP_SaberNotForPlayerInMP(saber2))
+	{
+		saber2 = DEFAULT_SABER;
+	}
+
+	if (WP_IsSaberTwoHanded(saber1) || WP_IsSaberTwoHanded(saber2))
+	{
+		saber2 = "none";
+	}
+
+	Com_sprintf(names, size, "%s|%s", saber1, saber2);
+}
+#endif
+
+#ifdef UI_BUILD
 
 void WP_SaberGetHiltInfo(const char* singleHilts[MAX_SABER_HILTS], const char* staffHilts[MAX_SABER_HILTS])
 {

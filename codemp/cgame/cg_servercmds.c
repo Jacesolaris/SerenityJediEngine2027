@@ -1494,6 +1494,14 @@ static void CG_SiegeClassSelect_f(void)
 qboolean InBriefing = qfalse; //flag to let the client know that we're showing a briefing
 qboolean InCinematic = qfalse; //flag to indicate we're watching a ROQ.
 int CinematicNum;
+// (2026-12-20) the opening video "video/jk0101_sw.roq" has the text crawl over it, as in SP (CG_CinematicTextCrawl,
+// cg_view.c): the crawl's picture (0: this video has none), its clock in ms, the real time of its last frame, and
+// the theme while it has still to start
+qhandle_t CinematicCrawlShader = 0;
+float CinematicCrawlTime = 0.0f;
+int CinematicCrawlLast = 0;
+sfxHandle_t CinematicCrawlTheme = 0;
+extern void CG_CinematicCrawlEnd(void);
 
 static void CG_menubrief_f(void)
 {
@@ -1511,6 +1519,8 @@ static void CG_inGameCinematic_f(void)
 {
 	fileHandle_t file = 0;
 	char name[MAX_STRING_CHARS] = { 0 };
+	int bits = 0;
+	qhandle_t crawl = 0;
 	strcpy(name, va("video/%s.roq", CG_Argv(1)));
 
 	//precashe the file?
@@ -1520,11 +1530,62 @@ static void CG_inGameCinematic_f(void)
 		trap->FS_Close(file);
 	}
 
-	CinematicNum = trap->CIN_PlayCinematic(name, 0, 0, 0, 0, 0);
+	if (InCinematic)
+	{
+		// (2026-12-20) the next video comes while one is still up (the map started again): that one is closed first
+		trap->CIN_StopCinematic(CinematicNum);
+		CG_CinematicCrawlEnd();
+	}
+	if (!Q_stricmp(name, "video/jk0101_sw.roq"))
+	{
+		// (2026-12-20) the video with the text crawl over it, as SP's PlayCinematic (code/client/cl_cin.cpp)
+		char language[MAX_QPATH] = { 0 };
+
+		if (com_outcast.integer == 1)
+		{
+			crawl = trap->R_RegisterShaderNoMip("menu/video/tc_engl"); //outcast version of text crawl
+		}
+		else
+		{
+			trap->Cvar_VariableStringBuffer("se_language", language, sizeof language);
+			if (language[0])
+			{
+				crawl = trap->R_RegisterShaderNoMip(va("menu/video/tc_%s", language)); //academy version of text crawl
+			}
+		}
+		if (!crawl)
+		{
+			crawl = trap->R_RegisterShaderNoMip("menu/video/tc_english"); //failed, so go back to english
+		}
+		if (crawl)
+		{
+			bits |= CIN_hold; // (its last picture, the stars, stays under the crawl)
+		}
+	}
+
+	CinematicNum = trap->CIN_PlayCinematic(name, 0, 0, 0, 0, bits);
+	if (CinematicNum < 0)
+	{
+		// (2026-12-20) no such video: the game goes on at once. Before, the screen stood still until a key was pressed.
+		CinematicNum = 0;
+		InCinematic = qfalse;
+		trap->SendClientCommand("EndCinematic");
+		return;
+	}
 	trap->CIN_RunCinematic(CinematicNum);
 	trap->CIN_SetExtents(CinematicNum, 0, 0, 640, 480);
 	trap->CIN_DrawCinematic(CinematicNum);
 	InCinematic = qtrue;
+	if (crawl)
+	{
+		CinematicCrawlShader = crawl;
+		CinematicCrawlTime = 0.0f;
+		CinematicCrawlLast = trap->Milliseconds();
+		// the theme in place of the map's music: a sound as in SP (the file is mono, the music player takes stereo
+		// only). CG_DrawActiveFrame starts it - a sound that starts while the in-game menu is open is dropped
+		trap->S_StopBackgroundTrack();
+		CinematicCrawlTheme = trap->S_RegisterSound("music/cinematic_1");
+	}
 }
 
 static void CG_LMSWin_f(void)
@@ -2091,14 +2152,25 @@ static void CG_MissionCredits_f(void)
 	CG_Credits_Start(atoi(CG_Argv(1)) ? qtrue : qfalse);
 }
 
-// the server command "mdark <0|1>": the players of this mission are on the dark side (the Jedi Academy campaign's
-// choice, g_ICARUScb.c G_MissionDarkSidePlayer) - nobody is their friend any more, and the crosshair and the radar show
-// it (cg_draw.c CG_TeamColorForEnt). Sent at every spawn.
+// the server command "mdark <0|1> <team>": the players of this mission are on the dark side (the Jedi Academy
+// campaign's choice, g_ICARUScb.c G_MissionPlayerSide) - nobody is their friend any more; and the NPC team they are on
+// (2026-12-21: NPCTEAM_ENEMY on the maps played as a Sith). The crosshair, the radar, the target lock and the dynamic
+// HUD go by it (cg_draw.c CG_TeamColorForEnt). Sent at every spawn.
 qboolean cg_missionDarkSide;
+static int cg_missionSide = NPCTEAM_PLAYER;
 
 static void CG_MissionDarkSide_f(void)
 {
+	const int side = atoi(CG_Argv(2));
+
 	cg_missionDarkSide = atoi(CG_Argv(1)) ? qtrue : qfalse;
+	cg_missionSide = side > NPCTEAM_FREE && side < NPCTEAM_NUM_TEAMS ? side : NPCTEAM_PLAYER; // (an older server names none)
+}
+
+// the NPC team that is on my side (not in Siege, which goes by its own teams)
+int CG_MissionSide(void)
+{
+	return cgs.gametype == GT_SINGLE_PLAYER ? cg_missionSide : NPCTEAM_PLAYER;
 }
 
 // the server command "mdweapon <weapon>": a script switched my weapon (g_ICARUScb.c G_ScriptWeaponSwitch) - my selection
@@ -2116,8 +2188,23 @@ static void CG_MDScriptWeapon_f(void)
 }
 
 // the console commands "missionobjectives" and "datapad" (SP's datapad key): the objective list menu
+// the objective at this place of the list: its name and state (0 hidden, 1 shown, 2 done, 3 failed); -1 = no more
+int CG_MissionObjectiveAt(const int index, char* name, const int nameSize)
+{
+	if (index < 0 || index >= cgNumMissionObjectives)
+	{
+		return -1;
+	}
+	Q_strncpyz(name, cgMissionObjectives[index].name, nameSize);
+	return cgMissionObjectives[index].state;
+}
+
+extern void CG_DatapadOpened(void); // (cg_newDraw.c)
+
+// the UI opens SP's datapad (ui_main.c UI_DatapadOpen), or this list of objectives if SP's menus are not there
 void CG_MissionObjectives_f(void)
 {
+	CG_DatapadOpened();
 	cg_missionInfoUpdatedTime = 0; // (read: SP's notice goes, as when SP's datapad opens)
 	CG_MissionObjectivesToCvars();
 	trap->Cvar_Set("ui_menubrief", "SJE_MP/missionobjectives"); // (the MP menu folder: ui/SJE_MP/missionobjectives.menu)

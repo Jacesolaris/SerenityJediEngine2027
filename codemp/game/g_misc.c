@@ -2858,7 +2858,6 @@ void ammo_power_converter_use(gentity_t* self, gentity_t* other, gentity_t* acti
 		return; // his 100 ms between two portions are not over
 	}
 
-
 	if (!G_StationUserDue(activator))
 	{
 		return; // his 100 ms between two portions are not over

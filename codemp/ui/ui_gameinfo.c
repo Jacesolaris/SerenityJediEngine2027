@@ -117,7 +117,39 @@ static int UI_ParseInfos(const char* buf, int max, char* infos[])
 UI_LoadArenasFromFile
 ===============
 */
+// (Jace 2026-12-20) The SOLO menu's map list (uiScript loadArenasSolo, ui_main.c): a scripts/<name>.arenasolo next
+// to a scripts/<name>.arena is read in its place (Missions.arenasolo: Missions.arena with Yavin1). Every other menu,
+// and a .arena without one, as before. The server does the same in a solo game (g_bot.c G_ArenaFileFor).
+static qboolean ui_arenasSolo = qfalse;
+
+void UI_SetArenasSolo(const qboolean solo)
+{
+	ui_arenasSolo = solo;
+}
+
+static char* UI_ArenaFileFor(char* filename, char* solo, const int size)
+{
+	if (ui_arenasSolo)
+	{
+		fileHandle_t f = 0;
+		Com_sprintf(solo, size, "%ssolo", filename);
+		const int len = trap->FS_Open(solo, &f, FS_READ);
+		if (f)
+		{
+			trap->FS_Close(f);
+			if (len > 0)
+			{
+				return solo;
+			}
+		}
+	}
+	return filename;
+}
+
 static void UI_LoadArenasFromFile(char* filename) {
+	char solo_name[MAX_QPATH];
+	filename = UI_ArenaFileFor(filename, solo_name, sizeof solo_name); // (the SOLO menu: <name>.arenasolo)
+
 	fileHandle_t	f = 0;
 	static char	buf[BOTINFO_FILE_MAX];
 

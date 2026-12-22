@@ -949,7 +949,7 @@ void NPC_RemoveBody(gentity_t* ent)
 			{
 				return;
 			}
-			
+
 			{
 				if (ent->client && ent->client->ps.saberEntityNum > 0 && ent->client->ps.saberEntityNum <
 					ENTITYNUM_WORLD)
@@ -4777,7 +4777,7 @@ void NPC_ChatterReset(void)
 }
 #ifdef SP_GAME
 
-extern qboolean PM_GunStanceStanding(const gentity_t * ent, const usercmd_t * cmd, int* gun_class); // bg_pmove.cpp
+extern qboolean PM_GunStanceStanding(const gentity_t* ent, const usercmd_t* cmd, int* gun_class); // bg_pmove.cpp
 
 static void NPC_ExecuteBState(const gentity_t* self) //, int msec )
 {
@@ -5839,7 +5839,9 @@ void NPC_Think(gentity_t* self)
 	if (self->health <= 0)
 	{
 		DeadThink();
-		if (NPCS.NPCInfo->nextBStateThink <= level.time)
+		// (2026-12-22) one who fell to his death has nextBStateThink at Q3_INFINITE (PM_FallToDeath): his scripts stopped for
+		// good, and a cutscene that waited in them never ended
+		if (NPCS.NPCInfo->nextBStateThink <= level.time || NPCS.NPCInfo->aiFlags & NPCAI_DIE_ON_IMPACT)
 		{
 			trap->ICARUS_MaintainTaskManager(self->s.number);
 		}

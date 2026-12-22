@@ -81,7 +81,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define DEFAULT_REDTEAM_NAME	"Empire"
 #define DEFAULT_BLUETEAM_NAME	"Rebellion"
 
-#define CURRENT_SJE_CLIENTVERSION		"Day-19,Month-12,Year-26,BuildNum-01" // build date
+#define CURRENT_SJE_CLIENTVERSION		"Day-22,Month-12,Year-26,BuildNum-01" // build date
 
 #define	STEPSIZE		18
 
@@ -113,6 +113,11 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define DEFAULT_MAXS_2		40
 #define CROUCH_MAXS_2		16
 #define	STANDARD_VIEWHEIGHT_OFFSET -4
+
+// an actor's model is drawn even far from his origin (SET_RENDER_CULL_RADIUS; 2026-12-21): the net field for the radius
+// (entityState_t g2radius) holds 255 at the most, so this value stands for SP's largest one
+#define G2RADIUS_FAR	254
+#define G2RADIUS_FAR_UNITS	1000.0f
 
 #define	MINS_Z				-24
 #define	DEFAULT_VIEWHEIGHT	(DEFAULT_MAXS_2+STANDARD_VIEWHEIGHT_OFFSET)//26
@@ -402,7 +407,7 @@ extern qboolean			bgpa_ftext_loaded;
 extern animation_t		bgHumanoidAnimations[MAX_TOTALANIMATIONS];
 
 #define MAX_ANIM_FILES	64 // SJE: was 32; servers with many distinct player/NPC models ran out of animation sets (local index only, not networked)
-#define MAX_ANIM_EVENTS 1200
+#define MAX_ANIM_EVENTS 2048 // per block; (2026-12-22, was 1200) a model on the Master set now has the Master's events and its own on top
 
 typedef enum
 {
@@ -858,6 +863,8 @@ typedef enum {
 	PW_FORCE_PROJECTILE,
 	PW_SPHERESHIELDED,
 	PW_VAMPIRE, // SET_VAMPIRE (SP: PW_DISINT_2): the body is drawn only in mirrors / portals
+	PW_GRASPED, // (2026-12-20) held by Force Grasp (SP: EF_FORCE_GRASPED); grasp plays grip's choke anim on him too, this tells
+	// the cgame to draw grasp's blur and not grip's choke effects. No item: never dropped or shown on the HUD
 
 	PW_NUM_POWERUPS
 } powerup_t;
@@ -1425,6 +1432,20 @@ gitem_t* BG_FindItemForWeapon(weapon_t weapon);
 gitem_t* BG_FindItemForPowerup(powerup_t pw);
 gitem_t* BG_FindItemForHoldable(holdable_t pw);
 #define	ITEM_INDEX(x) ((x)-bg_itemlist)
+
+// (2026-12-21) g_aimConverge, as SP (g_weapon.cpp WP_PlayerAimRay): a player's gun shoots at what is in the middle of his
+// screen, and the crosshair stays there. The game rebuilds his camera for it (g_weapon.c G_PlayerAimRay), the cgame
+// takes its own (cg_draw.c CG_ScanForCrosshairEntity), so both need the aiming camera's values (cg_view.c).
+#define CAMERA_BLEND_MS			250.0f	// a camera blend (aiming, saber lock, grasp) takes this long
+#define AIM_CAMERA_ANGLE		0.0f	// yaw inward
+#define AIM_CAMERA_PITCH		0.0f	// no pitch offset
+#define AIM_CAMERA_SHOULDER		24.0f	// right-shoulder shift of a normal-sized model (cg_aimShoulder 1, BG_AimShoulderOffset)
+#define AIM_CAMERA_VERT			4.0f	// slight upward shift
+#define AIM_CAMERA_RANGE		50.0f	// closer to the player
+qboolean BG_PlayerAimsGun(int weapon); // the guns whose shots go at the middle of the screen
+float BG_AimShoulderOffset(float normal, float shoulder, float half_width, int standheight, int model_scale);
+int BG_AimRayFromCamera(const vec3_t eye, const vec3_t view_dir, const vec3_t cam_org, const vec3_t cam_fwd,
+	vec3_t start, vec3_t dir); // 0: from the eyes, 1: from the camera, 2: from a point level with him (check it for solid)
 
 qboolean	BG_CanItemBeGrabbed(int gametype, const entityState_t* ent, const playerState_t* ps);
 qboolean	BG_ItemNeedsUse(int gametype, const entityState_t* ent);

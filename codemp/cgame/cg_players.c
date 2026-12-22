@@ -465,7 +465,7 @@ sfxHandle_t CG_CustomSound(int clientNum, const char* sound_name)
 	}
 
 #ifndef FINAL_BUILD
-	Com_Printf("Unknown custom sound: %s\n", lSoundName);
+	Com_Printf("Unknown custom sound: %s\n", l_sound_name);
 #endif
 	return 0;
 }
@@ -3279,7 +3279,17 @@ static void CG_PlayerAnimEvents(const int animFileIndex, const int eventFileInde
 			old_anim = cg_entities[entNum].currentState.legsAnim;
 			anim = cg_entities[entNum].nextState.legsAnim;
 		}
-		if (anim < 0 || anim != old_anim)
+		// the frames too, as SP: at a change of anims both snapshots may name the new one already while old_frame is still one
+		// of the old anim's - a step of each was played at once (2026-12-21)
+		const animation_t* table = CG_EntAnims(&cg_entities[entNum]);
+		if (!table)
+		{
+			table = bgAllAnims[animFileIndex].anims;
+		}
+		const animation_t* range = table && anim >= 0 && anim < MAX_ANIMATIONS ? &table[anim] : NULL; // (NULL: no anims loaded)
+		const qboolean old_in = range && old_frame >= range->firstFrame && old_frame < range->firstFrame + range->numFrames ? qtrue : qfalse;
+		const qboolean new_in = range && frame >= range->firstFrame && frame < range->firstFrame + range->numFrames ? qtrue : qfalse;
+		if (!range || anim != old_anim || old_in != new_in)
 		{
 			//not in same anim
 			in_same_anim = qfalse;
@@ -3289,7 +3299,7 @@ static void CG_PlayerAnimEvents(const int animFileIndex, const int eventFileInde
 		{
 			//still in same anim, check for looping anim
 			in_same_anim = qtrue;
-			const animation_t* animation = &bgAllAnims[animFileIndex].anims[anim];
+			const animation_t* animation = range;
 			anim_backward = animation->frameLerp < 0;
 			if (animation->loopFrames != -1)
 			{
@@ -3613,6 +3623,109 @@ static qboolean CG_SideStepReversal(const int old_anim, const int new_anim)
 static qboolean CG_GaitCycleAnim(const int anim)
 {
 	return PM_WalkingAnim(anim) || PM_RunningAnim(anim) ? qtrue : qfalse;
+}
+
+// (2026-12-22) What was set last on the legs [0] and the upper body [1] of each: taking a ragdoll off
+// (G2API_SetRagDoll NULL) clears all of the model's bone anims, and an anim is only set when it changes - the body stood
+// in the skeleton's own pose, the T pose, until the next one. One killed by a knockback: his ragdoll began in the snapshot
+// he died in, the next one said that the server's physics takes him when his death anim is over (JRP_MARK_WAIT), the
+// ragdoll was taken off again and the death anim, which the ragdoll's bones had not taken, never played.
+typedef struct
+{
+	const void* g2; // the model it was set on
+	int first, last, flags;
+	int time; // cg.time it was set at ...
+	float begin; // ... on this frame
+	float speed;
+} cgBoneAnimSet_t;
+
+static cgBoneAnimSet_t cg_boneAnimSet[MAX_GENTITIES][2];
+
+static void CG_NoteBoneAnim(const centity_t* cent, const int part, const int first, const int last, const int flags,
+	const float speed, const float begin)
+{
+	const int n = cent->currentState.number;
+	if (n < 0 || n >= MAX_GENTITIES)
+	{
+		return;
+	}
+	cgBoneAnimSet_t* s = &cg_boneAnimSet[n][part];
+	s->g2 = cent->ghoul2;
+	s->first = first;
+	s->last = last;
+	s->flags = flags & ~(BONE_ANIM_BLEND | BONE_ANIM_BLEND_RUNNING);
+	s->time = cg.time;
+	s->begin = begin >= 0.0f ? begin : (float)first;
+	s->speed = speed;
+}
+
+// a bone without an anim plays what was set last again, from where it would be now. 'was': the frame it stood at with the
+// ragdoll (-1: not known), if nothing is known of the anim
+static void CG_BoneAnimAgain(centity_t* cent, const char* bone, const int part, const int was)
+{
+	const int n = cent->currentState.number;
+	float frame = 0.0f, speed = 0.0f;
+	int first = 0, last = 0, flags = 0;
+	if (trap->G2API_GetBoneAnim(cent->ghoul2, bone, cg.time, &frame, &first, &last, &flags, &speed, cgs.game_models, 0))
+	{
+		return; // (it has one)
+	}
+	const cgBoneAnimSet_t* s = n >= 0 && n < MAX_GENTITIES ? &cg_boneAnimSet[n][part] : NULL;
+	if (!s || s->g2 != cent->ghoul2 || s->first == s->last)
+	{
+		if (was >= 0)
+		{
+			trap->G2API_SetBoneAnim(cent->ghoul2, 0, bone, was, was + 1, BONE_ANIM_OVERRIDE_FREEZE, 1.0f, cg.time, (float)was, 0);
+		}
+		return;
+	}
+	frame = -1.0f; // (one that plays backwards: from its start)
+	if (s->last > s->first && s->speed > 0.0f)
+	{
+		const float length = (float)(s->last - s->first);
+		frame = s->begin - (float)s->first + (float)(cg.time - s->time) / 50.0f * s->speed;
+		if (frame < 0.0f)
+		{
+			frame = 0.0f;
+		}
+		if (s->flags & BONE_ANIM_OVERRIDE_LOOP)
+		{
+			frame = fmodf(frame, length);
+		}
+		else if (frame > length - 1.0f)
+		{
+			frame = length - 1.0f;
+		}
+		frame += (float)s->first;
+	}
+	trap->G2API_SetBoneAnim(cent->ghoul2, 0, bone, s->first, s->last, s->flags, s->speed, cg.time, frame, 0);
+}
+
+// takes the client's own ragdoll off a player or NPC: his animation goes on
+void CG_RagDollStop(centity_t* cent)
+{
+	float frame = 0.0f, speed = 0.0f;
+	int first = 0, last = 0, flags = 0, was = -1;
+	if (!cent->ghoul2)
+	{
+		return;
+	}
+	if (trap->G2API_GetBoneAnim(cent->ghoul2, "model_root", cg.time, &frame, &first, &last, &flags, &speed, cgs.game_models, 0)
+		&& frame >= 0.0f)
+	{
+		was = (int)frame;
+	}
+	trap->G2API_SetRagDoll(cent->ghoul2, NULL); //calling with null parms resets to no ragdoll.
+	if (!BG_AnimSetIsHumanoidLike(cent->localAnimIndex))
+	{
+		return;
+	}
+	CG_BoneAnimAgain(cent, "model_root", 0, was);
+	if (!cent->noLumbar)
+	{
+		CG_BoneAnimAgain(cent, "lower_lumbar", 1, was);
+	}
+	CG_BoneAnimAgain(cent, "Motion", cent->noLumbar ? 0 : 1, was);
 }
 
 // SP pm_legsBlendEnd / pm_torsoBlendEnd: until when a bone's blend into a new anim runs, per entity (legs = model_root,
@@ -3972,6 +4085,7 @@ static void CG_SetLerpFrameAnimation(centity_t* cent, clientInfo_t* ci, lerpFram
 			trap->G2API_SetBoneAnim(cent->ghoul2, 0, "lower_lumbar", first_frame, last_frame, flags, animSpeed,
 				cg.time,
 				begin_frame, blendTime);
+			CG_NoteBoneAnim(cent, 1, first_frame, last_frame, flags, animSpeed, begin_frame);
 			if (!resume_frame && flags & BONE_ANIM_BLEND && blend_ent >= 0 && blend_ent < MAX_GENTITIES)
 			{
 				cg_torsoBlendEnd[blend_ent] = cg.time + blendTime;
@@ -4025,6 +4139,7 @@ static void CG_SetLerpFrameAnimation(centity_t* cent, clientInfo_t* ci, lerpFram
 			}
 			trap->G2API_SetBoneAnim(cent->ghoul2, 0, "model_root", first_frame, last_frame, flags, animSpeed, cg.time,
 				begin_frame, blendTime);
+			CG_NoteBoneAnim(cent, 0, first_frame, last_frame, flags, animSpeed, begin_frame);
 			if (!resume_frame && flags & BONE_ANIM_BLEND && blend_ent >= 0 && blend_ent < MAX_GENTITIES)
 			{
 				cg_legsBlendEnd[blend_ent] = cg.time + blendTime;
@@ -5643,7 +5758,7 @@ static void CG_RagStepPush(centity_t* cent, const vec3_t angles, const vec3_t or
 			pushed |= CG_RagStepBy(cent, angles, origin, gone, cg.predictedPlayerState.origin, cg.predictedPlayerState.velocity,
 				cg.predictedPlayerState.origin[2] + DEFAULT_MINS_2);
 		}
-		for (i = 0; cg.snap && i < cg.snap->numEntities; i++)
+		for (i = 0; cg.snap&& i < cg.snap->numEntities; i++)
 		{
 			const entityState_t* es = &cg.snap->entities[i];
 			const centity_t* other;
@@ -5690,8 +5805,6 @@ qboolean CG_JoltRagPlace(const centity_t* cent, vec3_t origin);
 void CG_JoltRagAfterFootIK(centity_t* cent);
 void CG_JoltRagUndraw(centity_t* cent);
 
-
-
 qboolean CG_RagDoll(centity_t* cent, vec3_t forced_angles)
 {
 	vec3_t   used_org = { 0 };
@@ -5708,7 +5821,7 @@ qboolean CG_RagDoll(centity_t* cent, vec3_t forced_angles)
 			if (cent->isRagging)
 			{
 				cent->isRagging = qfalse;
-				trap->G2API_SetRagDoll(cent->ghoul2, NULL);
+				CG_RagDollStop(cent); // (his animation goes on)
 			}
 			return qfalse;
 		}
@@ -5749,7 +5862,7 @@ qboolean CG_RagDoll(centity_t* cent, vec3_t forced_angles)
 		if (cent->isRagging)
 		{
 			cent->isRagging = qfalse;
-			trap->G2API_SetRagDoll(cent->ghoul2, NULL); //calling with null parms resets to no ragdoll.
+			CG_RagDollStop(cent); // (his animation goes on)
 		}
 		return qfalse;
 	}
@@ -5995,11 +6108,27 @@ qboolean CG_RagDoll(centity_t* cent, vec3_t forced_angles)
 				const int blendTime = 500;
 				animation_t* cur_anim =
 					&bgAllAnims[cent->localAnimIndex].anims[cent->currentState.legsAnim];
+				// (2026-12-20, Jace: "FP_BLAST at an NPC: T pose when being killed") The bones may still play the animation
+				// from before the death: a thrown body has EF_RAG in the very snapshot it dies in, and this runs before
+				// the death animation is put on the bones. That frame was measured against the death animation's - any
+				// frame number above it (stand, walk, run: nearly all) counted as "past its end", and the body was locked
+				// in the death animation's last pose: lying, stiff and spread, in the air where it had stood. Only the
+				// animation the bones really play is the measure (single player locks the current frame as it is).
+				const qboolean plays_legs = startFrame >= cur_anim->firstFrame
+					&& startFrame < cur_anim->firstFrame + cur_anim->numFrames ? qtrue : qfalse;
 
-				if (currentFrame >= cur_anim->firstFrame + cur_anim->numFrames - 1)
+				if (plays_legs)
 				{
-					// Clamp to last valid frame
-					currentFrame = (float)(cur_anim->firstFrame + cur_anim->numFrames - 2);
+					if (currentFrame >= cur_anim->firstFrame + cur_anim->numFrames - 1)
+					{
+						// Clamp to last valid frame
+						currentFrame = (float)(cur_anim->firstFrame + cur_anim->numFrames - 2);
+					}
+				}
+				else if (endFrame > startFrame && currentFrame >= endFrame - 1)
+				{
+					// (another animation: the last frame of its own that has one after it)
+					currentFrame = (float)(endFrame - 2 >= startFrame ? endFrame - 2 : startFrame);
 				}
 
 				trap->G2API_SetBoneAnim(cent->ghoul2, 0, "lower_lumbar",
@@ -7035,7 +7164,7 @@ static void CG_G2PlayerAngles(centity_t* cent, matrix3_t legs, vec3_t legs_angle
 	{
 		CG_JoltRagUndraw(cent);
 		cent->isRagging = qfalse;
-		trap->G2API_SetRagDoll(cent->ghoul2, NULL); //calling with null parms resets to no ragdoll.
+		CG_RagDollStop(cent); // (his animation goes on)
 		CG_RagFallEnded(cent);
 	}
 
@@ -19529,6 +19658,11 @@ int BG_EmplacedView(vec3_t base_angles, vec3_t angles, float* new_yaw, float con
 
 float CG_RadiusForCent(const centity_t* cent)
 {
+	if (cent->currentState.eType == ET_NPC && cent->currentState.g2radius == G2RADIUS_FAR
+		&& cent->currentState.NPC_class != CLASS_VEHICLE)
+	{
+		return G2RADIUS_FAR_UNITS; // (a script's SET_RENDER_CULL_RADIUS, g_ICARUScb.c)
+	}
 	if (cent->currentState.eType == ET_NPC)
 	{
 		if (cent->currentState.NPC_class == CLASS_VEHICLE &&
@@ -22602,10 +22736,10 @@ static const struct
 	int from, to;
 	float radius;
 } cg_footIkBodyPiece[FOOTIK_BODY_PIECES] = {
-	{ 0, 1, 6.0f }, { 1, 2, 5.5f }, { 3, 6, 4.5f },
-	{ 3, 4, 3.0f }, { 4, 5, 2.5f }, { 6, 7, 3.0f }, { 7, 8, 2.5f },
-	{ 9, 10, 4.5f }, { 10, 11, 3.0f }, { 12, 13, 4.5f }, { 13, 14, 3.0f },
-	{ 0, 9, 5.0f }, { 0, 12, 5.0f } };
+	{ 0, 1, 6.0f },{ 1, 2, 5.5f },{ 3, 6, 4.5f },
+	{ 3, 4, 3.0f },{ 4, 5, 2.5f },{ 6, 7, 3.0f },{ 7, 8, 2.5f },
+	{ 9, 10, 4.5f },{ 10, 11, 3.0f },{ 12, 13, 4.5f },{ 13, 14, 3.0f },
+	{ 0, 9, 5.0f },{ 0, 12, 5.0f } };
 
 typedef struct cgFootIKBody_s
 {
@@ -22644,6 +22778,14 @@ static void CG_FootIKBodyList(void)
 		const centity_t* body = &cg_entities[n];
 		if (cg_footIkBodyDrawn[n] <= 0 || cg.time < cg_footIkBodyDrawn[n] || cg.time - cg_footIkBodyDrawn[n] > 200
 			|| !body->ghoul2 || !(body->currentState.eFlags & EF_DEAD || body->currentState.eType == ET_BODY))
+		{
+			continue;
+		}
+		// Only bodies on a humanoid skeleton (as the ragdoll, CG_RagDoll): the pieces are a man's bones. A droid's
+		// body got bolts it never had (CG_FootIKBodyBuild: "pelvis" on a Mark 2), and the pistol models hung on its
+		// missing hand bolts then read past its bolt list in rd-vanilla: a client that drew a living figure within
+		// reach of the wreck crashed (crash log of 2026-12-19; G2_GetBoltMatrixLow has the check now too). (2026-12-20)
+		if (!BG_AnimSetIsHumanoid(body->localAnimIndex))
 		{
 			continue;
 		}
@@ -24308,7 +24450,7 @@ void CG_Player(centity_t* cent)
 		//make sure we don't ragdoll ever while alive unless directly told to with eFlags
 		CG_JoltRagUndraw(cent);
 		cent->isRagging = qfalse;
-		trap->G2API_SetRagDoll(cent->ghoul2, NULL); //calling with null parms resets to no ragdoll.
+		CG_RagDollStop(cent); // (his animation goes on)
 		CG_RagFallEnded(cent);
 	}
 
@@ -25559,8 +25701,29 @@ SkipTrueView:
 		&& (cg.renderingThirdPerson || cent->currentState.number != cg.snap->ps.clientNum))
 	{
 		const int sp_fx_torso = BG_UnstyleAnim(cent->currentState.torsoAnim);
-		const qboolean choking = sp_fx_torso == BOTH_CHOKE1 || sp_fx_torso == BOTH_CHOKE3 || sp_fx_torso == BOTH_CHOKE4
-			? qtrue : qfalse;
+		// (2026-12-20) Force Grasp plays the choke anim on the one it holds too, and he got grip's choke effects. SP draws
+		// those only on the gripped (EF_FORCE_GRIPPED) and grasp's blue blur at the hips of the grasped (EF_FORCE_GRASPED)
+		const qboolean grasped = cent->currentState.powerups & 1 << PW_GRASPED ? qtrue : qfalse;
+		const qboolean choking = !grasped && (sp_fx_torso == BOTH_CHOKE1 || sp_fx_torso == BOTH_CHOKE3
+			|| sp_fx_torso == BOTH_CHOKE4) ? qtrue : qfalse;
+
+		if (grasped)
+		{
+			const int pelvis_bolt = trap->G2API_AddBolt(cent->ghoul2, 0, "pelvis"); // (SP: crotchBolt)
+
+			if (pelvis_bolt >= 0)
+			{
+				mdxaBone_t pelvis_matrix = { 0 };
+				vec3_t pelvis_org = { 0 };
+
+				trap->G2API_GetBoltMatrix(cent->ghoul2, 0, pelvis_bolt, &pelvis_matrix, cent->turAngles, cent->lerpOrigin,
+					cg.time, cgs.game_models, cent->modelScale);
+				pelvis_org[0] = pelvis_matrix.matrix[0][3];
+				pelvis_org[1] = pelvis_matrix.matrix[1][3];
+				pelvis_org[2] = pelvis_matrix.matrix[2][3];
+				CG_ForceBlurSP(pelvis_org, qfalse);
+			}
+		}
 
 		if ((choking || (cent->currentState.forcePowersActive & 1 << FP_DEADLYSIGHT)) && ci->bolt_head >= 0)
 		{

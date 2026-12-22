@@ -1168,17 +1168,17 @@ static bool RB_FilterBlend(const uint32_t stateBits)
 		|| dst == GLS_DSTBLEND_SRC_COLOR || dst == GLS_DSTBLEND_ONE_MINUS_SRC_COLOR;
 }
 
+static bool glowWriteOff = false; // the last draw item left the glow attachment's colour mask off
+
 static void RB_SetRenderState(const RenderState& renderState)
 {
 	GL_Cull(renderState.cullType);
 	GL_State(renderState.stateBits);
 
 	{
-		static bool glowWriteOff = false;
 		const bool off = glState.currentFBO && glState.currentFBO == tr.renderFbo
-			&& !renderState.glowStage
 			&& !(renderState.stateBits & (GLS_COLORMASK_BITS | GLS_COLORMASK_BUF1))
-			&& RB_FilterBlend(renderState.stateBits);
+			&& (renderState.noGlowWrite || (!renderState.glowStage && RB_FilterBlend(renderState.stateBits)));
 		if (off)
 		{
 			qglColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
@@ -1241,35 +1241,78 @@ Back faces are drawn too, as molten metal: through the cut you see the
 inside of the model, which looks like the glowing cut face.
 =====================
 */
+// (2026-12-20) One list for each scene buffer (the frames' buffers times the scenes of a frame), each with room for all
+// the entities of a scene. It was one table of 64 places for all of them: with the buffers of two frames alive that is
+// 32 cut bodies and pieces in the scene, and whatever came after them was drawn without its cuts - a whole body lying
+// over its own pieces ("a second model appears out of thin air"), in and out as the number of entities in the scene
+// changed. Measured: 12 battle droids cut are 33 - 34 sliced entities.
 struct sliceEntityUbo_t
 {
-	GLuint ubo;
 	size_t offset;
 	int count;
 };
-static sliceEntityUbo_t s_sliceEntityUbos[64];
-static int s_numSliceEntityUbos = 0;
+struct sliceSceneUbo_t
+{
+	GLuint ubo;
+	int num;
+	int frame; // tr.frameCount when an entity was added last
+	qboolean rising; // the offsets rise in the order they were added: the search halves
+	sliceEntityUbo_t entities[REFENTITYNUM_WORLD + 1];
+};
+static sliceSceneUbo_t s_sliceScenes[MAX_FRAMES * MAX_SCENES];
+static int s_numSliceEntityUbos = 0; // in all the lists
+
+static sliceSceneUbo_t* RB_SliceScene(const GLuint ubo)
+{
+	for (sliceSceneUbo_t& scene : s_sliceScenes)
+	{
+		if (scene.num > 0 && scene.ubo == ubo)
+			return &scene;
+	}
+	return nullptr;
+}
 
 static void RB_SliceRegisterEntityUbo(GLuint ubo, size_t offset, int count)
 {
-	if (s_numSliceEntityUbos < (int)ARRAY_LEN(s_sliceEntityUbos))
+	sliceSceneUbo_t* scene = RB_SliceScene(ubo);
+	if (!scene)
 	{
-		s_sliceEntityUbos[s_numSliceEntityUbos].ubo = ubo;
-		s_sliceEntityUbos[s_numSliceEntityUbos].offset = offset;
-		s_sliceEntityUbos[s_numSliceEntityUbos].count = count;
-		s_numSliceEntityUbos++;
+		// an empty list - or, should none be (a buffer that was made anew is never forgotten), the one filled longest ago
+		scene = &s_sliceScenes[0];
+		for (sliceSceneUbo_t& other : s_sliceScenes)
+		{
+			if (other.num <= 0)
+			{
+				scene = &other;
+				break;
+			}
+			if (other.frame < scene->frame)
+				scene = &other;
+		}
+		s_numSliceEntityUbos -= scene->num > 0 ? scene->num : 0;
+		scene->ubo = ubo;
+		scene->num = 0;
+		scene->rising = qtrue;
 	}
+	if (scene->num >= (int)ARRAY_LEN(scene->entities))
+		return; // (more than a scene has entities)
+	if (scene->num > 0 && offset <= scene->entities[scene->num - 1].offset)
+		scene->rising = qfalse;
+	scene->entities[scene->num].offset = offset;
+	scene->entities[scene->num].count = count;
+	scene->num++;
+	scene->frame = tr.frameCount;
+	s_numSliceEntityUbos++;
 }
 
 static void RB_SliceForgetEntityUbos(GLuint ubo)
 {
-	int n = 0;
-	for (int i = 0; i < s_numSliceEntityUbos; i++)
+	sliceSceneUbo_t* scene = RB_SliceScene(ubo);
+	if (scene)
 	{
-		if (s_sliceEntityUbos[i].ubo != ubo)
-			s_sliceEntityUbos[n++] = s_sliceEntityUbos[i];
+		s_numSliceEntityUbos -= scene->num;
+		scene->num = 0;
 	}
-	s_numSliceEntityUbos = n;
 }
 
 static int RB_SliceCountForDrawItem(const DrawItem& drawItem)
@@ -1281,11 +1324,29 @@ static int RB_SliceCountForDrawItem(const DrawItem& drawItem)
 		const UniformBlockBinding& b = drawItem.uniformBlockBindings[i];
 		if (b.block != UNIFORM_BLOCK_ENTITY)
 			continue;
+		const sliceSceneUbo_t* scene = RB_SliceScene(b.ubo);
+		if (!scene)
+			return 0;
 		const size_t offset = b.offset;
-		for (int j = 0; j < s_numSliceEntityUbos; j++)
+		if (scene->rising)
 		{
-			if (s_sliceEntityUbos[j].ubo == b.ubo && s_sliceEntityUbos[j].offset == offset)
-				return s_sliceEntityUbos[j].count;
+			int lo = 0, hi = scene->num - 1;
+			while (lo <= hi)
+			{
+				const int mid = (lo + hi) / 2;
+				if (scene->entities[mid].offset == offset)
+					return scene->entities[mid].count;
+				if (scene->entities[mid].offset < offset)
+					lo = mid + 1;
+				else
+					hi = mid - 1;
+			}
+			return 0;
+		}
+		for (int j = 0; j < scene->num; j++)
+		{
+			if (scene->entities[j].offset == offset)
+				return scene->entities[j].count;
 		}
 		return 0;
 	}
@@ -1436,6 +1497,14 @@ static void RB_DrawItems(
 
 	// saber slice: never leave clip distances on for draws outside this list
 	GL_SliceClip(0);
+
+	// nor the glow attachment masked (2026-12-21): the next view's clear of it obeys the colour mask, and GL_State only
+	// sets the mask when its own bits change
+	if (glowWriteOff)
+	{
+		qglColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		glowWriteOff = false;
+	}
 }
 
 /*

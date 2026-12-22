@@ -3339,7 +3339,6 @@ void S_Update_(void)
 		extern void SNDDMA_KeepPlayed(qboolean keep);
 		SNDDMA_KeepPlayed(CL_VideoRecording() ? qtrue : qfalse);
 
-
 		SNDDMA_Submit();
 
 		S_DoLipSynchs(s_oldpaintedtime);
