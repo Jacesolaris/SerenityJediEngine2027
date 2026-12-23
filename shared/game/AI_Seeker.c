@@ -22,12 +22,17 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 #include "game/g_npcshared.h"
 
-#ifndef SP_GAME // file-level declarations of the MP versions below
+#ifndef SP_GAME
 extern qboolean in_camera;
 #endif
 
 extern void NPC_BSST_Patrol(void);
 extern void Boba_FireDecide(void);
+
+#ifndef SP_GAME
+extern qboolean Boba_Class(const gentity_t* self);
+#endif
+
 extern qboolean Boba_Flying(const gentity_t* self);
 extern void Boba_FlyStop(gentity_t* self);
 extern gentity_t* CreateMissile(vec3_t org, vec3_t dir, float vel, int life, gentity_t* owner,
@@ -433,9 +438,10 @@ static void Seeker_Attack(void)
 //------------------------------------
 // Find the closest valid enemy for seeker-type NPCs
 // Find the closest valid enemy for seeker-type NPCs
-#ifdef SP_GAME
+
 static void Seeker_FindEnemy(void)
 {
+#ifdef SP_GAME
 	float best_dis = (SEEKER_SEEK_RADIUS * SEEKER_SEEK_RADIUS) + 1.0f;
 	vec3_t mins = { 0 }, maxs = { 0 };
 
@@ -487,27 +493,7 @@ static void Seeker_FindEnemy(void)
 
 		// Compute horizontal distance
 		const float dis = DistanceHorizontalSquared(NPCS.NPC->SHR_currentOrigin, ent->SHR_currentOrigin);
-
-		// Track closest
-		if (dis <= best_dis)
-		{
-			best_dis = dis;
-			best = ent;
-		}
-	}
-
-	// Assign enemy if found
-	if (best != NULL)
-	{
-		// Offset seekers around a circle so they don't occupy the same spot
-		NPCS.NPC->random = Q_flrand(0.0f, 1.0f) * 6.3f; // roughly 2π
-
-		NPCS.NPC->enemy = best;
-	}
-}
-#else // MP keeps its own version of this function
-static void Seeker_FindEnemy(void)
-{
+#else
 	// ----------------------------------------------------------------------
 	// Safety: validate NPC
 	// ----------------------------------------------------------------------
@@ -523,7 +509,7 @@ static void Seeker_FindEnemy(void)
 		return;
 	}
 
-	float bestDis = SEEKER_SEEK_RADIUS * SEEKER_SEEK_RADIUS + 1.0f;
+	float best_dis = SEEKER_SEEK_RADIUS * SEEKER_SEEK_RADIUS + 1.0f;
 	float closestDist = SEEKER_SEEK_RADIUS * SEEKER_SEEK_RADIUS + 1.0f;
 
 	vec3_t mins = { 0 };
@@ -626,63 +612,33 @@ static void Seeker_FindEnemy(void)
 		{
 			continue;
 		}
+#endif
 
-		// Track closest visible enemy
-		if (dis <= bestDis)
+		// Track closest
+		if (dis <= best_dis)
 		{
-			bestDis = dis;
+			best_dis = dis;
 			best = ent;
 		}
 	}
 
-	// ----------------------------------------------------------------------
 	// Assign enemy if found
-	// ----------------------------------------------------------------------
 	if (best != NULL)
 	{
+#ifndef SP_GAME
 		if (NPCS.NPC->enemy == NULL)
 		{
-			NPCS.NPC->random = Q_flrand(0.0f, 1.0f) * 6.3f; // ~2π
-			NPCS.NPC->enemy = best;
-		}
-	}
+#endif
+		// Offset seekers around a circle so they don't occupy the same spot
+		NPCS.NPC->random = Q_flrand(0.0f, 1.0f) * 6.3f; // roughly 2π
 
-	// ----------------------------------------------------------------------
-	// Fly sound debounce logic
-	// ----------------------------------------------------------------------
-	if (NPCS.NPC->radius > 0)
-	{
-		if (best != NULL && bestDis <= NPCS.NPC->radius)
-		{
-			NPCS.NPC->fly_sound_debounce_time =
-				level.time +
-				(int)floorf(2500.0f * (bestDis / NPCS.NPC->radius)) +
-				500;
-		}
-		else
-		{
-			NPCS.NPC->fly_sound_debounce_time = -1;
-		}
-	}
-	else if (NPCS.NPC->radius < 0)
-	{
-		if (closestDist <= -NPCS.NPC->radius)
-		{
-			NPCS.NPC->fly_sound_debounce_time =
-				level.time +
-				(int)floorf(2500.0f * (closestDist / -NPCS.NPC->radius)) +
-				500;
-		}
-		else
-		{
-			NPCS.NPC->fly_sound_debounce_time = -1;
-		}
+		NPCS.NPC->enemy = best;
 	}
 }
-#endif
 
-//------------------------------------
 #ifdef SP_GAME
+//------------------------------------
+
 static void Seeker_FollowPlayer(void)
 {
 	Seeker_MaintainHeight();
@@ -753,8 +709,42 @@ static void Seeker_FollowPlayer(void)
 	}
 
 	NPC_UpdateAngles(qtrue, qtrue);
+#else
+	// ----------------------------------------------------------------------
+	// Fly sound debounce logic
+	// ----------------------------------------------------------------------
+	if (NPCS.NPC->radius > 0)
+	{
+		if (best != NULL && best_dis <= NPCS.NPC->radius)
+		{
+			NPCS.NPC->fly_sound_debounce_time =
+				level.time +
+				(int)floorf(2500.0f * (best_dis / NPCS.NPC->radius)) +
+				500;
+		}
+		else
+		{
+			NPCS.NPC->fly_sound_debounce_time = -1;
+		}
+	}
+	else if (NPCS.NPC->radius < 0)
+	{
+		if (closestDist <= -NPCS.NPC->radius)
+		{
+			NPCS.NPC->fly_sound_debounce_time =
+				level.time +
+				(int)floorf(2500.0f * (closestDist / -NPCS.NPC->radius)) +
+				500;
+		}
+		else
+		{
+			NPCS.NPC->fly_sound_debounce_time = -1;
+		}
+	}
 }
-#else // MP keeps its own version of this function
+
+//------------------------------------
+
 static void Seeker_FollowPlayer(void)
 {
 	//hover around the closest player
@@ -789,7 +779,7 @@ static void Seeker_FollowPlayer(void)
 
 	float dis = DistanceHorizontalSquared(NPCS.NPC->r.currentOrigin, target->r.currentOrigin);
 
-	if (NPCS.NPC->client->NPC_class == CLASS_BOBAFETT)
+	if (Boba_Class(NPCS.NPC))
 	{
 		if (TIMER_Done(NPCS.NPC, "flameTime"))
 		{
@@ -802,7 +792,7 @@ static void Seeker_FollowPlayer(void)
 		vec3_t dir = { 0 };
 		vec3_t pt = { 0 };
 		// generally circle the player closely till we take an enemy..this is our target point
-		if (NPCS.NPC->client->NPC_class == CLASS_BOBAFETT)
+		if (Boba_Class(NPCS.NPC))
 		{
 			pt[0] = target->r.currentOrigin[0] + cos(level.time * 0.001f + NPCS.NPC->random) * 250;
 			pt[1] = target->r.currentOrigin[1] + sin(level.time * 0.001f + NPCS.NPC->random) * 250;
@@ -827,7 +817,7 @@ static void Seeker_FollowPlayer(void)
 	}
 	else
 	{
-		if (NPCS.NPC->client->NPC_class != CLASS_BOBAFETT)
+		if (!Boba_Class(NPCS.NPC))
 		{
 			if (TIMER_Done(NPCS.NPC, "seekerhiss"))
 			{
@@ -887,7 +877,7 @@ static void Seeker_FollowPlayer(void)
 
 	dis = DistanceHorizontalSquared(NPCS.NPC->r.currentOrigin, closestPlayer->r.currentOrigin);
 
-	if (NPCS.NPC->client->NPC_class == CLASS_BOBAFETT)
+	if (Boba_Class(NPCS.NPC))
 	{
 		if (TIMER_Done(NPCS.NPC, "flameTime"))
 		{
@@ -898,7 +888,7 @@ static void Seeker_FollowPlayer(void)
 	if (dis < minDistSqr)
 	{
 		// generally circle the player closely till we take an enemy..this is our target point
-		if (NPCS.NPC->client->NPC_class == CLASS_BOBAFETT)
+		if (Boba_Class(NPCS.NPC))
 		{
 			pt[0] = closestPlayer->r.currentOrigin[0] + cos(level.time * 0.001f + NPCS.NPC->random) * 250;
 			pt[1] = closestPlayer->r.currentOrigin[1] + sin(level.time * 0.001f + NPCS.NPC->random) * 250;
@@ -923,7 +913,7 @@ static void Seeker_FollowPlayer(void)
 	}
 	else
 	{
-		if (NPCS.NPC->client->NPC_class != CLASS_BOBAFETT)
+		if (!Boba_Class(NPCS.NPC))
 		{
 			if (TIMER_Done(NPCS.NPC, "seekerhiss"))
 			{
@@ -948,20 +938,37 @@ static void Seeker_FollowPlayer(void)
 
 	NPC_UpdateAngles(qtrue, qtrue);
 #endif
-}
 #endif
+}
 
 //------------------------------------
-#ifdef SP_GAME
+
 void NPC_BSSeeker_Default(void)
 {
 	if (in_camera)
 	{
+#ifdef SP_GAME
 		if (NPCS.NPC->client->NPC_class != CLASS_BOBAFETT && NPCS.NPC->client->NPC_class != CLASS_MANDO)
 		{
+#else
+		if (!Boba_Class(NPCS.NPC))
+		{
+#endif
 			// cameras make me commit suicide....
 			G_Damage(NPCS.NPC, NPCS.NPC, NPCS.NPC, NULL, NULL, 999, 0, MOD_UNKNOWN);
+#ifdef SP_GAME
 		}
+#else
+			return;
+		}
+	}
+
+	if (!Boba_Class(NPCS.NPC) && NPCS.NPC->activator
+		&& NPCS.NPC->activator->health <= 0) // a remote / seeker spawned by a map or the npc command has no owner
+	{
+		G_Damage(NPCS.NPC, NPCS.NPC, NPCS.NPC, NULL, NULL, NPCS.NPC->health, 0, MOD_UNKNOWN);
+		return;
+#endif
 	}
 
 	if (NPCS.NPC->random == 0.0f)
@@ -972,15 +979,24 @@ void NPC_BSSeeker_Default(void)
 
 	if (NPCS.NPC->enemy && NPCS.NPC->enemy->health && NPCS.NPC->enemy->inuse)
 	{
+#ifdef SP_GAME
 		if (NPCS.NPC->client->NPC_class != CLASS_BOBAFETT && NPCS.NPC->client->NPC_class != CLASS_MANDO
 			&& (NPCS.NPC->enemy->s.number == 0 || NPCS.NPC->enemy->client && NPCS.NPC->enemy->client->NPC_class == CLASS_SEEKER))
 		{
+#else
+		if (!Boba_Class(NPCS.NPC)
+			&& (NPCS.NPC->enemy == NPCS.NPC->activator || NPCS.NPC->enemy == NPCS.NPC->client->leader || !NPCS.NPC->
+				enemy->inuse || NPCS.NPC->health <= 0 ||
+				NPCS.NPC->enemy->client && NPCS.NPC->enemy->client->NPC_class == CLASS_SEEKER))
+		{
+#endif
 			//hacked to never take the player as an enemy, even if the player shoots at it
 			NPCS.NPC->enemy = NULL;
 		}
 		else
 		{
 			Seeker_Attack();
+#ifdef SP_GAME
 			if (NPCS.NPC->client->NPC_class == CLASS_BOBAFETT || NPCS.NPC->client->NPC_class == CLASS_MANDO)
 			{
 				Boba_FireDecide();
@@ -990,54 +1006,8 @@ void NPC_BSSeeker_Default(void)
 	}
 	else if (NPCS.NPC->client->NPC_class == CLASS_BOBAFETT || NPCS.NPC->client->NPC_class == CLASS_MANDO)
 	{
-		Seeker_JetLandNoEnemy();
-		NPC_BSST_Patrol();
-		return;
-	}
-
-	// In all other cases, follow the player and look for enemies to take on
-	Seeker_FollowPlayer();
-}
-#else // MP keeps its own version of this function
-void NPC_BSSeeker_Default(void)
-{
-	if (in_camera)
-	{
-		if (NPCS.NPC->client->NPC_class != CLASS_BOBAFETT && NPCS.NPC->client->NPC_class != CLASS_MANDO)
-		{
-			// cameras make me commit suicide....
-			G_Damage(NPCS.NPC, NPCS.NPC, NPCS.NPC, NULL, NULL, 999, 0, MOD_UNKNOWN);
-			return;
-		}
-	}
-
-	if (NPCS.NPC->client->NPC_class != CLASS_BOBAFETT && NPCS.NPC->client->NPC_class != CLASS_MANDO && NPCS.NPC->activator
-		&& NPCS.NPC->activator->health <= 0) // a remote / seeker spawned by a map or the npc command has no owner
-	{
-		G_Damage(NPCS.NPC, NPCS.NPC, NPCS.NPC, NULL, NULL, NPCS.NPC->health, 0, MOD_UNKNOWN);
-		return;
-	}
-
-	if (NPCS.NPC->random == 0.0f)
-	{
-		// used to offset seekers around a circle so they don't occupy the same spot.  This is not a fool-proof method.
-		NPCS.NPC->random = Q_flrand(0.0f, 1.0f) * 6.3f; // roughly 2pi
-	}
-
-	if (NPCS.NPC->enemy && NPCS.NPC->enemy->health && NPCS.NPC->enemy->inuse)
-	{
-		if (NPCS.NPC->client->NPC_class != CLASS_BOBAFETT && NPCS.NPC->client->NPC_class != CLASS_MANDO
-			&& (NPCS.NPC->enemy == NPCS.NPC->activator || NPCS.NPC->enemy == NPCS.NPC->client->leader || !NPCS.NPC->
-				enemy->inuse || NPCS.NPC->health <= 0 ||
-				NPCS.NPC->enemy->client && NPCS.NPC->enemy->client->NPC_class == CLASS_SEEKER))
-		{
-			//hacked to never take the player as an enemy, even if the player shoots at it
-			NPCS.NPC->enemy = NULL;
-		}
-		else
-		{
-			Seeker_Attack();
-			if (NPCS.NPC->client->NPC_class == CLASS_BOBAFETT)
+#else
+			if (Boba_Class(NPCS.NPC))
 			{
 				Boba_FireDecide();
 			}
@@ -1046,8 +1016,9 @@ void NPC_BSSeeker_Default(void)
 				return;
 		}
 	}
-	else if (NPCS.NPC->client->NPC_class == CLASS_BOBAFETT)
+	else if (Boba_Class(NPCS.NPC))
 	{
+#endif
 		//boba does a ST patrol if it doesn't have an enemy.
 		Seeker_JetLandNoEnemy();
 		NPC_BSST_Patrol();
@@ -1057,4 +1028,3 @@ void NPC_BSSeeker_Default(void)
 	// In all other cases, follow the player and look for enemies to take on
 	Seeker_FollowPlayer();
 }
-#endif

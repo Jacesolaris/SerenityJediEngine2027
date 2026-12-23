@@ -47,7 +47,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 // Includes
 ////////////////////////////////////////////////////////////////////////////////////////
 #if !defined(RATL_COMMON_INC)
-#include "ratl_common.h"
+#include "Ratl/ratl_common.h"
 #endif
 #if !defined(RATL_ARRAY_VS)
 #include "array_vs.h"
@@ -165,15 +165,27 @@ namespace ratl
 		}
 
 		////////////////////////////////////////////////////////////////////////////////////
+		// The cell of a position on one axis, always inside the grid (2026-12-22). With a single point in the grid, or all
+		// of them on one line, that axis has no width: the division by zero gave a wild index and the game crashed
+		// (md_egg2_jedi has one waypoint: gone as soon as an NPC noticed a danger).
+		////////////////////////////////////////////////////////////////////////////////////
+		int cell_index(const int axis, const float real) const
+		{
+			if (!(mScale[axis] > 0.0f) || !(real > mMins[axis]))
+			{
+				return 0;
+			}
+			const float cell = (real - mMins[axis]) / mScale[axis];
+			return cell < static_cast<float>(mSize[axis]) ? static_cast<int>(cell) : mSize[axis] - 1;
+		}
+
+		////////////////////////////////////////////////////////////////////////////////////
 		// Accessor
 		////////////////////////////////////////////////////////////////////////////////////
 		T& get(float x, float y)
 		{
-			assert(mScale[0] != 0.0f && mScale[1] != 0.0f);
-			truncate_position_to_bounds(x, y);
-
-			const int xint = static_cast<int>((x - mMins[0]) / mScale[0]);
-			const int yint = static_cast<int>((y - mMins[1]) / mScale[1]);
+			const int xint = cell_index(0, x);
+			const int yint = cell_index(1, y);
 
 			assert(xint >= 0 && yint >= 0 && xint < mSize[0] && yint < mSize[1]);
 			return mData[(xint + yint * XSIZE_MAX)];
@@ -184,11 +196,8 @@ namespace ratl
 		////////////////////////////////////////////////////////////////////////////////////
 		void get_cell_coords(float x, float y, int& xint, int& yint) const
 		{
-			assert(mScale[0] != 0.0f && mScale[1] != 0.0f);
-			truncate_position_to_bounds(x, y);
-
-			xint = static_cast<int>((x - mMins[0]) / mScale[0]);
-			yint = static_cast<int>((y - mMins[1]) / mScale[1]);
+			xint = cell_index(0, x);
+			yint = cell_index(1, y);
 
 			assert(xint >= 0 && yint >= 0 && xint < mSize[0] && yint < mSize[1]);
 		}
@@ -374,11 +383,8 @@ namespace ratl
 		////////////////////////////////////////////////////////////////////////////////////
 		iterator begin(float xReal, float yReal)
 		{
-			assert(mScale[0] != 0.0f && mScale[1] != 0.0f);
-			truncate_position_to_bounds(xReal, yReal);
-
-			const int x = static_cast<int>((xReal - mMins[0]) / mScale[0]);
-			const int y = static_cast<int>((yReal - mMins[1]) / mScale[1]);
+			const int x = cell_index(0, xReal);
+			const int y = cell_index(1, yReal);
 
 			return begin(x, y);
 		}
@@ -515,11 +521,8 @@ namespace ratl
 		////////////////////////////////////////////////////////////////////////////////////
 		riterator rangeBegin(int range, float xReal, float yReal)
 		{
-			const float position[2] = { xReal, yReal };
-			assert(mScale[0] != 0.0f && mScale[1] != 0.0f);
-			truncate_position_to_bounds(xReal, yReal);
-			int x = (position[0] - mMins[0]) / mScale[0];
-			int y = (position[1] - mMins[1]) / mScale[1];
+			const int x = cell_index(0, xReal);
+			const int y = cell_index(1, yReal);
 
 			assert(x >= 0 && y >= 0 && x < XSIZE_MAX && y < YSIZE_MAX);
 			return riterator(this, range, x, y);

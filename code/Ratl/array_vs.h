@@ -44,7 +44,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 // Includes
 ////////////////////////////////////////////////////////////////////////////////////////
 #if !defined(RATL_COMMON_INC)
-#include "ratl_common.h"
+#include "Ratl/ratl_common.h"
 #endif
 
 namespace ratl

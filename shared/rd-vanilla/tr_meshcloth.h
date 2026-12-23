@@ -101,12 +101,14 @@ attachments, body capsules and an inertia scale (r_meshClothInertia).
 struct mcCapsule_t {
 	vec3_t	a, b;
 	float	r;
-	int		hard;	// 1 = limbs/hands: always push cloth fully out, even where the animated cloth is inside;
+	short	hard;	// 1 = limbs/hands: always push cloth fully out, even where the animated cloth is inside;
 	// 2 = the same, for the shoulders (used by grid-simulated cloth only, so older capes keep their tuning)
 	// 3 = body shape fitted from the mesh (MC_BodyShapesPose, r_meshClothBodyFit): pushes hanging cloth fully out,
 	//     no edge or drawn-point pushes
 	// 4 = SJE: a thing held in the hand (saber hilt, lit blade): as 1, and cloth is never taken to be modelled
 	//     round it (as a sleeve is round an arm), so it is always kept clear of it
+	short	carried;	// 2026-12-22 a hard 4 shape that is worn, not held (a holstered gun goes with the hips, so the pose tells which side of
+	// it a kama lies on): 1, or 2 = a part that stands off it (a grip, a sight). 0 = held
 };
 
 const int MC_MAX_BLADE_AIR = 4;	// SJE r_meshClothBladeAir: lit blades whose air one character's cloth feels
@@ -386,9 +388,9 @@ void MC_SetCharacters(int frameId, const float (*origins)[3], int count, const f
 bool MC_CharactersListed(int frameId);
 int  MC_NearCharacters(const float origin[3], mcCapsule_t* out, int max);
 const int MC_MAX_OTHERS = 4;
-const int MC_MAX_HELD = 6;		// SJE: fitted shapes of the things bolted to a character (r_meshClothHeld)
+const int MC_MAX_HELD = 12;		// SJE: fitted shapes of the things bolted to a character (r_meshClothHeld)
 const int MC_MAX_BLADES = 4;	// SJE: lit lightsaber blades near a character that push its cloth (r_meshClothBlade)
-const int MC_MAX_CARRIED = 6;	// SJE: fitted shapes of the things a character carries drawn as models of their own (r_meshClothCarried)
+const int MC_MAX_CARRIED = 24;	// SJE: fitted shapes of the things a character carries drawn as models of their own (r_meshClothCarried)
 
 // r_meshClothBodyFit: collision shapes fitted to the model's own (non-cloth) mesh for the cloth group of
 // clothSurface: each torso, hip, leg, neck and head bone's vertices cut into height slices, each slice a "stadium"
@@ -414,6 +416,17 @@ const void* MC_HeldFit(const void* mdxmHeader);
 // Any thread: those shapes posed by the bolted model's own bone matrices, in world space (hard 4).
 int MC_HeldShapesPose(const void* fit, mcBoneFn_t boneFn, void* boneCtx, const vec3_t origin, const vec3_t axis[3],
 	mcCapsule_t* out, int maxOut);
+
+// 2026-12-22 r_holsterPhysics: a holstered gun gives way to the legs and swings (tr_meshcloth_tools.inl). Main thread.
+// MC_ToolBody: after a character's cloth was prepared: his fitted body (or nullptr), and from the run whether a kama hangs
+// on him; MC_ToolBodyFit gives them back. MC_ToolStep: body = his shapes, the spine first; tool = the gun's shapes where the
+// animation has it; up = along the spine, side = across the hips. True: x' = pivot + move + rot * (x - pivot).
+void MC_ToolBody(const void* wearer, const void* skeleton, const void* fit, const mcRun_t* run, int timeMs);
+const void* MC_ToolBodyFit(const void* wearer, const void* skeleton, int timeMs, bool* worn);
+bool MC_ToolStep(const void* wearer, const void* gun, int slot, int timeMs, const mcCapsule_t* body, int numBody,
+	const mcCapsule_t* tool, int numTool, const vec3_t up, const vec3_t side, bool worn, float scale,
+	vec3_t pivot, vec3_t move, vec3_t rot[3]);
+void MC_ToolPoint(const vec3_t pivot, const vec3_t move, const vec3_t rot[3], vec3_t p);
 
 // SJE: r_meshClothSubdiv: the point drawn in the middle of a cloth edge (pa pb, normals na nb, unit length) when its
 // triangles are drawn split in four. It lies on the smooth curved patch through the corners and their normals (PN

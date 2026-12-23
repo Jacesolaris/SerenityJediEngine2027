@@ -23,7 +23,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "../qcommon/q_shared.h"
 
 #if !defined(RATL_COMMON_INC)
-#include "ratl_common.h"
+#include "Ratl/ratl_common.h"
 #endif
 
 #if 0

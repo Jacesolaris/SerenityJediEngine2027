@@ -237,8 +237,7 @@ void CG_RegisterWeapon(const int weapon_num)
 
 		if (weapon_num == WP_MELEE)
 		{
-			//grapple hook
-			MAKERGB(weaponInfo->flashDlightColor, 0.6f, 0.6f, 1.0f);
+			//grapple hook (no flash light: fists have no muzzle, every punch lit the room, 2026-12-22)
 			MAKERGB(weaponInfo->missileDlightColor, 1, 0.75f, 0.6f);
 			weaponInfo->missileModel = trap->R_RegisterModel("models/items/hook.md3");
 			weaponInfo->missileSound = trap->S_RegisterSound("sound/weapons/grapple/hookfire.wav");
@@ -249,7 +248,8 @@ void CG_RegisterWeapon(const int weapon_num)
 		}
 		break;
 	case WP_SABER:
-		MAKERGB(weaponInfo->flashDlightColor, 0.6f, 0.6f, 1.0f);
+		// No flash light (2026-12-22): a swing sends the fire event too, so now and then a white light as from a muzzle
+		// lit up the whole room for a moment, very bright in rend2. SP never adds such a light.
 		weaponInfo->firingSound = trap->S_RegisterSound("sound/weapons/saber/saberhum1");
 		weaponInfo->missileModel = trap->R_RegisterModel(DEFAULT_SABER_MODEL);
 		break;
@@ -632,6 +632,10 @@ void CG_RegisterWeapon(const int weapon_num)
 		cgs.effects.ewebWallImpactEffect = trap->FX_RegisterEffect("eweb/wall_impact");
 		cgs.effects.ewebFleshImpactEffect = trap->FX_RegisterEffect("eweb/flesh_impact");
 		cgs.effects.ewebDroidImpactEffect = trap->FX_RegisterEffect("eweb/droid_impact");
+		if (!cgs.effects.ewebDroidImpactEffect)
+		{
+			cgs.effects.ewebDroidImpactEffect = cgs.effects.ewebFleshImpactEffect; // (2026-12-23) in no pak: SP shows this one on droids too
+		}
 		break;
 
 	case WP_DISRUPTOR:

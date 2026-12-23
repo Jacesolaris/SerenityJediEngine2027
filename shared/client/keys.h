@@ -27,7 +27,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #if defined(_JK2EXE) || defined(REND2_SP)	// SP exe and SP renderers
 #include "client/keycodes.h"
 #else
-#include "ui/keycodes.h"
+#include "client/keycodes.h"
 #endif
 
 using qkey_t = struct qkey_s

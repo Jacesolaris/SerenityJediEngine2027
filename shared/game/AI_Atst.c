@@ -81,10 +81,13 @@ Called by NPC's and player in an ATST
 
 #ifdef SP_GAME
 void g_atst_check_pain(gentity_t* self, gentity_t* other, const vec3_t point, int damage, int mod, const int hit_loc)
-#else // MP: g_combat.c passes self, other, damage; hit location and point come from gPainHitLoc / gPainPoint
-void g_atst_check_pain(gentity_t* self, gentity_t* other, int damage)
-#endif
+
 {
+#else
+void g_atst_check_pain(gentity_t* self, gentity_t* other, int damage)
+
+{
+#endif
 	int newBolt = 0;
 
 	if (rand() & 1)
@@ -135,11 +138,13 @@ NPC_ATST_Pain
 */
 void NPC_ATST_Pain(SHR_PAIN_PARAMS)
 {
+
 #ifdef SP_GAME
 	g_atst_check_pain(self, other, SHR_PAIN_POINT, damage, SHR_PAIN_MOD, SHR_PAIN_HITLOC);
 #else
 	g_atst_check_pain(self, other, damage);
 #endif
+
 	NPC_Pain(SHR_PAIN_PASS);
 }
 

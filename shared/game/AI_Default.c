@@ -22,11 +22,9 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 #include "game/g_npcshared.h"
 
-#ifndef SP_GAME // file-level declarations of the MP versions below
+#ifndef SP_GAME
 extern void npc_check_speak(gentity_t* speaker_npc); // NPC_AI_Stormtrooper.c (SP: idle combat chatter, g_Advancedaitalk)
-#endif
 
-#ifndef SP_GAME // file-level declarations of the MP versions below
 extern qboolean in_camera;
 #endif
 
@@ -42,7 +40,7 @@ extern qboolean npc_is_light_jedi(const gentity_t* self);
 extern void jedi_set_enemy_info(vec3_t enemy_dest, vec3_t enemy_dir, float* enemy_dist, vec3_t enemy_movedir,
 	float* enemy_movespeed, int prediction);
 
-#ifdef SP_GAME // SP only: the MP game has no version of this
+#ifdef SP_GAME
 void npc_check_speak(gentity_t* speaker_npc)
 {
 	vec3_t enemy_dir = { 0 }, enemy_movedir = { 0 }, enemy_dest = { 0 };
@@ -262,10 +260,15 @@ static void NPC_StandIdle(void)
 #ifdef SP_GAME
 static qboolean NPC_StandTrackAndShoot(const gentity_t* npc, const qboolean can_duck)
 {
+#else
+qboolean NPC_StandTrackAndShoot(const gentity_t* npc, const qboolean can_duck)
+{
+#endif
 	qboolean attack_ok = qfalse;
 	qboolean duck_ok = qfalse;
 	qboolean faced = qfalse;
 
+#ifdef SP_GAME
 	// Update enemy every frame
 	NPC_CheckEnemy(qtrue, qfalse, qtrue);
 
@@ -280,38 +283,7 @@ static qboolean NPC_StandTrackAndShoot(const gentity_t* npc, const qboolean can_
 	if (!duck_ok)
 	{
 		float attack_scale = 1.25f; // more human-like firing
-		attack_ok = NPC_CheckCanAttack(attack_scale, qtrue);
-		faced = qtrue;
-	}
-
-	// Duck if needed
-	if (can_duck && (duck_ok || (!attack_ok && NPCS.client->fireDelay == 0)) && NPCS.ucmd.upmove != -127)
-	{
-		if (!duck_ok && npc->enemy && npc->enemy->client)
-		{
-			if (npc->enemy->enemy == npc && (npc->enemy->client->buttons & BUTTON_ATTACK))
-			{
-				if (NPC_CheckDefend(1.0f))
-					duck_ok = qtrue;
-			}
-		}
-
-		if (duck_ok)
-		{
-			NPCS.ucmd.upmove = -127;
-			NPCS.NPCInfo->duckDebounceTime = level.time + 1000;
-		}
-	}
-
-	return faced;
-}
-#else // MP keeps its own version of this function
-qboolean NPC_StandTrackAndShoot(const gentity_t* npc, const qboolean can_duck)
-{
-	qboolean attack_ok = qfalse;
-	qboolean duck_ok = qfalse;
-	qboolean faced = qfalse;
-
+#else
 	//First see if we're hurt bad- if so, duck
 	//FIXME: if even when ducked, we can shoot someone, we should.
 	//Maybe is can be shot even when ducked, we should run away to the nearest cover?
@@ -329,11 +301,23 @@ qboolean NPC_StandTrackAndShoot(const gentity_t* npc, const qboolean can_duck)
 	if (!duck_ok)
 	{
 		const float attack_scale = 1.0;
+#endif
 		//made this whole part a function call
 		attack_ok = NPC_CheckCanAttack(attack_scale, qtrue);
 		faced = qtrue;
 	}
 
+#ifdef SP_GAME
+	// Duck if needed
+	if (can_duck && (duck_ok || (!attack_ok && NPCS.client->fireDelay == 0)) && NPCS.ucmd.upmove != -127)
+	{
+		if (!duck_ok && npc->enemy && npc->enemy->client)
+		{
+			if (npc->enemy->enemy == npc && (npc->enemy->client->buttons & BUTTON_ATTACK))
+			{
+				if (NPC_CheckDefend(1.0f))
+					duck_ok = qtrue;
+#else
 	if (can_duck && (duck_ok || !attack_ok && NPCS.client->ps.weaponTime <= 0) && NPCS.ucmd.upmove != -127)
 	{
 		//if we didn't attack check to duck if we're not already
@@ -352,6 +336,7 @@ qboolean NPC_StandTrackAndShoot(const gentity_t* npc, const qboolean can_duck)
 						}
 					}
 				}
+#endif
 			}
 		}
 
@@ -365,7 +350,6 @@ qboolean NPC_StandTrackAndShoot(const gentity_t* npc, const qboolean can_duck)
 
 	return faced;
 }
-#endif
 
 void NPC_BSIdle(void)
 {
@@ -974,12 +958,16 @@ void NPC_BSDefault(void)
 
 			if (NPCS.NPCInfo->scriptFlags & SCF_FORCED_MARCH)
 			{
+
 #ifdef SP_GAME
 				if (g_crosshairEntNum != NPCS.NPC->s.number)
-#else // MP: no cgame sets g_crosshairEntNum there - any player's crosshair counts
-				if (!G_PlayerAimsAt(NPCS.NPC->s.number))
-#endif
+
 				{
+#else
+				if (!G_PlayerAimsAt(NPCS.NPC->s.number))
+
+				{
+#endif
 					move = qfalse;
 				}
 			}

@@ -3706,6 +3706,7 @@ public:
 };
 
 void R_AddGhoulSurfaces(trRefEntity_t* ent, int entityNum);
+void R_HolsteredGuns(trRefdef_t* rd);	// 2026-12-22 r_holsterPhysics
 void RB_SurfaceGhoul(CRenderableSurface* surf);
 
 // threaded mesh cloth (tr_ghoul2.cpp), around each draw list

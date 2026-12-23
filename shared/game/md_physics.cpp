@@ -290,6 +290,7 @@ namespace
 		bool dynamic = false;
 		float mass = 0.0f; // (a box: what it weighs)
 		float half[3] = {}; // a box: half its length, width, height, in units (0: no box - a brush model)
+		bool mover = false; // a brush model: a lift, a door (MoverSteps)
 	};
 
 	bool s_started = false;
@@ -1164,6 +1165,41 @@ namespace
 		}
 		body.id = JPH::BodyID();
 		body.dynamic = false;
+		body.mover = false;
+	}
+
+	// A lift of the map starts at full speed, up to 630 units / s: 8 units in a step of 1/80 s. A body that lies on it is
+	// taken along by its contacts, but its limbs, some 3 units thick, come along late in that first step and are 5 - 9 deep
+	// in the lift after it. Out of a thick one they are pushed up again, out of a plate of 8 units down through it: the body
+	// fell through the lift (2026-12-22, measured on kejim_post's). So while a mover goes that fast and has something the
+	// physics moves on it or in its way, the frame is taken in more steps, none longer than MOVER_STEP of its way.
+	constexpr float MOVER_STEP = 2.0f; // (units)
+	constexpr int MOVER_STEPS_MOST = 12;
+	int s_moverSteps = 1; // ... for the next MDP_Step
+
+	void MoverSteps(const JPH::BodyID& id, const JPH::RVec3& place)
+	{
+		const JPH::Vec3 way = JPH::Vec3(place - Bodies().GetPosition(id));
+		const int steps = static_cast<int>(ceilf(way.Length() * M2U / MOVER_STEP));
+		if (steps <= s_moverSteps)
+		{
+			return;
+		}
+		JPH::AABox box = Bodies().GetTransformedShape(id).GetWorldSpaceBounds();
+		JPH::AABox there = box;
+		there.Translate(way);
+		box.Encapsulate(there);
+		box.ExpandBy(JPH::Vec3::sReplicate(2.0f * U2M));
+		JPH::AllHitCollisionCollector<JPH::CollideShapeBodyCollector> found;
+		s_system->GetBroadPhaseQuery().CollideAABox(box, found);
+		for (const JPH::BodyID& other : found.mHits)
+		{
+			if (Bodies().GetMotionType(other) == JPH::EMotionType::Dynamic)
+			{
+				s_moverSteps = steps < MOVER_STEPS_MOST ? steps : MOVER_STEPS_MOST;
+				return;
+			}
+		}
 	}
 
 	// a ragdoll: its parts' bodies and the joints that hold each part on its parent
@@ -1795,6 +1831,7 @@ extern "C" {
 		settings.mUserData = static_cast<JPH::uint64>(ent + 16);
 		body.id = Bodies().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
 		body.dynamic = false;
+		body.mover = true;
 		return body.id.IsInvalid() ? 0 : 1;
 	}
 
@@ -1851,6 +1888,10 @@ extern "C" {
 		const JPH::RVec3 place = PlaceOf(body, origin, turn);
 		if (dt > 0.0f)
 		{
+			if (body.mover)
+			{
+				MoverSteps(body.id, place);
+			}
 			Bodies().MoveKinematic(body.id, place, turn, dt);
 		}
 		else
@@ -2071,8 +2112,10 @@ extern "C" {
 			dt = 0.1f; // (a hitch: the world goes on as if a tenth of a second had passed)
 		}
 		s_system->SetGravity(JPH::Vec3(0.0f, 0.0f, -gravity * U2M));
-		const int steps = static_cast<int>(ceilf(dt * 60.0f - 0.01f));
-		s_system->Update(dt, steps < 1 ? 1 : steps, s_temp, s_jobs);
+		int steps = static_cast<int>(ceilf(dt * 60.0f - 0.01f));
+		steps = steps > s_moverSteps ? steps : s_moverSteps;
+		s_moverSteps = 1;
+		s_system->Update(dt, steps, s_temp, s_jobs);
 		// A body that settles on its limbs can creep on for long - a foot pressed under the heavy hips shook there, the island
 		// awake after 10 s, its parts turning to and fro at 20 - 50 degrees / s and getting nowhere (patchtest ragtest "fall",
 		// "dying"). One whose parts have not gone anywhere for RAG_REST_TIME is put to sleep (a crate that lands on it, a kick
@@ -2302,9 +2345,11 @@ extern "C" {
 				cone.mPlaneAxis1 = plane;
 				cone.mTwistAxis2 = own;
 				cone.mPlaneAxis2 = (JPH::Quat::sFromTo(middle, own) * plane).Normalized(); // (no twist as it is made)
-				// (Jolt: the plane half angle is the swing about the plane axis, the normal one about the third)
-				cone.mPlaneHalfConeAngle = p.cone * D2R;
-				cone.mNormalHalfConeAngle = (has_plane && p.cone2 > 0.0f ? p.cone2 : p.cone) * D2R;
+				// (Jolt: the plane half angle is how far it swings along the plane axis - that is about the third axis - and the
+				// normal one how far about the plane axis. 2026-12-22: they were the other way round - measured, a hip bent 40
+				// degrees each way and spread 75, a foot bent 22 and tipped over 35.)
+				cone.mNormalHalfConeAngle = p.cone * D2R;
+				cone.mPlaneHalfConeAngle = (has_plane && p.cone2 > 0.0f ? p.cone2 : p.cone) * D2R;
 				cone.mTwistMinAngle = -p.twist * D2R;
 				cone.mTwistMaxAngle = p.twist * D2R;
 				cone.mMaxFrictionTorque = p.friction;

@@ -25,6 +25,13 @@ set(MPUIIncludeDirectories
 	"${MPDir}"
 	"${SharedDir}"
 	"${GSLIncludeDirectory}"
+	"${SharedDir}/game"
+	"${SharedDir}/cgame"
+	"${SharedDir}/ui"
+	"${SharedDir}/client"
+	"${SharedDir}/qcommon"
+	"${SharedDir}/icarus"
+	"${SharedDir}/rd-common"
 	)
 if(WIN32)
 	set(MPUILibraries "odbc32" "odbccp32") # what are these even?
@@ -32,17 +39,17 @@ endif(WIN32)
 set(MPUIDefines ${MPSharedDefines} "UI_BUILD")
 
 set(MPUIGameFiles
-	"${MPDir}/game/bg_misc.c"
-	"${MPDir}/game/bg_saberLoad.c"
+	"${SharedDir}/game/bg_misc.c"
+	"${SharedDir}/game/wp_saberLoad.c"
 	"${MPDir}/game/bg_skeleton.c"
 	"${MPDir}/game/bg_classmodel.c"
 	"${MPDir}/game/bg_classmodel.h"
 	"${MPDir}/game/bg_saga.c"
-	"${MPDir}/game/bg_vehicleLoad.c"
+	"${SharedDir}/game/bg_vehicleLoad.c"
 	"${MPDir}/game/bg_weapons.c"
-	"${MPDir}/game/anims.h"
-	"${MPDir}/game/bg_local.h"
-	"${MPDir}/game/bg_public.h"
+	"${SharedDir}/game/anims.h"
+	"${SharedDir}/game/bg_local.h"
+	"${SharedDir}/game/bg_public.h"
 	"${MPDir}/game/bg_saga.h"
 	"${MPDir}/game/bg_weapons.h"
 	"${SharedDir}/game/surfaceflags.h"
@@ -51,12 +58,12 @@ source_group("game" FILES ${MPUIGameFiles})
 set(MPUIFiles ${MPUIFiles} ${MPUIGameFiles})
 
 set(MPUICommonFiles
-	"${MPDir}/qcommon/q_shared.c"
+	"${SharedDir}/qcommon/q_shared.c"
 	"${MPDir}/qcommon/disablewarnings.h"
 	"${MPDir}/qcommon/game_version.h"
-	"${MPDir}/qcommon/q_shared.h"
-	"${MPDir}/qcommon/qfiles.h"
-	"${MPDir}/qcommon/tags.h"
+	"${SharedDir}/qcommon/q_shared.h"
+	"${SharedDir}/qcommon/qfiles.h"
+	"${SharedDir}/qcommon/tags.h"
 	
 	${SharedCommonFiles}
 	)
@@ -70,30 +77,30 @@ source_group("common/safe" FILES ${MPUICommonSafeFiles})
 set(MPUIFiles ${MPUIFiles} ${MPUICommonSafeFiles})
 
 set(MPUIUIFiles
-	"${MPDir}/ui/ui_atoms.c"
-	"${MPDir}/ui/ui_pazaak.c"
+	"${SharedDir}/ui/ui_atoms.c"
+	"${SharedDir}/ui/ui_pazaak.c"
 	"${SharedDir}/ui/ui_pazaak.h"
 	"${MPDir}/ui/ui_cvar.c"
 	"${MPDir}/ui/ui_force.c"
 	"${MPDir}/ui/ui_gameinfo.c"
-	"${MPDir}/ui/ui_main.c"
-	"${MPDir}/ui/ui_saber.c"
+	"${SharedDir}/ui/ui_main.c"
+	"${SharedDir}/ui/ui_saber.c"
 	"${MPDir}/ui/ui_sjechars.c"
-	"${MPDir}/ui/ui_shared.c"
-	"${MPDir}/ui/ui_syscalls.c"
-	"${MPDir}/ui/keycodes.h"
-	"${MPDir}/ui/menudef.h"
+	"${SharedDir}/ui/ui_shared.c"
+	"${SharedDir}/ui/ui_syscalls.c"
+	"${SharedDir}/client/keycodes.h"
+	"${SharedDir}/ui/menudef.h"
 	"${MPDir}/ui/ui_force.h"
-	"${MPDir}/ui/ui_local.h"
-	"${MPDir}/ui/ui_public.h"
-	"${MPDir}/ui/ui_shared.h"
+	"${SharedDir}/ui/ui_local.h"
+	"${SharedDir}/ui/ui_public.h"
+	"${SharedDir}/ui/ui_shared.h"
 	"${MPDir}/ui/ui_xcvar.h"
 	)
 source_group("ui" FILES ${MPUIUIFiles})
 set(MPUIFiles ${MPUIFiles} ${MPUIUIFiles})
 
 set(MPUIRendererFiles
-	"${MPDir}/rd-common/tr_types.h"
+	"${SharedDir}/rd-common/tr_types.h"
 	)
 source_group("rd-common" FILES ${MPUIRendererFiles})
 set(MPUIFiles ${MPUIFiles} ${MPUIRendererFiles})

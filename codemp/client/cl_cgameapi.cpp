@@ -29,7 +29,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "snd_ambient.h"
 #include "FXExport.h"
 #include "FxUtil.h"
-#include <ghoul2\G2_gore.h>
+#include <ghoul2/ghoul2_gore.h>
 
 extern IHeapAllocator* G2VertSpaceClient;
 extern botlib_export_t* botlib_export;
@@ -1971,6 +1971,15 @@ intptr_t CL_CgameSystemCalls(intptr_t* args)
 	}
 }
 
+// the bolts of a model as it is drawn (a renderer without it: as always)
+static void CL_G2API_BoltsAsDrawn(void* ghoul2, const int modelIndex, const qboolean on)
+{
+	if (ghoul2 && re->G2API_BoltsAsDrawn)
+	{
+		re->G2API_BoltsAsDrawn(*static_cast<CGhoul2Info_v*>(ghoul2), modelIndex, on);
+	}
+}
+
 // Stub function for old RMG system.
 static void RE_InitRendererTerrain(const char* /*info*/)
 {}
@@ -2233,6 +2242,7 @@ void CL_BindCGame(void)
 		cgi.R_WorldSurfacesApart = CL_R_WorldSurfacesApart;
 		cgi.R_HideWorldSurface = CL_R_HideWorldSurface;
 		cgi.FS_VirtualFile = FS_VirtualFile;
+		cgi.G2API_BoltsAsDrawn = CL_G2API_BoltsAsDrawn;
 
 		const auto GetCGameAPI = reinterpret_cast<GetCGameAPI_t>(cgvm->GetModuleAPI);
 		cgameExport_t* ret = GetCGameAPI(CGAME_API_VERSION, &cgi);

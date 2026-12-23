@@ -237,8 +237,9 @@ void SP_misc_model_static(void)
 	const int modelIndex = trap->R_RegisterModel(model);
 	if (modelIndex == 0)
 	{
-		trap->Error(ERR_DROP, "misc_model_static failed to load model '%s'", model);
-		return;
+		// 2026-12-23: the map is played without it. Leaving the game here threw everybody out over a missing nut or crate
+		// (mp/hoth1, mp/ffa_rog1). It keeps its place in the list, the server counts them too; cg_draw.c does not draw it.
+		trap->Print(S_COLOR_YELLOW "WARNING: misc_model_static: there is no model '%s', the map is played without it\n", model);
 	}
 
 	cg_staticmodel_t* staticmodel = &cgs.miscStaticModels[cgs.numMiscStaticModels++];

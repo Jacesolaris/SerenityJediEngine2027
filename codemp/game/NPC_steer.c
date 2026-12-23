@@ -681,6 +681,21 @@ qboolean STEER_Reached(const gentity_t* actor, const vec3_t target, const float 
 		&& target[2] > actor->r.absmin[2] && target[2] < actor->r.absmax[2] ? qtrue : qfalse;
 }
 
+// a goal a script or the AI sent him to: as STEER_Reached, but a place he stands under or over counts up to 12 units away
+// from his box, as it always did here. t1_surprise's astromech drops onto the lids of its shaft, its goal hangs above
+// them: SP's NPC, who thinks every 50 ms, is there while he drops; here he thinks every 100 ms, was past it already and
+// turned on the spot for good, and the mission stood still (2026-12-22)
+qboolean STEER_ReachedGoal(const gentity_t* actor, const vec3_t target, const float targetRadius)
+{
+	if (STEER_Reached(actor, target, targetRadius))
+	{
+		return qtrue;
+	}
+	return actor && target[0] > actor->r.absmin[0] && target[0] < actor->r.absmax[0]
+		&& target[1] > actor->r.absmin[1] && target[1] < actor->r.absmax[1]
+		&& target[2] > actor->r.absmin[2] - 12.0f && target[2] < actor->r.absmax[2] + 12.0f ? qtrue : qfalse;
+}
+
 // SP SafeToGoTo, without SP's node safe radius: close enough, or a clear straight move (checked every 1.5 s, trusted 2 s)
 static qboolean STEER_SafeToGoTo(gentity_t* actor, const vec3_t targetPosition)
 {

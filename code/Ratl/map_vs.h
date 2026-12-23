@@ -42,7 +42,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #pragma message("...including map_vs.h")
 #endif
 #if !defined(RATL_COMMON_INC)
-#include "ratl_common.h"
+#include "Ratl/ratl_common.h"
 #endif
 #if !defined(RATL_POOL_VS_INC)
 #include "pool_vs.h"

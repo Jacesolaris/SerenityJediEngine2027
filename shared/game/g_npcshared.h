@@ -28,6 +28,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 // games differ. The SP code is the master copy: SP behaviour must stay as it was.
 #pragma once
 
+#include "game/shr_names.h"
+
 #ifdef SP_GAME
 #include "game/b_local.h"
 #include "game/g_functions.h"
@@ -49,26 +51,13 @@ struct npcSharedStatic_t
 };
 extern npcSharedStatic_t NPCS;
 
-// entity fields (MP keeps these in ent->r)
-#define SHR_currentOrigin	currentOrigin
-#define SHR_currentAngles	currentAngles
-#define SHR_contents		contents
-#define SHR_svFlags			svFlags
-#define SHR_absmin			absmin
-#define SHR_absmax			absmax
-#define SHR_mins			mins
-#define SHR_maxs			maxs
-#define SHR_legsAnimTimer	legsAnimTimer	// playerState_t
-#define SHR_torsoAnimTimer	torsoAnimTimer
+// entity fields
 #define SHR_ORG(ent)			((ent)->currentOrigin)
 #define SHR_ANG(ent)			((ent)->currentAngles)
 #define SHR_MAXHEALTH(ent)		((ent)->max_health)
 
 // engine calls
-#define SHR_Trace(tr, start, mins, maxs, end, pass, mask) \
-	gi.trace((tr), (start), (mins), (maxs), (end), (pass), (mask), (EG2_Collision)0, 0)
 #define SHR_SoundOnEnt(ent, chan, path)	G_SoundOnEnt((ent), (chan), (path))
-#define SHR_Sound(ent, index)			G_Sound((ent), (index))
 #define SHR_PlayEffect(name, org, dir)	G_PlayEffect((name), (org), (dir))
 #define SHR_PlayEffectUp(name, org)		G_PlayEffect((name), (org))
 #define SHR_PlayEffectOnEnt(name, entnum)	G_PlayEffect((name), (entnum))
@@ -76,7 +65,6 @@ extern npcSharedStatic_t NPCS;
 	G_PlayEffect(G_EffectIndex(name), (ent)->playerModel, (bolt), (ent)->s.number, (org))
 
 // cvars (SP cvar_t pointers, MP vmCvar_t structs of the same name): SHR_CVAR(g_x).integer
-#define SHR_CVAR(cv)		(*(cv))
 #define SHR_CVAR_SET(cv)	((cv) != NULL)
 #define SHR_SPSKILL		(g_spskill->integer)
 
@@ -115,7 +103,6 @@ extern qboolean PM_HasAnimation(const gentity_t* ent, int animation);
 extern int PM_AnimLength(int index, animNumber_t anim);
 #define SHR_AnimLength(ent, anim)	PM_AnimLength((ent)->client->clientInfo.animFileIndex, (animNumber_t)(anim))
 #define SHR_FindItemForWeapon	FindItemForWeapon
-#define SHR_ModelIndex			G_ModelIndex
 #define SHR_FindItemForAmmo		FindItemForAmmo
 #define SHR_ClearLOSEnt(ent)			NPC_ClearLOS(ent)
 #define SHR_ClearLOSVec(end)			NPC_ClearLOS(end)
@@ -138,7 +125,6 @@ extern int PM_AnimLength(int index, animNumber_t anim);
 #define SHR_GetSurfaceRenderStatus(ent, name)	gi.G2API_GetSurfaceRenderStatus(&(ent)->ghoul2[(ent)->playerModel], (name))
 
 // callbacks (SP: function enums, MP: pointers)
-#define SHR_SET_USE(ent, func)	((ent)->e_UseFunc = useF_##func)
 #define SHR_Die(ent, inflictor, attacker, damage, mod)	GEntity_DieFunc((ent), (inflictor), (attacker), (damage), (mod))
 #define SHR_DieEx(ent, inflictor, attacker, damage, mod, dflags, hitloc) \
 	GEntity_DieFunc((ent), (inflictor), (attacker), (damage), (mod), (dflags), (hitloc))
@@ -167,32 +153,19 @@ extern int PM_AnimLength(int index, animNumber_t anim);
 
 #include "game/b_local.h"
 #include "game/g_nav.h"
+#include "game/NPC_steer.h"
 #include <stdbool.h>	// SP code uses C++ bool; C99 has it too
 
-#define SHR_currentOrigin	r.currentOrigin
-#define SHR_currentAngles	r.currentAngles
-#define SHR_contents		r.contents
-#define SHR_svFlags			r.svFlags
-#define SHR_absmin			r.absmin
-#define SHR_absmax			r.absmax
-#define SHR_mins			r.mins
-#define SHR_maxs			r.maxs
-#define SHR_legsAnimTimer	legsTimer
-#define SHR_torsoAnimTimer	torsoTimer
 #define SHR_ORG(ent)			((ent)->r.currentOrigin)
 #define SHR_ANG(ent)			((ent)->r.currentAngles)
 #define SHR_MAXHEALTH(ent)		((ent)->client->pers.maxHealth)
 
-#define SHR_Trace(tr, start, mins, maxs, end, pass, mask) \
-	trap->Trace((tr), (start), (mins), (maxs), (end), (pass), (mask), qfalse, 0, 0)
 #define SHR_SoundOnEnt(ent, chan, path)	G_Sound((ent), (chan), G_SoundIndex(path))
-#define SHR_Sound(ent, index)			G_Sound((ent), CHAN_AUTO, (index))
 #define SHR_PlayEffect(name, org, dir)	G_PlayEffectID(G_EffectIndex(name), (float*)(org), (float*)(dir))
 #define SHR_PlayEffectUp(name, org)		G_PlayEffectID(G_EffectIndex(name), (org), (float[3]){ 0.0f, 0.0f, 1.0f })
 #define SHR_PlayEffectOnEnt(name, entnum)	G_PlayEffectID(G_EffectIndex(name), g_entities[(entnum)].r.currentOrigin, (float[3]){ 0.0f, 0.0f, 1.0f })
 #define SHR_PlayEffectBolted(name, ent, bolt, org, dir)	G_PlayEffectID(G_EffectIndex(name), (org), (dir))
 
-#define SHR_CVAR(cv)		(cv)
 #define SHR_CVAR_SET(cv)	1
 #define SHR_SPSKILL		(g_npcspskill.integer)
 
@@ -207,8 +180,11 @@ extern qboolean PM_InOnGroundAnims(const playerState_t* ps, const animation_t* a
 #define SHR_InOnGroundAnims(ent)	PM_InOnGroundAnims(&(ent)->client->ps, G_EntAnims(ent))	// MP bg_panimate.c takes the playerState + the entity's anim table (AI runs outside Pmove: no pm)
 #define SHR_SABERSTYLE(ps)	((ps)->fd.saberAnimLevel)	// MP: the saber stance
 
+// as in SP: nearer than the radius, or the place lies inside his box (2026-12-22: NAV_HitNavGoal let him stop as soon as
+// his box touched a box of 12 units around the place, so a scripted figure stood up to 17 units short of his mark; and
+// with a radius of the goal's own, often 2 to 8 units, his box did not count and he ran to and fro over the place)
 #define SHR_ReachedEnt(actor, target, radius, flying) \
-	NAV_HitNavGoal((actor)->r.currentOrigin, (actor)->r.mins, (actor)->r.maxs, (target)->r.currentOrigin, (radius), (flying))
+	STEER_ReachedGoal((actor), (target)->r.currentOrigin, (float)((radius) & ~NAVGOAL_USE_RADIUS))
 #define SHR_TaskIDPending(ent, tid)	trap->ICARUS_TaskIDPending((sharedEntity_t*)(ent), (tid))
 #define SHR_TaskIDComplete(ent, tid)	trap->ICARUS_TaskIDComplete((sharedEntity_t*)(ent), (tid))
 #define SHR_TEAM_PLAYER				NPCTEAM_PLAYER
@@ -241,7 +217,6 @@ void WP_DeactivateSaber(const gentity_t* self);	// as the MP NPC files declare i
 int G_GetHitLocation(const gentity_t* target, vec3_t ppoint);
 #define SHR_AnimLength(ent, anim)	BG_AnimLength((ent)->localAnimIndex, (anim))
 #define SHR_FindItemForWeapon	BG_FindItemForWeapon
-#define SHR_ModelIndex			G_model_index
 #define SHR_FindItemForAmmo		BG_FindItemForAmmo
 gitem_t* BG_FindItemForAmmo(const ammo_t ammo);
 
@@ -262,7 +237,6 @@ gitem_t* BG_FindItemForAmmo(const ammo_t ammo);
 #define SHR_SetSurfaceOnOff(ent, name, flags)	NPC_SetSurfaceOnOff((ent), (name), (flags))
 #define SHR_GetSurfaceRenderStatus(ent, name)	trap->G2API_GetSurfaceRenderStatus((ent)->ghoul2, 0, (name))
 
-#define SHR_SET_USE(ent, func)	((ent)->use = (func))
 #define SHR_Die(ent, inflictor, attacker, damage, mod) \
 	do { if ((ent)->die) (ent)->die((ent), (inflictor), (attacker), (damage), (mod)); } while (0)
 #define SHR_DieEx(ent, inflictor, attacker, damage, mod, dflags, hitloc)	SHR_Die(ent, inflictor, attacker, damage, mod)

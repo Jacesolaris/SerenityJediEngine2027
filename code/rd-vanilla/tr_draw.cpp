@@ -25,7 +25,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 // tr_draw.c
 #include "../server/exe_headers.h"
 #include "tr_common.h"
-#include "tr_local.h"
+#include "rd-vanilla/tr_local.h"
 
 /*
 =============

@@ -447,8 +447,16 @@ static rserr_t GLimp_SetMode(glconfig_t* glConfig, const windowDesc_t* windowDes
 	}
 	else
 	{
-		if (noborder)
+		// (2026-12-23) a window as big as the desktop (r_mode -2, the default) has no border: with one it does not fit
+		const bool desktopSize = desktopMode.w > 0 && glConfig->vidWidth >= desktopMode.w
+			&& glConfig->vidHeight >= desktopMode.h;
+
+		if (noborder || desktopSize)
 			flags |= SDL_WINDOW_BORDERLESS;
+		if (desktopSize)
+		{
+			x = y = SDL_WINDOWPOS_CENTERED_DISPLAY(display);
+		}
 
 		glConfig->isFullscreen = qfalse;
 	}
@@ -766,8 +774,8 @@ window_t WIN_Init(const windowDesc_t* window_desc, glconfig_t* glConfig)
 	r_fullscreen = Cvar_Get("r_fullscreen", "0", CVAR_ARCHIVE | CVAR_LATCH);
 	r_noborder = Cvar_Get("r_noborder", "0", CVAR_ARCHIVE | CVAR_LATCH);
 	r_centerWindow = Cvar_Get("r_centerWindow", "0", CVAR_ARCHIVE | CVAR_LATCH);
-	r_customwidth = Cvar_Get("r_customwidth", "1600", CVAR_ARCHIVE | CVAR_LATCH);
-	r_customheight = Cvar_Get("r_customheight", "1024", CVAR_ARCHIVE | CVAR_LATCH);
+	r_customwidth = Cvar_Get("r_customwidth", "1920", CVAR_ARCHIVE | CVAR_LATCH);
+	r_customheight = Cvar_Get("r_customheight", "1080", CVAR_ARCHIVE | CVAR_LATCH);
 	r_swapInterval = Cvar_Get("r_swapInterval", "0", CVAR_ARCHIVE_ND);
 	r_stereo = Cvar_Get("r_stereo", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
 	r_mode = Cvar_Get("r_mode", "-2", CVAR_ARCHIVE | CVAR_LATCH);
@@ -776,8 +784,8 @@ window_t WIN_Init(const windowDesc_t* window_desc, glconfig_t* glConfig)
 
 	// Window render surface cvars
 	r_stencilbits = Cvar_Get("r_stencilbits", "8", CVAR_ARCHIVE_ND | CVAR_LATCH);
-	r_depthbits = Cvar_Get("r_depthbits", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
-	r_colorbits = Cvar_Get("r_colorbits", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	r_depthbits = Cvar_Get("r_depthbits", "24", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	r_colorbits = Cvar_Get("r_colorbits", "32", CVAR_ARCHIVE_ND | CVAR_LATCH);
 	r_ignorehwgamma = Cvar_Get("r_ignorehwgamma", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
 	r_ext_multisample = Cvar_Get("r_ext_multisample", "8", CVAR_ARCHIVE_ND | CVAR_LATCH);
 	r_ext_multisample_default_fb = Cvar_Get("r_ext_multisample_default_fb", "1", CVAR_ROM);

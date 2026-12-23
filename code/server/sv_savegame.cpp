@@ -24,7 +24,7 @@
 
 constexpr auto JPEG_IMAGE_QUALITY = 95;
 
-#include "server.h"
+#include "server/server.h"
 #include "qcommon/stringed_ingame.h"
 #include "../game/statindex.h"
 

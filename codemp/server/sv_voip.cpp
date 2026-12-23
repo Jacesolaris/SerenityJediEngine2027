@@ -27,7 +27,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 // Nothing goes to a client whose userinfo does not announce cl_voipProtocol VOIP_PROTOCOL (an older program would
 // drop on svc_voip), and a client only sends voice when the systeminfo announces sv_voipProtocol.
 
-#include "server.h"
+#include "server/server.h"
 
 static cvar_t* sv_voip; // 0 = no voice chat on this server
 static cvar_t* sv_voipAllTalk; // 1 = everyone hears everyone

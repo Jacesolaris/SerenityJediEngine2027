@@ -22,10 +22,6 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 #include "game/g_npcshared.h"
 
-#ifndef SP_GAME // file-level declarations of the MP versions below
-
-#endif
-
 //static void R5D2_LookAround( void );
 float NPC_GetPainChance(const gentity_t* self, int damage);
 
@@ -46,7 +42,7 @@ enum
 R2D2_PartsMove
 -------------------------
 */
-#ifdef SP_GAME
+
 static void R2D2_PartsMove(void)
 {
 	// Front 'eye' lense
@@ -58,26 +54,13 @@ static void R2D2_PartsMove(void)
 		NPCS.NPC->pos1[1] = Q_irand(-20, 20);
 		NPCS.NPC->pos1[2] = Q_irand(-20, 20);
 
+#ifdef SP_GAME
 		if (NPCS.NPC->genericBone1)
 		{
 			gi.G2API_SetBoneAnglesIndex(&NPCS.NPC->ghoul2[NPCS.NPC->playerModel], NPCS.NPC->genericBone1, NPCS.NPC->pos1,
 				BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y, NEGATIVE_Z, NULL, 0, 0);
 		}
-		TIMER_Set(NPCS.NPC, "eyeDelay", Q_irand(100, 1000));
-	}
-}
-#else // MP keeps its own version of this function
-static void R2D2_PartsMove(void)
-{
-	// Front 'eye' lense
-	if (TIMER_Done(NPCS.NPC, "eyeDelay"))
-	{
-		NPCS.NPC->pos1[1] = AngleNormalize360(NPCS.NPC->pos1[1]);
-
-		NPCS.NPC->pos1[0] += Q_irand(-20, 20); // Roll
-		NPCS.NPC->pos1[1] = Q_irand(-20, 20);
-		NPCS.NPC->pos1[2] = Q_irand(-20, 20);
-
+#else
 		/*
 		if (NPC->genericBone1)
 		{
@@ -85,11 +68,10 @@ static void R2D2_PartsMove(void)
 		}
 		*/
 		NPC_SetBoneAngles(NPCS.NPC, "f_eye", NPCS.NPC->pos1);
-
+#endif
 		TIMER_Set(NPCS.NPC, "eyeDelay", Q_irand(100, 1000));
 	}
 }
-#endif
 
 /*
 -------------------------

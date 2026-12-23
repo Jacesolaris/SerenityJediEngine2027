@@ -54,6 +54,10 @@ struct limbBody_t
 	int restSince; // since when it has hardly moved; 0 = it moves
 	int wakeTime;
 	int airTime; // since when no point has touched anything
+	// what it lies on, if that can go (a lift, a crate; LimbBody_Ride): 'under' is what a point last came down on
+	int under, rideEnt; // ENTITYNUM_NONE: the world
+	vec3_t rideOrg; // where that was at the last think
+	int lookNext; // it lies: when it looks under itself again
 	float mass[LIMB_BODY_POINTS];
 	float radius[LIMB_BODY_POINTS];
 	vec3_t rest[LIMB_BODY_POINTS]; // each point against the root's centre, in the part's own space, in the frozen pose
@@ -187,6 +191,7 @@ static limbBody_t* LimbBody_Alloc(const gentity_t* ent)
 	memset(b, 0, sizeof(*b));
 	b->entNum = ent->s.number;
 	b->lifeStamp = ent->freetime;
+	b->under = b->rideEnt = ENTITYNUM_NONE;
 	s_limbBodyOf[ent->s.number] = static_cast<short>(b - s_limbBody + 1);
 	return b;
 }
@@ -1485,6 +1490,12 @@ static float LimbBody_Substep(const gentity_t* ent, limbBody_t* b, const float h
 			trace_t tr;
 			VectorSubtract(b->pos[i], prev[i], aim[i]); // the way the part's shape wants this point to go
 			gi.trace(&tr, prev[i], mins, maxs, b->pos[i], pass, ent->clipmask, static_cast<EG2_Collision>(0), 0);
+			// (in it: only if its top is near - a lift come up under it, not a door that closes on it)
+			if (tr.entityNum < ENTITYNUM_WORLD && (tr.startsolid ? g_entities[tr.entityNum].absmax[2] < prev[i][2] + 24.0f
+				: tr.fraction < 1.0f && tr.plane.normal[2] > 0.5f))
+			{
+				b->under = tr.entityNum;
+			}
 			if (tr.startsolid || tr.allsolid)
 			{
 				// it sat in the world already: out of it, and from there
@@ -1930,6 +1941,65 @@ void G_LimbBodyDrawPose(gentity_t* ent, const int draw_time)
 }
 
 // it lies: the entity stands still where the body is
+// Where the thing 'num' is now: a mover by its trajectory (its own think may come after the part's). qfalse: it is gone.
+static qboolean LimbBody_RideAt(const int num, vec3_t at)
+{
+	if (num <= 0 || num >= ENTITYNUM_WORLD || !g_entities[num].inuse)
+	{
+		return qfalse;
+	}
+	VectorCopy(g_entities[num].currentOrigin, at);
+	if (g_entities[num].bmodel)
+	{
+		EvaluateTrajectory(&g_entities[num].s.pos, level.time, at);
+	}
+	return qtrue;
+}
+
+// Does what it lies on stand where it stood?
+static qboolean LimbBody_RideStill(const limbBody_t* b)
+{
+	vec3_t at = {};
+	return LimbBody_RideAt(b->rideEnt, at) && VectorCompare(at, b->rideOrg) ? qtrue : qfalse;
+}
+
+// A part goes along with the lift it lies on (2026-12-22), as a player and a crate do. It looked under itself twice a
+// second only: a lift went through it in that time, and the part lay in the shaft. A crate under it lifts it; to the
+// side it is pulled away from under it.
+static void LimbBody_Ride(limbBody_t* b)
+{
+	vec3_t at = {}, way = {};
+	if (b->held || !LimbBody_RideAt(b->rideEnt, at))
+	{
+		b->rideEnt = ENTITYNUM_NONE;
+		return;
+	}
+	VectorSubtract(at, b->rideOrg, way);
+	VectorCopy(at, b->rideOrg);
+	if (!g_entities[b->rideEnt].bmodel)
+	{
+		VectorSet(way, 0.0f, 0.0f, way[2] > 0.0f ? way[2] : 0.0f);
+	}
+	const float far_gone = VectorLength(way);
+	if (far_gone == 0.0f || far_gone > 100.0f) // (put somewhere else at once: nothing goes along with that)
+	{
+		return;
+	}
+	for (int i = 0; i < b->count; i++)
+	{
+		VectorAdd(b->pos[i], way, b->pos[i]);
+		VectorAdd(b->old[i], way, b->old[i]);
+	}
+	b->restSince = 0; // (it stays awake as long as that goes)
+	b->wakeTime = level.time;
+}
+
+// how long a part that lies may wait for its next think: on a thing that can go it looks at every one whether that has
+static int LimbBody_LookMs(const gentity_t* ent)
+{
+	return ent->splashDamage && ent->s.groundEntityNum > 0 && ent->s.groundEntityNum < ENTITYNUM_WORLD ? LIMB_BODY_THINK : 500;
+}
+
 static void LimbBody_Sleep(gentity_t* ent, limbBody_t* b)
 {
 	b->awake = qfalse;
@@ -1945,6 +2015,8 @@ static void LimbBody_Sleep(gentity_t* ent, limbBody_t* b)
 	// (splashDamage, unused for a "limb" entity and saved with it: it lies as a BODY - its origin is no spot to stand
 	// on. After a load no body is known, and LimbGround would set the box round its origin on the floor.)
 	ent->splashDamage = 1;
+	ent->s.groundEntityNum = b->rideEnt != ENTITYNUM_NONE ? b->rideEnt : ENTITYNUM_WORLD; // (saved: LimbBody_LookMs)
+	b->lookNext = level.time + 500;
 	gi.linkentity(ent);
 }
 
@@ -2026,6 +2098,7 @@ static void LimbBody_Place(gentity_t* ent, limbBody_t* b, const vec3_t origin, c
 	VectorCopy(angles, b->drawAng);
 	b->awake = qtrue;
 	b->known = qtrue;
+	b->rideEnt = ENTITYNUM_NONE;
 	b->touching = qfalse;
 	b->restSince = 0;
 	b->wakeTime = level.time;
@@ -2349,14 +2422,27 @@ static qboolean LimbBody_Think(gentity_t* ent)
 	{
 		if (!b)
 		{
+			// (after a load it is no body until it moves: what it lay on was saved with it)
+			if (LimbBody_LookMs(ent) < 500 && (!g_entities[ent->s.groundEntityNum].inuse
+				|| g_entities[ent->s.groundEntityNum].s.pos.trType != TR_STATIONARY))
+			{
+				return LimbBody_Launch(ent);
+			}
 			return qfalse;
 		}
+		const qboolean moved = b->rideEnt != ENTITYNUM_NONE && !LimbBody_RideStill(b) ? qtrue : qfalse;
+		if (b->rideEnt != ENTITYNUM_NONE && !moved && level.time < b->lookNext)
+		{
+			ent->nextthink = level.time + LIMB_BODY_THINK;
+			return qtrue;
+		}
+		b->lookNext = level.time + 500;
 		// it lies: is anything under it still, and does that stand still?
 		float m[3][3] = {};
 		vec3_t centre = {}, turned = {};
 		qboolean held = qfalse, rides = qfalse;
 		LimbBody_FromEntity(b, ent->currentOrigin, ent->currentAngles, m, centre);
-		for (int i = 0; i < b->count && !rides; i++)
+		for (int i = 0; i < b->count && !rides && !moved; i++)
 		{
 			const float r = b->radius[i];
 			const vec3_t mins = { -r, -r, -r }, maxs = { r, r, r };
@@ -2430,6 +2516,8 @@ static qboolean LimbBody_Think(gentity_t* ent)
 		b->wet = wet;
 	}
 
+	LimbBody_Ride(b);
+	b->under = ENTITYNUM_NONE;
 	vec3_t hit_at = {}, hit_normal = {}, at = {}, normal = {};
 	float hardest = 0.0f;
 	qboolean touched = qfalse;
@@ -2445,6 +2533,10 @@ static qboolean LimbBody_Think(gentity_t* ent)
 		}
 	}
 	b->touching = touched;
+	if (b->under != b->rideEnt)
+	{
+		b->rideEnt = LimbBody_RideAt(b->under, b->rideOrg) ? b->under : ENTITYNUM_NONE;
+	}
 	if (b->wantLimp && level.time >= b->settleNext)
 	{
 		LimbBody_Settle(ent, b);
@@ -2519,7 +2611,7 @@ static qboolean LimbBody_Think(gentity_t* ent)
 	if (b->restSince && level.time - b->restSince >= 250 || level.time - b->wakeTime > 15000)
 	{
 		LimbBody_Sleep(ent, b);
-		ent->nextthink = level.time + 500;
+		ent->nextthink = level.time + LimbBody_LookMs(ent);
 		return qtrue;
 	}
 	if (!b->wet && level.time - b->airTime > 10000)

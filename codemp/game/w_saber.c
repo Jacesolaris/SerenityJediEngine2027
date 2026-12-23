@@ -39,7 +39,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 extern qboolean WP_SaberLockChance(qboolean fake_lock);
 extern qboolean BG_VehicleModern(const Vehicle_t* p_veh); // (2026-12-12) g_vehicleModernControls (SpeederNPC.c)
 extern float BG_WalkerHeadYaw(const vehicleInfo_t* info, float viewYaw, float bodyYaw); // (WalkerNPC.c)
-extern void G_SaberSliceSetHit(const gentity_t* victim, const vec3_t point, const vec3_t swing_dir, const vec3_t blade_dir);
+extern void G_SaberSliceSetHit(const gentity_t* victim, const vec3_t point, const vec3_t swing_dir, const vec3_t blade_dir, float reach);
 #include <string.h>
 #include <qcommon\q_platform.h>
 #include <qcommon\q_shared.h>
@@ -4188,6 +4188,14 @@ static int finish_real_trace(trace_t* results, const trace_t* closest_trace, con
 	return REALTRACE_HIT;
 }
 
+// (2026-12-22, as SP's WP_IsScriptInvisible) an NPC a script has hidden (SET_INVISIBLE: the actors of a later scene) is not
+// there: his blade hits nothing, neither he nor his blade can be hit. In MP a blow into the empty air clashed with the
+// blade of an actor nobody saw (md_egg2_jedi).
+qboolean WP_IsScriptInvisible(const gentity_t* ent)
+{
+	return ent && ent->inuse && ent->client && ent->s.number >= MAX_CLIENTS && ent->s.eFlags & EF_NODRAW ? qtrue : qfalse;
+}
+
 int g_real_trace(
 	gentity_t* attacker,
 	trace_t* tr,
@@ -4261,6 +4269,19 @@ int g_real_trace(
 		}
 
 		gentity_t* current_ent = &g_entities[tr->entityNum];
+
+		// hidden by a script: the blade goes through him and through his blade (2026-12-22, as SP)
+		if (WP_IsScriptInvisible(current_ent) || current_ent->inuse && !current_ent->client
+			&& current_ent->r.contents & CONTENTS_LIGHTSABER && current_ent->r.contents != -1
+			&& current_ent->r.ownerNum < ENTITYNUM_WORLD && WP_IsScriptInvisible(&g_entities[current_ent->r.ownerNum]))
+		{
+			trace_clear(tr, end);
+			if (!add_real_trace_content(current_entity_num))
+			{
+				break;
+			}
+			continue;
+		}
 
 		// Saber block logic
 		if (current_ent->inuse && current_ent->client)
@@ -6813,6 +6834,9 @@ static qboolean WP_HeldByVictim(const gentity_t* self, const gentity_t* victim)
 		&& self->client->ps.hasLookTarget && self->client->ps.lookTarget == victim->s.number ? qtrue : qfalse;
 }
 
+static qboolean WP_ThrownSaberHitsDroidShield(const gentity_t* ent); // (2026-12-23)
+static void WP_ThrownSaberOffDroidShield(gentity_t* saberent, gentity_t* saber_owner, const gentity_t* droid, vec3_t pos,
+	vec3_t normal);
 static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, const int rBladeNum, vec3_t saber_start, vec3_t saber_end, const int trMask)
 {
 	trace_t tr = { 0 };
@@ -6834,6 +6858,11 @@ static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, c
 	if (!self || !self->client)
 	{
 		return qfalse;
+	}
+
+	if (WP_IsScriptInvisible(self))
+	{
+		return qfalse; // (hidden by a script: his blade hits nothing)
 	}
 
 	if (rSaberNum == 0 && self->client->ps.saberInFlight && self->client->ps.saberEntityNum
@@ -7143,6 +7172,16 @@ static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, c
 			return qtrue;
 		}
 
+		return qfalse;
+	}
+
+	// (2026-12-23) as SP: a thrown saber is knocked away by the assassin droid's shield
+	if (self->client->ps.saberInFlight && rSaberNum == 0 && self->client->ps.saberEntityNum > 0
+		&& self->client->ps.saberEntityNum < ENTITYNUM_WORLD && tr.entityNum >= 0 && tr.entityNum < ENTITYNUM_WORLD
+		&& WP_ThrownSaberHitsDroidShield(&g_entities[tr.entityNum]))
+	{
+		WP_ThrownSaberOffDroidShield(&g_entities[self->client->ps.saberEntityNum], self, &g_entities[tr.entityNum],
+			tr.endpos, tr.plane.normal);
 		return qfalse;
 	}
 
@@ -7628,7 +7667,7 @@ static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, c
 			{
 				VectorSubtract(self->client->lastSaberBase_Always, self->client->olderSaberBase, swing);
 			}
-			G_SaberSliceSetHit(victim, tr.endpos, swing, dir);
+			G_SaberSliceSetHit(victim, tr.endpos, swing, dir, (saber_tr_maxs[0] - saber_tr_mins[0]) * 0.5f);
 		}
 		if (WP_HeldByVictim(self, victim) && victim->s.number >= MAX_CLIENTS && victim->client
 			&& victim->client->NPC_class == CLASS_WAMPA && !(dflags & DAMAGE_NO_DAMAGE))
@@ -8650,6 +8689,36 @@ void wp_saber_start_missile_block_check(gentity_t* self, usercmd_t* ucmd)
 
 #define MIN_SABER_SLICE_RETURN_DISTANCE 30
 
+// (2026-12-23) SP (WP_SaberDamageForTrace): a thrown saber that hits the assassin droid's shield is knocked away and
+// falls; the thrower has to get it back
+extern void Jedi_PlayDeflectSound(const gentity_t* self);
+static void WP_saberKnockDown(gentity_t* saberent, gentity_t* saber_owner, const gentity_t* other);
+static qboolean WP_ThrownSaberHitsDroidShield(const gentity_t* ent)
+{
+	return ent && ent->client && ent->health > 0 && ent->s.eType == ET_NPC
+		&& ent->client->NPC_class == CLASS_ASSASSIN_DROID && ent->flags & FL_SHIELDED ? qtrue : qfalse;
+}
+
+static void WP_ThrownSaberOffDroidShield(gentity_t* saberent, gentity_t* saber_owner, const gentity_t* droid, vec3_t pos,
+	vec3_t normal)
+{
+	gentity_t* te = G_TempEntity(pos, EV_SABER_BLOCK);
+	VectorCopy(pos, te->s.origin);
+	VectorCopy(normal, te->s.angles);
+	if (!te->s.angles[0] && !te->s.angles[1] && !te->s.angles[2])
+	{
+		te->s.angles[1] = 1;
+	}
+	te->s.eventParm = 1;
+	te->s.weapon = 0; // saberNum
+	te->s.legsAnim = 0; // bladeNum
+	te->s.otherEntityNum = ENTITYNUM_NONE;
+	te->s.otherentityNum2 = saber_owner->s.number;
+	Jedi_PlayDeflectSound(droid);
+	WP_saberKnockDown(saberent, saber_owner, droid);
+	saber_owner->client->ps.saberAttackWound = level.time + 500;
+}
+
 #define SABER_THROWN_HIT_DAMAGE 30
 #define SABER_THROWN_RETURN_HIT_DAMAGE 5
 
@@ -8676,6 +8745,7 @@ static QINLINE qboolean WP_CheckThrownSaberDamaged(gentity_t* saberent,
 	if (ent &&
 		ent->client &&
 		ent->inuse &&
+		!WP_IsScriptInvisible(ent) && // (2026-12-22, as SP: hidden by a script)
 		ent->s.number != saber_owner->s.number &&
 		ent->health > 0 &&
 		ent->takedamage &&
@@ -8720,6 +8790,12 @@ static QINLINE qboolean WP_CheckThrownSaberDamaged(gentity_t* saberent,
 
 			if (tr.fraction == 1.0f || tr.entityNum == ent->s.number)
 			{
+				if (WP_ThrownSaberHitsDroidShield(ent))
+				{
+					WP_ThrownSaberOffDroidShield(saberent, saber_owner, ent, tr.endpos, tr.plane.normal);
+					return qfalse;
+				}
+
 				// Try to block
 				if (WP_SaberCanBlockThrownSaber(ent, tr.endpos, qtrue))
 				{
@@ -10579,7 +10655,9 @@ static void WP_saberFirstThrown(gentity_t* saberent)
 			}
 			VectorCopy(saberent->r.currentOrigin, saberent->s.pos.trBase);
 			VectorScale(aim, speed, saberent->s.pos.trDelta);
-			saberent->s.pos.trTime = level.time;
+			// 2026-12-22: from here on since the last frame. With level.time it was where it is now, in every frame: the saber
+			// hung in the air beside the hand and never came to the one he holds
+			saberent->s.pos.trTime = level.previousTime;
 		}
 	}
 runMin:
@@ -10891,6 +10969,8 @@ static void WP_KnockdownAndDrain(gentity_t* hitEnt, gentity_t* pusher, int knock
 	}
 }
 
+static qboolean wp_npc_can_absorb_kick(const gentity_t* defender, const vec3_t push_dir);
+
 qboolean WP_AbsorbKick(gentity_t* hitEnt, gentity_t* pusher, vec3_t push_dir)
 {
 	if (!hitEnt || !hitEnt->client || !pusher || !pusher->client)
@@ -10907,6 +10987,11 @@ qboolean WP_AbsorbKick(gentity_t* hitEnt, gentity_t* pusher, vec3_t push_dir)
 	const qboolean isPlayer = (qboolean)((hitEnt->r.svFlags & SVF_BOT) == 0);
 
 	const qboolean isBot = (qboolean)((hitEnt->r.svFlags & SVF_BOT) != 0);
+
+	// an NPC (no bot, not steered by a player) absorbs by SP's rule. It was for bots only here, so every kick or slap from
+	// the front threw a saber NPC down, and the next one finished him with the ground stab: the ally whose death ends the
+	// mission was dead after seconds (2026-12-22)
+	const qboolean npcAbsorbs = wp_npc_can_absorb_kick(hitEnt, push_dir);
 
 	// ============================================================
 	// 1. Player absorb (manual block)
@@ -10932,7 +11017,7 @@ qboolean WP_AbsorbKick(gentity_t* hitEnt, gentity_t* pusher, vec3_t push_dir)
 	// ============================================================
 	// 2. Bot / NPC absorb
 	// ============================================================
-	if (BotCanAbsorbKick(hitEnt, push_dir) && npc_blocking && isBot)
+	if (npcAbsorbs || (BotCanAbsorbKick(hitEnt, push_dir) && npc_blocking && isBot))
 	{
 		// 2026-11-09 (SJE SP item 287 round 2, DH: NPCs/bots absorb a kick and turn the knockdown into a backflip). It was
 		// the wrong way round: a fresh bot (BP and FP > 50) staggered AND switched its saber off, a tired one backflipped,
@@ -11202,6 +11287,11 @@ static gentity_t* G_KickTrace(gentity_t* ent, vec3_t kick_dir, const float kick_
 								hitEnt->client->ps.saberMove = LS_READY;
 							}
 							G_Kick_Throw(hitEnt, kick_dir, 70);
+							// Each kick counts once, as SP (g_active.cpp G_KickTrace, 2026-12-22): this path never set kickedDebounce.
+							// The kicker's own memory (jediKickIndex) is lost as soon as his trace hits something else in between,
+							// then the same kick hit again and each hit added to the throw.
+							TIMER_Set(hitEnt, "kickedDebounce",
+								ent->client->ps.torsoAnim == BOTH_A7_HILT && ent->client->ps.torsoTimer > 500 ? ent->client->ps.torsoTimer : 500);
 							return hitEnt;
 						}
 						G_Damage(hitEnt, ent, ent, kick_dir, trace.endpos, kick_damage * 0.2f, DAMAGE_NO_KNOCKBACK,
@@ -14470,6 +14560,49 @@ int BotCanAbsorbKick(const gentity_t* defender, const vec3_t push_dir) //Can the
 	return qtrue; // If all that stuff above is clear then you can convert a knockdown in to a stagger
 }
 
+// can this NPC take a kick or slap standing, as SP (wp_saber.cpp BotCanAbsorbKick, 2026-12-22): hit from the front, on the
+// ground, able to defend with a saber, and not lying, rolling, attacking, kicking, jumping or losing a saber lock. SP asks
+// neither for a slow walk nor for block points: a tired NPC only staggers instead of flipping back
+static qboolean wp_npc_can_absorb_kick(const gentity_t* defender, const vec3_t push_dir)
+{
+	vec3_t p_l_angles = { 0 }, p_l_fwd = { 0 };
+
+	if (!defender || !defender->client || defender->s.eType != ET_NPC || !defender->NPC
+		|| defender->r.svFlags & SVF_BOT || G_ControlledByPlayer(defender) || WP_NPCCinematicNoBlock(defender))
+	{
+		return qfalse;
+	}
+
+	const playerState_t* ps = &defender->client->ps;
+
+	if (defender->health <= 1
+		|| BG_InKnockDown(ps->legsAnim)
+		|| BG_InKnockDown(ps->torsoAnim)
+		|| PM_InRoll(ps)
+		|| BG_InFlipBack(ps->torsoAnim)
+		|| PM_SuperBreakLoseAnim(ps->torsoAnim)
+		|| PM_SuperBreakWinAnim(ps->torsoAnim)
+		|| PM_SaberInSpecialAttack(ps->torsoAnim)
+		|| PM_InSpecialJump(ps->torsoAnim)
+		|| PM_SaberInBounce(ps->saberMove)
+		|| PM_SaberInKnockaway(ps->saberMove)
+		|| PM_SaberInBrokenParry(ps->saberMove)
+		|| PM_KickMove(ps->saberMove)
+		|| WP_SaberAttacking(defender)
+		|| PM_InGrappleMove(ps->torsoAnim)
+		|| ps->fd.forcePowerLevel[FP_SABER_DEFENSE] < FORCE_LEVEL_1
+		|| ps->eFlags2 & EF2_FLYING
+		|| ps->groundEntityNum == ENTITYNUM_NONE)
+	{
+		return qfalse;
+	}
+
+	VectorSet(p_l_angles, 0, ps->viewangles[YAW], 0);
+	AngleVectors(p_l_angles, p_l_fwd, NULL, NULL);
+
+	return DotProduct(p_l_fwd, push_dir) > -0.2f ? qfalse : qtrue; // only from the front
+}
+
 float Manual_NPCKickAbsorbing(const gentity_t* defender)
 {
 	if (!(defender->r.svFlags & SVF_BOT))
@@ -16969,11 +17102,13 @@ qboolean WP_SaberBodyNoCut(const gentity_t* body)
 	for (int i = 0; i < MAX_CLIENTS; i++)
 	{
 		const gentity_t* owner = &g_entities[i];
-		if (!owner->inuse || !owner->client || !owner->client->ps.saberInFlight || !owner->client->ps.saberEntityNum)
+		// (2026-12-22: by saberStoredIndex - ps.saberEntityNum is 0 from the moment the saber sticks, thrownSaberBallistics: no
+		// body was ever found here, one with a saber in it was cut apart all the same)
+		if (!owner->inuse || !owner->client || !owner->client->ps.saberInFlight || !owner->client->saberStoredIndex)
 		{
 			continue;
 		}
-		const gentity_t* saberEnt = &g_entities[owner->client->ps.saberEntityNum];
+		const gentity_t* saberEnt = &g_entities[owner->client->saberStoredIndex];
 		if (WP_SaberStuckInBody(saberEnt) && saberEnt->s.otherentityNum2 == body->s.number)
 		{
 			return qtrue;
@@ -17158,8 +17293,18 @@ static void WP_SaberBallisticsThink(gentity_t* saberEnt)
 			WP_SaberFallFromBody(saberEnt, saber_owner);
 			return;
 		}
-		// the server keeps it at the body (pickup range); the clients draw it on the chest bone
-		G_SetOrigin(saberEnt, body->r.currentOrigin);
+		// the server keeps it at the body (pickup range); the clients draw it on the chest bone. 2026-12-22: at its chest,
+		// when the server's physics moves the body - one that a grip holds hangs up to 80 units behind its entity, and
+		// taken back or falling out the saber started there
+		{
+			vec3_t place = { 0 }, hips = { 0 }, chest = { 0 }, front = { 0 };
+			VectorCopy(body->r.currentOrigin, place);
+			if (G_JoltRagLies(body, hips, chest, front))
+			{
+				VectorCopy(chest, place);
+			}
+			G_SetOrigin(saberEnt, place);
+		}
 		trap->LinkEntity((sharedEntity_t*)saberEnt);
 		// Yoda's throw in a living target: keeps hurting it
 		WP_SaberBodyStuckDamage(saberEnt, saber_owner, body);

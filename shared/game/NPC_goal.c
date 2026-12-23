@@ -22,10 +22,6 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 #include "game/g_npcshared.h"
 
-#ifndef SP_GAME // file-level declarations of the MP versions below
-
-#endif
-
 //b_goal.cpp
 
 extern qboolean FlyingCreature(const gentity_t* ent);

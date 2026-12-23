@@ -186,7 +186,7 @@ namespace
 	struct Settings
 	{
 		bool rend2 = true; // rend2 is the default renderer (DH 2026-11-15)
-		bool windowed = false;
+		bool windowed = true; // (2026-12-23, Jace) the desktop's size in a window
 		bool controller = true;     // in_joystick: gamepad / joystick input (the game default is on)
 		bool music = true;          // launcher background music (speaker button)
 		bool check_updates = true;  // read the ModDB downloads page when the launcher starts
@@ -424,6 +424,21 @@ namespace
 		return copy;
 	}
 
+	// The background at the window's size: scaled once here, as every redraw (each button the mouse passes) starts with it.
+	std::unique_ptr<Gdiplus::Bitmap> LoadBackground()
+	{
+		const std::unique_ptr<Gdiplus::Bitmap> image = LoadPng(IDR_BG);
+		if (!image)
+		{
+			return nullptr;
+		}
+		auto scaled = std::make_unique<Gdiplus::Bitmap>(kWidth, kHeight, PixelFormat32bppARGB);
+		Gdiplus::Graphics g(scaled.get());
+		g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+		g.DrawImage(image.get(), 0, 0, kWidth, kHeight);
+		return scaled;
+	}
+
 	// ------------------------------------------------------------------------------------------
 	// Settings (SerenityJediEngine2027-Launcher.ini in Documents\STARWARS SerenityJediEngine\SerenityJediEngine2027,
 	// with the game's configs and saves: a game installed under Program Files can't write next to its exe)
@@ -472,7 +487,7 @@ namespace
 	{
 		const std::wstring ini = IniPath();
 		g_launcher.settings.rend2 = GetPrivateProfileIntW(L"Options", L"Rend2", 1, ini.c_str()) != 0;
-		g_launcher.settings.windowed = GetPrivateProfileIntW(L"Options", L"Windowed", 0, ini.c_str()) != 0;
+		g_launcher.settings.windowed = GetPrivateProfileIntW(L"Options", L"Windowed", 1, ini.c_str()) != 0;
 		g_launcher.settings.controller = GetPrivateProfileIntW(L"Options", L"Controller", 1, ini.c_str()) != 0;
 		g_launcher.settings.music = GetPrivateProfileIntW(L"Options", L"Music", 1, ini.c_str()) != 0;
 		g_launcher.settings.check_updates = GetPrivateProfileIntW(L"Options", L"CheckUpdates", 1, ini.c_str()) != 0;
@@ -2704,18 +2719,24 @@ namespace
 		g_launcher.hot.clear();
 
 		// draw into a back buffer, then copy it in one go (no flicker)
-		Gdiplus::Bitmap buffer(kWidth, kHeight, PixelFormat32bppARGB);
+		// (it starts as a copy of the background)
+		std::unique_ptr<Gdiplus::Bitmap> buffer;
+		if (g_launcher.background)
 		{
-			Gdiplus::Graphics g(&buffer);
+			buffer.reset(g_launcher.background->Clone(0, 0, kWidth, kHeight, PixelFormat32bppARGB));
+		}
+		const bool has_background = buffer != nullptr;
+		if (!has_background)
+		{
+			buffer = std::make_unique<Gdiplus::Bitmap>(kWidth, kHeight, PixelFormat32bppARGB);
+		}
+		{
+			Gdiplus::Graphics g(buffer.get());
 			g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
 			g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
 			g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
 
-			if (g_launcher.background)
-			{
-				g.DrawImage(g_launcher.background.get(), 0, 0, kWidth, kHeight);
-			}
-			else
+			if (!has_background)
 			{
 				g.Clear(Gdiplus::Color(255, 0, 0, 0));
 			}
@@ -2762,7 +2783,7 @@ namespace
 		screen.SetCompositingMode(Gdiplus::CompositingModeSourceCopy);
 		screen.SetInterpolationMode(Gdiplus::InterpolationModeNearestNeighbor);
 		screen.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-		screen.DrawImage(&buffer, 0, 0, kWidth, kHeight);
+		screen.DrawImage(buffer.get(), 0, 0, kWidth, kHeight);
 		EndPaint(hwnd, &ps);
 	}
 
@@ -3350,7 +3371,7 @@ int WINAPI wWinMain(_In_ const HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWST
 	Gdiplus::GdiplusStartupInput gdiplus_input;
 	ULONG_PTR gdiplus_token = 0;
 	Gdiplus::GdiplusStartup(&gdiplus_token, &gdiplus_input, nullptr);
-	g_launcher.background = LoadPng(IDR_BG);
+	g_launcher.background = LoadBackground();
 
 	WNDCLASSEXW wc = { sizeof(wc) };
 	wc.lpfnWndProc = WndProc;

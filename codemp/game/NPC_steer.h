@@ -17,6 +17,7 @@ float STEER_FollowLeader(gentity_t* actor, gentity_t* leader, float dist);
 float STEER_AvoidCollisions(gentity_t* actor, const gentity_t* leader);
 
 qboolean STEER_Reached(const gentity_t* actor, const vec3_t target, float targetRadius);
+qboolean STEER_ReachedGoal(const gentity_t* actor, const vec3_t target, float targetRadius);
 qboolean STEER_GoToPos(gentity_t* actor, const vec3_t position, float reachedRadius, qboolean avoidCollisions);
 qboolean STEER_GoToEnt(gentity_t* actor, const gentity_t* target, float reachedRadius, qboolean avoidCollisions);
 

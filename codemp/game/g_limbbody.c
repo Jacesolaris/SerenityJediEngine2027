@@ -106,6 +106,10 @@ typedef struct
 	qboolean touching;
 	qboolean wet;
 	int restSince, wakeTime, airTime, lookTime;
+	// what it lies on, if that can go (a lift, a crate; LB_Ride): 'under' is what a point last came down on
+	int under, rideEnt; // ENTITYNUM_NONE: the world
+	vec3_t rideOrg; // where that was at the last think
+	vec3_t rideLead; // how far that goes until the next think (LB_Out)
 	vec3_t pos[LB_POINTS];
 	vec3_t old[LB_POINTS];
 	float quat[4]; // the root's turn (model space -> world)
@@ -174,6 +178,7 @@ static lbBody_t* LB_Alloc(const gentity_t* ent)
 		b->entNum = ent->s.number;
 		b->life = ent->freetime;
 		b->quat[0] = 1.0f;
+		b->under = b->rideEnt = ENTITYNUM_NONE;
 		lb_of[ent->s.number] = (short)(i + 1);
 		return b;
 	}
@@ -1048,6 +1053,12 @@ static float LB_Substep(const gentity_t* ent, lbBody_t* b, const float h, vec3_t
 			trace_t tr;
 			VectorSubtract(b->pos[i], prev[i], aim[i]); // the way the part's shape wants this point to go
 			LB_Trace(&tr, ent, prev[i], r, b->pos[i]);
+			// (in it: only if its top is near - a lift come up under it, not a door that closes on it)
+			if (tr.entityNum < ENTITYNUM_WORLD && (tr.startsolid ? g_entities[tr.entityNum].r.absmax[2] < prev[i][2] + 24.0f
+				: tr.fraction < 1.0f && tr.plane.normal[2] > 0.5f))
+			{
+				b->under = tr.entityNum;
+			}
 			if (tr.startsolid || tr.allsolid)
 			{
 				// it sat in the world already: out of it, and from there (no way out: it holds the part there)
@@ -1200,8 +1211,17 @@ static void LB_Out(gentity_t* ent, lbBody_t* b)
 	VectorSubtract(centre, turned, origin);
 	LB_MatrixAngles(m, angles);
 
-	VectorCopy(b->drawOrg, ent->s.pos.trBase);
-	VectorSubtract(origin, b->drawOrg, ent->s.pos.trDelta);
+	// (drawn one think late, but the lift it lies on is not: as far ahead as that goes until then)
+	VectorAdd(b->drawOrg, b->rideLead, ent->s.pos.trBase);
+	VectorClear(b->rideLead);
+	if (b->rideEnt != ENTITYNUM_NONE && g_entities[b->rideEnt].inuse && g_entities[b->rideEnt].r.bmodel)
+	{
+		vec3_t then;
+		BG_EvaluateTrajectory(&g_entities[b->rideEnt].s.pos, level.time + LB_THINK_MS, then);
+		VectorSubtract(then, b->rideOrg, b->rideLead);
+	}
+	VectorAdd(origin, b->rideLead, ent->s.pos.trDelta);
+	VectorSubtract(ent->s.pos.trDelta, ent->s.pos.trBase, ent->s.pos.trDelta);
 	VectorScale(ent->s.pos.trDelta, per_second, ent->s.pos.trDelta);
 	ent->s.pos.trTime = level.time;
 	ent->s.pos.trDuration = LB_THINK_MS;
@@ -1225,9 +1245,64 @@ static void LB_Out(gentity_t* ent, lbBody_t* b)
 	trap->LinkEntity((sharedEntity_t*)ent);
 }
 
+// Where the thing 'num' is now: a mover by its trajectory (its own think may come after the part's). qfalse: it is gone.
+static qboolean LB_RideAt(const int num, vec3_t at)
+{
+	if (num < MAX_CLIENTS || num >= ENTITYNUM_WORLD || !g_entities[num].inuse)
+	{
+		return qfalse;
+	}
+	VectorCopy(g_entities[num].r.currentOrigin, at);
+	if (g_entities[num].r.bmodel)
+	{
+		BG_EvaluateTrajectory(&g_entities[num].s.pos, level.time, at);
+	}
+	return qtrue;
+}
+
+// Does what it lies on stand where it stood?
+static qboolean LB_RideStill(const lbBody_t* b)
+{
+	vec3_t at;
+	return LB_RideAt(b->rideEnt, at) && VectorCompare(at, b->rideOrg) ? qtrue : qfalse;
+}
+
+// A part goes along with the lift it lies on (2026-12-22), as a player and a crate do. It looked under itself twice a
+// second only: a lift went through it in that time, and the part lay in the shaft. A crate under it lifts it; to the
+// side it is pulled away from under it. (As single player LimbBody_Ride)
+static void LB_Ride(lbBody_t* b)
+{
+	vec3_t at, way;
+	float far_gone;
+	if (!LB_RideAt(b->rideEnt, at))
+	{
+		b->rideEnt = ENTITYNUM_NONE;
+		return;
+	}
+	VectorSubtract(at, b->rideOrg, way);
+	VectorCopy(at, b->rideOrg);
+	if (!g_entities[b->rideEnt].r.bmodel)
+	{
+		VectorSet(way, 0.0f, 0.0f, way[2] > 0.0f ? way[2] : 0.0f);
+	}
+	far_gone = VectorLength(way);
+	if (far_gone == 0.0f || far_gone > 100.0f) // (put somewhere else at once: nothing goes along with that)
+	{
+		return;
+	}
+	for (int i = 0; i < b->count; i++)
+	{
+		VectorAdd(b->pos[i], way, b->pos[i]);
+		VectorAdd(b->old[i], way, b->old[i]);
+	}
+	b->restSince = 0; // (it stays awake as long as that goes)
+	b->wakeTime = level.time;
+}
+
 static void LB_Sleep(gentity_t* ent, lbBody_t* b, const int ground)
 {
 	b->awake = qfalse;
+	VectorClear(b->rideLead);
 	b->restSince = 0;
 	b->lookTime = level.time + 500;
 	VectorClear(b->vel);
@@ -1319,6 +1394,8 @@ static void LB_Place(gentity_t* ent, lbBody_t* b, const vec3_t origin, const vec
 	VectorCopy(velocity, b->vel);
 	b->placed = qtrue;
 	b->awake = qtrue;
+	b->rideEnt = ENTITYNUM_NONE;
+	VectorClear(b->rideLead);
 	b->going = qfalse;
 	b->touching = qfalse;
 	b->restSince = 0;
@@ -1461,7 +1538,8 @@ qboolean G_LimbBodyThink(gentity_t* ent, float* hardest_out, vec3_t hit_at, vec3
 			LB_Launch(ent, b); // kicked, pushed, or moved by the grip
 			return qtrue;
 		}
-		if (level.time < b->lookTime)
+		const qboolean moved = b->rideEnt != ENTITYNUM_NONE && !LB_RideStill(b) ? qtrue : qfalse;
+		if (!moved && level.time < b->lookTime)
 		{
 			return qtrue;
 		}
@@ -1474,7 +1552,7 @@ qboolean G_LimbBodyThink(gentity_t* ent, float* hardest_out, vec3_t hit_at, vec3
 			LB_QuatMatrix(b->quat, m);
 			LB_Turn(m, b->centre, turned);
 			VectorAdd(b->drawOrg, turned, centre);
-			for (int i = 0; i < b->count && !rides; i++)
+			for (int i = 0; i < b->count && !rides && !moved; i++)
 			{
 				vec3_t point, below;
 				trace_t tr;
@@ -1532,6 +1610,8 @@ qboolean G_LimbBodyThink(gentity_t* ent, float* hardest_out, vec3_t hit_at, vec3
 		}
 		b->wet = trap->PointContents(centre, ent->s.number) & MASK_WATER ? qtrue : qfalse;
 	}
+	LB_Ride(b);
+	b->under = ENTITYNUM_NONE;
 	for (int step = 0; step < 2; step++)
 	{
 		vec3_t step_at = { 0 }, step_normal = { 0 };
@@ -1545,6 +1625,10 @@ qboolean G_LimbBodyThink(gentity_t* ent, float* hardest_out, vec3_t hit_at, vec3
 		}
 	}
 	b->touching = touched;
+	if (b->under != b->rideEnt)
+	{
+		b->rideEnt = LB_RideAt(b->under, b->rideOrg) ? b->under : ENTITYNUM_NONE;
+	}
 	LB_Out(ent, b);
 	*hardest_out = hardest;
 	VectorCopy(at, hit_at);

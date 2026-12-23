@@ -21,12 +21,12 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 // sv_gameapi.cpp  -- interface to the game dll
 //Anything above this #include will be ignored by the compiler
 
-#include "server.h"
+#include "server/server.h"
 #include "q_profile.h"
 #include "botlib/botlib.h"
 #include "qcommon/stringed_ingame.h"
 #include "qcommon/RoffSystem.h"
-#include "ghoul2/ghoul2_shared.h"
+#include "game/ghoul2_shared.h"
 #include "qcommon/cm_public.h"
 #include "icarus/GameInterface.h"
 #include "qcommon/timing.h"

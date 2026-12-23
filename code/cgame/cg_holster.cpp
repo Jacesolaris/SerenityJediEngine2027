@@ -4,7 +4,8 @@ Holstered guns (singleplayer)
 
 The multiplayer holster system (codemp/cgame/cg_holster.c and CG_VisualWeaponsUpdate) for the guns:
 the guns a character carries but is not holding are drawn on his body. Where each one goes is set up
-per player model in models/players/<model>/holster.cfg (kyle's when the model has none), so a model
+per player model in models/players/<model>/holster.cfg (kyle's when the model has none; a skin may have its own,
+holster_<skin>.cfg, as in multiplayer), so a model
 gets its holster positions without code changes. The same holster.cfg files work in multiplayer.
 
 Sabers keep the singleplayer holster system (wp_saber.cpp: the holsterPlace of the .sab file, the
@@ -112,14 +113,15 @@ struct holster_t
 	vec3_t angOffset;	// pitch, yaw, roll from the body part's orientation
 };
 
-// holster.cfg of one player model (loaded the first time a character with that model is drawn)
+// holster.cfg of one player model and skin (loaded the first time a character with them is drawn)
 struct holsterModel_t
 {
 	char name[MAX_QPATH];
+	char skin[MAX_QPATH]; // "" = the default skin
 	holster_t data[MAX_HOLSTER];
 };
 
-constexpr int MAX_HOLSTER_MODELS = 256;
+constexpr int MAX_HOLSTER_MODELS = 512; // (one per model and skin)
 constexpr int MAX_HOLSTER_FILE = 8192;
 
 static holsterModel_t hlsModels[MAX_HOLSTER_MODELS];
@@ -288,12 +290,13 @@ static void Hls_Parse(holsterModel_t* model, const char* fileName, const char* t
 	}
 }
 
-// The holster data of a player model: its holster.cfg, or kyle's
-static const holsterModel_t* Hls_ModelData(const char* modelName)
+// The holster data of a player model: its skin's holster_<skin>.cfg (2026-12-22, as in multiplayer: a skin with a cape or
+// a poncho has its guns somewhere else than one without), its holster.cfg, or kyle's
+static const holsterModel_t* Hls_ModelData(const char* modelName, const char* skinName)
 {
 	for (int i = 0; i < hlsNumModels; i++)
 	{
-		if (!Q_stricmp(hlsModels[i].name, modelName))
+		if (!Q_stricmp(hlsModels[i].name, modelName) && !Q_stricmp(hlsModels[i].skin, skinName))
 		{
 			return &hlsModels[i];
 		}
@@ -306,11 +309,21 @@ static const holsterModel_t* Hls_ModelData(const char* modelName)
 	holsterModel_t* model = &hlsModels[hlsNumModels++];
 	memset(model, 0, sizeof * model); // every holster type: HLB_NONE (not drawn) until the file says
 	Q_strncpyz(model->name, modelName, sizeof model->name);
+	Q_strncpyz(model->skin, skinName, sizeof model->skin);
 
 	char fileName[MAX_QPATH] = {};
 	char* buf = nullptr;
-	Com_sprintf(fileName, sizeof fileName, "models/players/%s/holster.cfg", modelName);
-	long len = gi.FS_ReadFile(fileName, reinterpret_cast<void**>(&buf));
+	long len = 0;
+	if (skinName[0])
+	{
+		Com_sprintf(fileName, sizeof fileName, "models/players/%s/holster_%s.cfg", modelName, skinName);
+		len = gi.FS_ReadFile(fileName, reinterpret_cast<void**>(&buf));
+	}
+	if (len <= 0 || !buf)
+	{
+		Com_sprintf(fileName, sizeof fileName, "models/players/%s/holster.cfg", modelName);
+		len = gi.FS_ReadFile(fileName, reinterpret_cast<void**>(&buf));
+	}
 	if (len <= 0 || !buf)
 	{
 		Q_strncpyz(fileName, "models/players/kyle/holster.cfg", sizeof fileName);
@@ -363,6 +376,32 @@ static qboolean Hls_ModelName(const gentity_t* gent, char* out, const int size)
 	memcpy(out, start, len);
 	out[len] = 0;
 	return qtrue;
+}
+
+// The skin a character wears: "cape" for .../model_cape.skin, "" for the default skin and for one put together from parts
+static void Hls_SkinName(const gentity_t* gent, char* out, const int size)
+{
+	out[0] = 0;
+	const int index = gent->ghoul2[gent->playerModel].mCustomSkin;
+	if (index <= 0 || index >= MAX_CHARSKINS)
+	{
+		return;
+	}
+	const char* file = CG_ConfigString(CS_CHARSKINS + index);
+	const char* start = strstr(file, "/model_");
+	if (!start || strchr(file, '|'))
+	{
+		return;
+	}
+	start += strlen("/model_");
+	const char* end = strrchr(start, '.');
+	const int len = end ? static_cast<int>(end - start) : static_cast<int>(strlen(start));
+	if (len <= 0 || len >= size || strchr(start, '/') || len == 7 && !Q_stricmpn(start, "default", 7))
+	{
+		return;
+	}
+	memcpy(out, start, len);
+	out[len] = 0;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -640,7 +679,9 @@ void CG_HolsteredWeapons(centity_t* cent, const vec3_t g2Angles, const vec3_t or
 	{
 		return;
 	}
-	const holsterModel_t* model = Hls_ModelData(modelName);
+	char skinName[MAX_QPATH] = {};
+	Hls_SkinName(gent, skinName, sizeof skinName);
+	const holsterModel_t* model = Hls_ModelData(modelName, skinName);
 	if (!model)
 	{
 		return;

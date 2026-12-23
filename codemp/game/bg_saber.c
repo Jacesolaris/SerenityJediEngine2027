@@ -2147,11 +2147,23 @@ static void PM_SaberLocked(void)
 				// second (charged) shot
 				pm->ps->weaponChargeTime = pm_saberBlasterAlt ? -1 : 0;
 				PM_AddEventWithParm(EV_SABERBLASTER, SBE_LOCKSHOT);
-				PM_SaberLockBreak(genemy, qtrue, 0);
+				PM_SaberLockBreak(genemy, LOCK_VICTORY, 0);
 				return;
 			}
 		}
 
+		if (pm->ps->saberLockTime <= pm->cmd.serverTime + 500)
+		{	// SP PM_SaberLocked: the lock runs out - both are knocked back (LOCK_DRAW) when both push hard and are about
+			// even, else a stalemate (2026-11-03, batch 4; MP let the lock time run out with nobody breaking it)
+			const int strength = PM_SaberLockPushStrength(pm->ps);
+			const int e_strength = PM_SaberLockPushStrength(genemy);
+			PM_SaberLockBreak(genemy, strength > 1 && e_strength > 1 && !PM_irand_timesync(0, abs(strength - e_strength) + 1)
+				? LOCK_DRAW : LOCK_STALEMATE, 0);
+#ifdef _GAME
+			G_Sound(&g_entities[pm->ps->clientNum], CHAN_BODY, G_SoundIndex(va("sound/weapons/saber/saber_locking_end%d.mp3", Q_irand(1, 5))));
+#endif
+			return;
+		}
 		pm->ps->torsoTimer = 0;
 		pm->ps->weaponTime = 0;
 		genemy->torsoTimer = 0;
@@ -2162,10 +2174,10 @@ static void PM_SaberLocked(void)
 		if (dist < 64 || dist > 6400)
 		{
 			//between 8 and 80 from each other
-			PM_SaberLockBreak(genemy, qfalse, 0);
+			PM_SaberLockBreak(genemy, LOCK_STALEMATE, 0);
 #ifdef _GAME
 			gentity_t* self = &g_entities[pm->ps->clientNum];
-			G_Sound(self, CHAN_BODY, G_SoundIndex("sound/weapons/saber/saberlockend.mp3"));
+			G_Sound(self, CHAN_BODY, G_SoundIndex(va("sound/weapons/saber/saber_locking_end%d.mp3", Q_irand(1, 5))));
 #endif
 			return;
 		}
@@ -2197,9 +2209,9 @@ static void PM_SaberLocked(void)
 						if (cur_frame <= anim->firstFrame)
 						{
 							//I won!  Break out
-							PM_SaberLockBreak(genemy, qtrue, strength);
+							PM_SaberLockBreak(genemy, LOCK_VICTORY, strength);
 							gentity_t* self = &g_entities[pm->ps->clientNum];
-							G_Sound(self, CHAN_BODY, G_SoundIndex("sound/weapons/saber/saberlockend.mp3"));
+							G_Sound(self, CHAN_BODY, G_SoundIndex(va("sound/weapons/saber/saber_locking_end%d.mp3", Q_irand(1, 5))));
 							return;
 						}
 						PM_SetAnimFrame(pm->ps, cur_frame);
@@ -2212,9 +2224,9 @@ static void PM_SaberLocked(void)
 						if (cur_frame >= anim->firstFrame + anim->numFrames)
 						{
 							//I won!  Break out
-							PM_SaberLockBreak(genemy, qtrue, strength);
+							PM_SaberLockBreak(genemy, LOCK_VICTORY, strength);
 							gentity_t* self = &g_entities[pm->ps->clientNum];
-							G_Sound(self, CHAN_BODY, G_SoundIndex("sound/weapons/saber/saberlockend.mp3"));
+							G_Sound(self, CHAN_BODY, G_SoundIndex(va("sound/weapons/saber/saber_locking_end%d.mp3", Q_irand(1, 5))));
 							return;
 						}
 						PM_SetAnimFrame(pm->ps, cur_frame);
@@ -2231,9 +2243,9 @@ static void PM_SaberLocked(void)
 						if (cur_frame >= anim->firstFrame + anim->numFrames)
 						{
 							//I won!  Break out
-							PM_SaberLockBreak(genemy, qtrue, strength);
+							PM_SaberLockBreak(genemy, LOCK_VICTORY, strength);
 							gentity_t* self = &g_entities[pm->ps->clientNum];
-							G_Sound(self, CHAN_BODY, G_SoundIndex("sound/weapons/saber/saberlockend.mp3"));
+							G_Sound(self, CHAN_BODY, G_SoundIndex(va("sound/weapons/saber/saber_locking_end%d.mp3", Q_irand(1, 5))));
 							return;
 						}
 						PM_SetAnimFrame(pm->ps, cur_frame);
@@ -2246,9 +2258,9 @@ static void PM_SaberLocked(void)
 						if (cur_frame <= anim->firstFrame)
 						{
 							//I won!  Break out
-							PM_SaberLockBreak(genemy, qtrue, strength);
+							PM_SaberLockBreak(genemy, LOCK_VICTORY, strength);
 							gentity_t* self = &g_entities[pm->ps->clientNum];
-							G_Sound(self, CHAN_BODY, G_SoundIndex("sound/weapons/saber/saberlockend.mp3"));
+							G_Sound(self, CHAN_BODY, G_SoundIndex(va("sound/weapons/saber/saber_locking_end%d.mp3", Q_irand(1, 5))));
 							return;
 						}
 						PM_SetAnimFrame(pm->ps, cur_frame);
@@ -2265,7 +2277,7 @@ static void PM_SaberLocked(void)
 					{
 						if (!PM_irand_timesync(0, 4))
 						{
-							BG_AddPredictableEventToPlayerstate(Q_irand(EV_PUSHED1, EV_PUSHED3), floor((float)80 / 100 * 100.0f), genemy);
+							BG_AddPredictableEventToPlayerstate(PM_irand_timesync(EV_PUSHED1, EV_PUSHED3), floor((float)80 / 100 * 100.0f), genemy);
 						}
 						PM_SetAnimFrame(genemy, anim->firstFrame + remaining);
 					}
@@ -2302,7 +2314,7 @@ static void PM_SaberLocked(void)
 				{
 					int remaining = 0;
 					int cur_frame = 0;
-					const int strength = Q_irand(1, pm->ps->fd.forcePowerLevel[FP_SABER_OFFENSE]);
+					const int strength = PM_irand_timesync(1, pm->ps->fd.forcePowerLevel[FP_SABER_OFFENSE]);
 
 					pm->ps->saberLockAdvance = qfalse;
 
@@ -2322,10 +2334,10 @@ static void PM_SaberLocked(void)
 							if (cur_frame <= anim->firstFrame)
 							{
 								//I won!  Break out
-								PM_SaberLockBreak(genemy, qtrue, strength);
+								PM_SaberLockBreak(genemy, LOCK_VICTORY, strength);
 #ifdef _GAME
 								gentity_t* self = &g_entities[pm->ps->clientNum];
-								G_Sound(self, CHAN_BODY, G_SoundIndex("sound/weapons/saber/saberlockend.mp3"));
+								G_Sound(self, CHAN_BODY, G_SoundIndex(va("sound/weapons/saber/saber_locking_end%d.mp3", Q_irand(1, 5))));
 #endif
 								return;
 							}
@@ -2339,10 +2351,10 @@ static void PM_SaberLocked(void)
 							if (cur_frame >= anim->firstFrame + anim->numFrames)
 							{
 								//I won!  Break out
-								PM_SaberLockBreak(genemy, qtrue, strength);
+								PM_SaberLockBreak(genemy, LOCK_VICTORY, strength);
 #ifdef _GAME
 								gentity_t* self = &g_entities[pm->ps->clientNum];
-								G_Sound(self, CHAN_BODY, G_SoundIndex("sound/weapons/saber/saberlockend.mp3"));
+								G_Sound(self, CHAN_BODY, G_SoundIndex(va("sound/weapons/saber/saber_locking_end%d.mp3", Q_irand(1, 5))));
 #endif
 								return;
 							}
@@ -2360,10 +2372,10 @@ static void PM_SaberLocked(void)
 							if (cur_frame >= anim->firstFrame + anim->numFrames)
 							{
 								//I won!  Break out
-								PM_SaberLockBreak(genemy, qtrue, strength);
+								PM_SaberLockBreak(genemy, LOCK_VICTORY, strength);
 #ifdef _GAME
 								gentity_t* self = &g_entities[pm->ps->clientNum];
-								G_Sound(self, CHAN_BODY, G_SoundIndex("sound/weapons/saber/saberlockend.mp3"));
+								G_Sound(self, CHAN_BODY, G_SoundIndex(va("sound/weapons/saber/saber_locking_end%d.mp3", Q_irand(1, 5))));
 #endif
 								return;
 							}
@@ -2377,10 +2389,10 @@ static void PM_SaberLocked(void)
 							if (cur_frame <= anim->firstFrame)
 							{
 								//I won!  Break out
-								PM_SaberLockBreak(genemy, qtrue, strength);
+								PM_SaberLockBreak(genemy, LOCK_VICTORY, strength);
 #ifdef _GAME
 								gentity_t* self = &g_entities[pm->ps->clientNum];
-								G_Sound(self, CHAN_BODY, G_SoundIndex("sound/weapons/saber/saberlockend.mp3"));
+								G_Sound(self, CHAN_BODY, G_SoundIndex(va("sound/weapons/saber/saber_locking_end%d.mp3", Q_irand(1, 5))));
 #endif
 								return;
 							}
@@ -2398,7 +2410,7 @@ static void PM_SaberLocked(void)
 						{
 							if (!PM_irand_timesync(0, 4))
 							{
-								BG_AddPredictableEventToPlayerstate(Q_irand(EV_PUSHED1, EV_PUSHED3), floor((float)80 / 100 * 100.0f), genemy);
+								BG_AddPredictableEventToPlayerstate(PM_irand_timesync(EV_PUSHED1, EV_PUSHED3), floor((float)80 / 100 * 100.0f), genemy);
 							}
 							PM_SetAnimFrame(genemy, anim->firstFrame + remaining);
 						}
@@ -2430,10 +2442,10 @@ static void PM_SaberLocked(void)
 	else
 	{
 		//something broke us out of it
-		PM_SaberLockBreak(genemy, qfalse, 0);
+		PM_SaberLockBreak(genemy, LOCK_STALEMATE, 0);
 #ifdef _GAME
 		gentity_t* self = &g_entities[pm->ps->clientNum];
-		G_Sound(self, CHAN_BODY, G_SoundIndex("sound/weapons/saber/saberlockend.mp3"));
+		G_Sound(self, CHAN_BODY, G_SoundIndex(va("sound/weapons/saber/saber_locking_end%d.mp3", Q_irand(1, 5))));
 #endif
 	}
 }
@@ -6213,7 +6225,7 @@ void PM_WeaponLightsaber(void)
 
 				if (en)
 				{
-					PM_SaberLockBreak(en, qfalse, 0);
+					PM_SaberLockBreak(en, LOCK_STALEMATE, 0);
 #ifdef _GAME
 					gentity_t* self = &g_entities[pm->ps->clientNum];
 					G_Sound(self, CHAN_BODY, G_SoundIndex("sound/weapons/saber/saberlockend.mp3"));
@@ -6402,8 +6414,11 @@ void PM_WeaponLightsaber(void)
 		else if (pm->ps->saberInFlight && pm->ps->saberEntityNum)
 		{
 			// Saber is already in flight, continue moving it with the force.
-			PM_SetAnim(SETANIM_TORSO, PM_ThrownSaberAnim(), SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-			pm->ps->torsoTimer = 1;
+			if (pm->ps->torsoAnim != BOTH_FORCEGRIP_HOLD || pm->ps->torsoTimer < 300)
+			{ // (2026-12-22: not over the pose of one who holds somebody with Force Grasp - w_force.c SJE_GraspPose)
+				PM_SetAnim(SETANIM_TORSO, PM_ThrownSaberAnim(), SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+				pm->ps->torsoTimer = 1;
+			}
 			return;
 		}
 		else if (((pm->cmd.buttons & BUTTON_ATTACK) && !pm->ps->saberInFlight) ||

@@ -26,7 +26,6 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "game/g_npcshared.h"
 
 #ifdef SP_GAME
-
 ////////////////////////////////////////////////////////////////////////////////////////
 // RAVEN SOFTWARE - STAR WARS: JK III
 //  (c) 2002 Activision
@@ -78,8 +77,57 @@ ratl::vector_vs<gentity_t*, MAX_VEHICLES_REGISTERED> mRegistered;
 ////////////////////////////////////////////////////////////////////////////////////////
 void Pilot_Reset()
 {
+#else
+// SP's pilot AI (above) for the MP game, so the Missions' swoop riders (t2_trip) get on swoops and chase the players as
+// in SP (DH 2026-11-23). It follows the SP functions one by one; where MP differs:
+// - the rider of a vehicle is its m_pVehicle->m_pPilot (SP: vehicle->owner), and a pilot gets on by Board() (SP: NPC_Use)
+// - MP has no SP navigator regions (NAV::InSameRegion): a swoop counts as reachable when it is in the pilot's PVS, and a
+//   pilot who has not got to his swoop in PILOT_REACH_TIME gives that one up for PILOT_SKIP_TIME
+// - the way to the swoop uses NPC_steer.c (STEER_ / NAV_), and a clear straight line when the map has no waypoints
+// - MP's speeders have no strafe ram, so the flank run leaves that out; SP's BUTTON_VEH_SPEED (the bike takes the
+//   pilot's speed) is Pilot_MatchSpeed (SpeederNPC.c)
+// - the fly-by sounds for the player play for every player riding a speeder
+
+#include "game/NPC_steer.h"
+
+#define MAX_VEHICLES_REGISTERED 100
+
+#define ATTACK_FWD				0.95f
+#define ATTACK_SIDE				0.20f
+#define AIM_SIDE				0.60f
+#define FUTURE_PRED_DIST		20.0f
+#define FUTURE_SIDE_DIST		60.0f
+#define ATTACK_FLANK_SLOWING	1000.0f
+#define MIN_STAY_VIEWABLE_TIME	20000
+
+#define PILOT_REACH_TIME		10000	// MP: a pilot who cannot get to his swoop in this long...
+#define PILOT_SKIP_TIME			15000	// ...leaves that one alone for this long
+
+#define PILOT_SIDE_NONE		0	// SP ESide (Ravl/CVec.h)
+#define PILOT_SIDE_LEFT		1
+#define PILOT_SIDE_RIGHT	2
+
+static int mPilotViewTraceCount;
+static int mActivePilotCount;
+static gentity_t* mRegistered[MAX_VEHICLES_REGISTERED];
+static int mRegisteredCount;
+
+static int pilotFlankTime[MAX_GENTITIES]; // SP NPCInfo->lastAvoidSteerSideDebouncer
+static qboolean pilotMatchSpeed[MAX_GENTITIES]; // SP BUTTON_VEH_SPEED
+static int pilotSkipVeh[MAX_GENTITIES]; // the swoop a pilot gave up on (+1)...
+static int pilotSkipTime[MAX_GENTITIES]; // ...until then
+
+static qboolean Pilot_Riding(const gentity_t* veh, const gentity_t* pilot)
+{
+	return veh && veh->m_pVehicle && veh->m_pVehicle->m_pPilot == (bgEntity_t*)pilot ? qtrue : qfalse;
+}
+
+void Pilot_Reset(void)
+{
+#endif
 	mPilotViewTraceCount = 0;
 	mActivePilotCount = 0;
+#ifdef SP_GAME
 	mRegistered.clear();
 }
 
@@ -184,6 +232,128 @@ bool Pilot_AnyVehiclesRegistered()
 {
 	return !mRegistered.empty();
 }
+#else
+	mRegisteredCount = 0;
+	memset(pilotFlankTime, 0, sizeof pilotFlankTime);
+	memset(pilotMatchSpeed, 0, sizeof pilotMatchSpeed);
+	memset(pilotSkipVeh, 0, sizeof pilotSkipVeh);
+	memset(pilotSkipTime, 0, sizeof pilotSkipTime);
+}
+
+int Pilot_ActivePilotCount(void)
+{
+	return mActivePilotCount;
+}
+
+// SpeederNPC.c: an AI pilot sets his bike's speed himself this frame (SP BUTTON_VEH_SPEED)
+qboolean Pilot_MatchSpeed(const gentity_t* pilot)
+{
+	return pilot && pilot->s.number >= MAX_CLIENTS && pilot->s.number < MAX_GENTITIES && pilot->NPC && pilot->inuse
+		&& pilotMatchSpeed[pilot->s.number] ? qtrue : qfalse;
+}
+
+// SpeederNPC.c: an AI pilot points his bike where he looks, moving or not, as in SP (MP turns a bike by its speed)
+qboolean Pilot_AISteers(const bgEntity_t* pilot)
+{
+	const gentity_t* ent = (const gentity_t*)pilot;
+	return ent && ent->s.number >= MAX_CLIENTS && ent->inuse && ent->NPC && ent->NPC->scriptFlags & SCF_PILOT ? qtrue : qfalse;
+}
+
+static int Pilot_FlyBySound(const vehicleInfo_t* info)
+{
+	int soundFlyBy = info->soundFlyBy;
+	if (info->soundFlyBy2 && (!soundFlyBy || !Q_irand(0, 1)))
+	{
+		soundFlyBy = info->soundFlyBy2;
+	}
+	return soundFlyBy;
+}
+
+void Pilot_Update(void)
+{
+	mActivePilotCount = 0;
+	mRegisteredCount = 0;
+	for (int i = 0; i < ENTITYNUM_WORLD; i++)
+	{
+		gentity_t* ent = &g_entities[i];
+		if (!ent->inuse || !ent->client)
+		{
+			continue;
+		}
+		if (ent->NPC &&
+			ent->NPC->greetEnt &&
+			Pilot_Riding(ent->NPC->greetEnt, ent))
+		{
+			mActivePilotCount++;
+		}
+		if (ent->s.eType == ET_NPC &&
+			ent->m_pVehicle &&
+			ent->m_pVehicle->m_pVehicleInfo &&
+			!ent->m_pVehicle->m_pPilot &&
+			ent->health > 0 &&
+			ent->m_pVehicle->m_pVehicleInfo->type == VH_SPEEDER &&
+			mRegisteredCount < MAX_VEHICLES_REGISTERED)
+		{
+			mRegistered[mRegisteredCount++] = ent;
+		}
+	}
+
+	// fly-by sounds when a player races past a wall (SP: the player)
+	for (int i = 0; i < level.maxclients; i++)
+	{
+		gentity_t* player = &g_entities[i];
+		if (!player->inuse || !player->client || player->client->pers.connected != CON_CONNECTED
+			|| !player->client->ps.m_iVehicleNum || !TIMER_Done(player, "FlybySoundArchitectureDebounce"))
+		{
+			continue;
+		}
+		TIMER_Set(player, "FlybySoundArchitectureDebounce", 300);
+
+		const gentity_t* vehEnt = &g_entities[player->client->ps.m_iVehicleNum];
+		const Vehicle_t* p_veh = vehEnt->inuse ? vehEnt->m_pVehicle : NULL;
+
+		if (p_veh && p_veh->m_pVehicleInfo && vehEnt->client &&
+			(p_veh->m_pVehicleInfo->soundFlyBy || p_veh->m_pVehicleInfo->soundFlyBy2) &&
+			VectorLength(vehEnt->client->ps.velocity) > 500.0f)
+		{
+			vec3_t projectedPosition = { 0 };
+			vec3_t projectedDirection = { 0 };
+			vec3_t projectedRight = { 0 };
+			vec3_t anglesNoRoll = { 0 };
+			trace_t tr = { 0 };
+
+			VectorCopy(vehEnt->r.currentAngles, anglesNoRoll);
+			anglesNoRoll[2] = 0;
+			AngleVectors(anglesNoRoll, projectedDirection, projectedRight, NULL);
+
+			VectorMA(player->r.currentOrigin, 1.2f, vehEnt->client->ps.velocity, projectedPosition);
+			VectorMA(projectedPosition, Q_flrand(-200.0f, 200.0f), projectedRight, projectedPosition);
+
+			trap->Trace(&tr, player->r.currentOrigin, NULL, NULL, projectedPosition, player->s.number, MASK_SHOT,
+				qfalse, 0, 0);
+
+			if (tr.allsolid == qfalse &&
+				tr.startsolid == qfalse &&
+				tr.fraction < 0.99f &&
+				tr.plane.normal[2] < 0.5f &&
+				DotProduct(projectedDirection, tr.plane.normal) < -0.5f)
+			{
+				TIMER_Set(player, "FlybySoundArchitectureDebounce", Q_irand(1000, 2000));
+				const int soundFlyBy = Pilot_FlyBySound(p_veh->m_pVehicleInfo);
+				if (soundFlyBy)
+				{
+					G_SoundAtLoc(tr.endpos, CHAN_AUTO, soundFlyBy);
+				}
+			}
+		}
+	}
+}
+
+qboolean Pilot_AnyVehiclesRegistered(void)
+{
+	return mRegisteredCount ? qtrue : qfalse;
+}
+#endif
 
 ////////////////////////////////////////////////////////////////////////////////////////
 // Vehicle Registration
@@ -209,16 +379,32 @@ void Vehicle_Remove(gentity_t* ent)
 ////////////////////////////////////////////////////////////////////////////////////////
 static gentity_t* Vehicle_Find(gentity_t* ent)
 {
-	gentity_t* closest = nullptr;
+	gentity_t* closest = NULL;
 	float closestDist = 0;
 
+#ifdef SP_GAME
 	for (int i = 0; i < mRegistered.size(); i++)
 	{
 		if (!mRegistered[i]->owner)
 		{
 			const float curDist = Distance(mRegistered[i]->currentOrigin, ent->currentOrigin);
+#else
+	for (int i = 0; i < mRegisteredCount; i++)
+	{
+		gentity_t* veh = mRegistered[i];
+		if (!veh->inuse || !veh->m_pVehicle || veh->m_pVehicle->m_pPilot || veh->m_pVehicle->m_iBoarding > 0)
+		{
+			continue;
+		}
+		if (pilotSkipVeh[ent->s.number] == veh->s.number + 1 && pilotSkipTime[ent->s.number] > level.time)
+		{
+			continue; // MP: one he could not get to
+		}
+		const float curDist = Distance(veh->r.currentOrigin, ent->r.currentOrigin);
+#endif
 			if (curDist < 1000 && (!closest || curDist < closestDist))
 			{
+#ifdef SP_GAME
 				if (NAV::InSameRegion(ent, mRegistered[i]))
 				{
 					closest = mRegistered[i];
@@ -255,9 +441,60 @@ bool Pilot_MasterUpdate()
 				< NPCInfo->insanityTime))
 			{
 				Vehicle_t* p_veh = NPCInfo->greetEnt->m_pVehicle;
+#else
+			if (trap->InPVS(ent->r.currentOrigin, veh->r.currentOrigin)) // MP: SP NAV::InSameRegion
+			{
+				closest = veh;
+				closestDist = curDist;
+			}
+		}
+	}
+
+	return closest;
+}
+
+// MP: a new swoop to go to gets PILOT_REACH_TIME
+static gentity_t* Pilot_PickVehicle(void)
+{
+	gentity_t* veh = Vehicle_Find(NPCS.NPC);
+	if (veh && veh != NPCS.NPCInfo->greetEnt)
+	{
+		TIMER_Set(NPCS.NPC, "PilotReachVehicle", PILOT_REACH_TIME);
+	}
+	return veh;
+}
+
+static void Pilot_Update_Enemy(void);
+static void Pilot_Steer_Vehicle(void);
+static void Pilot_Goto_Vehicle(void);
+
+// Master think function for Pilot NPCs: true if the character is either driving a vehicle or on his way to get onto one
+qboolean Pilot_MasterUpdate(void)
+{
+	gentity_t* npc = NPCS.NPC;
+	gNPC_t* info = NPCS.NPCInfo;
+
+	pilotMatchSpeed[npc->s.number] = qfalse;
+
+	if (!npc->enemy)
+	{
+		// If Still On A Vehicle, Jump Off
+		//---------------------------------
+		if (info->greetEnt)
+		{
+			NPCS.ucmd.upmove = 127;
+
+			if (info->greetEnt->m_pVehicle && level.time < info->confusionTime)
+			{
+				Vehicle_t* p_veh = info->greetEnt->m_pVehicle;
+#endif
 				if (!(p_veh->m_ulFlags & VEH_OUTOFCONTROL))
 				{
+#ifdef SP_GAME
 					gentity_t* parent = p_veh->m_pParentEntity;
+#else
+					gentity_t* parent = (gentity_t*)p_veh->m_pParentEntity;
+#endif
 					const float CurSpeed = VectorLength(parent->client->ps.velocity);
 					p_veh->m_pVehicleInfo->StartDeathDelay(p_veh, 10000);
 					p_veh->m_ulFlags |= VEH_OUTOFCONTROL;
@@ -277,6 +514,7 @@ bool Pilot_MasterUpdate()
 				}
 			}
 
+#ifdef SP_GAME
 			if (NPCInfo->greetEnt->owner == NPC)
 			{
 				return true;
@@ -324,6 +562,59 @@ bool Pilot_MasterUpdate()
 
 	if (NPCInfo->greetEnt->owner == NPC)
 	{
+#else
+			if (Pilot_Riding(info->greetEnt, npc))
+			{
+				return qtrue;
+			}
+			info->greetEnt = NULL;
+		}
+
+		// Otherwise Nothing To See Here
+		//-------------------------------
+		return qfalse;
+	}
+
+	// If We Already Have A Target Vehicle, Make Sure It Is Still Valid
+	//------------------------------------------------------------------
+	if (info->greetEnt)
+	{
+		if (!info->greetEnt->inuse ||
+			!info->greetEnt->m_pVehicle ||
+			!info->greetEnt->m_pVehicle->m_pVehicleInfo)
+		{
+			info->greetEnt = Pilot_PickVehicle();
+		}
+		else if (info->greetEnt->m_pVehicle->m_pPilot && !Pilot_Riding(info->greetEnt, npc))
+		{
+			info->greetEnt = Pilot_PickVehicle();
+		}
+		else if (!Pilot_Riding(info->greetEnt, npc) && TIMER_Done(npc, "PilotReachVehicle"))
+		{
+			// MP: could not get to it
+			pilotSkipVeh[npc->s.number] = info->greetEnt->s.number + 1;
+			pilotSkipTime[npc->s.number] = level.time + PILOT_SKIP_TIME;
+			info->greetEnt = Pilot_PickVehicle();
+		}
+	}
+
+	// If We Have An Enemy, Try To Find A Vehicle Nearby
+	//---------------------------------------------------
+	else
+	{
+		info->greetEnt = Pilot_PickVehicle();
+	}
+
+	// If No Vehicle Available, Continue As Usual
+	//--------------------------------------------
+	if (!info->greetEnt)
+	{
+		return qfalse;
+	}
+
+	if (Pilot_Riding(info->greetEnt, npc))
+	{
+#endif
 		Pilot_Steer_Vehicle();
 	}
 	else
@@ -332,6 +623,7 @@ bool Pilot_MasterUpdate()
 	}
 
 	Pilot_Update_Enemy();
+#ifdef SP_GAME
 	return true;
 }
 
@@ -665,330 +957,7 @@ void Pilot_Steer_Vehicle()
 
 	NPC_UpdateAngles(qtrue, qtrue);
 }
-
-#else // MP game
-
-// SP's pilot AI (above) for the MP game, so the Missions' swoop riders (t2_trip) get on swoops and chase the players as
-// in SP (DH 2026-11-23). It follows the SP functions one by one; where MP differs:
-// - the rider of a vehicle is its m_pVehicle->m_pPilot (SP: vehicle->owner), and a pilot gets on by Board() (SP: NPC_Use)
-// - MP has no SP navigator regions (NAV::InSameRegion): a swoop counts as reachable when it is in the pilot's PVS, and a
-//   pilot who has not got to his swoop in PILOT_REACH_TIME gives that one up for PILOT_SKIP_TIME
-// - the way to the swoop uses NPC_steer.c (STEER_ / NAV_), and a clear straight line when the map has no waypoints
-// - MP's speeders have no strafe ram, so the flank run leaves that out; SP's BUTTON_VEH_SPEED (the bike takes the
-//   pilot's speed) is Pilot_MatchSpeed (SpeederNPC.c)
-// - the fly-by sounds for the player play for every player riding a speeder
-
-#include "game/NPC_steer.h"
-
-#define MAX_VEHICLES_REGISTERED 100
-
-#define ATTACK_FWD				0.95f
-#define ATTACK_SIDE				0.20f
-#define AIM_SIDE				0.60f
-#define FUTURE_PRED_DIST		20.0f
-#define FUTURE_SIDE_DIST		60.0f
-#define ATTACK_FLANK_SLOWING	1000.0f
-#define MIN_STAY_VIEWABLE_TIME	20000
-
-#define PILOT_REACH_TIME		10000	// MP: a pilot who cannot get to his swoop in this long...
-#define PILOT_SKIP_TIME			15000	// ...leaves that one alone for this long
-
-#define PILOT_SIDE_NONE		0	// SP ESide (Ravl/CVec.h)
-#define PILOT_SIDE_LEFT		1
-#define PILOT_SIDE_RIGHT	2
-
-static int mPilotViewTraceCount;
-static int mActivePilotCount;
-static gentity_t* mRegistered[MAX_VEHICLES_REGISTERED];
-static int mRegisteredCount;
-
-static int pilotFlankTime[MAX_GENTITIES]; // SP NPCInfo->lastAvoidSteerSideDebouncer
-static qboolean pilotMatchSpeed[MAX_GENTITIES]; // SP BUTTON_VEH_SPEED
-static int pilotSkipVeh[MAX_GENTITIES]; // the swoop a pilot gave up on (+1)...
-static int pilotSkipTime[MAX_GENTITIES]; // ...until then
-
-static qboolean Pilot_Riding(const gentity_t* veh, const gentity_t* pilot)
-{
-	return veh && veh->m_pVehicle && veh->m_pVehicle->m_pPilot == (bgEntity_t*)pilot ? qtrue : qfalse;
-}
-
-void Pilot_Reset(void)
-{
-	mPilotViewTraceCount = 0;
-	mActivePilotCount = 0;
-	mRegisteredCount = 0;
-	memset(pilotFlankTime, 0, sizeof pilotFlankTime);
-	memset(pilotMatchSpeed, 0, sizeof pilotMatchSpeed);
-	memset(pilotSkipVeh, 0, sizeof pilotSkipVeh);
-	memset(pilotSkipTime, 0, sizeof pilotSkipTime);
-}
-
-int Pilot_ActivePilotCount(void)
-{
-	return mActivePilotCount;
-}
-
-// SpeederNPC.c: an AI pilot sets his bike's speed himself this frame (SP BUTTON_VEH_SPEED)
-qboolean Pilot_MatchSpeed(const gentity_t* pilot)
-{
-	return pilot && pilot->s.number >= MAX_CLIENTS && pilot->s.number < MAX_GENTITIES && pilot->NPC && pilot->inuse
-		&& pilotMatchSpeed[pilot->s.number] ? qtrue : qfalse;
-}
-
-// SpeederNPC.c: an AI pilot points his bike where he looks, moving or not, as in SP (MP turns a bike by its speed)
-qboolean Pilot_AISteers(const bgEntity_t* pilot)
-{
-	const gentity_t* ent = (const gentity_t*)pilot;
-	return ent && ent->s.number >= MAX_CLIENTS && ent->inuse && ent->NPC && ent->NPC->scriptFlags & SCF_PILOT ? qtrue : qfalse;
-}
-
-static int Pilot_FlyBySound(const vehicleInfo_t* info)
-{
-	int soundFlyBy = info->soundFlyBy;
-	if (info->soundFlyBy2 && (!soundFlyBy || !Q_irand(0, 1)))
-	{
-		soundFlyBy = info->soundFlyBy2;
-	}
-	return soundFlyBy;
-}
-
-void Pilot_Update(void)
-{
-	mActivePilotCount = 0;
-	mRegisteredCount = 0;
-	for (int i = 0; i < ENTITYNUM_WORLD; i++)
-	{
-		gentity_t* ent = &g_entities[i];
-		if (!ent->inuse || !ent->client)
-		{
-			continue;
-		}
-		if (ent->NPC &&
-			ent->NPC->greetEnt &&
-			Pilot_Riding(ent->NPC->greetEnt, ent))
-		{
-			mActivePilotCount++;
-		}
-		if (ent->s.eType == ET_NPC &&
-			ent->m_pVehicle &&
-			ent->m_pVehicle->m_pVehicleInfo &&
-			!ent->m_pVehicle->m_pPilot &&
-			ent->health > 0 &&
-			ent->m_pVehicle->m_pVehicleInfo->type == VH_SPEEDER &&
-			mRegisteredCount < MAX_VEHICLES_REGISTERED)
-		{
-			mRegistered[mRegisteredCount++] = ent;
-		}
-	}
-
-	// fly-by sounds when a player races past a wall (SP: the player)
-	for (int i = 0; i < level.maxclients; i++)
-	{
-		gentity_t* player = &g_entities[i];
-		if (!player->inuse || !player->client || player->client->pers.connected != CON_CONNECTED
-			|| !player->client->ps.m_iVehicleNum || !TIMER_Done(player, "FlybySoundArchitectureDebounce"))
-		{
-			continue;
-		}
-		TIMER_Set(player, "FlybySoundArchitectureDebounce", 300);
-
-		const gentity_t* vehEnt = &g_entities[player->client->ps.m_iVehicleNum];
-		const Vehicle_t* p_veh = vehEnt->inuse ? vehEnt->m_pVehicle : NULL;
-
-		if (p_veh && p_veh->m_pVehicleInfo && vehEnt->client &&
-			(p_veh->m_pVehicleInfo->soundFlyBy || p_veh->m_pVehicleInfo->soundFlyBy2) &&
-			VectorLength(vehEnt->client->ps.velocity) > 500.0f)
-		{
-			vec3_t projectedPosition = { 0 };
-			vec3_t projectedDirection = { 0 };
-			vec3_t projectedRight = { 0 };
-			vec3_t anglesNoRoll = { 0 };
-			trace_t tr = { 0 };
-
-			VectorCopy(vehEnt->r.currentAngles, anglesNoRoll);
-			anglesNoRoll[2] = 0;
-			AngleVectors(anglesNoRoll, projectedDirection, projectedRight, NULL);
-
-			VectorMA(player->r.currentOrigin, 1.2f, vehEnt->client->ps.velocity, projectedPosition);
-			VectorMA(projectedPosition, Q_flrand(-200.0f, 200.0f), projectedRight, projectedPosition);
-
-			trap->Trace(&tr, player->r.currentOrigin, NULL, NULL, projectedPosition, player->s.number, MASK_SHOT,
-				qfalse, 0, 0);
-
-			if (tr.allsolid == qfalse &&
-				tr.startsolid == qfalse &&
-				tr.fraction < 0.99f &&
-				tr.plane.normal[2] < 0.5f &&
-				DotProduct(projectedDirection, tr.plane.normal) < -0.5f)
-			{
-				TIMER_Set(player, "FlybySoundArchitectureDebounce", Q_irand(1000, 2000));
-				const int soundFlyBy = Pilot_FlyBySound(p_veh->m_pVehicleInfo);
-				if (soundFlyBy)
-				{
-					G_SoundAtLoc(tr.endpos, CHAN_AUTO, soundFlyBy);
-				}
-			}
-		}
-	}
-}
-
-qboolean Pilot_AnyVehiclesRegistered(void)
-{
-	return mRegisteredCount ? qtrue : qfalse;
-}
-
-void Vehicle_Register(gentity_t* ent)
-{}
-
-void Vehicle_Remove(gentity_t* ent)
-{}
-
-// the closest free swoop the given entity can get to
-static gentity_t* Vehicle_Find(gentity_t* ent)
-{
-	gentity_t* closest = NULL;
-	float closestDist = 0;
-
-	for (int i = 0; i < mRegisteredCount; i++)
-	{
-		gentity_t* veh = mRegistered[i];
-		if (!veh->inuse || !veh->m_pVehicle || veh->m_pVehicle->m_pPilot || veh->m_pVehicle->m_iBoarding > 0)
-		{
-			continue;
-		}
-		if (pilotSkipVeh[ent->s.number] == veh->s.number + 1 && pilotSkipTime[ent->s.number] > level.time)
-		{
-			continue; // MP: one he could not get to
-		}
-		const float curDist = Distance(veh->r.currentOrigin, ent->r.currentOrigin);
-		if (curDist < 1000 && (!closest || curDist < closestDist))
-		{
-			if (trap->InPVS(ent->r.currentOrigin, veh->r.currentOrigin)) // MP: SP NAV::InSameRegion
-			{
-				closest = veh;
-				closestDist = curDist;
-			}
-		}
-	}
-
-	return closest;
-}
-
-// MP: a new swoop to go to gets PILOT_REACH_TIME
-static gentity_t* Pilot_PickVehicle(void)
-{
-	gentity_t* veh = Vehicle_Find(NPCS.NPC);
-	if (veh && veh != NPCS.NPCInfo->greetEnt)
-	{
-		TIMER_Set(NPCS.NPC, "PilotReachVehicle", PILOT_REACH_TIME);
-	}
-	return veh;
-}
-
-static void Pilot_Update_Enemy(void);
-static void Pilot_Steer_Vehicle(void);
-static void Pilot_Goto_Vehicle(void);
-
-// Master think function for Pilot NPCs: true if the character is either driving a vehicle or on his way to get onto one
-qboolean Pilot_MasterUpdate(void)
-{
-	gentity_t* npc = NPCS.NPC;
-	gNPC_t* info = NPCS.NPCInfo;
-
-	pilotMatchSpeed[npc->s.number] = qfalse;
-
-	if (!npc->enemy)
-	{
-		// If Still On A Vehicle, Jump Off
-		//---------------------------------
-		if (info->greetEnt)
-		{
-			NPCS.ucmd.upmove = 127;
-
-			if (info->greetEnt->m_pVehicle && level.time < info->confusionTime)
-			{
-				Vehicle_t* p_veh = info->greetEnt->m_pVehicle;
-				if (!(p_veh->m_ulFlags & VEH_OUTOFCONTROL))
-				{
-					gentity_t* parent = (gentity_t*)p_veh->m_pParentEntity;
-					const float CurSpeed = VectorLength(parent->client->ps.velocity);
-					p_veh->m_pVehicleInfo->StartDeathDelay(p_veh, 10000);
-					p_veh->m_ulFlags |= VEH_OUTOFCONTROL;
-					VectorScale(parent->client->ps.velocity, 1.25f, parent->pos3);
-					if (CurSpeed < p_veh->m_pVehicleInfo->speedMax)
-					{
-						VectorNormalize(parent->pos3);
-						if (fabsf(parent->pos3[2]) < 0.25f)
-						{
-							VectorScale(parent->pos3, p_veh->m_pVehicleInfo->speedMax * 1.25f, parent->pos3);
-						}
-						else
-						{
-							VectorScale(parent->client->ps.velocity, 1.25f, parent->pos3);
-						}
-					}
-				}
-			}
-
-			if (Pilot_Riding(info->greetEnt, npc))
-			{
-				return qtrue;
-			}
-			info->greetEnt = NULL;
-		}
-
-		// Otherwise Nothing To See Here
-		//-------------------------------
-		return qfalse;
-	}
-
-	// If We Already Have A Target Vehicle, Make Sure It Is Still Valid
-	//------------------------------------------------------------------
-	if (info->greetEnt)
-	{
-		if (!info->greetEnt->inuse ||
-			!info->greetEnt->m_pVehicle ||
-			!info->greetEnt->m_pVehicle->m_pVehicleInfo)
-		{
-			info->greetEnt = Pilot_PickVehicle();
-		}
-		else if (info->greetEnt->m_pVehicle->m_pPilot && !Pilot_Riding(info->greetEnt, npc))
-		{
-			info->greetEnt = Pilot_PickVehicle();
-		}
-		else if (!Pilot_Riding(info->greetEnt, npc) && TIMER_Done(npc, "PilotReachVehicle"))
-		{
-			// MP: could not get to it
-			pilotSkipVeh[npc->s.number] = info->greetEnt->s.number + 1;
-			pilotSkipTime[npc->s.number] = level.time + PILOT_SKIP_TIME;
-			info->greetEnt = Pilot_PickVehicle();
-		}
-	}
-
-	// If We Have An Enemy, Try To Find A Vehicle Nearby
-	//---------------------------------------------------
-	else
-	{
-		info->greetEnt = Pilot_PickVehicle();
-	}
-
-	// If No Vehicle Available, Continue As Usual
-	//--------------------------------------------
-	if (!info->greetEnt)
-	{
-		return qfalse;
-	}
-
-	if (Pilot_Riding(info->greetEnt, npc))
-	{
-		Pilot_Steer_Vehicle();
-	}
-	else
-	{
-		Pilot_Goto_Vehicle();
-	}
-
-	Pilot_Update_Enemy();
+#else
 	return qtrue;
 }
 
@@ -1316,5 +1285,4 @@ static void Pilot_Steer_Vehicle(void)
 
 	NPC_UpdateAngles(qtrue, qtrue);
 }
-
 #endif

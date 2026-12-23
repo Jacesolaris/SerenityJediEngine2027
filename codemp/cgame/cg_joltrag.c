@@ -90,6 +90,30 @@ int CG_JoltRagState(const centity_t* cent)
 	return p->currentState.generic1 == JRP_MARK_ON ? 1 : p->currentState.generic1 == JRP_MARK_WAIT ? 2 : 0;
 }
 
+// where the hips of a body set up by its pose entity are now (the camera at the player's own body, cg_view CG_BodyFocus).
+// qfalse: it is none
+qboolean CG_JoltRagHips(const centity_t* cent, vec3_t hips)
+{
+	const centity_t* p = NULL;
+	int k;
+	if (CG_JoltRagState(cent) != 1)
+	{
+		return qfalse;
+	}
+	p = &cg_entities[cg_jragPose[cent->currentState.number]];
+	VectorCopy(p->currentState.pos.trBase, hips);
+	if (p->interpolate && cg.nextSnap && p->nextState.number == p->currentState.number && p->nextState.eType == ET_INVISIBLE
+		&& p->nextState.generic1 == JRP_MARK_ON && p->nextState.otherEntityNum == cent->currentState.number)
+	{
+		const float f = cg.frameInterpolation < 0.0f ? 0.0f : cg.frameInterpolation > 1.0f ? 1.0f : cg.frameInterpolation;
+		for (k = 0; k < 3; k++)
+		{
+			hips[k] += (p->nextState.pos.trBase[k] - hips[k]) * f;
+		}
+	}
+	return qtrue;
+}
+
 static void CG_JoltRagSetBone(void* ghoul2, const char* bone, const float m[3][3], const int flags)
 {
 	sharedSetBoneIKStateParams_t params;

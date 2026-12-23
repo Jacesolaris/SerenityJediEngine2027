@@ -213,6 +213,9 @@ typedef struct
 #define MS_MAX_VARS		64
 static msVar_t ms_vars[MS_MAX_VARS];
 static int ms_numVars;
+static int ms_light = -1; // level.scriptPlayerLight, -1 = the state does not say
+static qboolean ms_gravitySet; // the state has a gravity of the map's own (level.missionGravity)
+static float ms_gravity;
 
 static void MS_LevelCheck(void)
 {
@@ -237,6 +240,8 @@ static void MS_LevelCheck(void)
 		ms_restored = qfalse;
 		ms_fileVersion = MS_VERSION;
 		ms_numVars = 0;
+		ms_light = -1;
+		ms_gravitySet = qfalse;
 		ms_numNpcs = 0;
 		ms_numNames = 0;
 		ms_numFix = 0;
@@ -526,6 +531,11 @@ static int MS_Write(const char* campaign)
 	ms_outLen = 0;
 	MS_Out(f, va("state %i\nmap %s\nversion %i\nents %i %u\ntime %i\n", id, mapname, MS_VERSION, ms_spawnCount,
 		ms_spawnHash, level.time - level.startTime));
+	MS_Out(f, va("light %i\n", level.scriptPlayerLight ? 1 : 0)); // (2026-12-22; an older build skips the line)
+	if (level.missionGravitySet)
+	{
+		MS_Out(f, va("gravity %.1f\n", level.missionGravity)); // (2026-12-23: target_gravity_change, doom_shields)
+	}
 
 	MS_Entities(byIndex);
 	for (int i = 1; i <= ms_spawnCount && i <= MS_MAX_SPAWN; i++)
@@ -639,8 +649,11 @@ static int MS_Write(const char* campaign)
 	MS_Out(f, "end\n");
 	trap->FS_Write(ms_out, ms_outLen, f);
 	trap->FS_Close(f);
-	Com_Printf("Missions: checkpoint state written (missions/%s.state: %i entities, %i gone, %i NPCs, %i variables)\n",
-		campaign, present, gone, npcs, vars);
+	if (developer.integer)
+	{
+		Com_Printf("Missions: checkpoint state written (missions/%s.state: %i entities, %i gone, %i NPCs, %i variables)\n",
+			campaign, present, gone, npcs, vars);
+	}
 	return id;
 }
 
@@ -662,6 +675,15 @@ qboolean G_MissionStateDefer(const vec3_t spot, const float yaw)
 		ms_pendingTime = level.startTime + MS_SETTLE_TIME + FRAMETIME; // (what the map's start was is known then)
 	}
 	return qtrue;
+}
+
+// g_target.c: the checkpoint waiting now is not taken before that many ms have passed
+void G_MissionStateWait(const int msec)
+{
+	if (ms_pending && ms_pendingTime < level.time + msec)
+	{
+		ms_pendingTime = level.time + msec;
+	}
 }
 
 // g_ICARUScb.c G_MissionRespawnThink: a script has put the lead somewhere else while a checkpoint is still waiting
@@ -727,6 +749,7 @@ static const char* MS_Read(const char* campaign, const int id)
 	memset(ms_rec, 0, sizeof ms_rec);
 	memset(ms_npcsOf, 0, sizeof ms_npcsOf);
 	ms_numVars = 0;
+	ms_light = -1;
 	ms_numNpcs = 0;
 	ms_numNames = 0;
 	trap->Cvar_VariableStringBuffer("mapname", mapname, sizeof mapname);
@@ -748,6 +771,15 @@ static const char* MS_Read(const char* campaign, const int id)
 			{
 				return "state of another map";
 			}
+		}
+		else if (!Q_stricmp(token, "light"))
+		{
+			ms_light = MS_Int(&p);
+		}
+		else if (!Q_stricmp(token, "gravity"))
+		{
+			ms_gravity = MS_Float(&p);
+			ms_gravitySet = qtrue;
 		}
 		else if (!Q_stricmp(token, "version"))
 		{
@@ -1201,6 +1233,15 @@ static void MS_ApplyVars(void)
 	{
 		G_MissionVarSet(ms_vars[i].name, ms_vars[i].data);
 	}
+	if (ms_light >= 0)
+	{
+		level.scriptPlayerLight = ms_light ? qtrue : qfalse;
+	}
+	if (ms_gravitySet)
+	{
+		level.missionGravitySet = qtrue;
+		level.missionGravity = ms_gravity;
+	}
 }
 
 // targetnames / targets a script gave
@@ -1513,8 +1554,11 @@ static void MS_Recreate(void)
 		}
 		ms_freeAfter[i] = 0;
 	}
-	Com_Printf("Missions: checkpoint state: %i NPCs back%s, %i spent spawners gone, %i spawns of the map's start left "
-		"out\n", back, notBack ? va(" (%i not: no spawner)", notBack) : "", freed, ms_blocked);
+	if (developer.integer)
+	{
+		Com_Printf("Missions: checkpoint state: %i NPCs back%s, %i spent spawners gone, %i spawns of the map's start left "
+			"out\n", back, notBack ? va(" (%i not: no spawner)", notBack) : "", freed, ms_blocked);
+	}
 }
 
 // an NPC back, once it has begun (NPC_Begin): its state of then. Only once, right after its NPC_Begin: what scripts do
@@ -1544,6 +1588,10 @@ static void MS_FixNPC(gentity_t* ent, const msNpc_t* n)
 	}
 	ent->flags = (ent->flags & ~MS_NPC_FLAGS) | (n->fl & MS_NPC_FLAGS);
 	ent->NPC->scriptFlags = n->scf;
+	if (n->scf & SCF_MORELIGHT)
+	{// (what the client sees of it)
+		ent->client->ps.eFlags |= EF_MORELIGHT;
+	}
 	if (ent->client->NPC_class != CLASS_VEHICLE && MS_BehaviorKept(n->bs) && MS_BehaviorKept(n->dbs)
 		&& (MS_BehaviorKept(ent->NPC->behaviorState) || MS_CinematicByFlag(ent, n->hp)))
 	{
@@ -1582,7 +1630,10 @@ static void MS_FixNPCs(void)
 	}
 	if (!ms_numFix)
 	{
-		Com_Printf("Missions: checkpoint state: %i NPCs back have their state of then\n", ms_fixed);
+		if (developer.integer)
+		{
+			Com_Printf("Missions: checkpoint state: %i NPCs back have their state of then\n", ms_fixed);
+		}
 		ms_fixed = 0;
 	}
 }
@@ -1631,9 +1682,12 @@ void G_MissionStateRestore(const char* campaign, const int id)
 	MS_Apply(qfalse, &gone, &changed);
 	ms_restoring = qtrue;
 	ms_recreateDue = qtrue;
-	Com_Printf("Missions: checkpoint state restored (missions/%s.state, version %i): %i entities gone, %i set, "
-		"%i variables, %i NPCs to come back (%s)\n", campaign, ms_fileVersion, gone, changed, ms_numVars, ms_numNpcs,
-		MS_TallyText());
+	if (developer.integer)
+	{
+		Com_Printf("Missions: checkpoint state restored (missions/%s.state, version %i): %i entities gone, %i set, "
+			"%i variables, %i NPCs to come back (%s)\n", campaign, ms_fileVersion, gone, changed, ms_numVars, ms_numNpcs,
+			MS_TallyText());
+	}
 }
 
 // every frame (G_RunFrame)
@@ -1664,7 +1718,10 @@ void G_MissionStateThink(void)
 			int gone = 0, changed = 0;
 			ms_restoring = qfalse;
 			MS_Apply(qtrue, &gone, &changed);
-			Com_Printf("Missions: checkpoint state settled: %i entities set again (%s)\n", changed, MS_TallyText());
+			if (developer.integer)
+			{
+				Com_Printf("Missions: checkpoint state settled: %i entities set again (%s)\n", changed, MS_TallyText());
+			}
 		}
 		MS_Entities(byIndex);
 		for (int i = 1; i <= ms_spawnCount && i <= MS_MAX_SPAWN; i++)

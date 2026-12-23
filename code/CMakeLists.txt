@@ -46,13 +46,21 @@ if(BuildSPEngine OR BuildJK2SPEngine)
 		set(SPEngineLibraries "winmm")
 	endif(WIN32)
 	# Defines
-	set(SPEngineDefines ${SharedDefines} "_JK2EXE") # it's called JK2EXE but it really just means Singleplayer Exe
+	set(SPEngineDefines ${SharedDefines} "_JK2EXE" "SP_GAME") # it's called JK2EXE but it really just means Singleplayer Exe
 
 	set(SPEngineIncludeDirectories
 		${SPEngineIncludeDirectories}
 		${SharedDir}
 		${SPDir}
-		"${GSLIncludeDirectory}")
+		"${GSLIncludeDirectory}"
+	"${SharedDir}/game"
+	"${SharedDir}/cgame"
+	"${SharedDir}/ui"
+	"${SharedDir}/client"
+	"${SharedDir}/qcommon"
+	"${SharedDir}/icarus"
+	"${SharedDir}/rd-common"
+	)
 
 	#    Dependencies
 	# OpenAL (is optionally included for Windows)
@@ -114,32 +122,32 @@ if(BuildSPEngine OR BuildJK2SPEngine)
 	# Client files
 	set(SPEngineClientFiles
 		"${SharedDir}/client/keys.h"
-		"${SPDir}/client/keycodes.h"
+		"${SharedDir}/client/keycodes.h"
 
-		"${SPDir}/client/cl_cgame.cpp"
-		"${SPDir}/client/cl_cin.cpp"
-		"${SPDir}/client/cl_console.cpp"
-		"${SPDir}/client/cl_input.cpp"
-		"${SPDir}/client/cl_keys.cpp"
-		"${SPDir}/client/cl_main.cpp"
-		"${SPDir}/client/cl_avi.cpp"
-		"${SPDir}/client/cl_mp3.cpp"
-		"${SPDir}/client/cl_parse.cpp"
-		"${SPDir}/client/cl_scrn.cpp"
-		"${SPDir}/client/cl_ui.cpp"
-		"${SPDir}/client/cl_mp3.h"
-		"${SPDir}/client/client.h"
+		"${SharedDir}/client/cl_cgame.cpp"
+		"${SharedDir}/client/cl_cin.cpp"
+		"${SharedDir}/client/cl_console.cpp"
+		"${SharedDir}/client/cl_input.cpp"
+		"${SharedDir}/client/cl_keys.cpp"
+		"${SharedDir}/client/cl_main.cpp"
+		"${SharedDir}/client/cl_avi.cpp"
+		"${SharedDir}/client/cl_mp3.cpp"
+		"${SharedDir}/client/cl_parse.cpp"
+		"${SharedDir}/client/cl_scrn.cpp"
+		"${SharedDir}/client/cl_ui.cpp"
+		"${SharedDir}/client/cl_mp3.h"
+		"${SharedDir}/client/client.h"
 		"${SPDir}/client/client_ui.h"
 
-		"${SPDir}/client/snd_ambient.cpp"
-		"${SPDir}/client/snd_dma.cpp"
-		"${SPDir}/client/snd_mem.cpp"
-		"${SPDir}/client/snd_mix.cpp"
-		"${SPDir}/client/snd_music.cpp"
-		"${SPDir}/client/snd_ambient.h"
-		"${SPDir}/client/snd_local.h"
+		"${SharedDir}/client/snd_ambient.cpp"
+		"${SharedDir}/client/snd_dma.cpp"
+		"${SharedDir}/client/snd_mem.cpp"
+		"${SharedDir}/client/snd_mix.cpp"
+		"${SharedDir}/client/snd_music.cpp"
+		"${SharedDir}/client/snd_ambient.h"
+		"${SharedDir}/client/snd_local.h"
 		"${SharedDir}/client/snd_music.h"
-		"${SPDir}/client/snd_public.h"
+		"${SharedDir}/client/snd_public.h"
 
 		"${SPDir}/client/vmachine.cpp"
 		"${SPDir}/client/vmachine.h"
@@ -150,44 +158,44 @@ if(BuildSPEngine OR BuildJK2SPEngine)
 
 	# qcommon files
 	set(SPEngineCommonFiles
-		"${SPDir}/qcommon/cm_load.cpp"
-		"${SPDir}/qcommon/cm_patch.cpp"
+		"${SharedDir}/qcommon/cm_load.cpp"
+		"${SharedDir}/qcommon/cm_patch.cpp"
 		"${SharedDir}/qcommon/cm_polylib.cpp"
-		"${SPDir}/qcommon/cm_test.cpp"
-		"${SPDir}/qcommon/cm_trace.cpp"
-		"${SPDir}/qcommon/cm_local.h"
+		"${SharedDir}/qcommon/cm_test.cpp"
+		"${SharedDir}/qcommon/cm_trace.cpp"
+		"${SharedDir}/qcommon/cm_local.h"
 		"${SharedDir}/qcommon/cm_patch.h"
 		"${SharedDir}/qcommon/cm_polylib.h"
-		"${SPDir}/qcommon/cm_public.h"
+		"${SharedDir}/qcommon/cm_public.h"
 
-		"${SPDir}/qcommon/cmd.cpp"
-		"${SPDir}/qcommon/common.cpp"
-		"${SPDir}/qcommon/cvar.cpp"
+		"${SharedDir}/qcommon/cmd.cpp"
+		"${SharedDir}/qcommon/common.cpp"
+		"${SharedDir}/qcommon/cvar.cpp"
 
-		"${SPDir}/qcommon/files.cpp"
+		"${SharedDir}/qcommon/files.cpp"
 
 		"${SharedDir}/qcommon/md4.cpp"
-		"${SPDir}/qcommon/msg.cpp"
-		"${SPDir}/qcommon/net_chan.cpp"
+		"${SharedDir}/qcommon/msg.cpp"
+		"${SharedDir}/qcommon/net_chan.cpp"
 
-		"${SPDir}/qcommon/q_shared.cpp"
-		"${SPDir}/qcommon/q_shared.h"
+		"${SharedDir}/qcommon/q_shared.c"
+		"${SharedDir}/qcommon/q_shared.h"
 
 		"${SharedDir}/qcommon/sstring.h"
-		"${SPDir}/qcommon/stringed_ingame.cpp"
+		"${SharedDir}/qcommon/stringed_ingame.cpp"
 		"${SharedDir}/qcommon/stringed_interface.cpp"
 		"${SharedDir}/qcommon/stringed_ingame.h"
 		"${SharedDir}/qcommon/stringed_interface.h"
 
 		"${SPDir}/qcommon/strip.cpp"
 		"${SharedDir}/qcommon/persistence.cpp"
-		"${SPDir}/qcommon/tags.h"
-		"${SPDir}/qcommon/z_memman_pc.cpp"
-		"${SPDir}/qcommon/qfiles.h"
-		"${SPDir}/qcommon/qcommon.h"
+		"${SharedDir}/qcommon/tags.h"
+		"${SharedDir}/qcommon/z_memman_pc.cpp"
+		"${SharedDir}/qcommon/qfiles.h"
+		"${SharedDir}/qcommon/qcommon.h"
 		"${SPDir}/qcommon/stv_version.h"
 		"${SharedDir}/qcommon/timing.h"
-		"${SPDir}/qcommon/MiniHeap.h"
+		"${SharedDir}/qcommon/MiniHeap.h"
 
 		"${SPDir}/qcommon/ojk_i_saved_game.h"
 		"${SPDir}/qcommon/ojk_saved_game.h"
@@ -214,16 +222,16 @@ if(BuildSPEngine OR BuildJK2SPEngine)
 	# Server files
 	set(SPEngineServerFiles
 		"${SPDir}/server/exe_headers.cpp"
-		"${SPDir}/server/sv_ccmds.cpp"
-		"${SPDir}/server/sv_client.cpp"
-		"${SPDir}/server/sv_game.cpp"
-		"${SPDir}/server/sv_init.cpp"
-		"${SPDir}/server/sv_main.cpp"
+		"${SharedDir}/server/sv_ccmds.cpp"
+		"${SharedDir}/server/sv_client.cpp"
+		"${SharedDir}/server/sv_game.cpp"
+		"${SharedDir}/server/sv_init.cpp"
+		"${SharedDir}/server/sv_main.cpp"
 		"${SPDir}/server/sv_savegame.cpp"
-		"${SPDir}/server/sv_snapshot.cpp"
-		"${SPDir}/server/sv_world.cpp"
+		"${SharedDir}/server/sv_snapshot.cpp"
+		"${SharedDir}/server/sv_world.cpp"
 		"${SPDir}/server/exe_headers.h"
-		"${SPDir}/server/server.h"
+		"${SharedDir}/server/server.h"
 		)
 	source_group("server" FILES ${SPEngineServerFiles})
 	set(SPEngineFiles ${SPEngineFiles} ${SPEngineServerFiles})
@@ -231,26 +239,26 @@ if(BuildSPEngine OR BuildJK2SPEngine)
 
 	# Game files
 	set(SPEngineGameFiles
-		"${SPDir}/game/genericparser2.cpp"
+		"${SharedDir}/game/genericparser2.cpp"
 		"${SPDir}/game/channels.h"
-		"${SPDir}/game/anims.h"
-		"${SPDir}/game/b_public.h"
-		"${SPDir}/game/bg_public.h"
+		"${SharedDir}/game/anims.h"
+		"${SharedDir}/game/b_public.h"
+		"${SharedDir}/game/bg_public.h"
 		"${SPDir}/game/bset.h"
 		"${SPDir}/game/bstate.h"
 		"${SPDir}/game/common_headers.h"
 		"${SPDir}/game/g_functions.h"
 		"${SPDir}/game/g_items.h"
-		"${SPDir}/game/g_local.h"
-		"${SPDir}/game/g_nav.h"
-		"${SPDir}/game/g_public.h"
+		"${SharedDir}/game/g_local.h"
+		"${SharedDir}/game/g_nav.h"
+		"${SharedDir}/game/g_public.h"
 		"${SPDir}/game/g_shared.h"
-		"${SPDir}/game/genericparser2.h"
+		"${SharedDir}/game/genericparser2.h"
 		"${SPDir}/game/statindex.h"
-		"${SPDir}/game/teams.h"
+		"${SharedDir}/game/teams.h"
 		"${SPDir}/game/weapons.h"
 		"${SharedDir}/game/surfaceflags.h"
-		"${SPDir}/game/ghoul2_shared.h"
+		"${SharedDir}/game/ghoul2_shared.h"
 		)
 	source_group("game" FILES ${SPEngineGameFiles})
 	set(SPEngineFiles ${SPEngineFiles} ${SPEngineGameFiles})
@@ -293,30 +301,30 @@ if(BuildSPEngine OR BuildJK2SPEngine)
 	set(SPEngineFiles ${SPEngineFiles} ${SPEngineMP3Files})
 
 	set(SPEngineRendererFiles
-		"${SPDir}/rd-common/mdx_format.h"
-		"${SPDir}/rd-common/tr_public.h"
-		"${SPDir}/rd-common/tr_types.h"
+		"${SharedDir}/rd-common/mdx_format.h"
+		"${SharedDir}/rd-common/tr_public.h"
+		"${SharedDir}/rd-common/tr_types.h"
 		)
 	source_group("renderer" FILES ${SPEngineRendererFiles})
 	set(SPEngineFiles ${SPEngineFiles} ${SPEngineRendererFiles})
 
 	# UI files
 	set(SPEngineUIFiles
-		"${SPDir}/ui/ui_atoms.cpp"
-		"${SPDir}/ui/ui_pazaak.cpp"
+		"${SharedDir}/ui/ui_atoms.c"
+		"${SharedDir}/ui/ui_pazaak.c"
 		"${SharedDir}/ui/ui_pazaak.h"
-		"${SPDir}/ui/pazaak_core.cpp"
-		"${SPDir}/ui/pazaak_core.h"
+		"${SharedDir}/ui/pazaak_core.c"
+		"${SharedDir}/ui/pazaak_core.h"
 		"${SPDir}/ui/ui_connect.cpp"
-		"${SPDir}/ui/ui_main.cpp"
-		"${SPDir}/ui/ui_saber.cpp"
-		"${SPDir}/ui/ui_shared.cpp"
-		"${SPDir}/ui/ui_syscalls.cpp"
+		"${SharedDir}/ui/ui_main.c"
+		"${SharedDir}/ui/ui_saber.c"
+		"${SharedDir}/ui/ui_shared.c"
+		"${SharedDir}/ui/ui_syscalls.c"
 		"${SPDir}/ui/gameinfo.h"
-		"${SPDir}/ui/menudef.h"
-		"${SPDir}/ui/ui_local.h"
-		"${SPDir}/ui/ui_public.h"
-		"${SPDir}/ui/ui_shared.h"
+		"${SharedDir}/ui/menudef.h"
+		"${SharedDir}/ui/ui_local.h"
+		"${SharedDir}/ui/ui_public.h"
+		"${SharedDir}/ui/ui_shared.h"
 		)
 	source_group("ui" FILES ${SPEngineUIFiles})
 	set(SPEngineFiles ${SPEngineFiles} ${SPEngineUIFiles})
@@ -324,8 +332,8 @@ if(BuildSPEngine OR BuildJK2SPEngine)
 
 	# Ghoul2 files
 	set(SPEngineGhoul2Files
-		"${SPDir}/ghoul2/G2.h"
-		"${SPDir}/ghoul2/ghoul2_gore.h"
+		"${SharedDir}/ghoul2/G2.h"
+		"${SharedDir}/ghoul2/ghoul2_gore.h"
 		)
 	source_group("ghoul2" FILES ${SPEngineGhoul2Files})
 	set(SPEngineFiles ${SPEngineFiles} ${SPEngineGhoul2Files})
@@ -333,7 +341,7 @@ if(BuildSPEngine OR BuildJK2SPEngine)
 
 	# Server files
 	set(SPEngineCGameFiles
-		"${SPDir}/cgame/cg_public.h"
+		"${SharedDir}/cgame/cg_public.h"
 		"${SharedDir}/cgame/animtable.h"
 		)
 	source_group("cgame" FILES ${SPEngineCGameFiles})
@@ -456,3 +464,15 @@ if(BuildSPEngine OR BuildJK2SPEngine)
 	endif(BuildJK2SPEngine)
 
 endif(BuildSPEngine OR BuildJK2SPEngine)
+
+# files of shared/ that SP and MP both build: C in MP, C++ here
+set_source_files_properties(
+	"${SharedDir}/qcommon/q_shared.c"
+	"${SharedDir}/ui/pazaak_core.c"
+	"${SharedDir}/ui/ui_atoms.c"
+	"${SharedDir}/ui/ui_main.c"
+	"${SharedDir}/ui/ui_pazaak.c"
+	"${SharedDir}/ui/ui_saber.c"
+	"${SharedDir}/ui/ui_shared.c"
+	"${SharedDir}/ui/ui_syscalls.c"
+	PROPERTIES LANGUAGE CXX)

@@ -419,7 +419,8 @@ void NPC_Probe_Pain(SHR_PAIN_PARAMS)
 
 		if (trace.fraction == 1.0f || pain_mod == MOD_DEMP2) // demp2 always does this
 		{
-#ifdef SP_GAME // MP has no clientInfo.headModel
+
+#ifdef SP_GAME
 			if (self->client->clientInfo.headModel != 0)
 			{
 				vec3_t origin = { 0 };
@@ -451,7 +452,7 @@ void NPC_Probe_Pain(SHR_PAIN_PARAMS)
 #ifdef SP_GAME
 			self->s.powerups |= 1 << PW_SHOCKED;
 			self->client->ps.powerups[PW_SHOCKED] = level.time + 3000;
-#else // MP shows the shock through electrifyTime
+#else
 			self->client->ps.electrifyTime = level.time + 3000;
 #endif
 

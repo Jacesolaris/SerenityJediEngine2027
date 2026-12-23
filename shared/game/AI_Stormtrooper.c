@@ -22,35 +22,20 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 #include "game/g_npcshared.h"
 
-#ifndef SP_GAME // file-level declarations of the MP versions below
-
-#endif
-
-#ifndef SP_GAME // file-level declarations of the MP versions below
-
-#endif
-
-#ifndef SP_GAME // file-level declarations of the MP versions below
-extern void G_Knockdown(gentity_t* self, gentity_t* attacker, const vec3_t push_dir, float strength, const qboolean breakSaberLock);
-extern qboolean G_ExpandPointToBBox(vec3_t point, const vec3_t mins, const vec3_t maxs, int ignore, int clipmask);
-static qboolean st_in_camera = qfalse;
-void NPC_BSST_Patrol(void);
-#endif
-
-#ifndef SP_GAME // MP-only helpers used by the MP versions below
-
-#endif
-
-#ifndef SP_GAME // file-level declarations of the MP versions below
-extern qboolean in_camera;
-#endif
-#ifdef SP_GAME // the SP file's own includes
+#ifdef SP_GAME
 #include "game/b_local.h"
 #include "game/g_nav.h"
 #include "game/anims.h"
 #include "game/g_navigator.h"
 #include "cgame/cg_local.h"
 #include "game/g_functions.h"
+#else
+extern void G_Knockdown(gentity_t* self, gentity_t* attacker, const vec3_t push_dir, float strength, const qboolean breakSaberLock);
+extern qboolean G_ExpandPointToBBox(vec3_t point, const vec3_t mins, const vec3_t maxs, int ignore, int clipmask);
+extern qboolean in_camera;
+void NPC_BSST_Patrol(void);
+
+extern qboolean in_camera;
 #endif
 
 extern void G_AddVoiceEvent(const gentity_t* self, int event, int speak_debounce_time);
@@ -72,20 +57,18 @@ extern qboolean InFront(vec3_t spot, vec3_t from, vec3_t from_angles, float thre
 extern qboolean PM_InKnockDown(const playerState_t* ps);
 extern void NPC_AngerSound(void);
 extern qboolean WP_AbsorbKick(gentity_t* hitEnt, gentity_t* pusher, vec3_t push_dir);
-#ifdef SP_GAME // MP: vmCvar_t of the same name
-#ifdef SP_GAME // MP: vmCvar_t / qboolean of the same name
+
+#ifdef SP_GAME
 extern cvar_t* g_allowgunnerbash;
-#endif
-#endif
-#ifdef SP_GAME // MP: vmCvar_t / qboolean of the same name
+
 extern cvar_t* g_DebugSaberCombat; // used by the saber-combat debug prints below, was never declared here
 #endif
+
 extern void npc_check_speak(gentity_t* speaker_npc);
 extern qboolean G_TuskenAttackAnimDamage(gentity_t* self);
-#ifdef SP_GAME // MP: vmCvar_t of the same name
-#ifdef SP_GAME // MP: vmCvar_t / qboolean of the same name
+
+#ifdef SP_GAME
 extern cvar_t* d_asynchronousGroupAI;
-#endif
 #endif
 
 #define MAX_VIEW_DIST 1024
@@ -118,6 +101,7 @@ qboolean NPC_CheckPlayerTeamStealth(void);
 static int ST_AuditCvar(const int which)
 {
 	static const char* names[3] = { "g_npcReactionDelay", "g_npcLastKnownSearch", "g_npcDangerAvoid" };
+
 #ifdef SP_GAME
 	static cvar_t* cv[3] = { NULL, NULL, NULL };
 	if (!cv[which])
@@ -139,6 +123,7 @@ static int ST_AuditCvar(const int which)
 	}
 	return cv[which].integer;
 #endif
+
 }
 
 static void ST_SetAttackDelayKeep(gentity_t* ent, const int ms)
@@ -193,7 +178,6 @@ void NPC_Saboteur_Precache(void)
 	G_SoundIndex("sound/chars/shadowtrooper/decloak.wav");
 }
 
-#ifdef SP_GAME
 void Saboteur_Decloak(gentity_t* self, const int uncloak_time)
 {
 	if (self && self->client)
@@ -202,31 +186,18 @@ void Saboteur_Decloak(gentity_t* self, const int uncloak_time)
 		{
 			//Uncloak
 			self->client->ps.powerups[PW_CLOAKED] = 0;
+#ifdef SP_GAME
 			self->client->ps.powerups[PW_UNCLOAKING] = level.time + 2000;
 			SHR_SoundOnEnt(self, CHAN_ITEM, "sound/chars/shadowtrooper/decloak.wav");
-			TIMER_Set(self, "nocloak", uncloak_time);
-			NPC_SetAnim(self, SETANIM_TORSO, BOTH_FORCE_DRAIN_RELEASE, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-		}
-	}
-}
-#else // MP keeps its own version of this function
-void Saboteur_Decloak(gentity_t* self, const int uncloak_time)
-{
-	if (self && self->client)
-	{
-		if (self->client->ps.powerups[PW_CLOAKED] && TIMER_Done(self, "decloakwait"))
-		{
-			//Uncloak
-			self->client->ps.powerups[PW_CLOAKED] = 0;
+#else
 			G_SoundOnEnt(self, CHAN_ITEM, "sound/chars/shadowtrooper/decloak.wav");
+#endif
 			TIMER_Set(self, "nocloak", uncloak_time);
 			NPC_SetAnim(self, SETANIM_TORSO, BOTH_FORCE_DRAIN_RELEASE, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 		}
 	}
 }
-#endif
 
-#ifdef SP_GAME
 void Saboteur_Cloak(gentity_t* self)
 {
 	if (self && self->client && self->NPC)
@@ -247,41 +218,17 @@ void Saboteur_Cloak(gentity_t* self)
 			{
 				//cloak
 				self->client->ps.powerups[PW_CLOAKED] = Q3_INFINITE;
+#ifdef SP_GAME
 				self->client->ps.powerups[PW_UNCLOAKING] = level.time + 2000;
 				SHR_SoundOnEnt(self, CHAN_ITEM, "sound/chars/shadowtrooper/cloak.wav");
-				NPC_SetAnim(self, SETANIM_TORSO, BOTH_FORCE_PROTECT_FAST, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-			}
-		}
-	}
-}
-#else // MP keeps its own version of this function
-void Saboteur_Cloak(gentity_t* self)
-{
-	if (self && self->client && self->NPC)
-	{
-		if (st_in_camera) // Cinematic
-		{
-			Saboteur_Decloak(self, 2000);
-		}
-		if (TIMER_Done(self, "nocloak"))
-		{
-			//not sitting around waiting to cloak again
-			if (!(self->NPC->aiFlags & NPCAI_SHIELDS))
-			{
-				//not allowed to cloak, actually
-				Saboteur_Decloak(self, 2000);
-			}
-			else if (!self->client->ps.powerups[PW_CLOAKED])
-			{
-				//cloak
-				self->client->ps.powerups[PW_CLOAKED] = Q3_INFINITE;
+#else
 				G_SoundOnEnt(self, CHAN_ITEM, "sound/chars/shadowtrooper/cloak.wav");
+#endif
 				NPC_SetAnim(self, SETANIM_TORSO, BOTH_FORCE_PROTECT_FAST, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 			}
 		}
 	}
 }
-#endif
 
 //Local state enums
 enum
@@ -291,61 +238,21 @@ enum
 	LSTATE_INVESTIGATE,
 };
 
-#ifdef SP_GAME
 void ST_AggressionAdjust(const gentity_t* self, const int change)
 {
 	int upper_threshold = 0, lower_threshold = 0;
 
 	self->NPC->stats.aggression += change;
 
+#ifdef SP_GAME
 	//FIXME: base this on initial NPC stats
 	if (self->client->playerTeam == TEAM_PLAYER)
 	{
-		//good guys are less aggressive
-		upper_threshold = 10;
-		lower_threshold = 5;
-	}
-	else
-	{
-		//bad guys are more aggressive
-		if (self->client->NPC_class == CLASS_IMPERIAL ||
-			self->client->NPC_class == CLASS_RODIAN ||
-			self->client->NPC_class == CLASS_TRANDOSHAN ||
-			self->client->NPC_class == CLASS_TUSKEN ||
-			self->client->NPC_class == CLASS_WEEQUAY ||
-			self->client->NPC_class == CLASS_STORMTROOPER ||
-			self->client->NPC_class == CLASS_CLONETROOPER ||
-			self->client->NPC_class == CLASS_STORMCOMMANDO)
-		{
-			upper_threshold = 20;
-			lower_threshold = 10;
-		}
-		else
-		{
-			upper_threshold = 15;
-			lower_threshold = 5;
-		}
-	}
-
-	if (self->NPC->stats.aggression > upper_threshold)
-	{
-		self->NPC->stats.aggression = upper_threshold;
-	}
-	else if (self->NPC->stats.aggression < lower_threshold)
-	{
-		self->NPC->stats.aggression = lower_threshold;
-	}
-}
-#else // MP keeps its own version of this function
-void ST_AggressionAdjust(const gentity_t* self, const int change)
-{
-	int upper_threshold = 0, lower_threshold = 0;
-
-	self->NPC->stats.aggression += change;
-
+#else
 	//FIXME: base this on initial NPCS.NPC stats
 	if (self->client->playerTeam == NPCTEAM_PLAYER)
 	{
+#endif
 		//good guys are less aggressive
 		upper_threshold = 10;
 		lower_threshold = 5;
@@ -381,7 +288,6 @@ void ST_AggressionAdjust(const gentity_t* self, const int change)
 		self->NPC->stats.aggression = lower_threshold;
 	}
 }
-#endif
 
 void ST_ClearTimers(const gentity_t* ent)
 {
@@ -613,8 +519,9 @@ static int squad_reorderAt[MAX_GENTITIES]; // per target: the new commander give
 const float SQUAD_WOUNDED_DIST = 768.0f;
 static bool squad_woundedSaid[MAX_GENTITIES]; // the wounded NPC already called for cover
 
+#ifdef SP_GAME
 // Minimum time between two orders on the same target, so new waves don't repeat it every few seconds
-#ifdef SP_GAME // SP only: the MP game has no version of this
+
 static int Squad_CommandCooldown(void)
 {
 	int secs = g_squadCommandCooldown ? SHR_CVAR(g_squadCommandCooldown).integer : 60;
@@ -629,6 +536,8 @@ static int Squad_CommandCooldown(void)
 	return secs * 1000;
 }
 #endif
+
+// Minimum time between two orders on the same target, so new waves don't repeat it every few seconds
 
 extern void G_UcmdMoveForDir(const gentity_t* self, usercmd_t* cmd, vec3_t dir);
 extern qboolean NPC_MoveDirClear(int forwardmove, int rightmove, qboolean reset);
@@ -655,7 +564,7 @@ static void Squad_Reset(void)
 	memset(squad_woundedSaid, 0, sizeof squad_woundedSaid);
 }
 
-#ifdef SP_GAME // SP only: the MP game has no version of this
+#ifdef SP_GAME
 static int Squad_MaxAdvancers(void)
 {
 	int max_adv = g_squadAdvancers ? SHR_CVAR(g_squadAdvancers).integer : 2;
@@ -669,10 +578,9 @@ static int Squad_MaxAdvancers(void)
 	}
 	return max_adv;
 }
-#endif
 
 // Called from NPC_BSST_Default for gunners that have an enemy
-#ifdef SP_GAME // SP only: the MP game has no version of this
+
 static void Squad_Stamp(const gentity_t* self)
 {
 	if (!g_squadTactics || !SHR_CVAR(g_squadTactics).integer || !self || !self->client || !self->enemy)
@@ -699,6 +607,8 @@ static void Squad_Stamp(const gentity_t* self)
 }
 #endif
 
+// Called from NPC_BSST_Default for gunners that have an enemy
+
 static bool Squad_IsMember(const gentity_t* ent, const int now)
 {
 	return ent->inuse && ent->NPC && ent->client && ent->health > 0
@@ -706,7 +616,7 @@ static bool Squad_IsMember(const gentity_t* ent, const int now)
 		&& squad_lastThink[ent->s.number] > 0 && squad_lastThink[ent->s.number] >= now - 500;
 }
 
-#ifdef SP_GAME // MP: vmCvar_t / qboolean of the same name
+#ifdef SP_GAME
 extern bool in_camera;
 #endif
 
@@ -735,8 +645,9 @@ static int Squad_AckAnim(const gentity_t* ent, gentity_t* target)
 	return SHR_HasAnimation(ent, anim) ? anim : -1;
 }
 
+#ifdef SP_GAME
 // Plays a hand signal on the torso (legs keep moving) and holds fire while it lasts
-#ifdef SP_GAME // SP only: the MP game has no version of this
+
 static void Squad_PlaySignal(gentity_t* ent, const int anim)
 {
 	if (anim < 0 || !ent->client || ent->client->ps.pm_type >= PM_DEAD
@@ -759,10 +670,9 @@ static void Squad_PlaySignal(gentity_t* ent, const int anim)
 		gi.Printf("SQUADSIG %d ent=%d anim=%d len=%d\n", level.time, ent->s.number, anim, len);
 	}
 }
-#endif
 
 // The commander gives the attack order on target t; his squadmates answer shortly after
-#ifdef SP_GAME // SP only: the MP game has no version of this
+
 static void Squad_IssueCommand(gentity_t* commander, const int t, const int now, const int num)
 {
 	gentity_t* target = &g_entities[t];
@@ -819,11 +729,10 @@ static void Squad_IssueCommand(gentity_t* commander, const int t, const int now,
 			(int)(commander->NPC->rank), cmd_anim, acks);
 	}
 }
-#endif
 
 // The commander of the squad on target t was killed: everyone falls back for a moment, one of them calls
 // "take cover", and the next-highest rank gives a new order when the fallback ends
-#ifdef SP_GAME // SP only: the MP game has no version of this
+
 static void Squad_CommanderDown(const int t, const int now, const int num)
 {
 	squad_fallbackUntil[t] = now + Q_irand(2500, 3500);
@@ -861,10 +770,9 @@ static void Squad_CommanderDown(const int t, const int now, const int num)
 			caller ? caller->s.number : -1);
 	}
 }
-#endif
 
 // qtrue while the squad on self's target falls back after its commander was killed
-#ifdef SP_GAME // SP only: the MP game has no version of this
+
 static qboolean Squad_FallingBack(const gentity_t* self)
 {
 	if (!g_squadTactics || !SHR_CVAR(g_squadTactics).integer || !self || !self->NPC || !self->enemy)
@@ -878,10 +786,9 @@ static qboolean Squad_FallingBack(const gentity_t* self)
 	}
 	return squad_fallbackUntil[self->enemy->s.number] > level.time ? qtrue : qfalse;
 }
-#endif
 
 // qtrue while self (an enemy NPC taking part in squad tactics) is at or below g_squadWoundedHealth percent health
-#ifdef SP_GAME // SP only: the MP game has no version of this
+
 static qboolean Squad_Wounded(const gentity_t* self)
 {
 	if (!g_squadTactics || !SHR_CVAR(g_squadTactics).integer || !self || !self->NPC || !self->client || !self->enemy
@@ -905,10 +812,9 @@ static qboolean Squad_Wounded(const gentity_t* self)
 	}
 	return self->health * 100 <= SHR_MAXHEALTH(self) * pct ? qtrue : qfalse;
 }
-#endif
 
 // How far self backs off from its target right now (0 = it doesn't): squad fallback or badly hurt
-#ifdef SP_GAME // SP only: the MP game has no version of this
+
 static float Squad_FallBackDist(const gentity_t* self)
 {
 	if (Squad_Wounded(self) == qtrue)
@@ -917,10 +823,9 @@ static float Squad_FallBackDist(const gentity_t* self)
 	}
 	return Squad_FallingBack(self) == qtrue ? SQUAD_FALLBACK_DIST : 0.0f;
 }
-#endif
 
 // Once per frame: count gunners and advancers per target, release dead/expired slots, fill free ones
-#ifdef SP_GAME // SP only: the MP game has no version of this
+
 static void Squad_Update(void)
 {
 	const int now = level.time;
@@ -1147,10 +1052,9 @@ static void Squad_Update(void)
 		}
 	}
 }
-#endif
 
 // qtrue = fight as before (push in when the AI wants to); qfalse = hold position
-#ifdef SP_GAME // SP only: the MP game has no version of this
+
 static qboolean Squad_MayAdvance(const gentity_t* self)
 {
 	if (!g_squadTactics || !SHR_CVAR(g_squadTactics).integer || !self || !self->NPC || !self->client || !self->enemy)
@@ -1175,10 +1079,9 @@ static qboolean Squad_MayAdvance(const gentity_t* self)
 	}
 	return squad_advanceUntil[n] > level.time && squad_advanceTarget[n] == t ? qtrue : qfalse;
 }
-#endif
 
 // Holders step away from a squadmate standing right next to them (uses the NPC/ucmd globals)
-#ifdef SP_GAME // SP only: the MP game has no version of this
+
 static void Squad_KeepApart(void)
 {
 	const int n = NPCS.NPC->s.number;
@@ -1281,10 +1184,11 @@ static void Squad_FallBackMove(void)
 	}
 }
 
+#ifdef SP_GAME
 // Suppressing fire: qtrue when self (a holder) should fire a burst at aim_at although it has no clear shot.
 // Only while a squadmate is advancing on the same target, only at the spot where self last saw the target and
 // only while the target is still near that spot (so nobody tracks him through walls), never with explosives.
-#ifdef SP_GAME // SP only: the MP game has no version of this
+
 static qboolean Squad_ShouldSuppress(const gentity_t* self, vec3_t aim_at)
 {
 	if (!g_squadTactics || !SHR_CVAR(g_squadTactics).integer || !self || !self->NPC || !self->client || !self->enemy
@@ -1361,6 +1265,10 @@ static qboolean Squad_ShouldSuppress(const gentity_t* self, vec3_t aim_at)
 }
 #endif
 
+// Suppressing fire: qtrue when self (a holder) should fire a burst at aim_at although it has no clear shot.
+// Only while a squadmate is advancing on the same target, only at the spot where self last saw the target and
+// only while the target is still near that spot (so nobody tracks him through walls), never with explosives.
+
 void ST_MarkToCover(const gentity_t* self)
 {
 	if (!self || !self->NPC)
@@ -1400,30 +1308,21 @@ NPC_ST_Pain
 void NPC_ST_Pain(SHR_PAIN_PARAMS)
 {
 	gentity_t* attacker = SHR_PAIN_ATTACKER;
-	self->NPC->localState = LSTATE_UNDERFIRE;
-
-	TIMER_Set(self, "duck", -1);
-	TIMER_Set(self, "hideTime", -1);
-	TIMER_Set(self, "stand", 2000);
-
-	NPC_Pain(self, inflictor, attacker, SHR_PAIN_POINT, damage, SHR_PAIN_MOD, SHR_PAIN_HITLOC);
-
-	if (!damage && self->health > 0)
-	{
-		//FIXME: better way to know I was pushed
-		G_AddVoiceEvent(self, Q_irand(EV_PUSHED1, EV_PUSHED3), 2000);
-	}
-}
-#else // MP keeps its own version of this function
+#else
 void NPC_ST_Pain(gentity_t* self, gentity_t* attacker, const int damage)
 {
+#endif
 	self->NPC->localState = LSTATE_UNDERFIRE;
 
 	TIMER_Set(self, "duck", -1);
 	TIMER_Set(self, "hideTime", -1);
 	TIMER_Set(self, "stand", 2000);
 
+#ifdef SP_GAME
+	NPC_Pain(self, inflictor, attacker, SHR_PAIN_POINT, damage, SHR_PAIN_MOD, SHR_PAIN_HITLOC);
+#else
 	NPC_Pain(self, attacker, damage);
+#endif
 
 	if (!damage && self->health > 0)
 	{
@@ -1431,7 +1330,6 @@ void NPC_ST_Pain(gentity_t* self, gentity_t* attacker, const int damage)
 		G_AddVoiceEvent(self, Q_irand(EV_PUSHED1, EV_PUSHED3), 2000);
 	}
 }
-#endif
 
 /*
 -------------------------
@@ -1496,8 +1394,6 @@ ST_Move
 -------------------------
 */
 void ST_TransferMoveGoal(const gentity_t* self, const gentity_t* other);
-#ifdef SP_GAME // C++ reference parameter
-#endif
 
 static qboolean ST_Move(void)
 {
@@ -1589,10 +1485,13 @@ NPC_ST_Sleep
 -------------------------
 */
 
-#ifdef SP_GAME
 void NPC_BSST_Sleep(void)
 {
+#ifdef SP_GAME
 	const int alert_event = NPC_CheckAlertEvents(qfalse, qtrue); //only check sounds since we're alseep!
+#else
+	const int alert_event = NPC_CheckAlertEvents(qfalse, qtrue, -1, qfalse, AEL_MINOR);
+#endif
 
 	//There is an event we heard
 	if (alert_event >= 0)
@@ -1600,33 +1499,16 @@ void NPC_BSST_Sleep(void)
 		//See if it was enough to wake us up
 		if (level.alertEvents[alert_event].level == AEL_DISCOVERED && NPCS.NPCInfo->scriptFlags & SCF_LOOK_FOR_ENEMIES)
 		{
+#ifdef SP_GAME
 			if (SHR_PLAYER0.health > 0)
 			{
 				G_SetEnemy(NPCS.NPC, &SHR_PLAYER0);
-				return;
-			}
-		}
-
-		//Otherwise just stir a bit
-		NPC_ST_SleepShuffle();
-	}
-}
-#else // MP keeps its own version of this function
-void NPC_BSST_Sleep(void)
-{
-	const int alert_event = NPC_CheckAlertEvents(qfalse, qtrue, -1, qfalse, AEL_MINOR);
-	//only check sounds since we're alseep!
-
-	//There is an event we heard
-	if (alert_event >= 0)
-	{
-		//See if it was enough to wake us up
-		if (level.alertEvents[alert_event].level == AEL_DISCOVERED && NPCS.NPCInfo->scriptFlags & SCF_LOOK_FOR_ENEMIES)
-		{
+#else
 			gentity_t* closestPlayer = FindClosestPlayer(NPCS.NPC->client->ps.origin, NPCS.NPC->client->enemyTeam);
 			if (closestPlayer)
 			{
 				G_SetEnemy(NPCS.NPC, closestPlayer);
+#endif
 				return;
 			}
 		}
@@ -1635,7 +1517,6 @@ void NPC_BSST_Sleep(void)
 		NPC_ST_SleepShuffle();
 	}
 }
-#endif
 
 // -----------------------------------------------------------------------------
 // NPC_CheckEnemyStealth_Smart
@@ -1645,7 +1526,7 @@ void NPC_BSST_Sleep(void)
 //  - Reduced detection if target is crouching *behind* the NPC,
 //    but only when farther than a minimum distance.
 // -----------------------------------------------------------------------------
-#ifdef SP_GAME
+
 static qboolean NPC_CheckEnemyStealth_Smart(gentity_t* target)
 {
 	// Any closer than this and we definitely notice (base distance).
@@ -1670,6 +1551,7 @@ static qboolean NPC_CheckEnemyStealth_Smart(gentity_t* target)
 	}
 
 	// If target has saber in hand and activated, we wake up even sooner.
+#ifdef SP_GAME
 	if (target->client->ps.weapon == WP_SABER &&
 		SHR_SaberActive(&target->client->ps) &&
 		target->client->ps.saberInFlight == qfalse)
@@ -1686,6 +1568,24 @@ static qboolean NPC_CheckEnemyStealth_Smart(gentity_t* target)
 		target_dist_sq < (min_dist * min_dist) &&
 		(NPC_SeesThroughWalls(NPCS.NPC) || NPC_ClearLOS(target))) // not through a wall (DH 2026-10-24)
 	{
+#else
+	if (target->client->ps.weapon == WP_SABER &&
+		(!target->client->ps.saberHolstered) &&
+		target->client->ps.saberInFlight == qfalse)
+	{
+		min_dist = 100.0f;
+	}
+
+	// Distance squared from NPCS.NPC to target.
+	float target_dist_sq = DistanceSquared(target->r.currentOrigin, NPCS.NPC->r.currentOrigin);
+
+	// If the target is this close, then wake up regardless (if we're looking).
+	if ((target->client->ps.pm_flags & PMF_DUCKED) == 0 &&
+		(NPCS.NPCInfo->scriptFlags & SCF_LOOK_FOR_ENEMIES) &&
+		target_dist_sq < (min_dist * min_dist) &&
+		(NPC_SeesThroughWalls(NPCS.NPC) || NPC_ClearLOS4(target))) // not through a wall (DH 2026-10-24)
+	{
+#endif
 		G_SetEnemy(NPCS.NPC, target);
 		NPCS.NPCInfo->enemyLastSeenTime = level.time;
 		ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
@@ -1719,11 +1619,19 @@ static qboolean NPC_CheckEnemyStealth_Smart(gentity_t* target)
 	qboolean clear_los = qfalse;
 	if (target->client->ps.leanofs != 0)
 	{
+#ifdef SP_GAME
 		clear_los = (NPC_ClearLOS(target->client->renderInfo.eyePoint) == qtrue) ? qtrue : qfalse;
 	}
 	else
 	{
 		clear_los = (NPC_ClearLOS(target) == qtrue) ? qtrue : qfalse;
+#else
+		clear_los = (NPC_ClearLOS5(target->client->renderInfo.eyePoint) == qtrue) ? qtrue : qfalse;
+	}
+	else
+	{
+		clear_los = (NPC_ClearLOS4(target) == qtrue) ? qtrue : qfalse;
+#endif
 	}
 
 	// Basic "hearing" radius for loud actions.
@@ -1734,11 +1642,19 @@ static qboolean NPC_CheckEnemyStealth_Smart(gentity_t* target)
 	const float target_speed = VectorLength(target->client->ps.velocity);
 	const qboolean target_moving_fast = (target_speed > 120.0f) ? qtrue : qfalse;
 
+#ifdef SP_GAME
 	const qboolean saber_loud =
 		(target->client->ps.weapon == WP_SABER &&
 			SHR_SaberActive(&target->client->ps) &&
 			target->client->ps.saberInFlight == qfalse)
 		? qtrue : qfalse;
+#else
+	const qboolean saber_loud =
+		(target->client->ps.weapon == WP_SABER &&
+			(!target->client->ps.saberHolstered) &&
+			target->client->ps.saberInFlight == qfalse)
+		? qtrue : qfalse;
+#endif
 
 	const qboolean blaster_firing =
 		(target->client->ps.weapon != WP_SABER &&
@@ -1773,10 +1689,17 @@ static qboolean NPC_CheckEnemyStealth_Smart(gentity_t* target)
 		}
 
 		vec3_t targ_org = {
+#ifdef SP_GAME
 			target->SHR_currentOrigin[0],
 			target->SHR_currentOrigin[1],
 			target->SHR_currentOrigin[2] + target->SHR_maxs[2] - 4.0f
 		};
+#else
+			target->r.currentOrigin[0],
+			target->r.currentOrigin[1],
+			target->r.currentOrigin[2] + target->r.maxs[2] - 4.0f
+		};
+#endif
 
 		float h_angle_perc = NPC_GetHFOVPercentage(
 			targ_org,
@@ -1795,17 +1718,30 @@ static qboolean NPC_CheckEnemyStealth_Smart(gentity_t* target)
 		h_angle_perc *= (h_angle_perc * h_angle_perc);
 
 		// Actual distance.
+#ifdef SP_GAME
 		const float target_dist = Distance(target->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin);
 
 		const int target_crouching = (target->client->usercmd.upmove < 0) ? 1 : 0;
+#else
+		const float target_dist = Distance(target->r.currentOrigin, NPCS.NPC->r.currentOrigin);
+
+		const int target_crouching = (target->client->pers.cmd.upmove < 0) ? 1 : 0;
+#endif
 		const float dist_rating = target_dist / max_view_dist;
 		float speed_rating = target_speed / MAX_VIEW_SPEED;
 
+#ifdef SP_GAME
 		const float turning_rating =
 			AngleDelta(target->client->ps.viewangles[PITCH], target->lastAngles[PITCH]) / 180.0f +
 			AngleDelta(target->client->ps.viewangles[YAW], target->lastAngles[YAW]) / 180.0f;
 
 		const float light_level = target->lightLevel / MAX_LIGHT_INTENSITY;
+#else
+		const float turning_rating =
+			5.0f;
+
+		const float light_level = 255 / MAX_LIGHT_INTENSITY;
+#endif
 		const float fov_perc = 1.0f - (h_angle_perc + vAngle_perc) * 0.5f;
 
 		float vis_rating = 0.0f;
@@ -1850,10 +1786,10 @@ static qboolean NPC_CheckEnemyStealth_Smart(gentity_t* target)
 		float target_rating = dist_influence + fov_influence + light_influence;
 
 		// Environment visibility modifiers (water/fog).
-		const int contents = gi.pointcontents(targ_org, target->s.number);
+		const int contents = SHR_PointContents(targ_org, target->s.number);
 		if ((contents & CONTENTS_WATER) != 0)
 		{
-			const int myContents = gi.pointcontents(NPCS.NPC->client->renderInfo.eyePoint, NPCS.NPC->s.number);
+			const int myContents = SHR_PointContents(NPCS.NPC->client->renderInfo.eyePoint, NPCS.NPC->s.number);
 			if ((myContents & CONTENTS_WATER) == 0)
 			{
 				if (NPCS.NPC->client->NPC_class == CLASS_SWAMPTROOPER)
@@ -1903,7 +1839,11 @@ static qboolean NPC_CheckEnemyStealth_Smart(gentity_t* target)
 				float npc_yaw = NPCS.NPC->client->ps.viewangles[YAW];
 
 				vec3_t dir = { 0 };
+#ifdef SP_GAME
 				VectorSubtract(target->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, dir);
+#else
+				VectorSubtract(target->r.currentOrigin, NPCS.NPC->r.currentOrigin, dir);
+#endif
 				float yaw_to_target = vectoyaw(dir);
 
 				float yaw_diff = AngleDelta(npc_yaw, yaw_to_target);
@@ -1984,345 +1924,6 @@ static qboolean NPC_CheckEnemyStealth_Smart(gentity_t* target)
 
 	return qfalse;
 }
-#else // MP keeps its own version of this function
-static qboolean NPC_CheckEnemyStealth_Smart(gentity_t* target)
-{
-	// Any closer than this and we definitely notice (base distance).
-	float min_dist = 80.0f;
-
-	// Already have an enemy from some other logic.
-	if (NPCS.NPC->enemy != NULL)
-	{
-		return qtrue;
-	}
-
-	// Ignore notarget.
-	if ((target->flags & FL_NOTARGET) != 0)
-	{
-		return qfalse;
-	}
-
-	// Dead targets are not valid enemies.
-	if (target->health <= 0)
-	{
-		return qfalse;
-	}
-
-	// If target has saber in hand and activated, we wake up even sooner.
-	if (target->client->ps.weapon == WP_SABER &&
-		(!target->client->ps.saberHolstered) &&
-		target->client->ps.saberInFlight == qfalse)
-	{
-		min_dist = 100.0f;
-	}
-
-	// Distance squared from NPCS.NPC to target.
-	float target_dist_sq = DistanceSquared(target->r.currentOrigin, NPCS.NPC->r.currentOrigin);
-
-	// If the target is this close, then wake up regardless (if we're looking).
-	if ((target->client->ps.pm_flags & PMF_DUCKED) == 0 &&
-		(NPCS.NPCInfo->scriptFlags & SCF_LOOK_FOR_ENEMIES) &&
-		target_dist_sq < (min_dist * min_dist) &&
-		(NPC_SeesThroughWalls(NPCS.NPC) || NPC_ClearLOS4(target))) // not through a wall (DH 2026-10-24)
-	{
-		G_SetEnemy(NPCS.NPC, target);
-		NPCS.NPCInfo->enemyLastSeenTime = level.time;
-		ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
-		return qtrue;
-	}
-
-	// Base maximum view distance from NPCS.NPC stats.
-	float max_view_dist = NPCS.NPCInfo->stats.visrange;
-
-	// Out of possible visual range.
-	if (target_dist_sq > (max_view_dist * max_view_dist))
-	{
-		return qfalse;
-	}
-
-	// Slightly increase FOV to make NPCs more aware.
-	const float hfov = NPCS.NPCInfo->stats.hfov * 1.25f;
-	const float vfov = NPCS.NPCInfo->stats.vfov * 1.25f;
-
-	// Clamp FOV to reasonable limits.
-	const float clamped_hfov = (hfov > 180.0f) ? 180.0f : hfov;
-	const float clamped_vfov = (vfov > 180.0f) ? 180.0f : vfov;
-
-	// Check FOV first.
-	if (InFOV(target, NPCS.NPC, clamped_hfov, clamped_vfov) == qfalse)
-	{
-		// Might still detect via sound later.
-	}
-
-	// Clear line of sight check (eyePoint vs origin depending on lean).
-	qboolean clear_los = qfalse;
-	if (target->client->ps.leanofs != 0)
-	{
-		clear_los = (NPC_ClearLOS5(target->client->renderInfo.eyePoint) == qtrue) ? qtrue : qfalse;
-	}
-	else
-	{
-		clear_los = (NPC_ClearLOS4(target) == qtrue) ? qtrue : qfalse;
-	}
-
-	// Basic "hearing" radius for loud actions.
-	const float hear_radius = 512.0f;
-	const float hear_radius_sq = hear_radius * hear_radius;
-
-	// Assess loud actions: footsteps, saber, blaster fire.
-	const float target_speed = VectorLength(target->client->ps.velocity);
-	const qboolean target_moving_fast = (target_speed > 120.0f) ? qtrue : qfalse;
-
-	const qboolean saber_loud =
-		(target->client->ps.weapon == WP_SABER &&
-			(!target->client->ps.saberHolstered) &&
-			target->client->ps.saberInFlight == qfalse)
-		? qtrue : qfalse;
-
-	const qboolean blaster_firing =
-		(target->client->ps.weapon != WP_SABER &&
-			target->client->ps.weaponstate == WEAPON_FIRING)
-		? qtrue : qfalse;
-
-	const qboolean loud_action =
-		(target_moving_fast == qtrue || saber_loud == qtrue || blaster_firing == qtrue)
-		? qtrue : qfalse;
-
-	// If target is loud and within hearing radius, detect even without good FOV.
-	if (loud_action == qtrue &&
-		target_dist_sq < hear_radius_sq &&
-		clear_los == qtrue &&
-		(NPCS.NPCInfo->scriptFlags & SCF_LOOK_FOR_ENEMIES))
-	{
-		G_SetEnemy(NPCS.NPC, target);
-		NPCS.NPCInfo->enemyLastSeenTime = level.time;
-		ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(300, 1500));
-		return qtrue;
-	}
-
-	// Now proceed with full visual/stealth evaluation.
-	if (clear_los == qtrue)
-	{
-		// AT-STs basically can't miss.
-		if (target->client->NPC_class == CLASS_ATST)
-		{
-			G_SetEnemy(NPCS.NPC, target);
-			ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
-			return qtrue;
-		}
-
-		vec3_t targ_org = {
-			target->r.currentOrigin[0],
-			target->r.currentOrigin[1],
-			target->r.currentOrigin[2] + target->r.maxs[2] - 4.0f
-		};
-
-		float h_angle_perc = NPC_GetHFOVPercentage(
-			targ_org,
-			NPCS.NPC->client->renderInfo.eyePoint,
-			NPCS.NPC->client->renderInfo.eyeAngles,
-			clamped_hfov);
-
-		float vAngle_perc = NPC_GetVFOVPercentage(
-			targ_org,
-			NPCS.NPC->client->renderInfo.eyePoint,
-			NPCS.NPC->client->renderInfo.eyeAngles,
-			clamped_vfov);
-
-		// Scale vertically and horizontally.
-		vAngle_perc *= vAngle_perc;
-		h_angle_perc *= (h_angle_perc * h_angle_perc);
-
-		// Actual distance.
-		const float target_dist = Distance(target->r.currentOrigin, NPCS.NPC->r.currentOrigin);
-
-		const int target_crouching = (target->client->pers.cmd.upmove < 0) ? 1 : 0;
-		const float dist_rating = target_dist / max_view_dist;
-		float speed_rating = target_speed / MAX_VIEW_SPEED;
-
-		const float turning_rating =
-			5.0f;
-
-		const float light_level = 255 / MAX_LIGHT_INTENSITY;
-		const float fov_perc = 1.0f - (h_angle_perc + vAngle_perc) * 0.5f;
-
-		float vis_rating = 0.0f;
-
-		// Too dark.
-		if (light_level < MIN_LIGHT_THRESHOLD)
-		{
-			return qfalse;
-		}
-
-		// Too close? Always see them.
-		if (dist_rating < DISTANCE_THRESHOLD)
-		{
-			G_SetEnemy(NPCS.NPC, target);
-			NPCS.NPCInfo->enemyLastSeenTime = level.time;
-			ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
-			return qtrue;
-		}
-
-		// Out of range.
-		if (dist_rating > 1.0f)
-		{
-			return qfalse;
-		}
-
-		// Cap speed checks.
-		if (speed_rating > 1.0f)
-		{
-			speed_rating = 1.0f;
-		}
-
-		// Distance influence.
-		const float dist_influence = DISTANCE_SCALE * (1.0f - dist_rating);
-
-		// FOV influence.
-		const float fov_influence = FOV_SCALE * (1.0f - fov_perc);
-
-		// Light influence.
-		const float light_influence = (light_level - 0.5f) * LIGHT_SCALE;
-
-		// Base rating.
-		float target_rating = dist_influence + fov_influence + light_influence;
-
-		// Environment visibility modifiers (water/fog).
-		const int contents = trap->PointContents(targ_org, target->s.number);
-		if ((contents & CONTENTS_WATER) != 0)
-		{
-			const int myContents = trap->PointContents(NPCS.NPC->client->renderInfo.eyePoint, NPCS.NPC->s.number);
-			if ((myContents & CONTENTS_WATER) == 0)
-			{
-				if (NPCS.NPC->client->NPC_class == CLASS_SWAMPTROOPER)
-				{
-					vis_rating = 0.10f;
-				}
-				else
-				{
-					vis_rating = 0.35f;
-				}
-			}
-			else
-			{
-				if (NPCS.NPC->client->NPC_class != CLASS_SWAMPTROOPER)
-				{
-					vis_rating = 0.15f;
-				}
-			}
-		}
-		else if ((contents & CONTENTS_FOG) != 0)
-		{
-			vis_rating = 0.15f;
-		}
-
-		// Apply visibility penalty.
-		target_rating *= (1.0f - vis_rating);
-
-		// Motion draws the eye quickly.
-		target_rating += speed_rating * SPEED_SCALE;
-		target_rating += turning_rating * TURNING_SCALE;
-
-		// ---------------------------------------------------------------------
-		// NEW STEALTH LOGIC (your request)
-		// Reduce detection if crouching AND behind NPCS.NPC AND farther than threshold.
-		// ---------------------------------------------------------------------
-		if (target_crouching != 0)
-		{
-			// Base crouch penalty.
-			target_rating *= 0.9f;
-
-			// Distance threshold for crouch-behind stealth.
-			const float behind_crouch_distance = 96.0f;
-
-			if (target_dist > behind_crouch_distance)
-			{
-				// Compute yaw difference.
-				float npc_yaw = NPCS.NPC->client->ps.viewangles[YAW];
-
-				vec3_t dir = { 0 };
-				VectorSubtract(target->r.currentOrigin, NPCS.NPC->r.currentOrigin, dir);
-				float yaw_to_target = vectoyaw(dir);
-
-				float yaw_diff = AngleDelta(npc_yaw, yaw_to_target);
-
-				// If target is behind NPCS.NPC (>90 degrees off center).
-				if (fabsf(yaw_diff) > 90.0f)
-				{
-					target_rating *= 0.85f; // 15% harder to detect.
-				}
-
-				// Deep behind (>135 degrees).
-				if (fabsf(yaw_diff) > 135.0f)
-				{
-					target_rating *= 0.80f; // 20% harder to detect.
-				}
-			}
-		}
-
-		// Swamptroopers see better.
-		float realize = 0.0f;
-		float cautious = 0.0f;
-		if (NPCS.NPC->client->NPC_class == CLASS_SWAMPTROOPER)
-		{
-			realize = (float)CAUTIOUS_THRESHOLD;
-			cautious = (float)CAUTIOUS_THRESHOLD * 0.75f;
-		}
-		else
-		{
-			realize = (float)REALIZE_THRESHOLD;
-			cautious = (float)CAUTIOUS_THRESHOLD * 0.75f;
-		}
-
-		// Immediate realization.
-		if (target_rating > realize && (NPCS.NPCInfo->scriptFlags & SCF_LOOK_FOR_ENEMIES))
-		{
-			G_SetEnemy(NPCS.NPC, target);
-			NPCS.NPCInfo->enemyLastSeenTime = level.time;
-			ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
-			return qtrue;
-		}
-
-		// Cautious / suspicious state.
-		if (target_rating > cautious && (NPCS.NPCInfo->scriptFlags & SCF_IGNORE_ALERTS) == 0)
-		{
-			if (TIMER_Done(NPCS.NPC, "enemyLastVisible"))
-			{
-				const int look_time = Q_irand(4500, 8500);
-				TIMER_Set(NPCS.NPC, "enemyLastVisible", look_time);
-				ST_Speech(NPCS.NPC, SPEECH_SIGHT, 0);
-				NPC_TempLookTarget(NPCS.NPC, target->s.number, look_time, look_time);
-			}
-			else if (TIMER_Get(NPCS.NPC, "enemyLastVisible") <= level.time + 500 &&
-				(NPCS.NPCInfo->scriptFlags & SCF_LOOK_FOR_ENEMIES))
-			{
-				if (NPCS.NPCInfo->rank < RANK_LT && Q_irand(0, 2) == 0)
-				{
-					const int interrogateTime = Q_irand(2000, 4000);
-					ST_Speech(NPCS.NPC, SPEECH_SUSPICIOUS, 0);
-					TIMER_Set(NPCS.NPC, "interrogating", interrogateTime);
-					G_SetEnemy(NPCS.NPC, target);
-					NPCS.NPCInfo->enemyLastSeenTime = level.time;
-					ST_SetAttackDelayKeep(NPCS.NPC, interrogateTime);
-					TIMER_Set(NPCS.NPC, "stand", interrogateTime);
-				}
-				else
-				{
-					G_SetEnemy(NPCS.NPC, target);
-					NPCS.NPCInfo->enemyLastSeenTime = level.time;
-					ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
-					TIMER_Set(NPCS.NPC, "stand", Q_irand(500, 2500));
-				}
-				return qtrue;
-			}
-
-			return qfalse;
-		}
-	}
-
-	return qfalse;
-}
-#endif
 
 // -----------------------------------------------------------------------------
 // NPC_CheckEnemyStealth
@@ -2330,7 +1931,7 @@ static qboolean NPC_CheckEnemyStealth_Smart(gentity_t* target)
 // based on distance, FOV, LOS, light level, movement, and environment.
 // NOTE: This version is a cleaned, modernized rewrite with identical behaviour.
 // -----------------------------------------------------------------------------
-#ifdef SP_GAME
+
 static qboolean NPC_CheckEnemyStealth(gentity_t* target)
 {
 	// Any closer than 40 and we definitely notice.
@@ -2355,6 +1956,7 @@ static qboolean NPC_CheckEnemyStealth(gentity_t* target)
 	}
 
 	// If target has saber in hand and activated, we wake up even sooner even if not facing him.
+#ifdef SP_GAME
 	if (target->client->ps.weapon == WP_SABER &&
 		SHR_SaberActive(&target->client->ps) &&
 		target->client->ps.saberInFlight == qfalse)
@@ -2371,6 +1973,24 @@ static qboolean NPC_CheckEnemyStealth(gentity_t* target)
 		(target_dist < (min_dist * min_dist)) && // closer than min_dist
 		(NPC_SeesThroughWalls(NPCS.NPC) || NPC_ClearLOS(target))) // not through a wall (DH 2026-10-24)
 	{
+#else
+	if (target->client->ps.weapon == WP_SABER &&
+		(!target->client->ps.saberHolstered) &&
+		target->client->ps.saberInFlight == qfalse)
+	{
+		min_dist = 100.0f;
+	}
+
+	// Distance squared from NPCS.NPC to target.
+	float target_dist = DistanceSquared(target->r.currentOrigin, NPCS.NPC->r.currentOrigin);
+
+	// If the target is this close, then wake up regardless.
+	if (((target->client->ps.pm_flags & PMF_DUCKED) == 0) && // not ducking
+		((NPCS.NPCInfo->scriptFlags & SCF_LOOK_FOR_ENEMIES) != 0) && // looking for enemies
+		(target_dist < (min_dist * min_dist)) && // closer than min_dist
+		(NPC_SeesThroughWalls(NPCS.NPC) || NPC_ClearLOS4(target))) // not through a wall (DH 2026-10-24)
+	{
+#endif
 		G_SetEnemy(NPCS.NPC, target);
 		NPCS.NPCInfo->enemyLastSeenTime = level.time;
 		ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
@@ -2393,9 +2013,15 @@ static qboolean NPC_CheckEnemyStealth(gentity_t* target)
 	}
 
 	// Clear line of sight: use eyePoint if leaning, otherwise origin.
+#ifdef SP_GAME
 	const qboolean clear_los = (target->client->ps.leanofs != 0)
 		? (NPC_ClearLOS(target->client->renderInfo.eyePoint) == qtrue ? qtrue : qfalse)
 		: (NPC_ClearLOS(target) == qtrue ? qtrue : qfalse);
+#else
+	const qboolean clear_los = (target->client->ps.leanofs != 0)
+		? (NPC_ClearLOS5(target->client->renderInfo.eyePoint) == qtrue ? qtrue : qfalse)
+		: (NPC_ClearLOS4(target) == qtrue ? qtrue : qfalse);
+#endif
 
 	// Now check for clear line of vision.
 	if (clear_los == qtrue)
@@ -2410,10 +2036,17 @@ static qboolean NPC_CheckEnemyStealth(gentity_t* target)
 
 		// Target upper origin (near head).
 		vec3_t targ_org = {
+#ifdef SP_GAME
 			target->SHR_currentOrigin[0],
 			target->SHR_currentOrigin[1],
 			target->SHR_currentOrigin[2] + target->SHR_maxs[2] - 4.0f
 		};
+#else
+			target->r.currentOrigin[0],
+			target->r.currentOrigin[1],
+			target->r.currentOrigin[2] + target->r.maxs[2] - 4.0f
+		};
+#endif
 
 		// Horizontal and vertical FOV percentages.
 		float h_angle_perc = NPC_GetHFOVPercentage(
@@ -2433,292 +2066,33 @@ static qboolean NPC_CheckEnemyStealth(gentity_t* target)
 		h_angle_perc *= (h_angle_perc * h_angle_perc);
 
 		// Assess the player's current status.
+#ifdef SP_GAME
 		target_dist = Distance(target->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin);
+#else
+		target_dist = Distance(target->r.currentOrigin, NPCS.NPC->r.currentOrigin);
+#endif
 
 		const float target_speed = VectorLength(target->client->ps.velocity);
+#ifdef SP_GAME
 		const int target_crouching = (target->client->usercmd.upmove < 0) ? 1 : 0;
+#else
+		const int target_crouching = (target->client->pers.cmd.upmove < 0) ? 1 : 0;
+#endif
 		const float dist_rating = target_dist / max_view_dist;
 		float speed_rating = target_speed / MAX_VIEW_SPEED;
 
+#ifdef SP_GAME
 		const float turning_rating =
 			AngleDelta(target->client->ps.viewangles[PITCH], target->lastAngles[PITCH]) / 180.0f +
 			AngleDelta(target->client->ps.viewangles[YAW], target->lastAngles[YAW]) / 180.0f;
 
 		const float light_level = target->lightLevel / MAX_LIGHT_INTENSITY;
-		const float fov_perc = 1.0f - (h_angle_perc + vAngle_perc) * 0.5f; // average FOV factor.
-
-		float vis_rating = 0.0f;
-
-		// Too dark.
-		if (light_level < MIN_LIGHT_THRESHOLD)
-		{
-			return qfalse;
-		}
-
-		// Too close? Always see them.
-		if (dist_rating < DISTANCE_THRESHOLD)
-		{
-			G_SetEnemy(NPCS.NPC, target);
-			ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
-			return qtrue;
-		}
-
-		// Out of range.
-		if (dist_rating > 1.0f)
-		{
-			return qfalse;
-		}
-
-		// Cap our speed checks.
-		if (speed_rating > 1.0f)
-		{
-			speed_rating = 1.0f;
-		}
-
-		// Calculate the distance, FOV and light influences.
-		// Visibility linearly wanes over distance.
-		const float dist_influence = DISTANCE_SCALE * (1.0f - dist_rating);
-		// As the percentage out of the FOV increases, perception suffers on an exponential scale.
-		const float fov_influence = FOV_SCALE * (1.0f - fov_perc);
-		// Lack of light hides, abundance of light exposes.
-		const float light_influence = (light_level - 0.5f) * LIGHT_SCALE;
-
-		// Calculate our base rating.
-		float target_rating = dist_influence + fov_influence + light_influence;
-
-		// Now award any final bonuses to this number (water/fog visibility).
-		const int contents = gi.pointcontents(targ_org, target->s.number);
-		if ((contents & CONTENTS_WATER) != 0)
-		{
-			const int myContents = gi.pointcontents(NPCS.NPC->client->renderInfo.eyePoint, NPCS.NPC->s.number);
-			if ((myContents & CONTENTS_WATER) == 0)
-			{
-				// I'm not in water.
-				if (NPCS.NPC->client->NPC_class == CLASS_SWAMPTROOPER)
-				{
-					// These guys can see in/through water pretty well.
-					vis_rating = 0.10f; // 10% bonus.
-				}
-				else
-				{
-					vis_rating = 0.35f; // 35% bonus.
-				}
-			}
-			else
-			{
-				// Else, if we're both in water.
-				if (NPCS.NPC->client->NPC_class == CLASS_SWAMPTROOPER)
-				{
-					// I can see him just fine.
-				}
-				else
-				{
-					vis_rating = 0.15f; // 15% bonus.
-				}
-			}
-		}
-		else
-		{
-			// Not in water.
-			if ((contents & CONTENTS_FOG) != 0)
-			{
-				vis_rating = 0.15f; // 15% bonus.
-			}
-		}
-
-		// Apply visibility modifier.
-		target_rating *= (1.0f - vis_rating);
-
-		// Motion draws the eye quickly.
-		target_rating += speed_rating * SPEED_SCALE;
-		target_rating += turning_rating * TURNING_SCALE;
-
-		// Smaller targets are harder to identify.
-		if (target_crouching != 0)
-		{
-			target_rating *= 0.9f; // 10% harder to see.
-		}
-
-		// If he's violated the threshold, then realize him.
-		float realize = 0.0f;
-		float cautious = 0.0f;
-
-		if (NPCS.NPC->client->NPC_class == CLASS_SWAMPTROOPER)
-		{
-			// Swamptroopers can see much better.
-			realize = (float)CAUTIOUS_THRESHOLD;
-			cautious = (float)CAUTIOUS_THRESHOLD * 0.75f;
-		}
-		else
-		{
-			realize = (float)REALIZE_THRESHOLD;
-			cautious = (float)CAUTIOUS_THRESHOLD * 0.75f;
-		}
-
-		if ((target_rating > realize) &&
-			((NPCS.NPCInfo->scriptFlags & SCF_LOOK_FOR_ENEMIES) != 0))
-		{
-			G_SetEnemy(NPCS.NPC, target);
-			NPCS.NPCInfo->enemyLastSeenTime = level.time;
-			ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
-			return qtrue;
-		}
-
-		// If he's above the caution threshold, then realize him in a few seconds unless he moves to cover.
-		if ((target_rating > cautious) &&
-			((NPCS.NPCInfo->scriptFlags & SCF_IGNORE_ALERTS) == 0))
-		{
-			if (TIMER_Done(NPCS.NPC, "enemyLastVisible"))
-			{
-				// If we haven't already, start the counter.
-				const int look_time = Q_irand(4500, 8500);
-				TIMER_Set(NPCS.NPC, "enemyLastVisible", look_time);
-				ST_Speech(NPCS.NPC, SPEECH_SIGHT, 0);
-				NPC_TempLookTarget(NPCS.NPC, target->s.number, look_time, look_time);
-			}
-			else if ((TIMER_Get(NPCS.NPC, "enemyLastVisible") <= level.time + 500) &&
-				((NPCS.NPCInfo->scriptFlags & SCF_LOOK_FOR_ENEMIES) != 0))
-			{
-				if ((NPCS.NPCInfo->rank < RANK_LT) && (Q_irand(0, 2) == 0))
-				{
-					const int interrogateTime = Q_irand(2000, 4000);
-					ST_Speech(NPCS.NPC, SPEECH_SUSPICIOUS, 0);
-					TIMER_Set(NPCS.NPC, "interrogating", interrogateTime);
-					G_SetEnemy(NPCS.NPC, target);
-					NPCS.NPCInfo->enemyLastSeenTime = level.time;
-					ST_SetAttackDelayKeep(NPCS.NPC, interrogateTime);
-					TIMER_Set(NPCS.NPC, "stand", interrogateTime);
-				}
-				else
-				{
-					G_SetEnemy(NPCS.NPC, target);
-					NPCS.NPCInfo->enemyLastSeenTime = level.time;
-					ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
-					TIMER_Set(NPCS.NPC, "stand", Q_irand(500, 2500));
-				}
-				return qtrue;
-			}
-
-			return qfalse;
-		}
-	}
-
-	return qfalse;
-}
-#else // MP keeps its own version of this function
-static qboolean NPC_CheckEnemyStealth(gentity_t* target)
-{
-	// Any closer than 40 and we definitely notice.
-	float min_dist = 40.0f;
-
-	// In case we acquired an enemy some other way.
-	if (NPCS.NPC->enemy != NULL)
-	{
-		return qtrue;
-	}
-
-	// Ignore notarget.
-	if ((target->flags & FL_NOTARGET) != 0)
-	{
-		return qfalse;
-	}
-
-	// Dead targets are not valid enemies.
-	if (target->health <= 0)
-	{
-		return qfalse;
-	}
-
-	// If target has saber in hand and activated, we wake up even sooner even if not facing him.
-	if (target->client->ps.weapon == WP_SABER &&
-		(!target->client->ps.saberHolstered) &&
-		target->client->ps.saberInFlight == qfalse)
-	{
-		min_dist = 100.0f;
-	}
-
-	// Distance squared from NPCS.NPC to target.
-	float target_dist = DistanceSquared(target->r.currentOrigin, NPCS.NPC->r.currentOrigin);
-
-	// If the target is this close, then wake up regardless.
-	if (((target->client->ps.pm_flags & PMF_DUCKED) == 0) && // not ducking
-		((NPCS.NPCInfo->scriptFlags & SCF_LOOK_FOR_ENEMIES) != 0) && // looking for enemies
-		(target_dist < (min_dist * min_dist)) && // closer than min_dist
-		(NPC_SeesThroughWalls(NPCS.NPC) || NPC_ClearLOS4(target))) // not through a wall (DH 2026-10-24)
-	{
-		G_SetEnemy(NPCS.NPC, target);
-		NPCS.NPCInfo->enemyLastSeenTime = level.time;
-		ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
-		return qtrue;
-	}
-
-	// Max view distance from NPCS.NPC stats.
-	float max_view_dist = NPCS.NPCInfo->stats.visrange;
-
-	// Out of possible visRange.
-	if (target_dist > (max_view_dist * max_view_dist))
-	{
-		return qfalse;
-	}
-
-	// Check FOV first.
-	if (InFOV(target, NPCS.NPC, NPCS.NPCInfo->stats.hfov, NPCS.NPCInfo->stats.vfov) == qfalse)
-	{
-		return qfalse;
-	}
-
-	// Clear line of sight: use eyePoint if leaning, otherwise origin.
-	const qboolean clear_los = (target->client->ps.leanofs != 0)
-		? (NPC_ClearLOS5(target->client->renderInfo.eyePoint) == qtrue ? qtrue : qfalse)
-		: (NPC_ClearLOS4(target) == qtrue ? qtrue : qfalse);
-
-	// Now check for clear line of vision.
-	if (clear_los == qtrue)
-	{
-		// AT-STs basically can't miss.
-		if (target->client->NPC_class == CLASS_ATST)
-		{
-			G_SetEnemy(NPCS.NPC, target);
-			ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
-			return qtrue;
-		}
-
-		// Target upper origin (near head).
-		vec3_t targ_org = {
-			target->r.currentOrigin[0],
-			target->r.currentOrigin[1],
-			target->r.currentOrigin[2] + target->r.maxs[2] - 4.0f
-		};
-
-		// Horizontal and vertical FOV percentages.
-		float h_angle_perc = NPC_GetHFOVPercentage(
-			targ_org,
-			NPCS.NPC->client->renderInfo.eyePoint,
-			NPCS.NPC->client->renderInfo.eyeAngles,
-			NPCS.NPCInfo->stats.hfov);
-
-		float vAngle_perc = NPC_GetVFOVPercentage(
-			targ_org,
-			NPCS.NPC->client->renderInfo.eyePoint,
-			NPCS.NPC->client->renderInfo.eyeAngles,
-			NPCS.NPCInfo->stats.vfov);
-
-		// Scale them vertically some, and horizontally pretty harshly.
-		vAngle_perc *= vAngle_perc;
-		h_angle_perc *= (h_angle_perc * h_angle_perc);
-
-		// Assess the player's current status.
-		target_dist = Distance(target->r.currentOrigin, NPCS.NPC->r.currentOrigin);
-
-		const float target_speed = VectorLength(target->client->ps.velocity);
-		const int target_crouching = (target->client->pers.cmd.upmove < 0) ? 1 : 0;
-		const float dist_rating = target_dist / max_view_dist;
-		float speed_rating = target_speed / MAX_VIEW_SPEED;
-
+#else
 		const float turning_rating =
 			5.0f;
 
 		const float light_level = 255 / MAX_LIGHT_INTENSITY;
+#endif
 		const float fov_perc = 1.0f - (h_angle_perc + vAngle_perc) * 0.5f; // average FOV factor.
 
 		float vis_rating = 0.0f;
@@ -2761,10 +2135,10 @@ static qboolean NPC_CheckEnemyStealth(gentity_t* target)
 		float target_rating = dist_influence + fov_influence + light_influence;
 
 		// Now award any final bonuses to this number (water/fog visibility).
-		const int contents = trap->PointContents(targ_org, target->s.number);
+		const int contents = SHR_PointContents(targ_org, target->s.number);
 		if ((contents & CONTENTS_WATER) != 0)
 		{
-			const int myContents = trap->PointContents(NPCS.NPC->client->renderInfo.eyePoint, NPCS.NPC->s.number);
+			const int myContents = SHR_PointContents(NPCS.NPC->client->renderInfo.eyePoint, NPCS.NPC->s.number);
 			if ((myContents & CONTENTS_WATER) == 0)
 			{
 				// I'm not in water.
@@ -2879,9 +2253,7 @@ static qboolean NPC_CheckEnemyStealth(gentity_t* target)
 
 	return qfalse;
 }
-#endif
 
-#ifdef SP_GAME
 qboolean NPC_CheckPlayerTeamStealth(void)
 {
 	gentity_t* enemy = NULL;
@@ -2893,6 +2265,7 @@ qboolean NPC_CheckPlayerTeamStealth(void)
 	// it saw as its enemy, NPC_CheckEnemy dropped him again in the same frame (it ignores enemies), and its patrol
 	// stopped for the sighting - every frame, so a scripted walk (artus_topside atst_start: to atst_go1 and
 	// atst_go2, ignoring enemies) stood still for good while a player was in sight
+#ifdef SP_GAME
 	if (NPCS.NPC->svFlags & SVF_IGNORE_ENEMIES)
 	{
 		return qfalse;
@@ -2902,42 +2275,7 @@ qboolean NPC_CheckPlayerTeamStealth(void)
 	{
 		if (!PInUse(i))
 			continue;
-		enemy = &g_entities[i];
-
-		if (enemy
-			&& enemy->client
-			&& NPC_ValidEnemy(enemy))
-		{
-			if (SHR_SPSKILL > 1 && cairn_dock1 == qfalse && isYavin1b == qfalse)
-			{
-				if (NPC_CheckEnemyStealth_Smart(enemy))
-				{
-					return qtrue;
-				}
-			}
-			else
-			{
-				if (NPC_CheckEnemyStealth(enemy))
-				{
-					return qtrue;
-				}
-			}
-		}
-	}
-	return qfalse;
-}
-#else // MP keeps its own version of this function
-qboolean NPC_CheckPlayerTeamStealth(void)
-{
-	gentity_t* enemy = NULL;
-	const qboolean cairn_dock1 = (Q_stricmp(level.mapname, "cairn_dock1") == 0) ? qtrue : qfalse;
-	const qboolean isYavin1b = (Q_stricmp(level.mapname, "yavin1b") == 0) ? qtrue : qfalse;
-
-	// (2026-12-20, Jace: an AT-ST on artus_topside "got stuck at the beginning") an NPC told to ignore enemies
-	// (ICARUS SET_IGNOREENEMIES) does not take one here either, as NPC_FindEnemy / NPC_CheckEnemy: it took a player
-	// it saw as its enemy, NPC_CheckEnemy dropped him again in the same frame (it ignores enemies), and its patrol
-	// stopped for the sighting - every frame, so a scripted walk (artus_topside atst_start: to atst_go1 and
-	// atst_go2, ignoring enemies) stood still for good while a player was in sight
+#else
 	if (NPCS.NPCInfo->scriptFlags & SCF_IGNORE_ENEMIES)
 	{
 		return qfalse;
@@ -2958,8 +2296,9 @@ qboolean NPC_CheckPlayerTeamStealth(void)
 		{
 			const gentity_t* cand = &g_entities[i];
 
-			if (!cand->inuse || !cand->client || !NPC_ValidEnemy(cand)
-				|| cand->client->playerTeam != NPCS.NPC->client->enemyTeam)
+			// (2026-12-22) as in SP whoever NPC_ValidEnemy allows, not only somebody on his enemy team: a story's player can
+			// be on no team at all (md_slt_sith makes him somebody everyone attacks), and nobody noticed him
+			if (!cand->inuse || !cand->client || !NPC_ValidEnemy(cand))
 			{
 				continue;
 			}
@@ -2989,15 +2328,20 @@ qboolean NPC_CheckPlayerTeamStealth(void)
 	{
 		if (!g_entities[i].inuse)
 			continue;
+#endif
 		enemy = &g_entities[i];
 
 		if (enemy
 			&& enemy->client
-			&& NPC_ValidEnemy(enemy)
-			&& enemy->client->playerTeam == NPCS.NPC->client->enemyTeam) // MP: only the NPC's enemy team
+			&& NPC_ValidEnemy(enemy))
 		{
+#ifdef SP_GAME
+			if (SHR_SPSKILL > 1 && cairn_dock1 == qfalse && isYavin1b == qfalse)
+			{
+#else
 			if (g_npcspskill.integer > 1 && cairn_dock1 == qfalse && isYavin1b == qfalse)
 			{
+#endif
 				if (NPC_CheckEnemyStealth_Smart(enemy))
 				{
 					return qtrue;
@@ -3014,9 +2358,7 @@ qboolean NPC_CheckPlayerTeamStealth(void)
 	}
 	return qfalse;
 }
-#endif
 
-#ifdef SP_GAME
 static qboolean NPC_CheckEnemiesInSpotlight(void)
 {
 	const qboolean isYavin1b = (Q_stricmp(level.mapname, "yavin1b") == 0) ? qtrue : qfalse;
@@ -3028,18 +2370,31 @@ static qboolean NPC_CheckEnemiesInSpotlight(void)
 	}
 
 	// Use static storage to avoid large per-call stack usage
+#ifdef SP_GAME
 	static gentity_t* entity_list[MAX_GENTITIES];
+#else
+	static int entity_list[MAX_GENTITIES];
+#endif
 
 	// Limit detection to a fixed radius to prevent map-wide aggro
 	const float DETECTION_RADIUS = 1024.0f; // 1024 units is a reasonable sight/hearing range
 	const float DETECTION_RADIUS_LEVEL_HARD = 2048.0f; // 2048 units is a reasonable sight/hearing range on hard difficulty
 
+#ifdef SP_GAME
 	vec3_t mins{}, maxs{};
 
 	for (int i = 0; i < 3; i++)
 	{
 		if (SHR_SPSKILL <= 2 || in_camera || isYavin1b == qtrue || cairn_dock1 == qtrue)
 		{// Normal and easy have a smaller detection radius
+#else
+	vec3_t mins = { 0 }, maxs = { 0 };
+
+	for (int i = 0; i < 3; i++)
+	{
+		if (g_npcspskill.integer <= 2 || in_camera || isYavin1b == qtrue || cairn_dock1 == qtrue)
+		{// Normal and easy have a smaller detection radius
+#endif
 			mins[i] = NPCS.NPC->client->renderInfo.eyePoint[i] - DETECTION_RADIUS;
 			maxs[i] = NPCS.NPC->client->renderInfo.eyePoint[i] + DETECTION_RADIUS;
 		}
@@ -3050,13 +2405,21 @@ static qboolean NPC_CheckEnemiesInSpotlight(void)
 		}
 	}
 
+#ifdef SP_GAME
 	const int num_listed_entities = gi.EntitiesInBox(mins, maxs, entity_list, MAX_GENTITIES);
+#else
+	const int num_listed_entities = trap->EntitiesInBox(mins, maxs, entity_list, MAX_GENTITIES);
+#endif
 
 	gentity_t* suspect = NULL;
 
 	for (int i = 0; i < num_listed_entities; i++)
 	{
+#ifdef SP_GAME
 		gentity_t* enemy = entity_list[i];
+#else
+		gentity_t* enemy = &g_entities[entity_list[i]];
+#endif
 
 		if (!enemy || !enemy->inuse || !enemy->client)
 		{
@@ -3073,23 +2436,39 @@ static qboolean NPC_CheckEnemiesInSpotlight(void)
 			continue;
 		}
 
+#ifdef SP_GAME
 		if (SHR_SPSKILL <= 2 || in_camera || isYavin1b == qtrue || cairn_dock1 == qtrue)
 		{// Normal and easy have a smaller detection radius
 			// Primary cone check with distance limit
 			const float dist_sq = DistanceSquared(NPCS.NPC->client->renderInfo.eyePoint, enemy->SHR_currentOrigin);
+#else
+		if (g_npcspskill.integer <= 2 || in_camera || isYavin1b == qtrue || cairn_dock1 == qtrue)
+		{// Normal and easy have a smaller detection radius
+			// Primary cone check with distance limit
+			const float dist_sq = DistanceSquared(NPCS.NPC->client->renderInfo.eyePoint, enemy->r.currentOrigin);
+#endif
 
 			if (dist_sq <= DETECTION_RADIUS * DETECTION_RADIUS)
 			{
+#ifdef SP_GAME
 				if (SHR_InFOVSpot(enemy->SHR_currentOrigin,
 					NPCS.NPC->client->renderInfo.eyePoint,
 					NPCS.NPC->client->renderInfo.eyeAngles,
 					NPCS.NPCInfo->stats.hfov,
 					NPCS.NPCInfo->stats.vfov))
 				{
+#else
+				if (InFOV3(enemy->r.currentOrigin, NPCS.NPC->client->renderInfo.eyePoint, NPCS.NPC->client->renderInfo.eyeAngles, NPCS.NPCInfo->stats.hfov, NPCS.NPCInfo->stats.vfov))
+				{
+#endif
 					// 16^2 fudge factor
 					if (dist_sq - 256.0f <= DETECTION_RADIUS * DETECTION_RADIUS)
 					{
+#ifdef SP_GAME
 						if (G_ClearLOS(NPCS.NPC, enemy)) {
+#else
+						if (G_ClearLOS4(NPCS.NPC, enemy)) {
+#endif
 							G_SetEnemy(NPCS.NPC, enemy);
 							ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
 							return qtrue;
@@ -3101,6 +2480,7 @@ static qboolean NPC_CheckEnemiesInSpotlight(void)
 			// Wider "suspicion" cone with distance limit
 			if (dist_sq <= DETECTION_RADIUS * DETECTION_RADIUS)
 			{
+#ifdef SP_GAME
 				if (SHR_InFOVSpot(enemy->SHR_currentOrigin,
 					NPCS.NPC->client->renderInfo.eyePoint,
 					NPCS.NPC->client->renderInfo.eyeAngles,
@@ -3123,20 +2503,50 @@ static qboolean NPC_CheckEnemiesInSpotlight(void)
 		{
 			// Primary cone check with distance limit
 			const float dist_sq = DistanceSquared(NPCS.NPC->client->renderInfo.eyePoint, enemy->SHR_currentOrigin);
+#else
+				if (InFOV3(enemy->r.currentOrigin, NPCS.NPC->client->renderInfo.eyePoint, NPCS.NPC->client->renderInfo.eyeAngles, 90.0f, NPCS.NPCInfo->stats.vfov * 3.0f))
+				{
+					if (G_ClearLOS4(NPCS.NPC, enemy))
+					{
+						if (!suspect ||
+							DistanceSquared(NPCS.NPC->client->renderInfo.eyePoint, enemy->r.currentOrigin) <
+							DistanceSquared(NPCS.NPC->client->renderInfo.eyePoint, suspect->r.currentOrigin))
+						{
+							suspect = enemy;
+						}
+					}
+				}
+			}
+		}
+		else
+		{
+			// Primary cone check with distance limit
+			const float dist_sq = DistanceSquared(NPCS.NPC->client->renderInfo.eyePoint, enemy->r.currentOrigin);
+#endif
 
 			if (dist_sq <= DETECTION_RADIUS_LEVEL_HARD * DETECTION_RADIUS_LEVEL_HARD)
 			{
+#ifdef SP_GAME
 				if (SHR_InFOVSpot(enemy->SHR_currentOrigin,
 					NPCS.NPC->client->renderInfo.eyePoint,
 					NPCS.NPC->client->renderInfo.eyeAngles,
 					NPCS.NPCInfo->stats.hfov,
 					NPCS.NPCInfo->stats.vfov))
 				{
+#else
+				if (InFOV3(enemy->r.currentOrigin, NPCS.NPC->client->renderInfo.eyePoint, NPCS.NPC->client->renderInfo.eyeAngles, NPCS.NPCInfo->stats.hfov, NPCS.NPCInfo->stats.vfov))
+				{
+#endif
 					// 16^2 fudge factor
 					if (dist_sq - 256.0f <= DETECTION_RADIUS_LEVEL_HARD * DETECTION_RADIUS_LEVEL_HARD)
 					{
+#ifdef SP_GAME
 						if (G_ClearLOS(NPCS.NPC, enemy))
 						{
+#else
+						if (G_ClearLOS4(NPCS.NPC, enemy))
+						{
+#endif
 							G_SetEnemy(NPCS.NPC, enemy);
 							ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
 							return qtrue;
@@ -3148,6 +2558,7 @@ static qboolean NPC_CheckEnemiesInSpotlight(void)
 			// Wider "suspicion" cone with distance limit
 			if (dist_sq <= DETECTION_RADIUS_LEVEL_HARD * DETECTION_RADIUS_LEVEL_HARD)
 			{
+#ifdef SP_GAME
 				if (SHR_InFOVSpot(enemy->SHR_currentOrigin,
 					NPCS.NPC->client->renderInfo.eyePoint,
 					NPCS.NPC->client->renderInfo.eyeAngles,
@@ -3171,156 +2582,7 @@ static qboolean NPC_CheckEnemiesInSpotlight(void)
 	if (suspect)
 	{
 		const float dist_sq = DistanceSquared(NPCS.NPC->client->renderInfo.eyePoint, suspect->SHR_currentOrigin);
-		const float vis_rng_sq = NPCS.NPCInfo->stats.visrange * NPCS.NPCInfo->stats.visrange;
-
-		// Must still have LOS
-		if (G_ClearLOS(NPCS.NPC, suspect))
-		{// Random chance to notice based on distance, even if they have LOS
-			if (Q_flrand(0.0f, vis_rng_sq) > dist_sq)
-			{
-				// First time noticing
-				if (TIMER_Done(NPCS.NPC, "enemyLastVisible"))
-				{
-					TIMER_Set(NPCS.NPC, "enemyLastVisible", Q_irand(4500, 8500));
-					ST_Speech(NPCS.NPC, SPEECH_SIGHT, 0);
-					NPC_FacePosition(suspect->SHR_currentOrigin, qtrue);
-				}
-				// Escalate to interrogation
-				else if (TIMER_Get(NPCS.NPC, "enemyLastVisible") <= level.time + 500 &&
-					(NPCS.NPCInfo->scriptFlags & SCF_LOOK_FOR_ENEMIES))
-				{
-					if (!Q_irand(0, 2))
-					{
-						TIMER_Set(NPCS.NPC, "interrogating", Q_irand(2000, 4000));
-						ST_Speech(NPCS.NPC, SPEECH_SUSPICIOUS, 0);
-						NPC_FacePosition(suspect->SHR_currentOrigin, qtrue);
-					}
-				}
-			}
-		}
-	}
-	return qfalse;
-}
-#else // MP keeps its own version of this function
-static qboolean NPC_CheckEnemiesInSpotlight(void)
-{
-	const qboolean isYavin1b = (Q_stricmp(level.mapname, "yavin1b") == 0) ? qtrue : qfalse;
-	const qboolean cairn_dock1 = (Q_stricmp(level.mapname, "cairn_dock1") == 0) ? qtrue : qfalse;
-
-	if (!NPCS.NPC || !NPCS.NPC->client || !NPCS.NPCInfo)
-	{
-		return qfalse;
-	}
-
-	// Use static storage to avoid large per-call stack usage
-	static int entity_list[MAX_GENTITIES];
-
-	// Limit detection to a fixed radius to prevent map-wide aggro
-	const float DETECTION_RADIUS = 1024.0f; // 1024 units is a reasonable sight/hearing range
-	const float DETECTION_RADIUS_LEVEL_HARD = 2048.0f; // 2048 units is a reasonable sight/hearing range on hard difficulty
-
-	vec3_t mins = { 0 }, maxs = { 0 };
-
-	for (int i = 0; i < 3; i++)
-	{
-		if (g_npcspskill.integer <= 2 || st_in_camera || isYavin1b == qtrue || cairn_dock1 == qtrue)
-		{// Normal and easy have a smaller detection radius
-			mins[i] = NPCS.NPC->client->renderInfo.eyePoint[i] - DETECTION_RADIUS;
-			maxs[i] = NPCS.NPC->client->renderInfo.eyePoint[i] + DETECTION_RADIUS;
-		}
-		else
-		{
-			mins[i] = NPCS.NPC->client->renderInfo.eyePoint[i] - DETECTION_RADIUS_LEVEL_HARD;
-			maxs[i] = NPCS.NPC->client->renderInfo.eyePoint[i] + DETECTION_RADIUS_LEVEL_HARD;
-		}
-	}
-
-	const int num_listed_entities = trap->EntitiesInBox(mins, maxs, entity_list, MAX_GENTITIES);
-
-	gentity_t* suspect = NULL;
-
-	for (int i = 0; i < num_listed_entities; i++)
-	{
-		gentity_t* enemy = &g_entities[entity_list[i]];
-
-		if (!enemy || !enemy->inuse || !enemy->client)
-		{
-			continue;
-		}
-
-		if (!NPC_ValidEnemy(enemy))
-		{
-			continue;
-		}
-
-		if (enemy->client->playerTeam != NPCS.NPC->client->enemyTeam)
-		{
-			continue;
-		}
-
-		if (g_npcspskill.integer <= 2 || st_in_camera || isYavin1b == qtrue || cairn_dock1 == qtrue)
-		{// Normal and easy have a smaller detection radius
-			// Primary cone check with distance limit
-			const float dist_sq = DistanceSquared(NPCS.NPC->client->renderInfo.eyePoint, enemy->r.currentOrigin);
-
-			if (dist_sq <= DETECTION_RADIUS * DETECTION_RADIUS)
-			{
-				if (InFOV3(enemy->r.currentOrigin, NPCS.NPC->client->renderInfo.eyePoint, NPCS.NPC->client->renderInfo.eyeAngles, NPCS.NPCInfo->stats.hfov, NPCS.NPCInfo->stats.vfov))
-				{
-					// 16^2 fudge factor
-					if (dist_sq - 256.0f <= DETECTION_RADIUS * DETECTION_RADIUS)
-					{
-						if (G_ClearLOS4(NPCS.NPC, enemy)) {
-							G_SetEnemy(NPCS.NPC, enemy);
-							ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
-							return qtrue;
-						}
-					}
-				}
-			}
-
-			// Wider "suspicion" cone with distance limit
-			if (dist_sq <= DETECTION_RADIUS * DETECTION_RADIUS)
-			{
-				if (InFOV3(enemy->r.currentOrigin, NPCS.NPC->client->renderInfo.eyePoint, NPCS.NPC->client->renderInfo.eyeAngles, 90.0f, NPCS.NPCInfo->stats.vfov * 3.0f))
-				{
-					if (G_ClearLOS4(NPCS.NPC, enemy))
-					{
-						if (!suspect ||
-							DistanceSquared(NPCS.NPC->client->renderInfo.eyePoint, enemy->r.currentOrigin) <
-							DistanceSquared(NPCS.NPC->client->renderInfo.eyePoint, suspect->r.currentOrigin))
-						{
-							suspect = enemy;
-						}
-					}
-				}
-			}
-		}
-		else
-		{
-			// Primary cone check with distance limit
-			const float dist_sq = DistanceSquared(NPCS.NPC->client->renderInfo.eyePoint, enemy->r.currentOrigin);
-
-			if (dist_sq <= DETECTION_RADIUS_LEVEL_HARD * DETECTION_RADIUS_LEVEL_HARD)
-			{
-				if (InFOV3(enemy->r.currentOrigin, NPCS.NPC->client->renderInfo.eyePoint, NPCS.NPC->client->renderInfo.eyeAngles, NPCS.NPCInfo->stats.hfov, NPCS.NPCInfo->stats.vfov))
-				{
-					// 16^2 fudge factor
-					if (dist_sq - 256.0f <= DETECTION_RADIUS_LEVEL_HARD * DETECTION_RADIUS_LEVEL_HARD)
-					{
-						if (G_ClearLOS4(NPCS.NPC, enemy))
-						{
-							G_SetEnemy(NPCS.NPC, enemy);
-							ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
-							return qtrue;
-						}
-					}
-				}
-			}
-
-			// Wider "suspicion" cone with distance limit
-			if (dist_sq <= DETECTION_RADIUS_LEVEL_HARD * DETECTION_RADIUS_LEVEL_HARD)
-			{
+#else
 				if (InFOV3(enemy->r.currentOrigin, NPCS.NPC->client->renderInfo.eyePoint, NPCS.NPC->client->renderInfo.eyeAngles, 90.0f, NPCS.NPCInfo->stats.vfov * 3.0f))
 				{
 					if (G_ClearLOS4(NPCS.NPC, enemy))
@@ -3340,19 +2602,31 @@ static qboolean NPC_CheckEnemiesInSpotlight(void)
 	if (suspect)
 	{
 		const float dist_sq = DistanceSquared(NPCS.NPC->client->renderInfo.eyePoint, suspect->r.currentOrigin);
+#endif
 		const float vis_rng_sq = NPCS.NPCInfo->stats.visrange * NPCS.NPCInfo->stats.visrange;
 
 		// Must still have LOS
+#ifdef SP_GAME
+		if (G_ClearLOS(NPCS.NPC, suspect))
+		{// Random chance to notice based on distance, even if they have LOS
+			if (Q_flrand(0.0f, vis_rng_sq) > dist_sq)
+			{
+#else
 		if (G_ClearLOS4(NPCS.NPC, suspect))
 		{// Random chance to notice based on distance, even if they have LOS
 			if (flrand(0.0f, vis_rng_sq) > dist_sq)
 			{
+#endif
 				// First time noticing
 				if (TIMER_Done(NPCS.NPC, "enemyLastVisible"))
 				{
 					TIMER_Set(NPCS.NPC, "enemyLastVisible", Q_irand(4500, 8500));
 					ST_Speech(NPCS.NPC, SPEECH_SIGHT, 0);
+#ifdef SP_GAME
+					NPC_FacePosition(suspect->SHR_currentOrigin, qtrue);
+#else
 					NPC_FacePosition(suspect->r.currentOrigin, qtrue);
+#endif
 				}
 				// Escalate to interrogation
 				else if (TIMER_Get(NPCS.NPC, "enemyLastVisible") <= level.time + 500 &&
@@ -3362,7 +2636,11 @@ static qboolean NPC_CheckEnemiesInSpotlight(void)
 					{
 						TIMER_Set(NPCS.NPC, "interrogating", Q_irand(2000, 4000));
 						ST_Speech(NPCS.NPC, SPEECH_SUSPICIOUS, 0);
+#ifdef SP_GAME
+						NPC_FacePosition(suspect->SHR_currentOrigin, qtrue);
+#else
 						NPC_FacePosition(suspect->r.currentOrigin, qtrue);
+#endif
 					}
 				}
 			}
@@ -3370,7 +2648,6 @@ static qboolean NPC_CheckEnemiesInSpotlight(void)
 	}
 	return qfalse;
 }
-#endif
 
 /*
 -------------------------
@@ -3618,7 +2895,6 @@ NPC_BSST_Investigate
 -------------------------
 */
 
-#ifdef SP_GAME
 void NPC_BSST_Investigate(void)
 {
 	//get group- mainly for group speech debouncing, but may use for group scouting/investigating AI, too
@@ -3629,8 +2905,13 @@ void NPC_BSST_Investigate(void)
 		WeaponThink();
 	}
 
+#ifdef SP_GAME
 	if (NPCS.NPCInfo->confusionTime < level.time && SHR_InsanityTime(NPCS.NPCInfo) < level.time)
 	{
+#else
+	if (NPCS.NPCInfo->confusionTime < level.time)
+	{
+#endif
 		if (NPCS.NPCInfo->scriptFlags & SCF_LOOK_FOR_ENEMIES)
 		{
 			//Look for an enemy
@@ -3646,6 +2927,7 @@ void NPC_BSST_Investigate(void)
 
 	if (!(NPCS.NPCInfo->scriptFlags & SCF_IGNORE_ALERTS))
 	{
+#ifdef SP_GAME
 		const int alert_event = NPC_CheckAlertEvents(qtrue, qtrue, NPCS.NPCInfo->lastAlertID);
 
 		//There is an event to look at
@@ -3653,92 +2935,7 @@ void NPC_BSST_Investigate(void)
 		{
 			if (NPCS.NPCInfo->confusionTime < level.time && SHR_InsanityTime(NPCS.NPCInfo) < level.time)
 			{
-				if (NPC_CheckForDanger(alert_event))
-				{
-					//running like hell
-					ST_Speech(NPCS.NPC, SPEECH_COVER, 0); //FIXME: flee sound?
-					return;
-				}
-			}
-
-			if (level.alertEvents[alert_event].ID != NPCS.NPCInfo->lastAlertID)
-			{
-				NPC_ST_InvestigateEvent(alert_event, qtrue);
-			}
-		}
-	}
-
-	//If we're done looking, then just return to what we were doing
-	if (NPCS.NPCInfo->investigateDebounceTime + NPCS.NPCInfo->pauseTime < level.time)
-	{
-		NPCS.NPCInfo->tempBehavior = BS_DEFAULT;
-		NPCS.NPCInfo->goalEntity = UpdateGoal();
-
-		NPC_UpdateAngles(qtrue, qtrue);
-		//Say something
-		ST_Speech(NPCS.NPC, SPEECH_GIVEUP, 0);
-		return;
-	}
-
-	//FIXME: else, look for new alerts
-
-	//See if we're searching for the noise's origin
-	if (NPCS.NPCInfo->localState == LSTATE_INVESTIGATE && NPCS.NPCInfo->goalEntity != NULL)
-	{
-		//See if we're there
-		if (!STEER::Reached(NPCS.NPC, NPCS.NPCInfo->goalEntity, 32, FlyingCreature(NPCS.NPC) != qfalse))
-		{
-			NPCS.ucmd.buttons |= BUTTON_WALKING;
-
-			//Try and doMove there
-			if (NPC_MoveToGoal(qtrue))
-			{
-				//Bump our times
-				NPCS.NPCInfo->investigateDebounceTime = NPCS.NPCInfo->investigateCount * 5000;
-				NPCS.NPCInfo->pauseTime = level.time;
-
-				NPC_UpdateAngles(qtrue, qtrue);
-				return;
-			}
-		}
-
-		//Otherwise we're done or have given up
-		//Say something
-		ST_Speech(NPCS.NPC, SPEECH_LOOK, 0.33f);
-		NPCS.NPCInfo->localState = LSTATE_NONE;
-	}
-
-	//Look around
-	ST_LookAround();
-}
-#else // MP keeps its own version of this function
-void NPC_BSST_Investigate(void)
-{
-	//get group- mainly for group speech debouncing, but may use for group scouting/investigating AI, too
-	AI_GetGroup(NPCS.NPC);
-
-	if (NPCS.NPCInfo->scriptFlags & SCF_FIRE_WEAPON)
-	{
-		WeaponThink();
-	}
-
-	if (NPCS.NPCInfo->confusionTime < level.time)
-	{
-		if (NPCS.NPCInfo->scriptFlags & SCF_LOOK_FOR_ENEMIES)
-		{
-			//Look for an enemy
-			if (NPC_CheckPlayerTeamStealth())
-			{
-				ST_Speech(NPCS.NPC, SPEECH_DETECTED, 0);
-				NPCS.NPCInfo->tempBehavior = BS_DEFAULT;
-				NPC_UpdateAngles(qtrue, qtrue);
-				return;
-			}
-		}
-	}
-
-	if (!(NPCS.NPCInfo->scriptFlags & SCF_IGNORE_ALERTS))
-	{
+#else
 		const int alert_event = NPC_CheckAlertEvents(qtrue, qtrue, NPCS.NPCInfo->lastAlertID, qfalse, AEL_MINOR);
 
 		//There is an event to look at
@@ -3746,6 +2943,7 @@ void NPC_BSST_Investigate(void)
 		{
 			if (NPCS.NPCInfo->confusionTime < level.time)
 			{
+#endif
 				if (NPC_CheckForDanger(alert_event))
 				{
 					//running like hell
@@ -3779,8 +2977,13 @@ void NPC_BSST_Investigate(void)
 	if (NPCS.NPCInfo->localState == LSTATE_INVESTIGATE && NPCS.NPCInfo->goalEntity != NULL)
 	{
 		//See if we're there
+#ifdef SP_GAME
+		if (!STEER::Reached(NPCS.NPC, NPCS.NPCInfo->goalEntity, 32, FlyingCreature(NPCS.NPC) != qfalse))
+		{
+#else
 		if (!NAV_HitNavGoal(NPCS.NPC->r.currentOrigin, NPCS.NPC->r.mins, NPCS.NPC->r.maxs, NPCS.NPCInfo->goalEntity->r.currentOrigin, 32, FlyingCreature(NPCS.NPC) != qfalse))
 		{
+#endif
 			NPCS.ucmd.buttons |= BUTTON_WALKING;
 
 			//Try and doMove there
@@ -3804,7 +3007,6 @@ void NPC_BSST_Investigate(void)
 	//Look around
 	ST_LookAround();
 }
-#endif
 
 /*
 -------------------------
@@ -3812,7 +3014,6 @@ NPC_BSST_Patrol
 -------------------------
 */
 
-#ifdef SP_GAME
 void NPC_BSST_Patrol(void)
 {
 	if (!NPCS.NPC || !NPCS.NPCInfo || !NPCS.NPC->client)
@@ -3828,17 +3029,25 @@ void NPC_BSST_Patrol(void)
 		vec3_t eye_fwd = { 0 }, end = { 0 };
 		const vec3_t maxs = { 2, 2, 2 };
 		const vec3_t mins = { -2, -2, -2 };
+#ifdef SP_GAME
 		trace_t trace = { qfalse };
+#else
+		trace_t trace = { 0 };
+#endif
 
 		AngleVectors(NPCS.NPC->client->renderInfo.eyeAngles, eye_fwd, NULL, NULL);
 		VectorMA(NPCS.NPC->client->renderInfo.eyePoint, NPCS.NPCInfo->stats.visrange, eye_fwd, end);
 
+#ifdef SP_GAME
 		SHR_Trace(&trace,
 			NPCS.NPC->client->renderInfo.eyePoint,
 			mins, maxs,
 			end,
 			NPCS.NPC->s.number,
 			MASK_OPAQUE | CONTENTS_BODY | CONTENTS_CORPSE);
+#else
+		trap->Trace(&trace, NPCS.NPC->client->renderInfo.eyePoint, mins, maxs, end, NPCS.NPC->s.number, MASK_OPAQUE | CONTENTS_BODY | CONTENTS_CORPSE, qfalse, 0, 0);
+#endif
 
 		NPCS.NPC->speed = trace.fraction * NPCS.NPCInfo->stats.visrange;
 
@@ -3891,7 +3100,11 @@ void NPC_BSST_Patrol(void)
 	//===========================================================
 	if (!(NPCS.NPCInfo->scriptFlags & SCF_IGNORE_ALERTS))
 	{
+#ifdef SP_GAME
 		const int alertEvent = NPC_CheckAlertEvents(qtrue, qtrue);
+#else
+		const int alertEvent = NPC_CheckAlertEvents(qtrue, qtrue, -1, qfalse, AEL_MINOR);
+#endif
 
 		//There is an event to look at
 		if (alertEvent >= 0)
@@ -3964,14 +3177,21 @@ void NPC_BSST_Patrol(void)
 		{
 			if (NPCS.ucmd.forwardmove || NPCS.ucmd.rightmove || NPCS.ucmd.upmove)
 			{
+#ifdef SP_GAME
 				if (!NPCS.NPC->client->ps.SHR_torsoAnimTimer ||
 					NPCS.NPC->client->ps.torsoAnim == BOTH_STAND4)
 				{
+#else
+				if (!NPCS.NPC->client->ps.torsoTimer ||
+					NPCS.NPC->client->ps.torsoAnim == BOTH_STAND4)
+				{
+#endif
 					if (NPCS.ucmd.buttons & BUTTON_WALKING &&
 						!(NPCS.NPCInfo->scriptFlags & SCF_RUNNING))
 					{
 						NPC_SetAnim(NPCS.NPC, SETANIM_TORSO, BOTH_STAND4,
 							SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+#ifdef SP_GAME
 						NPCS.NPC->client->ps.SHR_torsoAnimTimer = 200;
 					}
 				}
@@ -3983,178 +3203,7 @@ void NPC_BSST_Patrol(void)
 					(!NPCS.NPC->client->ps.SHR_legsAnimTimer ||
 						NPCS.NPC->client->ps.legsAnim == BOTH_STAND4))
 				{
-					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, BOTH_STAND4,
-						SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-					NPCS.NPC->client->ps.SHR_torsoAnimTimer =
-						NPCS.NPC->client->ps.SHR_legsAnimTimer = 200;
-				}
-			}
-
-			if (NPCS.NPC->client->ps.weapon != WP_NONE)
-			{
-				ChangeWeapon(NPCS.NPC, WP_NONE);
-				NPCS.NPC->client->ps.weapon = WP_NONE;
-				NPCS.NPC->client->ps.weaponstate = WEAPON_READY;
-				G_RemoveWeaponModels(NPCS.NPC);
-			}
-		}
-	}
-}
-#else // MP keeps its own version of this function
-void NPC_BSST_Patrol(void)
-{
-	if (!NPCS.NPC || !NPCS.NPCInfo || !NPCS.NPC->client)
-	{
-		return;
-	}
-
-	// ROCKET TROOPER SPOTLIGHT MODE
-	//===========================================================
-	if (NPCS.NPC->client->NPC_class == CLASS_ROCKETTROOPER &&
-		(NPCS.NPC->client->ps.eFlags & EF_SPOTLIGHT))
-	{
-		vec3_t eye_fwd = { 0 }, end = { 0 };
-		const vec3_t maxs = { 2, 2, 2 };
-		const vec3_t mins = { -2, -2, -2 };
-		trace_t trace = { 0 };
-
-		AngleVectors(NPCS.NPC->client->renderInfo.eyeAngles, eye_fwd, NULL, NULL);
-		VectorMA(NPCS.NPC->client->renderInfo.eyePoint, NPCS.NPCInfo->stats.visrange, eye_fwd, end);
-
-		trap->Trace(&trace, NPCS.NPC->client->renderInfo.eyePoint, mins, maxs, end, NPCS.NPC->s.number, MASK_OPAQUE | CONTENTS_BODY | CONTENTS_CORPSE, qfalse, 0, 0);
-
-		NPCS.NPC->speed = trace.fraction * NPCS.NPCInfo->stats.visrange;
-
-		if (NPCS.NPCInfo->scriptFlags & SCF_LOOK_FOR_ENEMIES)
-		{
-			if (trace.entityNum < ENTITYNUM_WORLD)
-			{
-				gentity_t* enemy = &g_entities[trace.entityNum];
-				if (enemy && enemy->inuse && enemy->client &&
-					NPC_ValidEnemy(enemy) &&
-					enemy->client->playerTeam == NPCS.NPC->client->enemyTeam)
-				{
-					G_SetEnemy(NPCS.NPC, enemy);
-					ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
-					NPC_AngerSound();
-					NPC_UpdateAngles(qtrue, qtrue);
-					return;
-				}
-			}
-
-			if (NPC_CheckEnemiesInSpotlight())
-			{
-				NPC_AngerSound();
-				NPC_UpdateAngles(qtrue, qtrue);
-				return;
-			}
-		}
-	}
-	else
-	{
-		// NORMAL PATROL MODE
-		//===========================================================
-		AI_GetGroup(NPCS.NPC);
-
-		if (NPCS.NPCInfo->confusionTime < level.time)
-		{
-			if (NPCS.NPCInfo->scriptFlags & SCF_LOOK_FOR_ENEMIES)
-			{
-				if (NPC_CheckPlayerTeamStealth())
-				{
-					NPC_AngerSound();
-					NPC_UpdateAngles(qtrue, qtrue);
-					return;
-				}
-			}
-		}
-	}
-
-	// ALERT EVENT HANDLING
-	//===========================================================
-	if (!(NPCS.NPCInfo->scriptFlags & SCF_IGNORE_ALERTS))
-	{
-		const int alertEvent = NPC_CheckAlertEvents(qtrue, qtrue, -1, qfalse, AEL_MINOR);
-
-		//There is an event to look at
-		if (alertEvent >= 0)
-		{
-			if (NPC_CheckForDanger(alertEvent))
-			{//going to run?
-				ST_Speech(NPCS.NPC, SPEECH_COVER, 0);
-				return;
-			}
-			else if (NPCS.NPC->client->NPC_class == CLASS_BOBAFETT ||
-				NPCS.NPC->client->NPC_class == CLASS_MANDO)
-			{
-				if (!level.alertEvents[alertEvent].owner ||
-					!level.alertEvents[alertEvent].owner->client ||
-					level.alertEvents[alertEvent].owner->health <= 0 ||
-					level.alertEvents[alertEvent].owner->client->playerTeam != NPCS.NPC->client->enemyTeam)
-				{//not an enemy
-					return;
-				}
-				ST_Speech(NPCS.NPC, SPEECH_CHASE, 0);
-				G_SetEnemy(NPCS.NPC, level.alertEvents[alertEvent].owner);
-				NPCS.NPCInfo->enemyLastSeenTime = level.time;
-				ST_SetAttackDelayKeep(NPCS.NPC, Q_irand(500, 2500));
-				return;
-			}
-			else if (NPC_ST_InvestigateEvent(alertEvent, qfalse))
-			{//actually going to investigate it
-				NPC_UpdateAngles(qtrue, qtrue);
-				return;
-			}
-		}
-	}
-
-	// MOVEMENT TOWARD GOAL
-	//===========================================================
-	if (UpdateGoal())
-	{
-		NPCS.ucmd.buttons |= BUTTON_WALKING;
-		NPC_MoveToGoal(qtrue);
-	}
-	else
-	{
-		// IDLE LOOK-AROUND BEHAVIOUR
-		//===========================================================
-		if (NPCS.NPC->client->NPC_class != CLASS_IMPERIAL &&
-			NPCS.NPC->client->NPC_class != CLASS_IMPWORKER)
-		{
-			if (TIMER_Done(NPCS.NPC, "enemyLastVisible"))
-			{
-				if (!Q_irand(0, 10))
-				{
-					NPCS.NPCInfo->desiredYaw = NPCS.NPC->s.angles[1] + Q_irand(-45, 45);
-				}
-				if (!Q_irand(0, 10))
-				{
-					NPCS.NPCInfo->desiredPitch = Q_irand(-10, 10);
-				}
-			}
-		}
-	}
-
-	NPC_UpdateAngles(qtrue, qtrue);
-
-	// IMPERIAL IDLE ANIMATION HACK
-	//===========================================================
-	if (NPCS.NPC->client->NPC_class == CLASS_IMPERIAL ||
-		NPCS.NPC->client->NPC_class == CLASS_IMPWORKER)
-	{
-		if (NPCS.NPC->client->ps.weapon != WP_CONCUSSION)
-		{
-			if (NPCS.ucmd.forwardmove || NPCS.ucmd.rightmove || NPCS.ucmd.upmove)
-			{
-				if (!NPCS.NPC->client->ps.torsoTimer ||
-					NPCS.NPC->client->ps.torsoAnim == BOTH_STAND4)
-				{
-					if (NPCS.ucmd.buttons & BUTTON_WALKING &&
-						!(NPCS.NPCInfo->scriptFlags & SCF_RUNNING))
-					{
-						NPC_SetAnim(NPCS.NPC, SETANIM_TORSO, BOTH_STAND4,
-							SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+#else
 						NPCS.NPC->client->ps.torsoTimer = 200;
 					}
 				}
@@ -4166,10 +3215,16 @@ void NPC_BSST_Patrol(void)
 					(!NPCS.NPC->client->ps.legsTimer ||
 						NPCS.NPC->client->ps.legsAnim == BOTH_STAND4))
 				{
+#endif
 					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, BOTH_STAND4,
 						SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+#ifdef SP_GAME
+					NPCS.NPC->client->ps.SHR_torsoAnimTimer =
+						NPCS.NPC->client->ps.SHR_legsAnimTimer = 200;
+#else
 					NPCS.NPC->client->ps.torsoTimer =
 						NPCS.NPC->client->ps.legsTimer = 200;
+#endif
 				}
 			}
 
@@ -4178,11 +3233,13 @@ void NPC_BSST_Patrol(void)
 				ChangeWeapon(NPCS.NPC, WP_NONE);
 				NPCS.NPC->client->ps.weapon = WP_NONE;
 				NPCS.NPC->client->ps.weaponstate = WEAPON_READY;
+#ifdef SP_GAME
+				G_RemoveWeaponModels(NPCS.NPC);
+#endif
 			}
 		}
 	}
 }
-#endif
 
 /*
 -------------------------
@@ -4400,7 +3457,6 @@ ST_CheckFireState
 -------------------------
 */
 
-#ifdef SP_GAME
 static void ST_CheckFireState(void)
 {
 	if (enemyCS)
@@ -4409,6 +3465,7 @@ static void ST_CheckFireState(void)
 		return;
 	}
 
+#ifdef SP_GAME
 	// Squad tactics: suppressing fire at the target's cover while a squadmate moves in
 	vec3_t suppress_at = { 0 };
 	if (!hitAlly && Squad_ShouldSuppress(NPCS.NPC, suppress_at) == qtrue)
@@ -4424,6 +3481,7 @@ static void ST_CheckFireState(void)
 		faceEnemy = qfalse;
 		return;
 	}
+#endif
 
 	if (NPCS.NPCInfo->squadState == SQUAD_RETREAT || NPCS.NPCInfo->squadState == SQUAD_TRANSITION || NPCS.NPCInfo->squadState ==
 		SQUAD_SCOUT)
@@ -4460,155 +3518,19 @@ static void ST_CheckFireState(void)
 				if (VectorCompare(impactPos, vec3_origin))
 				{
 					//never checked ShotEntity this frame, so must do a trace...
+#ifdef SP_GAME
 					trace_t tr = { qfalse };
-					vec3_t forward = { 0 }, end = { 0 };
-					AngleVectors(NPCS.NPC->client->ps.viewangles, forward, NULL, NULL);
-					VectorMA(muzzle, 8192, forward, end);
-					SHR_Trace(&tr, muzzle, vec3_origin, vec3_origin, end, NPCS.NPC->s.number, MASK_SHOT);
-					VectorCopy(tr.endpos, impactPos);
-				}
-
-				//see if impact would be too close to me
-				float dist_threshold = 16384; //default
-				switch (NPCS.NPC->s.weapon)
-				{
-				case WP_ROCKET_LAUNCHER:
-				case WP_FLECHETTE:
-				case WP_THERMAL:
-				case WP_TRIP_MINE:
-				case WP_DET_PACK:
-					dist_threshold = 65536/*256*256*/;
-					break;
-				case WP_REPEATER:
-					if (NPCS.NPCInfo->scriptFlags & SCF_ALT_FIRE)
-					{
-						dist_threshold = 65536/*256*256*/;
-					}
-					break;
-				case WP_CONCUSSION:
-					if (!(NPCS.NPCInfo->scriptFlags & SCF_ALT_FIRE))
-					{
-						dist_threshold = 65536/*256*256*/;
-					}
-					break;
-				default:
-					break;
-				}
-
-				float dist = DistanceSquared(impactPos, muzzle);
-
-				if (dist < dist_threshold)
-				{
-					//impact would be too close to me
-					too_close = qtrue;
-				}
-				else if (level.time - NPCS.NPCInfo->enemyLastSeenTime > 5000 ||
-					NPCS.NPCInfo->group && level.time - NPCS.NPCInfo->group->lastSeenEnemyTime > 5000)
-				{
-					//we've haven't seen them in the last 5 seconds
-					//see if it's too far from where he is
-					dist_threshold = 65536/*256*256*/; //default
-					switch (NPCS.NPC->s.weapon)
-					{
-					case WP_ROCKET_LAUNCHER:
-					case WP_FLECHETTE:
-					case WP_THERMAL:
-					case WP_TRIP_MINE:
-					case WP_DET_PACK:
-						dist_threshold = 262144/*512*512*/;
-						break;
-					case WP_REPEATER:
-						if (NPCS.NPCInfo->scriptFlags & SCF_ALT_FIRE)
-						{
-							dist_threshold = 262144/*512*512*/;
-						}
-						break;
-					case WP_CONCUSSION:
-						if (!(NPCS.NPCInfo->scriptFlags & SCF_ALT_FIRE))
-						{
-							dist_threshold = 262144/*512*512*/;
-						}
-						break;
-					default:
-						break;
-					}
-					dist = DistanceSquared(impactPos, NPCS.NPCInfo->enemyLastSeenLocation);
-					if (dist > dist_threshold)
-					{
-						//impact would be too far from enemy
-						too_far = qtrue;
-					}
-				}
-
-				if (!too_close && !too_far)
-				{
-					vec3_t angles = { 0 };
-					vec3_t dir = { 0 };
-					//okay too shoot at last pos
-					VectorSubtract(NPCS.NPCInfo->enemyLastSeenLocation, muzzle, dir);
-					VectorNormalize(dir);
-					vectoangles(dir, angles);
-
-					NPCS.NPCInfo->desiredYaw = angles[YAW];
-					NPCS.NPCInfo->desiredPitch = angles[PITCH];
-
-					shoot = qtrue;
-					faceEnemy = qfalse;
-				}
-			}
-		}
-	}
-}
-#else // MP keeps its own version of this function
-static void ST_CheckFireState(void)
-{
-	if (enemyCS)
-	{
-		//if have a clear shot, always try
-		return;
-	}
-
-	if (NPCS.NPCInfo->squadState == SQUAD_RETREAT || NPCS.NPCInfo->squadState == SQUAD_TRANSITION || NPCS.NPCInfo->squadState ==
-		SQUAD_SCOUT)
-	{
-		//runners never try to fire at the last pos
-		return;
-	}
-
-	if (!VectorCompare(NPCS.NPC->client->ps.velocity, vec3_origin))
-	{
-		//if moving at all, don't do this
-		return;
-	}
-
-	//See if we should continue to fire on their last position
-	if (!hitAlly //we're not going to hit an ally
-		&& enemyInFOV //enemy is in our FOV //FIXME: or we don't have a clear LOS?
-		&& NPCS.NPCInfo->enemyLastSeenTime > 0 //we've seen the enemy
-		&& NPCS.NPCInfo->group //have a group
-		&& (NPCS.NPCInfo->group->numState[SQUAD_RETREAT] > 0 || NPCS.NPCInfo->group->numState[SQUAD_TRANSITION] > 0 || NPCS.NPCInfo->
-			group->numState[SQUAD_SCOUT] > 0)) //laying down covering fire
-	{
-		if (level.time - NPCS.NPCInfo->enemyLastSeenTime < 10000 && //we have seem the enemy in the last 10 seconds
-			(!NPCS.NPCInfo->group || level.time - NPCS.NPCInfo->group->lastSeenEnemyTime < 10000))
-			//we are not in a group or the group has seen the enemy in the last 10 seconds
-		{
-			if (!Q_irand(0, 10))
-			{
-				//Fire on the last known position
-				vec3_t muzzle = { 0 };
-				qboolean too_close = qfalse;
-				qboolean too_far = qfalse;
-
-				CalcEntitySpot(NPCS.NPC, SPOT_HEAD, muzzle);
-				if (VectorCompare(impactPos, vec3_origin))
-				{
-					//never checked ShotEntity this frame, so must do a trace...
+#else
 					trace_t tr = { 0 };
+#endif
 					vec3_t forward = { 0 }, end = { 0 };
 					AngleVectors(NPCS.NPC->client->ps.viewangles, forward, NULL, NULL);
 					VectorMA(muzzle, 8192, forward, end);
+#ifdef SP_GAME
+					SHR_Trace(&tr, muzzle, vec3_origin, vec3_origin, end, NPCS.NPC->s.number, MASK_SHOT);
+#else
 					trap->Trace(&tr, muzzle, vec3_origin, vec3_origin, end, NPCS.NPC->s.number, MASK_SHOT, qfalse, 0, 0);
+#endif
 					VectorCopy(tr.endpos, impactPos);
 				}
 
@@ -4703,7 +3625,6 @@ static void ST_CheckFireState(void)
 		}
 	}
 }
-#endif
 
 static void ST_TrackEnemy(const gentity_t* self, vec3_t enemy_pos)
 {
@@ -4735,6 +3656,7 @@ static int ST_ApproachEnemy_Base(const gentity_t* self)
 }
 
 // Squad tactics: holders look for cover with a clear shot instead of the point closest to the enemy
+
 #ifdef SP_GAME
 static int ST_ApproachEnemy(const gentity_t* self)
 {
@@ -4745,7 +3667,7 @@ static int ST_ApproachEnemy(const gentity_t* self)
 	}
 	return cp_flags;
 }
-#else // MP keeps its own version of this function
+#else
 static int ST_ApproachEnemy(const gentity_t* self)
 {
 	TIMER_Set(self, "attackDelay", Q_irand(250, 500));
@@ -4789,48 +3711,15 @@ static void ST_TransferTimers(const gentity_t* self, const gentity_t* other)
 	TIMER_Set(self, "stand", -1);
 }
 
-#ifdef SP_GAME
 void ST_TransferMoveGoal(const gentity_t* self, const gentity_t* other)
 {
+#ifdef SP_GAME
 	if (SHR_TaskIDPending(self, TID_MOVE_NAV))
 	{
-		//can't transfer movegoal when a script we're running is waiting to complete
-		return;
-	}
-	if (self->NPC->combatPoint != -1)
-	{
-		//I've got a combatPoint I'm going to, give it to him
-		self->NPC->lastFailedCombatPoint = other->NPC->combatPoint = self->NPC->combatPoint;
-		self->NPC->combatPoint = -1;
-	}
-	else
-	{
-		//I must be going for a goal, give that to him instead
-		if (self->NPC->goalEntity == self->NPC->tempGoal)
-		{
-			NPC_SetMoveGoal(other, self->NPC->tempGoal->SHR_currentOrigin, self->NPC->goalRadius,
-				(qboolean)((self->NPC->tempGoal->SHR_svFlags & SVF_NAVGOAL) != 0), -1, NULL);
-		}
-		else
-		{
-			other->NPC->goalEntity = self->NPC->goalEntity;
-		}
-	}
-	//give him my squadstate
-	AI_GroupUpdateSquadstates(self->NPC->group, other, NPCS.NPCInfo->squadState);
-
-	//give him my timers and clear mine
-	ST_TransferTimers(self, other);
-
-	//now make me stand around for a second or two at least
-	AI_GroupUpdateSquadstates(self->NPC->group, self, SQUAD_STAND_AND_SHOOT);
-	TIMER_Set(self, "stand", Q_irand(1000, 3000));
-}
-#else // MP keeps its own version of this function
-void ST_TransferMoveGoal(const gentity_t* self, const gentity_t* other)
-{
+#else
 	if (trap->ICARUS_TaskIDPending((sharedEntity_t*)self, TID_MOVE_NAV))
 	{
+#endif
 		//can't transfer movegoal when a script we're running is waiting to complete
 		return;
 	}
@@ -4845,7 +3734,12 @@ void ST_TransferMoveGoal(const gentity_t* self, const gentity_t* other)
 		//I must be going for a goal, give that to him instead
 		if (self->NPC->goalEntity == self->NPC->tempGoal)
 		{
+#ifdef SP_GAME
+			NPC_SetMoveGoal(other, self->NPC->tempGoal->SHR_currentOrigin, self->NPC->goalRadius,
+				(qboolean)((self->NPC->tempGoal->SHR_svFlags & SVF_NAVGOAL) != 0), -1, NULL);
+#else
 			NPC_SetMoveGoal(other, self->NPC->tempGoal->r.currentOrigin, self->NPC->goalRadius, (qboolean)((self->NPC->tempGoal->flags & FL_NAVGOAL) != 0), -1, NULL);
+#endif
 		}
 		else
 		{
@@ -4862,7 +3756,6 @@ void ST_TransferMoveGoal(const gentity_t* self, const gentity_t* other)
 	AI_GroupUpdateSquadstates(self->NPC->group, self, SQUAD_STAND_AND_SHOOT);
 	TIMER_Set(self, "stand", Q_irand(1000, 3000));
 }
-#endif
 
 static int ST_GetCPFlags_Base(void)
 {
@@ -4963,6 +3856,7 @@ static int ST_GetCPFlags_Base(void)
 }
 
 // Squad tactics: holders don't pick combat points that approach the enemy; they take cover with a clear shot
+
 #ifdef SP_GAME
 static int ST_GetCPFlags(void)
 {
@@ -4977,7 +3871,7 @@ static int ST_GetCPFlags(void)
 	}
 	return cp_flags;
 }
-#else // MP keeps its own version of this function
+#else
 static int ST_GetCPFlags(void)
 {
 	int cp_flags = 0;
@@ -5090,7 +3984,7 @@ FIXME: work in pairs?
 
 -------------------------
 */
-#ifdef SP_GAME
+
 static void ST_Commander(void)
 {
 	// Basic safety: no NPC, no info, or no group → nothing to do
@@ -5127,13 +4021,22 @@ static void ST_Commander(void)
 	{
 		ST_Speech(NPCS.NPC, SPEECH_LOST, 0.0f);
 
+#ifdef SP_GAME
 		group->enemy->waypoint = NAV::GetNearestNode(group->enemy);
+#else
+		group->enemy->waypoint = NAV_FindClosestWaypointForEnt(group->enemy, WAYPOINT_NONE);
+#endif
 
 		for (i = 0; i < group->numGroup; i++)
 		{
 			const int entNum = group->member[i].number;
+#ifdef SP_GAME
 			if (entNum < 0 || entNum >= globals.num_entities) // was level.num_entities, which SP never sets (always 0)
 			{
+#else
+			if (entNum < 0 || entNum >= level.num_entities)
+			{
+#endif
 				continue;
 			}
 
@@ -5145,8 +4048,13 @@ static void ST_Commander(void)
 
 			SetNPCGlobals(member);
 
+#ifdef SP_GAME
 			if (SHR_TaskIDPending(NPCS.NPC, TID_MOVE_NAV))
 			{
+#else
+			if (trap->ICARUS_TaskIDPending((sharedEntity_t*)NPCS.NPC, TID_MOVE_NAV))
+			{
+#endif
 				continue;
 			}
 
@@ -5156,15 +4064,25 @@ static void ST_Commander(void)
 			}
 
 			G_ClearEnemy(NPCS.NPC);
+#ifdef SP_GAME
 			NPCS.NPC->waypoint = NAV::GetNearestNode(group->enemy);
+#else
+			NPCS.NPC->waypoint = NAV_FindClosestWaypointForEnt(group->enemy, WAYPOINT_NONE);
+#endif
 
 			if (NPCS.NPC->waypoint == WAYPOINT_NONE)
 			{
 				NPCS.NPCInfo->behaviorState = BS_DEFAULT;
 			}
+#ifdef SP_GAME
 			else if (group->enemy->waypoint == WAYPOINT_NONE ||
 				NAV::EstimateCostToGoal(NPCS.NPC->waypoint, group->enemy->waypoint) >= Q3_INFINITE)
 			{
+#else
+			else if (group->enemy->waypoint == WAYPOINT_NONE ||
+				trap->Nav_GetPathCost(NPCS.NPC->waypoint, group->enemy->waypoint) >= Q3_INFINITE)
+			{
+#endif
 				NPC_BSSearchStart(NPCS.NPC->waypoint, BS_SEARCH);
 			}
 			else
@@ -5218,8 +4136,13 @@ static void ST_Commander(void)
 	int cur_member_num = 0;
 	int last_member_num = 0;
 
+#ifdef SP_GAME
 	if (SHR_CVAR(d_asynchronousGroupAI).integer)
 	{
+#else
+	if (d_asynchronousGroupAI.integer)
+	{
+#endif
 		group->activeMemberNum++;
 		if (group->activeMemberNum >= group->numGroup)
 		{
@@ -5242,8 +4165,13 @@ static void ST_Commander(void)
 		avoid_dist = 0.0f;
 
 		const int entNum = group->member[i].number;
+#ifdef SP_GAME
 		if (entNum < 0 || entNum >= globals.num_entities) // was level.num_entities, which SP never sets (always 0)
 		{
+#else
+		if (entNum < 0 || entNum >= level.num_entities)
+		{
+#endif
 			continue;
 		}
 
@@ -5272,8 +4200,13 @@ static void ST_Commander(void)
 		}
 
 		// Skip if already moving via nav task
+#ifdef SP_GAME
 		if (SHR_TaskIDPending(NPCS.NPC, TID_MOVE_NAV))
 		{
+#else
+		if (trap->ICARUS_TaskIDPending((sharedEntity_t*)NPCS.NPC, TID_MOVE_NAV))
+		{
+#endif
 			continue;
 		}
 
@@ -5314,6 +4247,7 @@ static void ST_Commander(void)
 					!NPCS.NPCInfo->goalEntity->enemy ||
 					NPCS.NPCInfo->goalEntity->enemy->s.eType != ET_ITEM)
 				{
+#ifdef SP_GAME
 					if (TIMER_Done(NPCS.NPC, "hideTime") ||
 						(DistanceSquared(group->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin) < 65536.0f &&
 							SHR_ClearLOSEnt(NPCS.NPC->enemy)))
@@ -5334,834 +4268,7 @@ static void ST_Commander(void)
 				NPCS.NPC->health > 10 &&
 				!gi.inPVS(group->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin))
 			{
-				cp_flags |= CP_CLEAR | CP_COVER;
-			}
-			else if (NPCS.NPCInfo->localState == LSTATE_UNDERFIRE)
-			{
-				// Under fire: react based on enemy weapon and health
-				switch (group->enemy->client->ps.weapon)
-				{
-				case WP_SABER:
-					if (DistanceSquared(group->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin) < 65536.0f)
-					{
-						cp_flags |= CP_AVOID_ENEMY | CP_COVER | CP_AVOID | CP_RETREAT;
-						if (!group->commander ||
-							!group->commander->NPC ||
-							group->commander->NPC->rank < RANK_ENSIGN)
-						{
-							squad_state = SQUAD_RETREAT;
-						}
-						avoid_dist = 256.0f;
-					}
-					break;
-
-				default:
-				case WP_BLASTER:
-					cp_flags |= CP_COVER;
-					break;
-				}
-
-				if (NPCS.NPC->health <= 10)
-				{
-					if (!group->commander ||
-						!group->commander->NPC ||
-						group->commander->NPC->rank < RANK_ENSIGN)
-					{
-						cp_flags |= CP_FLEE | CP_AVOID | CP_RETREAT;
-						squad_state = SQUAD_RETREAT;
-					}
-				}
-			}
-			else
-			{
-				// Not under fire: adjust based on weapon and distance
-				if (gi.inPVS(NPCS.NPC->SHR_currentOrigin, group->enemy->SHR_currentOrigin))
-				{
-					if (NPCS.NPC->client->ps.weapon == WP_ROCKET_LAUNCHER &&
-						DistanceSquared(group->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin) < MIN_ROCKET_DIST_SQUARED &&
-						NPCS.NPCInfo->squadState != SQUAD_TRANSITION)
-					{
-						cp_flags |= CP_AVOID_ENEMY | CP_CLEAR | CP_AVOID;
-						avoid_dist = 256.0f;
-					}
-					else
-					{
-						switch (group->enemy->client->ps.weapon)
-						{
-						case WP_SABER:
-							if (group->enemy->client->ps.SaberLength() > 0.0f)
-							{
-								if (DistanceSquared(group->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin) < 65536.0f)
-								{
-									if (TIMER_Done(NPCS.NPC, "hideTime") &&
-										NPCS.NPCInfo->squadState != SQUAD_TRANSITION)
-									{
-										cp_flags |= CP_AVOID_ENEMY | CP_CLEAR | CP_AVOID;
-										avoid_dist = 256.0f;
-									}
-								}
-							}
-							break;
-
-						default:
-							break;
-						}
-					}
-				}
-			}
-		}
-
-		// If no enemy‑driven CP flags yet, run tactical / morale logic
-		if (!cp_flags)
-		{
-			if (runner == qtrue && NPCS.NPCInfo->combatPoint != -1)
-			{
-				// Already has a combat point and group is in motion
-				if (NPCS.NPCInfo->squadState != SQUAD_SCOUT &&
-					NPCS.NPCInfo->squadState != SQUAD_TRANSITION &&
-					NPCS.NPCInfo->squadState != SQUAD_RETREAT)
-				{
-					if (TIMER_Done(NPCS.NPC, "verifyCP") &&
-						DistanceSquared(NPCS.NPC->SHR_currentOrigin,
-							level.combatPoints[NPCS.NPCInfo->combatPoint].origin) > (64.0f * 64.0f))
-					{
-						cp = NPCS.NPCInfo->combatPoint;
-						cp_flags |= ST_GetCPFlags();
-					}
-					else
-					{
-						TIMER_Set(NPCS.NPC, "duck", -1);
-						TIMER_Set(NPCS.NPC, "attackDelay", -1);
-					}
-				}
-				else
-				{
-					// If blocked, transfer move goal to the blocking member
-					if (NPCS.NPCInfo->aiFlags & NPCAI_BLOCKED)
-					{
-						for (j = 0; j < group->numGroup; j++)
-						{
-							if (group->member[j].number == NPCS.NPCInfo->blockingEntNum)
-							{
-								ST_TransferMoveGoal(NPCS.NPC, &g_entities[group->member[j].number]);
-								break;
-							}
-						}
-					}
-					continue;
-				}
-			}
-			else
-			{
-				// Not currently "runner" or no combat point yet
-				if (NPCS.NPCInfo->combatPoint != -1)
-				{
-					if (NPCS.NPCInfo->squadState != SQUAD_SCOUT &&
-						NPCS.NPCInfo->squadState != SQUAD_TRANSITION &&
-						NPCS.NPCInfo->squadState != SQUAD_RETREAT)
-					{
-						if (TIMER_Done(NPCS.NPC, "verifyCP"))
-						{
-							if (DistanceSquared(NPCS.NPC->SHR_currentOrigin,
-								level.combatPoints[NPCS.NPCInfo->combatPoint].origin) > (64.0f * 64.0f))
-							{
-								cp = NPCS.NPCInfo->combatPoint;
-								cp_flags |= ST_GetCPFlags();
-							}
-						}
-					}
-				}
-
-				if (enemy_lost == qtrue)
-				{
-					// Enemy lost: track last seen position and set scout state
-					if (group->numState[SQUAD_SCOUT] <= 0)
-					{
-						NPC_ST_StoreMovementSpeech(SPEECH_CHASE, 0.0f);
-					}
-
-					ST_TrackEnemy(NPCS.NPC, group->enemyLastSeenPos);
-					AI_GroupUpdateSquadstates(group, NPCS.NPC, SQUAD_SCOUT);
-					runner = qtrue;
-				}
-				else if (enemy_protected == qtrue)
-				{
-					// Enemy protected: occasionally approach
-					if (TIMER_Done(NPCS.NPC, "roamTime") && !Q_irand(0, group->numGroup))
-					{
-						cp_flags |= ST_ApproachEnemy(NPCS.NPC);
-						AI_GroupUpdateSquadstates(group, NPCS.NPC, SQUAD_SCOUT);
-					}
-				}
-				else
-				{
-					// Normal tactical behavior
-					if (NPCS.NPCInfo->combatPoint == -1)
-					{
-						cp_flags |= ST_GetCPFlags();
-					}
-					else if (TIMER_Done(NPCS.NPC, "roamTime"))
-					{
-						const int morale_delta = group->morale - group->numGroup;
-
-						if (i == 0)
-						{
-							// First member: more aggressive / leading behavior
-							if (morale_delta > 0 && !Q_irand(0, 4))
-							{
-								cp_flags |= CP_CLEAR | CP_COVER | CP_FLANK | CP_APPROACH_ENEMY;
-							}
-							else if (morale_delta < 0)
-							{
-								cp_flags |= ST_GetCPFlags();
-							}
-							else
-							{
-								TIMER_Set(NPCS.NPC, "roamTime", Q_irand(2000, 5000));
-								TIMER_Set(NPCS.NPC, "stick", Q_irand(2000, 5000));
-								TIMER_Set(NPCS.NPC, "duck", Q_irand(3000, 4000));
-								AI_GroupUpdateSquadstates(group, NPCS.NPC, SQUAD_POINT);
-							}
-						}
-						else if (i == group->numGroup - 1)
-						{
-							// Last member: more conservative / trailing behavior
-							if (morale_delta < 0)
-							{
-								TIMER_Set(NPCS.NPC, "roamTime", Q_irand(2000, 5000));
-								TIMER_Set(NPCS.NPC, "stick", Q_irand(2000, 5000));
-							}
-							else if (morale_delta > 0)
-							{
-								cp_flags |= ST_ApproachEnemy(NPCS.NPC);
-								AI_GroupUpdateSquadstates(group, NPCS.NPC, SQUAD_SCOUT);
-							}
-							else
-							{
-								cp_flags |= ST_GetCPFlags();
-							}
-						}
-						else
-						{
-							// Middle members: mix of behavior based on morale
-							if (morale_delta < 0 || !Q_irand(0, 4))
-							{
-								cp_flags |= ST_GetCPFlags();
-							}
-							else
-							{
-								TIMER_Set(NPCS.NPC, "stick", Q_irand(2000, 4000));
-								TIMER_Set(NPCS.NPC, "roamTime", Q_irand(2000, 4000));
-							}
-						}
-					}
-
-					// Idle behavior: look / duck occasionally
-					if (!cp_flags)
-					{
-						if (NPCS.NPC->attackDebounceTime < level.time - 2000)
-						{
-							ST_Speech(NPCS.NPC, SPEECH_LOOK, 0.9f);
-						}
-
-						if (TIMER_Done(NPCS.NPC, "duck"))
-						{
-							if (TIMER_Done(NPCS.NPC, "stand"))
-							{
-								if (NPCS.NPCInfo->combatPoint == -1 ||
-									(level.combatPoints[NPCS.NPCInfo->combatPoint].flags & CPF_DUCK))
-								{
-									if (!Q_irand(0, 3))
-									{
-										TIMER_Set(NPCS.NPC, "duck", Q_irand(1000, 3000));
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-
-		// If enemy is lost but still in same region, track directly instead of using CP
-		if (enemy_lost == qtrue && NPCS.NPC->enemy != NULL &&
-			NAV::InSameRegion(NPCS.NPC, NPCS.NPC->enemy->SHR_currentOrigin) == qtrue)
-		{
-			if (!ST_AuditCvar(1))
-			{
-				ST_TrackEnemy(NPCS.NPC, NPCS.NPC->enemy->SHR_currentOrigin);
-				continue;
-			}
-			if (DistanceSquared(NPCS.NPC->SHR_currentOrigin, group->enemyLastSeenPos) > 96.0f * 96.0f)
-			{// g_npcLastKnownSearch: go where the squad last saw him, not where he really is
-				ST_TrackEnemy(NPCS.NPC, group->enemyLastSeenPos);
-				continue;
-			}
-			// at the last-seen spot and he isn't here: the normal lost-enemy rules below
-		}
-
-		if (!NPCS.NPC->enemy)
-		{
-			continue;
-		}
-
-		// Grenade proximity check (thermal detonators)
-		if (TIMER_Done(NPCS.NPC, "checkGrenadeTooCloseDebouncer"))
-		{
-			TIMER_Set(NPCS.NPC, "checkGrenadeTooCloseDebouncer", Q_irand(300, 600));
-
-			vec3_t mins{};
-			vec3_t maxs{};
-			qboolean fled = qfalse;
-			gentity_t* ent = NULL;
-
-			static gentity_t* entity_list[MAX_GENTITIES];
-
-			for (int i1 = 0; i1 < 3; i1++)
-			{
-				mins[i1] = NPCS.NPC->SHR_currentOrigin[i1] - 200.0f;
-				maxs[i1] = NPCS.NPC->SHR_currentOrigin[i1] + 200.0f;
-			}
-
-			const int num_listed_entities = gi.EntitiesInBox(mins, maxs, entity_list, MAX_GENTITIES);
-
-			for (int e = 0; e < num_listed_entities; e++)
-			{
-				ent = entity_list[e];
-
-				if (!ent || !ent->inuse)
-				{
-					continue;
-				}
-				if (ent == NPCS.NPC)
-				{
-					continue;
-				}
-				if (ent->owner == NPCS.NPC)
-				{
-					continue;
-				}
-
-				if (ent->s.eType == ET_MISSILE &&
-					ent->s.weapon == WP_THERMAL
-					|| ST_AuditCvar(2) && ST_ExplosiveDanger(ent)) // g_npcDangerAvoid
-				{
-					if ((ent->has_bounced || ent->s.weapon != WP_THERMAL) &&
-						(!ent->owner || !OnSameTeam(ent->owner, NPCS.NPC)))
-					{
-						ST_Speech(NPCS.NPC, SPEECH_COVER, 0);
-						NPC_StartFlee(NPCS.NPC->enemy,
-							ent->SHR_currentOrigin,
-							AEL_DANGER_GREAT,
-							1000,
-							2000);
-						fled = qtrue;
-						TIMER_Set(NPCS.NPC, "checkGrenadeTooCloseDebouncer", Q_irand(2000, 4000));
-						break;
-					}
-				}
-			}
-
-			if (fled == qtrue)
-			{
-				continue;
-			}
-		}
-
-		// Enemy visibility check: if we lose LOS, try to move to a clearer / covered point
-		if (TIMER_Done(NPCS.NPC, "checkEnemyVisDebouncer"))
-		{
-			TIMER_Set(NPCS.NPC, "checkEnemyVisDebouncer", Q_irand(3000, 7000));
-			if (!SHR_ClearLOSEnt(NPCS.NPC->enemy))
-			{
-				cp_flags |= CP_CLEAR | CP_COVER;
-			}
-		}
-
-		// Enemy too close for comfort based on our weapon
-		if (NPCS.NPC->client->NPC_class != CLASS_ASSASSIN_DROID &&
-			NPCS.NPC->client->NPC_class != CLASS_DROIDEKA)
-		{
-			if (TIMER_Done(NPCS.NPC, "checkEnemyTooCloseDebouncer"))
-			{
-				TIMER_Set(NPCS.NPC, "checkEnemyTooCloseDebouncer", Q_irand(1000, 6000));
-
-				float dist_threshold = 16384.0f; // 128^2
-
-				switch (NPCS.NPC->s.weapon)
-				{
-				case WP_ROCKET_LAUNCHER:
-				case WP_FLECHETTE:
-				case WP_THERMAL:
-				case WP_TRIP_MINE:
-				case WP_DET_PACK:
-					dist_threshold = 65536.0f; // 256^2
-					break;
-
-				case WP_REPEATER:
-					if (NPCS.NPCInfo->scriptFlags & SCF_ALT_FIRE)
-					{
-						dist_threshold = 65536.0f;
-					}
-					break;
-
-				case WP_CONCUSSION:
-					if (!(NPCS.NPCInfo->scriptFlags & SCF_ALT_FIRE))
-					{
-						dist_threshold = 65536.0f;
-					}
-					break;
-
-				default:
-					break;
-				}
-
-				if (DistanceSquared(group->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin) < dist_threshold)
-				{
-					cp_flags |= CP_CLEAR | CP_COVER;
-				}
-			}
-		}
-
-		// Clear local state each loop
-		NPCS.NPCInfo->localState = LSTATE_NONE;
-
-		// Never force "nearest" here; we manage flags explicitly
-		cp_flags &= ~CP_NEAREST;
-
-		// Assign combat points if we have any flags
-		if (cp_flags)
-		{
-			// Adjust avoidance and flags based on enemy saber usage
-			if (group->enemy->client->ps.weapon == WP_SABER &&
-				group->enemy->client->ps.SaberLength() > 0.0f)
-			{
-				cp_flags |= CP_AVOID_ENEMY;
-				avoid_dist = 256.0f;
-			}
-			else
-			{
-				cp_flags |= CP_AVOID_ENEMY | CP_HAS_ROUTE | CP_TRYFAR;
-				avoid_dist = 200.0f;
-			}
-
-			// First attempt: retry‑aware CP search
-			if (cp == -1)
-			{
-				cp = NPC_FindCombatPointRetry(NPCS.NPC->SHR_currentOrigin,
-					NPCS.NPC->SHR_currentOrigin,
-					NPCS.NPC->SHR_currentOrigin,
-					&cp_flags,
-					avoid_dist,
-					NPCS.NPCInfo->lastFailedCombatPoint);
-			}
-
-			// If that fails, progressively relax flags until we find something or fall back to CP_ANY
-			while (cp == -1 && cp_flags != CP_ANY)
-			{
-				if (cp_flags & CP_INVESTIGATE)
-				{
-					cp_flags &= ~CP_INVESTIGATE;
-				}
-				else if (cp_flags & CP_SQUAD)
-				{
-					cp_flags &= ~CP_SQUAD;
-				}
-				else if (cp_flags & CP_DUCK)
-				{
-					cp_flags &= ~CP_DUCK;
-				}
-				else if (cp_flags & CP_NEAREST)
-				{
-					cp_flags &= ~CP_NEAREST;
-				}
-				else if (cp_flags & CP_FLANK)
-				{
-					cp_flags &= ~CP_FLANK;
-				}
-				else if (cp_flags & CP_SAFE)
-				{
-					cp_flags &= ~CP_SAFE;
-				}
-				else if (cp_flags & CP_CLOSEST)
-				{
-					cp_flags &= ~CP_CLOSEST;
-					cp_flags |= CP_APPROACH_ENEMY;
-				}
-				else if (cp_flags & CP_APPROACH_ENEMY)
-				{
-					cp_flags &= ~CP_APPROACH_ENEMY;
-				}
-				else if (cp_flags & CP_COVER)
-				{
-					cp_flags &= ~CP_COVER;
-					cp_flags |= CP_DUCK;
-				}
-				else if (cp_flags & CP_CLEAR)
-				{
-					cp_flags &= ~CP_CLEAR;
-				}
-				else if (cp_flags & CP_AVOID_ENEMY)
-				{
-					cp_flags &= ~CP_AVOID_ENEMY;
-				}
-				else if (cp_flags & CP_RETREAT)
-				{
-					cp_flags &= ~CP_RETREAT;
-				}
-				else if (cp_flags & CP_FLEE)
-				{
-					cp_flags &= ~CP_FLEE;
-					cp_flags |= CP_COVER | CP_AVOID_ENEMY;
-				}
-				else if (cp_flags & CP_AVOID)
-				{
-					cp_flags &= ~CP_AVOID;
-				}
-				else
-				{
-					cp_flags = CP_ANY;
-				}
-
-				cp = NPC_FindCombatPoint(NPCS.NPC->SHR_currentOrigin,
-					NPCS.NPC->SHR_currentOrigin,
-					group->enemy->SHR_currentOrigin,
-					cp_flags | CP_HAS_ROUTE,
-					avoid_dist, -1);
-			}
-
-			// If we found a combat point, commit to it and update squad state / speech
-			if (cp != -1)
-			{
-				runner = qtrue;
-
-				TIMER_Set(NPCS.NPC, "roamTime", Q3_INFINITE);
-				TIMER_Set(NPCS.NPC, "verifyCP", Q_irand(1000, 3000));
-
-				NPC_SetCombatPoint(cp);
-				NPC_SetMoveGoal(NPCS.NPC, level.combatPoints[cp].origin, 8, qtrue, cp, NULL);
-
-				if (squad_state != SQUAD_IDLE)
-				{
-					AI_GroupUpdateSquadstates(group, NPCS.NPC, squad_state);
-				}
-				else if (cp_flags & CP_FLEE)
-				{
-					AI_GroupUpdateSquadstates(group, NPCS.NPC, SQUAD_RETREAT);
-				}
-				else
-				{
-					AI_GroupUpdateSquadstates(group, NPCS.NPC, SQUAD_TRANSITION);
-				}
-
-				// Movement / tactical speech based on CP flags
-				if ((cp_flags & CP_COVER) && (cp_flags & CP_CLEAR))
-				{
-					if (group->numGroup > 1)
-					{
-						NPC_ST_StoreMovementSpeech(SPEECH_OUTFLANK, -1);
-					}
-				}
-				else if (cp_flags & CP_FLANK)
-				{
-					if (group->numGroup > 1)
-					{
-						NPC_ST_StoreMovementSpeech(SPEECH_OUTFLANK, -1);
-					}
-				}
-				else if ((cp_flags & CP_COVER) && !(cp_flags & CP_CLEAR))
-				{
-					NPC_ST_StoreMovementSpeech(SPEECH_COVER, -1);
-				}
-				else if (Q_irand(0, 3) == 0)
-				{
-					NPCS.NPCInfo->aiFlags |= NPCAI_STOP_AT_LOS;
-				}
-				else
-				{
-					if (group->numGroup > 1)
-					{
-						float dot = 1.0f;
-
-						if (!Q_irand(0, 3))
-						{
-							vec3_t e_dir2_me = { 0 };
-							vec3_t e_dir2_cp = { 0 };
-
-							VectorSubtract(NPCS.NPC->SHR_currentOrigin, group->enemy->SHR_currentOrigin, e_dir2_me);
-							VectorNormalize(e_dir2_me);
-
-							VectorSubtract(level.combatPoints[cp].origin,
-								group->enemy->SHR_currentOrigin, e_dir2_cp);
-							VectorNormalize(e_dir2_cp);
-
-							dot = DotProduct(e_dir2_me, e_dir2_cp);
-						}
-
-						if (dot < 0.4f)
-						{
-							NPC_ST_StoreMovementSpeech(SPEECH_OUTFLANK, -1);
-						}
-						else if (!Q_irand(0, 10))
-						{
-							NPC_ST_StoreMovementSpeech(SPEECH_YELL, 0.2f);
-						}
-					}
-					else if ((cp_flags & CP_CLOSEST) || (cp_flags & CP_APPROACH_ENEMY))
-					{
-						if (group->numGroup > 1)
-						{
-							NPC_ST_StoreMovementSpeech(SPEECH_CHASE, 0.4f);
-						}
-					}
-					else if (!Q_irand(0, 20))
-					{
-						if (Q_irand(0, 1))
-						{
-							NPC_ST_StoreMovementSpeech(SPEECH_OUTFLANK, -1);
-						}
-						else
-						{
-							NPC_ST_StoreMovementSpeech(SPEECH_ESCAPING, -1);
-						}
-					}
-				}
-			}
-			else if (NPCS.NPCInfo->squadState == SQUAD_SCOUT)
-			{
-				// No CP found while scouting: fall back to hunt behavior
-				ST_HuntEnemy(NPCS.NPC);
-				AI_GroupUpdateSquadstates(group, NPCS.NPC, SQUAD_SCOUT);
-			}
-		}
-	}
-
-	RestoreNPCGlobals();
-}
-#else // MP keeps its own version of this function
-static void ST_Commander(void)
-{
-	// Basic safety: no NPCS.NPC, no info, or no group → nothing to do
-	if (!NPCS.NPC || !NPCS.NPCInfo || !NPCS.NPCInfo->group)
-	{
-		return;
-	}
-
-	int i = 0;
-	int j = 0;
-	int cp = 0;
-	int cp_flags = 0;
-	int squad_state = 0;
-	AIGroupInfo_t* group = NPCS.NPCInfo->group;
-	gentity_t* member = NULL;
-
-	qboolean runner = qfalse;
-	qboolean enemy_lost = qfalse;
-	qboolean enemy_protected = qfalse;
-	float avoid_dist = 0.0f;
-
-	group->processed = qtrue;
-
-	// Require a valid enemy with a client
-	if (!group->enemy || !group->enemy->inuse || !group->enemy->client)
-	{
-		return;
-	}
-
-	SaveNPCGlobals();
-
-	// If the group has not seen the enemy for 3 minutes, dissolve the group and switch to search
-	if (group->lastSeenEnemyTime < level.time - 180000)
-	{
-		ST_Speech(NPCS.NPC, SPEECH_LOST, 0.0f);
-
-		group->enemy->waypoint = NAV_FindClosestWaypointForEnt(group->enemy, WAYPOINT_NONE);
-
-		for (i = 0; i < group->numGroup; i++)
-		{
-			const int entNum = group->member[i].number;
-			if (entNum < 0 || entNum >= level.num_entities)
-			{
-				continue;
-			}
-
-			member = &g_entities[entNum];
-			if (!member->inuse || !member->NPC)
-			{
-				continue;
-			}
-
-			SetNPCGlobals(member);
-
-			if (trap->ICARUS_TaskIDPending((sharedEntity_t*)NPCS.NPC, TID_MOVE_NAV))
-			{
-				continue;
-			}
-
-			if (!(NPCS.NPCInfo->scriptFlags & SCF_CHASE_ENEMIES))
-			{
-				continue;
-			}
-
-			G_ClearEnemy(NPCS.NPC);
-			NPCS.NPC->waypoint = NAV_FindClosestWaypointForEnt(group->enemy, WAYPOINT_NONE);
-
-			if (NPCS.NPC->waypoint == WAYPOINT_NONE)
-			{
-				NPCS.NPCInfo->behaviorState = BS_DEFAULT;
-			}
-			else if (group->enemy->waypoint == WAYPOINT_NONE ||
-				trap->Nav_GetPathCost(NPCS.NPC->waypoint, group->enemy->waypoint) >= Q3_INFINITE)
-			{
-				NPC_BSSearchStart(NPCS.NPC->waypoint, BS_SEARCH);
-			}
-			else
-			{
-				NPC_BSSearchStart(group->enemy->waypoint, BS_SEARCH);
-			}
-		}
-
-		group->enemy = NULL;
-		RestoreNPCGlobals();
-		return;
-	}
-
-	// Someone in the group is in a "running" state?
-	if (group->numState[SQUAD_SCOUT] > 0 ||
-		group->numState[SQUAD_TRANSITION] > 0 ||
-		group->numState[SQUAD_RETREAT] > 0)
-	{
-		runner = qtrue;
-	}
-
-	// “Escaping” speech when enemy unseen for ~30 seconds
-	if (group->lastSeenEnemyTime > level.time - 32000 &&
-		group->lastSeenEnemyTime < level.time - 30000)
-	{
-		if (group->commander && !Q_irand(0, 1))
-		{
-			ST_Speech(group->commander, SPEECH_ESCAPING, 0.0f);
-		}
-		else
-		{
-			ST_Speech(NPCS.NPC, SPEECH_ESCAPING, 0.0f);
-		}
-
-		NPCS.NPCInfo->blockedSpeechDebounceTime = level.time + 3000;
-	}
-
-	// Enemy considered "lost" if not seen for 7 seconds
-	if (group->lastSeenEnemyTime < level.time - 7000)
-	{
-		enemy_lost = qtrue;
-	}
-
-	// Enemy considered "protected" if no clear shot for 5 seconds
-	if (group->lastClearShotTime < level.time - 5000)
-	{
-		enemy_protected = qtrue;
-	}
-
-	// Asynchronous group AI: process one member per frame if enabled
-	int cur_member_num = 0;
-	int last_member_num = 0;
-
-	if (d_asynchronousGroupAI.integer)
-	{
-		group->activeMemberNum++;
-		if (group->activeMemberNum >= group->numGroup)
-		{
-			group->activeMemberNum = 0;
-		}
-		cur_member_num = group->activeMemberNum;
-		last_member_num = cur_member_num + 1;
-	}
-	else
-	{
-		cur_member_num = 0;
-		last_member_num = group->numGroup;
-	}
-
-	for (i = cur_member_num; i < last_member_num; i++)
-	{
-		cp = -1;
-		cp_flags = 0;
-		squad_state = SQUAD_IDLE;
-		avoid_dist = 0.0f;
-
-		const int entNum = group->member[i].number;
-		if (entNum < 0 || entNum >= level.num_entities)
-		{
-			continue;
-		}
-
-		member = &g_entities[entNum];
-		if (!member->inuse || !member->NPC)
-		{
-			continue;
-		}
-
-		if (!member->enemy)
-		{
-			continue;
-		}
-
-		SetNPCGlobals(member);
-
-		if (!NPCS.NPC || !NPCS.NPCInfo)
-		{
-			continue;
-		}
-
-		// Skip if currently fleeing
-		if (!TIMER_Done(NPCS.NPC, "flee"))
-		{
-			continue;
-		}
-
-		// Skip if already moving via nav task
-		if (trap->ICARUS_TaskIDPending((sharedEntity_t*)NPCS.NPC, TID_MOVE_NAV))
-		{
-			continue;
-		}
-
-		// If unarmed and moving to pick up an item, don't override that
-		if (NPCS.NPC->s.weapon == WP_NONE &&
-			NPCS.NPCInfo->goalEntity &&
-			NPCS.NPCInfo->goalEntity == NPCS.NPCInfo->tempGoal &&
-			NPCS.NPCInfo->goalEntity->s.eType == ET_ITEM)
-		{
-			continue;
-		}
-
-		// Danger check (if no officer or low rank)
-		if (!group->commander ||
-			!group->commander->NPC ||
-			group->commander->NPC->rank < RANK_ENSIGN)
-		{
-			if (NPC_CheckForDanger(NPC_CheckAlertEvents(qtrue, qtrue, -1, qfalse, AEL_DANGER)))
-			{
-				ST_Speech(NPCS.NPC, SPEECH_COVER, 0);
-				continue;
-			}
-		}
-
-		// If not allowed to chase enemies, skip tactical logic
-		if (!(NPCS.NPCInfo->scriptFlags & SCF_CHASE_ENEMIES))
-		{
-			continue;
-		}
-
-		// Retreat / hide logic when not already in retreat state
-		if (NPCS.NPCInfo->squadState != SQUAD_RETREAT)
-		{
-			// Unarmed: try to flee/hide if appropriate
-			if (NPCS.NPC->client->ps.weapon == WP_NONE)
-			{
-				if (!NPCS.NPCInfo->goalEntity ||
-					!NPCS.NPCInfo->goalEntity->enemy ||
-					NPCS.NPCInfo->goalEntity->enemy->s.eType != ET_ITEM)
-				{
+#else
 					if (TIMER_Done(NPCS.NPC, "hideTime") ||
 						(DistanceSquared(group->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin) < 65536.0f &&
 							NPC_ClearLOS4(NPCS.NPC->enemy)))
@@ -6182,6 +4289,7 @@ static void ST_Commander(void)
 				NPCS.NPC->health > 10 &&
 				!trap->InPVS(group->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin))
 			{
+#endif
 				cp_flags |= CP_CLEAR | CP_COVER;
 			}
 			else if (NPCS.NPCInfo->localState == LSTATE_UNDERFIRE)
@@ -6190,8 +4298,13 @@ static void ST_Commander(void)
 				switch (group->enemy->client->ps.weapon)
 				{
 				case WP_SABER:
+#ifdef SP_GAME
+					if (DistanceSquared(group->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin) < 65536.0f)
+					{
+#else
 					if (DistanceSquared(group->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin) < 65536.0f)
 					{
+#endif
 						cp_flags |= CP_AVOID_ENEMY | CP_COVER | CP_AVOID | CP_RETREAT;
 						if (!group->commander ||
 							!group->commander->NPC ||
@@ -6223,12 +4336,21 @@ static void ST_Commander(void)
 			else
 			{
 				// Not under fire: adjust based on weapon and distance
+#ifdef SP_GAME
+				if (gi.inPVS(NPCS.NPC->SHR_currentOrigin, group->enemy->SHR_currentOrigin))
+				{
+					if (NPCS.NPC->client->ps.weapon == WP_ROCKET_LAUNCHER &&
+						DistanceSquared(group->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin) < MIN_ROCKET_DIST_SQUARED &&
+						NPCS.NPCInfo->squadState != SQUAD_TRANSITION)
+					{
+#else
 				if (trap->InPVS(NPCS.NPC->r.currentOrigin, group->enemy->r.currentOrigin))
 				{
 					if (NPCS.NPC->client->ps.weapon == WP_ROCKET_LAUNCHER &&
 						DistanceSquared(group->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin) < MIN_ROCKET_DIST_SQUARED &&
 						NPCS.NPCInfo->squadState != SQUAD_TRANSITION)
 					{
+#endif
 						cp_flags |= CP_AVOID_ENEMY | CP_CLEAR | CP_AVOID;
 						avoid_dist = 256.0f;
 					}
@@ -6237,10 +4359,17 @@ static void ST_Commander(void)
 						switch (group->enemy->client->ps.weapon)
 						{
 						case WP_SABER:
+#ifdef SP_GAME
+							if (group->enemy->client->ps.SaberLength() > 0.0f)
+							{
+								if (DistanceSquared(group->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin) < 65536.0f)
+								{
+#else
 							if (group->enemy->client->saber[0].blade[0].length > 0.0f)
 							{
 								if (DistanceSquared(group->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin) < 65536.0f)
 								{
+#endif
 									if (TIMER_Done(NPCS.NPC, "hideTime") &&
 										NPCS.NPCInfo->squadState != SQUAD_TRANSITION)
 									{
@@ -6269,10 +4398,17 @@ static void ST_Commander(void)
 					NPCS.NPCInfo->squadState != SQUAD_TRANSITION &&
 					NPCS.NPCInfo->squadState != SQUAD_RETREAT)
 				{
+#ifdef SP_GAME
+					if (TIMER_Done(NPCS.NPC, "verifyCP") &&
+						DistanceSquared(NPCS.NPC->SHR_currentOrigin,
+							level.combatPoints[NPCS.NPCInfo->combatPoint].origin) > (64.0f * 64.0f))
+					{
+#else
 					if (TIMER_Done(NPCS.NPC, "verifyCP") &&
 						DistanceSquared(NPCS.NPC->r.currentOrigin,
 							level.combatPoints[NPCS.NPCInfo->combatPoint].origin) > (64.0f * 64.0f))
 					{
+#endif
 						cp = NPCS.NPCInfo->combatPoint;
 						cp_flags |= ST_GetCPFlags();
 					}
@@ -6310,9 +4446,15 @@ static void ST_Commander(void)
 					{
 						if (TIMER_Done(NPCS.NPC, "verifyCP"))
 						{
+#ifdef SP_GAME
+							if (DistanceSquared(NPCS.NPC->SHR_currentOrigin,
+								level.combatPoints[NPCS.NPCInfo->combatPoint].origin) > (64.0f * 64.0f))
+							{
+#else
 							if (DistanceSquared(NPCS.NPC->r.currentOrigin,
 								level.combatPoints[NPCS.NPCInfo->combatPoint].origin) > (64.0f * 64.0f))
 							{
+#endif
 								cp = NPCS.NPCInfo->combatPoint;
 								cp_flags |= ST_GetCPFlags();
 							}
@@ -6432,6 +4574,18 @@ static void ST_Commander(void)
 		}
 
 		// If enemy is lost but still in same region, track directly instead of using CP
+#ifdef SP_GAME
+		if (enemy_lost == qtrue && NPCS.NPC->enemy != NULL &&
+			NAV::InSameRegion(NPCS.NPC, NPCS.NPC->enemy->SHR_currentOrigin) == qtrue)
+		{
+			if (!ST_AuditCvar(1))
+			{
+				ST_TrackEnemy(NPCS.NPC, NPCS.NPC->enemy->SHR_currentOrigin);
+				continue;
+			}
+			if (DistanceSquared(NPCS.NPC->SHR_currentOrigin, group->enemyLastSeenPos) > 96.0f * 96.0f)
+			{// g_npcLastKnownSearch: go where the squad last saw him, not where he really is
+#else
 		if (enemy_lost == qtrue && NPCS.NPC->enemy != NULL)
 		{
 			if (!ST_AuditCvar(1))
@@ -6441,6 +4595,7 @@ static void ST_Commander(void)
 			}
 			if (DistanceSquared(NPCS.NPC->r.currentOrigin, group->enemyLastSeenPos) > 96.0f * 96.0f)
 			{// g_npcLastKnownSearch: go where the squad last saw him, not where he really is
+#endif
 				ST_TrackEnemy(NPCS.NPC, group->enemyLastSeenPos);
 				continue;
 			}
@@ -6457,6 +4612,26 @@ static void ST_Commander(void)
 		{
 			TIMER_Set(NPCS.NPC, "checkGrenadeTooCloseDebouncer", Q_irand(300, 600));
 
+#ifdef SP_GAME
+			vec3_t mins{};
+			vec3_t maxs{};
+			qboolean fled = qfalse;
+			gentity_t* ent = NULL;
+
+			static gentity_t* entity_list[MAX_GENTITIES];
+
+			for (int i1 = 0; i1 < 3; i1++)
+			{
+				mins[i1] = NPCS.NPC->SHR_currentOrigin[i1] - 200.0f;
+				maxs[i1] = NPCS.NPC->SHR_currentOrigin[i1] + 200.0f;
+			}
+
+			const int num_listed_entities = gi.EntitiesInBox(mins, maxs, entity_list, MAX_GENTITIES);
+
+			for (int e = 0; e < num_listed_entities; e++)
+			{
+				ent = entity_list[e];
+#else
 			vec3_t mins = { 0 };
 			vec3_t maxs = { 0 };
 			qboolean fled = qfalse;
@@ -6475,6 +4650,7 @@ static void ST_Commander(void)
 			for (int e = 0; e < num_listed_entities; e++)
 			{
 				ent = &g_entities[entity_list[e]];
+#endif
 
 				if (!ent || !ent->inuse)
 				{
@@ -6484,8 +4660,13 @@ static void ST_Commander(void)
 				{
 					continue;
 				}
+#ifdef SP_GAME
+				if (ent->owner == NPCS.NPC)
+				{
+#else
 				if (ent->owner == NPCS.NPC || ent->r.ownerNum == NPCS.NPC->s.number)
 				{
+#endif
 					continue; // (MP missiles keep their thrower in r.ownerNum; owner is never set)
 				}
 
@@ -6493,6 +4674,17 @@ static void ST_Commander(void)
 					ent->s.weapon == WP_THERMAL
 					|| ST_AuditCvar(2) && ST_ExplosiveDanger(ent)) // g_npcDangerAvoid
 				{
+#ifdef SP_GAME
+					if ((ent->has_bounced || ent->s.weapon != WP_THERMAL) &&
+						(!ent->owner || !OnSameTeam(ent->owner, NPCS.NPC)))
+					{
+						ST_Speech(NPCS.NPC, SPEECH_COVER, 0);
+						NPC_StartFlee(NPCS.NPC->enemy,
+							ent->SHR_currentOrigin,
+							AEL_DANGER_GREAT,
+							1000,
+							2000);
+#else
 					if (ent->r.ownerNum >= ENTITYNUM_WORLD || !g_entities[ent->r.ownerNum].client
 						|| g_entities[ent->r.ownerNum].client->playerTeam != NPCS.NPC->client->playerTeam)
 					{// not a teammate's grenade (was ent->owner + OnSameTeam: never set in MP, and no NPC teams there)
@@ -6502,6 +4694,7 @@ static void ST_Commander(void)
 							AEL_DANGER_GREAT,
 							1000,
 							2000);
+#endif
 						fled = qtrue;
 						TIMER_Set(NPCS.NPC, "checkGrenadeTooCloseDebouncer", Q_irand(2000, 4000));
 						break;
@@ -6519,8 +4712,13 @@ static void ST_Commander(void)
 		if (TIMER_Done(NPCS.NPC, "checkEnemyVisDebouncer"))
 		{
 			TIMER_Set(NPCS.NPC, "checkEnemyVisDebouncer", Q_irand(3000, 7000));
+#ifdef SP_GAME
+			if (!SHR_ClearLOSEnt(NPCS.NPC->enemy))
+			{
+#else
 			if (!NPC_ClearLOS4(NPCS.NPC->enemy))
 			{
+#endif
 				cp_flags |= CP_CLEAR | CP_COVER;
 			}
 		}
@@ -6563,8 +4761,13 @@ static void ST_Commander(void)
 					break;
 				}
 
+#ifdef SP_GAME
+				if (DistanceSquared(group->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin) < dist_threshold)
+				{
+#else
 				if (DistanceSquared(group->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin) < dist_threshold)
 				{
+#endif
 					cp_flags |= CP_CLEAR | CP_COVER;
 				}
 			}
@@ -6580,9 +4783,15 @@ static void ST_Commander(void)
 		if (cp_flags)
 		{
 			// Adjust avoidance and flags based on enemy saber usage
+#ifdef SP_GAME
+			if (group->enemy->client->ps.weapon == WP_SABER &&
+				group->enemy->client->ps.SaberLength() > 0.0f)
+			{
+#else
 			if (group->enemy->client->ps.weapon == WP_SABER &&
 				group->enemy->client->saber[0].blade[0].length > 0.0f)
 			{
+#endif
 				cp_flags |= CP_AVOID_ENEMY;
 				avoid_dist = 256.0f;
 			}
@@ -6595,12 +4804,21 @@ static void ST_Commander(void)
 			// First attempt: retry‑aware CP search
 			if (cp == -1)
 			{
+#ifdef SP_GAME
+				cp = NPC_FindCombatPointRetry(NPCS.NPC->SHR_currentOrigin,
+					NPCS.NPC->SHR_currentOrigin,
+					NPCS.NPC->SHR_currentOrigin,
+					&cp_flags,
+					avoid_dist,
+					NPCS.NPCInfo->lastFailedCombatPoint);
+#else
 				cp = NPC_FindCombatPointRetry(NPCS.NPC->r.currentOrigin,
 					NPCS.NPC->r.currentOrigin,
 					NPCS.NPC->r.currentOrigin,
 					&cp_flags,
 					avoid_dist,
 					NPCS.NPCInfo->lastFailedCombatPoint);
+#endif
 			}
 
 			// If that fails, progressively relax flags until we find something or fall back to CP_ANY
@@ -6670,7 +4888,15 @@ static void ST_Commander(void)
 					cp_flags = CP_ANY;
 				}
 
+#ifdef SP_GAME
+				cp = NPC_FindCombatPoint(NPCS.NPC->SHR_currentOrigin,
+					NPCS.NPC->SHR_currentOrigin,
+					group->enemy->SHR_currentOrigin,
+					cp_flags | CP_HAS_ROUTE,
+					avoid_dist, -1);
+#else
 				cp = NPC_FindCombatPoint(NPCS.NPC->r.currentOrigin, NPCS.NPC->r.currentOrigin, group->enemy->r.currentOrigin, cp_flags | CP_HAS_ROUTE, avoid_dist, -1);
+#endif
 			}
 
 			// If we found a combat point, commit to it and update squad state / speech
@@ -6731,11 +4957,19 @@ static void ST_Commander(void)
 							vec3_t e_dir2_me = { 0 };
 							vec3_t e_dir2_cp = { 0 };
 
+#ifdef SP_GAME
+							VectorSubtract(NPCS.NPC->SHR_currentOrigin, group->enemy->SHR_currentOrigin, e_dir2_me);
+							VectorNormalize(e_dir2_me);
+
+							VectorSubtract(level.combatPoints[cp].origin,
+								group->enemy->SHR_currentOrigin, e_dir2_cp);
+#else
 							VectorSubtract(NPCS.NPC->r.currentOrigin, group->enemy->r.currentOrigin, e_dir2_me);
 							VectorNormalize(e_dir2_me);
 
 							VectorSubtract(level.combatPoints[cp].origin,
 								group->enemy->r.currentOrigin, e_dir2_cp);
+#endif
 							VectorNormalize(e_dir2_cp);
 
 							dot = DotProduct(e_dir2_me, e_dir2_cp);
@@ -6781,11 +5015,10 @@ static void ST_Commander(void)
 
 	RestoreNPCGlobals();
 }
-#endif
 
 extern void G_Knockdown(gentity_t* self, gentity_t* attacker, const vec3_t push_dir, float strength, const qboolean breakSaberLock);
 
-#ifdef SP_GAME // SP only: the MP game has no version of this
+#ifdef SP_GAME
 static void Noghri_StickTrace(void)
 {
 	if (!NPCS.NPC->ghoul2.size()
@@ -6846,9 +5079,7 @@ static void Noghri_StickTrace(void)
 		}
 	}
 }
-#endif
 
-#ifdef SP_GAME // SP only: the MP game has no version of this
 void Noghri_StickTracenew(gentity_t* self)
 {
 	if (!self->ghoul2.size()
@@ -6963,7 +5194,6 @@ static void Melee_GrabEnemy(void)
 	TIMER_Set(NPCS.NPC, "grabEnemyDebounce", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(4000, 20000));
 }
 
-#ifdef SP_GAME
 void NPC_BSST_Attack(void)
 {
 	//Don't do anything if we're hurt
@@ -6974,8 +5204,13 @@ void NPC_BSST_Attack(void)
 		if (NPCS.NPC->client->ps.torsoAnim == BOTH_KYLE_GRAB)
 		{
 			//see if we grabbed enemy
+#ifdef SP_GAME
 			if (NPCS.NPC->client->ps.SHR_torsoAnimTimer <= 200)
 			{
+#else
+			if (NPCS.NPC->client->ps.torsoTimer <= 200)
+			{
+#endif
 				if (Melee_CanDoGrab()
 					&& NPC_EnemyRangeFromBolt(0) <= 88.0f)
 				{
@@ -6984,7 +5219,11 @@ void NPC_BSST_Attack(void)
 					return;
 				}
 				NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, BOTH_KYLE_MISS, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+#ifdef SP_GAME
 				NPCS.NPC->client->ps.weaponTime = NPCS.NPC->client->ps.SHR_torsoAnimTimer;
+#else
+				NPCS.NPC->client->ps.weaponTime = NPCS.NPC->client->ps.torsoTimer;
+#endif
 				return;
 			}
 		}
@@ -7007,8 +5246,13 @@ void NPC_BSST_Attack(void)
 	if (NPC_CheckEnemyExt(qfalse) == qfalse)
 	{
 		NPCS.NPC->enemy = NULL;
+#ifdef SP_GAME
 		if (NPCS.NPC->client->playerTeam == TEAM_PLAYER)
 		{
+#else
+		if (NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER)
+		{
+#endif
 			NPC_BSPatrol();
 		}
 		else
@@ -7023,14 +5267,24 @@ void NPC_BSST_Attack(void)
 	{
 		TIMER_Set(NPCS.NPC, "sje_check_enemy", Q_irand(5000, 10000));
 
+#ifdef SP_GAME
 		if (NPCS.NPC->enemy && !SHR_ClearLOSEnt(NPCS.NPC->enemy) && NPCS.NPC->health > 0)
 		{
+#else
+		if (NPCS.NPC->enemy && !NPC_ClearLOS4(NPCS.NPC->enemy) && NPCS.NPC->health > 0)
+		{
+#endif
 			// if enemy cant be seen, try getting one later
 			if (NPCS.NPC->client)
 			{
 				NPCS.NPC->enemy = NULL;
+#ifdef SP_GAME
 				if (NPCS.NPC->client->playerTeam == TEAM_PLAYER)
 				{
+#else
+				if (NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER)
+				{
+#endif
 					NPC_BSPatrol();
 				}
 				else
@@ -7039,6 +5293,23 @@ void NPC_BSST_Attack(void)
 				}
 				return;
 			}
+#ifndef SP_GAME
+			if (NPCS.NPC->client)
+			{
+				// guardians have a different way to find enemies. He tries to find the quest player and his allies
+				for (int sje_it = 0; sje_it < level.maxclients; sje_it++)
+				{
+					gentity_t* allied_player = &g_entities[sje_it];
+
+					if (allied_player && allied_player->client &&
+						NPC_ClearLOS4(allied_player))
+					{
+						// the quest player or one of his allies. If one of them is in line of sight, choose him as enemy
+						NPCS.NPC->enemy = allied_player;
+					}
+				}
+			}
+#endif
 		}
 	}
 
@@ -7066,6 +5337,7 @@ void NPC_BSST_Attack(void)
 			int commTime = GetTime(startTime);
 			if (commTime > 20)
 			{
+#ifdef SP_GAME
 				gi.Printf(S_COLOR_RED"ERROR: Commander time: %d\n", commTime);
 			}
 			else if (commTime > 10)
@@ -7075,6 +5347,17 @@ void NPC_BSST_Attack(void)
 			else if (commTime > 2)
 			{
 				gi.Printf(S_COLOR_GREEN"Commander time: %d\n", commTime);
+#else
+				Com_Printf(S_COLOR_RED"ERROR: Commander time: %d\n", commTime);
+			}
+			else if (commTime > 10)
+			{
+				Com_Printf(S_COLOR_YELLOW"WARNING: Commander time: %d\n", commTime);
+			}
+			else if (commTime > 2)
+			{
+				Com_Printf(S_COLOR_GREEN"Commander time: %d\n", commTime);
+#endif
 			}
 #endif//	AI_TIMERS
 		}
@@ -7105,10 +5388,17 @@ void NPC_BSST_Attack(void)
 	shoot = qfalse;
 	hitAlly = qfalse;
 	VectorClear(impactPos);
+#ifdef SP_GAME
 	enemyDist = DistanceSquared(NPCS.NPC->SHR_currentOrigin, NPCS.NPC->enemy->SHR_currentOrigin);
 
 	vec3_t enemy_dir = { 0 }, shoot_dir = { 0 };
 	VectorSubtract(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, enemy_dir);
+#else
+	enemyDist = DistanceSquared(NPCS.NPC->r.currentOrigin, NPCS.NPC->enemy->r.currentOrigin);
+
+	vec3_t enemy_dir = { 0 }, shoot_dir = { 0 };
+	VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, enemy_dir);
+#endif
 	VectorNormalize(enemy_dir);
 	AngleVectors(NPCS.NPC->client->ps.viewangles, shoot_dir, NULL, NULL);
 	const float dot = DotProduct(enemy_dir, shoot_dir);
@@ -7147,9 +5437,15 @@ void NPC_BSST_Attack(void)
 	}
 
 	//can we see our target?
+#ifdef SP_GAME
 	if (SHR_ClearLOSEnt(NPCS.NPC->enemy))
 	{
 		AI_GroupUpdateEnemyLastSeen(NPCS.NPCInfo->group, NPCS.NPC->enemy->SHR_currentOrigin);
+#else
+	if (NPC_ClearLOS4(NPCS.NPC->enemy))
+	{
+		AI_GroupUpdateEnemyLastSeen(NPCS.NPCInfo->group, NPCS.NPC->enemy->r.currentOrigin);
+#endif
 		NPCS.NPCInfo->enemyLastSeenTime = level.time;
 		enemyLOS = qtrue;
 
@@ -7161,12 +5457,20 @@ void NPC_BSST_Attack(void)
 		else
 		{
 			//can we shoot our target?
+#ifdef SP_GAME
 			if (enemyDist < MIN_ROCKET_DIST_SQUARED &&
 				level.time - NPCS.NPC->lastMoveTime < 5000 &&
 				(NPCS.NPC->client->ps.weapon == WP_ROCKET_LAUNCHER
 					|| NPCS.NPC->client->ps.weapon == WP_CONCUSSION && !(NPCS.NPCInfo->scriptFlags & SCF_ALT_FIRE)
 					|| NPCS.NPC->client->ps.weapon == WP_FLECHETTE && NPCS.NPCInfo->scriptFlags & SCF_ALT_FIRE))
 			{
+#else
+			if (enemyDist < MIN_ROCKET_DIST_SQUARED &&
+				(NPCS.NPC->client->ps.weapon == WP_ROCKET_LAUNCHER
+					|| NPCS.NPC->client->ps.weapon == WP_CONCUSSION && !(NPCS.NPCInfo->scriptFlags & SCF_ALT_FIRE)
+					|| NPCS.NPC->client->ps.weapon == WP_FLECHETTE && NPCS.NPCInfo->scriptFlags & SCF_ALT_FIRE))
+			{
+#endif
 				enemyCS = qfalse; //not true, but should stop us from firing
 				hitAlly = qtrue; //us!
 			}
@@ -7176,16 +5480,29 @@ void NPC_BSST_Attack(void)
 				const int hit = NPC_ShotEntity(NPCS.NPC->enemy, impactPos);
 				const gentity_t* hitEnt = &g_entities[hit];
 
+#ifdef SP_GAME
 				if (hit == NPCS.NPC->enemy->s.number
 					|| hitEnt && hitEnt->client && hitEnt->client->playerTeam == NPCS.NPC->client->enemyTeam
 					|| hitEnt && hitEnt->takedamage && (hitEnt->SHR_svFlags & SVF_GLASS_BRUSH || hitEnt->health < 40 ||
 						NPCS.NPC->s.weapon == WP_EMPLACED_GUN))
 				{
+#else
+				if (hit == NPCS.NPC->enemy->s.number
+					|| hitEnt && hitEnt->client && hitEnt->client->playerTeam == NPCS.NPC->client->enemyTeam
+					|| hitEnt && hitEnt->takedamage && (hitEnt->r.svFlags & SVF_GLASS_BRUSH || hitEnt->health < 40 ||
+						NPCS.NPC
+						->s.weapon == WP_EMPLACED_GUN))
+				{
+#endif
 					//can hit enemy or enemy ally or will hit glass or other minor breakable (or in emplaced gun), so shoot anyway
 					AI_GroupUpdateClearShotTime(NPCS.NPCInfo->group);
 					enemyCS = qtrue;
 					NPC_AimAdjust(2); //adjust aim better longer we have clear shot at enemy
+#ifdef SP_GAME
 					VectorCopy(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPCInfo->enemyLastSeenLocation);
+#else
+					VectorCopy(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPCInfo->enemyLastSeenLocation);
+#endif
 				}
 				else
 				{
@@ -7209,8 +5526,13 @@ void NPC_BSST_Attack(void)
 			}
 		}
 	}
+#ifdef SP_GAME
 	else if (gi.inPVS(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin))
 	{
+#else
+	else if (trap->InPVS(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin))
+	{
+#endif
 		NPCS.NPCInfo->enemyLastSeenTime = level.time;
 		faceEnemy = qtrue;
 		NPC_AimAdjust(-1); //adjust aim worse longer we cannot see enemy
@@ -7221,6 +5543,13 @@ void NPC_BSST_Attack(void)
 		faceEnemy = qfalse;
 		shoot = qfalse;
 	}
+#ifndef SP_GAME
+	else if (NPCS.NPC->client->ps.weapon == WP_MELEE)
+	{
+		faceEnemy = qtrue;
+		shoot = qtrue;
+	}
+#endif
 	else
 	{
 		if (enemyLOS)
@@ -7260,6 +5589,7 @@ void NPC_BSST_Attack(void)
 		NPCS.NPCInfo->goalEntity = enemyLOS ? NULL : NPCS.NPC->enemy;
 	}
 
+#ifdef SP_GAME
 	// Squad tactics: a holder that can see the enemy doesn't walk at him; it holds (and ducks) where it is
 	// (Moving to a combat point that isn't close to the enemy, e.g. cover the commander gave it, is still allowed.)
 	// After the squad commander was killed everyone backs off for a moment instead; a badly hurt NPC keeps its distance.
@@ -7278,6 +5608,7 @@ void NPC_BSST_Attack(void)
 		doMove = qfalse;
 		Squad_KeepApart();
 	}
+#endif
 
 	if (NPCS.NPC->client->fireDelay && NPCS.NPC->s.weapon == WP_ROCKET_LAUNCHER)
 	{
@@ -7320,10 +5651,17 @@ void NPC_BSST_Attack(void)
 				&& NPCS.ucmd.forwardmove <= -32)
 			{
 				//moving backwards at least 45 degrees
+#ifdef SP_GAME
 				if (NPCS.NPCInfo->goalEntity
 					&& DistanceSquared(NPCS.NPCInfo->goalEntity->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin) >
 					MIN_TURN_AROUND_DIST_SQ)
 				{
+#else
+				if (NPCS.NPCInfo->goalEntity
+					&& DistanceSquared(NPCS.NPCInfo->goalEntity->r.currentOrigin, NPCS.NPC->r.currentOrigin) >
+					MIN_TURN_AROUND_DIST_SQ)
+				{
+#endif
 					//don't stop running backwards if your goal is less than 100 away
 					if (TIMER_Done(NPCS.NPC, "runBackwardsDebounce"))
 					{
@@ -7369,6 +5707,7 @@ void NPC_BSST_Attack(void)
 		TIMER_Set(NPCS.NPC, "duck", -1);
 	}
 
+#ifdef SP_GAME
 	if (SHR_CVAR(g_allowgunnerbash).integer)
 	{
 		// slap
@@ -7382,14 +5721,37 @@ void NPC_BSST_Attack(void)
 				&& InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
 				//within 80 and in front
 			{
+#else
+	if (g_allowgunnerbash.integer)
+	{
+		// slap
+		if (NPCS.NPC->client->NPC_class == CLASS_STORMCOMMANDO
+			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
+			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
+		{
+			if (enemyDist < MELEE_DIST_SQUARED
+				&& !NPCS.NPC->client->ps.weaponTime //not firing
+				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+				&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+				//within 80 and in front
+			{
+#endif
 				//enemy within 80, if very close, use melee attack to slap away
 				if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
 				{
 					//animate me
 					const int swing_anim = BOTH_TUSKENLUNGE1;
+#ifdef SP_GAME
 					SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/chars/stofficer1/misc/victory1.mp3"));
+#else
+					G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/chars/stofficer1/misc/victory1.mp3"));
+#endif
 					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+#ifdef SP_GAME
 					TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(10000, 15000));
+#else
+					TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
+#endif
 					//delay the hurt until the proper point in the anim
 					TIMER_Set(NPCS.NPC, "smackTime", 300);
 					NPCS.NPCInfo->blockedDebounceTime = 0;
@@ -7398,10 +5760,17 @@ void NPC_BSST_Attack(void)
 		}
 
 		// SLAP
+#ifdef SP_GAME
 		if ((NPCS.NPC->client->NPC_class == CLASS_STORMTROOPER || NPCS.NPC->client->NPC_class == CLASS_REBEL)
 			&& NPCS.NPC->client->playerTeam == TEAM_ENEMY
 			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
 		{
+#else
+		if ((NPCS.NPC->client->NPC_class == CLASS_STORMTROOPER || NPCS.NPC->client->NPC_class == CLASS_REBEL)
+			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
+			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
+		{
+#endif
 			if (NPCS.NPC->client->ps.torsoAnim == BOTH_TUSKENATTACK2 || NPCS.NPC->client->ps.torsoAnim == BOTH_A7_HILT)
 			{
 				shoot = qfalse;
@@ -7409,6 +5778,7 @@ void NPC_BSST_Attack(void)
 				{
 					//time to smack
 					//recheck enemyDist and InFront
+#ifdef SP_GAME
 					if (enemyDist < MELEE_DIST_SQUARED
 						&& !NPCS.NPC->client->ps.weaponTime //not firing
 						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
@@ -7416,12 +5786,27 @@ void NPC_BSST_Attack(void)
 					{
 						vec3_t smack_dir = { 0 };
 						VectorSubtract(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, smack_dir);
+#else
+					if (enemyDist < MELEE_DIST_SQUARED
+						&& !NPCS.NPC->client->ps.weaponTime //not firing
+						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					{
+						vec3_t smack_dir = { 0 };
+						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
+#endif
 						smack_dir[2] += 30;
 						VectorNormalize(smack_dir);
 						//hurt them
+#ifdef SP_GAME
 						SHR_Sound(NPCS.NPC->enemy, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
 						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->SHR_currentOrigin,
 							(SHR_SPSKILL + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#else
+						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
+						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
+							(g_npcspskill.integer + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#endif
 
 						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
 						//done with the damage
@@ -7431,12 +5816,21 @@ void NPC_BSST_Attack(void)
 			}
 			else
 			{
+#ifdef SP_GAME
 				if (enemyDist < MELEE_DIST_SQUARED
 					&& !NPCS.NPC->client->ps.weaponTime //not firing
 					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
 					&& InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
 					//within 80 and in front
 				{
+#else
+				if (enemyDist < MELEE_DIST_SQUARED
+					&& !NPCS.NPC->client->ps.weaponTime //not firing
+					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+					&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					//within 80 and in front
+				{
+#endif
 					//enemy within 80, if very close, use melee attack to slap away
 					if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
 					{
@@ -7454,11 +5848,19 @@ void NPC_BSST_Attack(void)
 						NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
 						{
+#ifdef SP_GAME
 							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(10000, 15000));
 						}
 						else
 						{
 							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(5000, 10000));
+#else
+							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
+						}
+						else
+						{
+							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(5000, 10000));
+#endif
 						}
 						//delay the hurt until the proper point in the anim
 						TIMER_Set(NPCS.NPC, "smackTime", 300);
@@ -7468,10 +5870,17 @@ void NPC_BSST_Attack(void)
 			}
 		}
 
+#ifdef SP_GAME
 		if ((NPCS.NPC->client->NPC_class == CLASS_STORMTROOPER || NPCS.NPC->client->NPC_class == CLASS_REBEL)
 			&& NPCS.NPC->client->playerTeam == TEAM_PLAYER
 			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
 		{
+#else
+		if ((NPCS.NPC->client->NPC_class == CLASS_STORMTROOPER || NPCS.NPC->client->NPC_class == CLASS_REBEL)
+			&& NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER
+			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
+		{
+#endif
 			if (NPCS.NPC->client->ps.torsoAnim == BOTH_TUSKENATTACK2 || NPCS.NPC->client->ps.torsoAnim == BOTH_A7_HILT)
 			{
 				shoot = qfalse;
@@ -7479,6 +5888,7 @@ void NPC_BSST_Attack(void)
 				{
 					//time to smack
 					//recheck enemyDist and InFront
+#ifdef SP_GAME
 					if (enemyDist < MELEE_DIST_SQUARED
 						&& !NPCS.NPC->client->ps.weaponTime //not firing
 						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
@@ -7486,12 +5896,27 @@ void NPC_BSST_Attack(void)
 					{
 						vec3_t smack_dir = { 0 };
 						VectorSubtract(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, smack_dir);
+#else
+					if (enemyDist < MELEE_DIST_SQUARED
+						&& !NPCS.NPC->client->ps.weaponTime //not firing
+						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					{
+						vec3_t smack_dir = { 0 };
+						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
+#endif
 						smack_dir[2] += 30;
 						VectorNormalize(smack_dir);
 						//hurt them
+#ifdef SP_GAME
 						SHR_Sound(NPCS.NPC->enemy, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
 						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->SHR_currentOrigin,
 							(SHR_SPSKILL + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#else
+						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
+						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
+							(g_npcspskill.integer + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#endif
 
 						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
 						//done with the damage
@@ -7501,12 +5926,21 @@ void NPC_BSST_Attack(void)
 			}
 			else
 			{
+#ifdef SP_GAME
 				if (enemyDist < MELEE_DIST_SQUARED
 					&& !NPCS.NPC->client->ps.weaponTime //not firing
 					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
 					&& InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
 					//within 80 and in front
 				{
+#else
+				if (enemyDist < MELEE_DIST_SQUARED
+					&& !NPCS.NPC->client->ps.weaponTime //not firing
+					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+					&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					//within 80 and in front
+				{
+#endif
 					//enemy within 80, if very close, use melee attack to slap away
 					if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
 					{
@@ -7524,11 +5958,19 @@ void NPC_BSST_Attack(void)
 						NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
 						{
+#ifdef SP_GAME
 							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(10000, 15000));
 						}
 						else
 						{
 							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(5000, 10000));
+#else
+							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
+						}
+						else
+						{
+							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(5000, 10000));
+#endif
 						}
 						//delay the hurt until the proper point in the anim
 						TIMER_Set(NPCS.NPC, "smackTime", 300);
@@ -7539,10 +5981,17 @@ void NPC_BSST_Attack(void)
 		}
 
 		///////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+#ifdef SP_GAME
 		if (NPCS.NPC->client->NPC_class == CLASS_CLONETROOPER
 			&& NPCS.NPC->client->playerTeam == TEAM_ENEMY
 			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
 		{
+#else
+		if (NPCS.NPC->client->NPC_class == CLASS_CLONETROOPER
+			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
+			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
+		{
+#endif
 			if (NPCS.NPC->client->ps.torsoAnim == BOTH_TUSKENATTACK1)
 			{
 				shoot = qfalse;
@@ -7550,6 +5999,7 @@ void NPC_BSST_Attack(void)
 				{
 					//time to smack
 					//recheck enemyDist and InFront
+#ifdef SP_GAME
 					if (enemyDist < MELEE_DIST_SQUARED
 						&& !NPCS.NPC->client->ps.weaponTime //not firing
 						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
@@ -7557,12 +6007,27 @@ void NPC_BSST_Attack(void)
 					{
 						vec3_t smack_dir = { 0 };
 						VectorSubtract(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, smack_dir);
+#else
+					if (enemyDist < MELEE_DIST_SQUARED
+						&& !NPCS.NPC->client->ps.weaponTime //not firing
+						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					{
+						vec3_t smack_dir = { 0 };
+						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
+#endif
 						smack_dir[2] += 30;
 						VectorNormalize(smack_dir);
 						//hurt them
+#ifdef SP_GAME
 						SHR_Sound(NPCS.NPC->enemy, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
 						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->SHR_currentOrigin,
 							(SHR_SPSKILL + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#else
+						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
+						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
+							(g_npcspskill.integer + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#endif
 
 						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
 						//done with the damage
@@ -7572,12 +6037,21 @@ void NPC_BSST_Attack(void)
 			}
 			else
 			{
+#ifdef SP_GAME
 				if (enemyDist < MELEE_DIST_SQUARED
 					&& !NPCS.NPC->client->ps.weaponTime //not firing
 					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
 					&& InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
 					//within 80 and in front
 				{
+#else
+				if (enemyDist < MELEE_DIST_SQUARED
+					&& !NPCS.NPC->client->ps.weaponTime //not firing
+					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+					&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					//within 80 and in front
+				{
+#endif
 					//enemy within 80, if very close, use melee attack to slap away
 					if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
 					{
@@ -7587,11 +6061,19 @@ void NPC_BSST_Attack(void)
 						NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
 						{
+#ifdef SP_GAME
 							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(10000, 15000));
 						}
 						else
 						{
 							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(5000, 10000));
+#else
+							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
+						}
+						else
+						{
+							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(5000, 10000));
+#endif
 						}
 						//delay the hurt until the proper point in the anim
 						TIMER_Set(NPCS.NPC, "smackTime", 300);
@@ -7602,10 +6084,17 @@ void NPC_BSST_Attack(void)
 		}
 
 		// SLAP
+#ifdef SP_GAME
 		if (NPCS.NPC->client->NPC_class == CLASS_CLONETROOPER
 			&& NPCS.NPC->client->playerTeam == TEAM_PLAYER
 			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
 		{
+#else
+		if (NPCS.NPC->client->NPC_class == CLASS_CLONETROOPER
+			&& NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER
+			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
+		{
+#endif
 			if (NPCS.NPC->client->ps.torsoAnim == BOTH_TUSKENATTACK1)
 			{
 				shoot = qfalse;
@@ -7613,6 +6102,7 @@ void NPC_BSST_Attack(void)
 				{
 					//time to smack
 					//recheck enemyDist and InFront
+#ifdef SP_GAME
 					if (enemyDist < MELEE_DIST_SQUARED
 						&& !NPCS.NPC->client->ps.weaponTime //not firing
 						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
@@ -7620,12 +6110,27 @@ void NPC_BSST_Attack(void)
 					{
 						vec3_t smack_dir = { 0 };
 						VectorSubtract(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, smack_dir);
+#else
+					if (enemyDist < MELEE_DIST_SQUARED
+						&& !NPCS.NPC->client->ps.weaponTime //not firing
+						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					{
+						vec3_t smack_dir = { 0 };
+						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
+#endif
 						smack_dir[2] += 30;
 						VectorNormalize(smack_dir);
 						//hurt them
+#ifdef SP_GAME
 						SHR_Sound(NPCS.NPC->enemy, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
 						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->SHR_currentOrigin,
 							(SHR_SPSKILL + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#else
+						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
+						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
+							(g_npcspskill.integer + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#endif
 
 						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
 						//done with the damage
@@ -7635,12 +6140,21 @@ void NPC_BSST_Attack(void)
 			}
 			else
 			{
+#ifdef SP_GAME
 				if (enemyDist < MELEE_DIST_SQUARED
 					&& !NPCS.NPC->client->ps.weaponTime //not firing
 					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
 					&& InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
 					//within 80 and in front
 				{
+#else
+				if (enemyDist < MELEE_DIST_SQUARED
+					&& !NPCS.NPC->client->ps.weaponTime //not firing
+					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+					&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					//within 80 and in front
+				{
+#endif
 					//enemy within 80, if very close, use melee attack to slap away
 					if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
 					{
@@ -7650,11 +6164,19 @@ void NPC_BSST_Attack(void)
 						NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
 						{
+#ifdef SP_GAME
 							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(10000, 15000));
 						}
 						else
 						{
 							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(5000, 10000));
+#else
+							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
+						}
+						else
+						{
+							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(5000, 10000));
+#endif
 						}
 						//delay the hurt until the proper point in the anim
 						TIMER_Set(NPCS.NPC, "smackTime", 300);
@@ -7663,10 +6185,17 @@ void NPC_BSST_Attack(void)
 				}
 			}
 		}
+#ifdef SP_GAME
 		if (NPCS.NPC->client->NPC_class == CLASS_SBD
 			&& NPCS.NPC->client->playerTeam == TEAM_ENEMY
 			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
 		{
+#else
+		if (NPCS.NPC->client->NPC_class == CLASS_SBD
+			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
+			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
+		{
+#endif
 			if (NPCS.NPC->client->ps.torsoAnim == BOTH_A7_SLAP_R || NPCS.NPC->client->ps.torsoAnim == BOTH_A7_SLAP_L)
 			{
 				shoot = qfalse;
@@ -7674,6 +6203,7 @@ void NPC_BSST_Attack(void)
 				{
 					//time to smack
 					//recheck enemyDist and InFront
+#ifdef SP_GAME
 					if (enemyDist < MELEE_DIST_SQUARED
 						&& !NPCS.NPC->client->ps.weaponTime //not firing
 						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
@@ -7681,12 +6211,27 @@ void NPC_BSST_Attack(void)
 					{
 						vec3_t smack_dir = { 0 };
 						VectorSubtract(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, smack_dir);
+#else
+					if (enemyDist < MELEE_DIST_SQUARED
+						&& !NPCS.NPC->client->ps.weaponTime //not firing
+						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					{
+						vec3_t smack_dir = { 0 };
+						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
+#endif
 						smack_dir[2] += 30;
 						VectorNormalize(smack_dir);
 						//hurt them
+#ifdef SP_GAME
 						SHR_Sound(NPCS.NPC->enemy, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
 						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->SHR_currentOrigin,
 							(SHR_SPSKILL + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#else
+						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
+						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
+							(g_npcspskill.integer + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#endif
 
 						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
 						//done with the damage
@@ -7696,12 +6241,21 @@ void NPC_BSST_Attack(void)
 			}
 			else
 			{
+#ifdef SP_GAME
 				if (enemyDist < MELEE_DIST_SQUARED
 					&& !NPCS.NPC->client->ps.weaponTime //not firing
 					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
 					&& InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
 					//within 80 and in front
 				{
+#else
+				if (enemyDist < MELEE_DIST_SQUARED
+					&& !NPCS.NPC->client->ps.weaponTime //not firing
+					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+					&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					//within 80 and in front
+				{
+#endif
 					//enemy within 80, if very close, use melee attack to slap away
 					if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
 					{
@@ -7719,11 +6273,19 @@ void NPC_BSST_Attack(void)
 						NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
 						{
+#ifdef SP_GAME
 							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(10000, 15000));
 						}
 						else
 						{
 							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(5000, 10000));
+#else
+							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
+						}
+						else
+						{
+							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(5000, 10000));
+#endif
 						}
 						//delay the hurt until the proper point in the anim
 						TIMER_Set(NPCS.NPC, "smackTime", 300);
@@ -7732,10 +6294,17 @@ void NPC_BSST_Attack(void)
 				}
 			}
 		}
+#ifdef SP_GAME
 		if (NPCS.NPC->client->NPC_class == CLASS_SBD
 			&& NPCS.NPC->client->playerTeam == TEAM_PLAYER
 			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
 		{
+#else
+		if (NPCS.NPC->client->NPC_class == CLASS_SBD
+			&& NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER
+			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
+		{
+#endif
 			if (NPCS.NPC->client->ps.torsoAnim == BOTH_A7_SLAP_R || NPCS.NPC->client->ps.torsoAnim == BOTH_A7_SLAP_L)
 			{
 				shoot = qfalse;
@@ -7743,6 +6312,7 @@ void NPC_BSST_Attack(void)
 				{
 					//time to smack
 					//recheck enemyDist and InFront
+#ifdef SP_GAME
 					if (enemyDist < MELEE_DIST_SQUARED
 						&& !NPCS.NPC->client->ps.weaponTime //not firing
 						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
@@ -7750,12 +6320,27 @@ void NPC_BSST_Attack(void)
 					{
 						vec3_t smack_dir = { 0 };
 						VectorSubtract(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, smack_dir);
+#else
+					if (enemyDist < MELEE_DIST_SQUARED
+						&& !NPCS.NPC->client->ps.weaponTime //not firing
+						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					{
+						vec3_t smack_dir = { 0 };
+						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
+#endif
 						smack_dir[2] += 30;
 						VectorNormalize(smack_dir);
 						//hurt them
+#ifdef SP_GAME
 						SHR_Sound(NPCS.NPC->enemy, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
 						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->SHR_currentOrigin,
 							(SHR_SPSKILL + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#else
+						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
+						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
+							(g_npcspskill.integer + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#endif
 
 						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
 						//done with the damage
@@ -7765,12 +6350,21 @@ void NPC_BSST_Attack(void)
 			}
 			else
 			{
+#ifdef SP_GAME
 				if (enemyDist < MELEE_DIST_SQUARED
 					&& !NPCS.NPC->client->ps.weaponTime //not firing
 					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
 					&& InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
 					//within 80 and in front
 				{
+#else
+				if (enemyDist < MELEE_DIST_SQUARED
+					&& !NPCS.NPC->client->ps.weaponTime //not firing
+					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+					&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					//within 80 and in front
+				{
+#endif
 					//enemy within 80, if very close, use melee attack to slap away
 					if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
 					{
@@ -7788,11 +6382,19 @@ void NPC_BSST_Attack(void)
 						NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
 						{
+#ifdef SP_GAME
 							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(10000, 15000));
 						}
 						else
 						{
 							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(5000, 10000));
+#else
+							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
+						}
+						else
+						{
+							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(5000, 10000));
+#endif
 						}
 						//delay the hurt until the proper point in the anim
 						TIMER_Set(NPCS.NPC, "smackTime", 300);
@@ -7801,10 +6403,17 @@ void NPC_BSST_Attack(void)
 				}
 			}
 		}
+#ifdef SP_GAME
 		if (NPCS.NPC->client->NPC_class == CLASS_NOGHRI
 			&& NPCS.NPC->client->playerTeam == TEAM_ENEMY
 			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
 		{
+#else
+		if (NPCS.NPC->client->NPC_class == CLASS_NOGHRI
+			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
+			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
+		{
+#endif
 			if (NPCS.NPC->client->ps.torsoAnim == BOTH_TUSKENATTACK2 || NPCS.NPC->client->ps.torsoAnim == BOTH_A7_HILT)
 			{
 				shoot = qfalse;
@@ -7812,6 +6421,7 @@ void NPC_BSST_Attack(void)
 				{
 					//time to smack
 					//recheck enemyDist and InFront
+#ifdef SP_GAME
 					if (enemyDist < MELEE_DIST_SQUARED
 						&& !NPCS.NPC->client->ps.weaponTime //not firing
 						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
@@ -7819,12 +6429,27 @@ void NPC_BSST_Attack(void)
 					{
 						vec3_t smack_dir = { 0 };
 						VectorSubtract(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, smack_dir);
+#else
+					if (enemyDist < MELEE_DIST_SQUARED
+						&& !NPCS.NPC->client->ps.weaponTime //not firing
+						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					{
+						vec3_t smack_dir = { 0 };
+						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
+#endif
 						smack_dir[2] += 30;
 						VectorNormalize(smack_dir);
 						//hurt them
+#ifdef SP_GAME
 						SHR_Sound(NPCS.NPC->enemy, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
 						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->SHR_currentOrigin,
 							(SHR_SPSKILL + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#else
+						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
+						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
+							(g_npcspskill.integer + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#endif
 
 						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
 						//done with the damage
@@ -7834,12 +6459,21 @@ void NPC_BSST_Attack(void)
 			}
 			else
 			{
+#ifdef SP_GAME
 				if (enemyDist < MELEE_DIST_SQUARED
 					&& !NPCS.NPC->client->ps.weaponTime //not firing
 					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
 					&& InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
 					//within 80 and in front
 				{
+#else
+				if (enemyDist < MELEE_DIST_SQUARED
+					&& !NPCS.NPC->client->ps.weaponTime //not firing
+					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+					&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					//within 80 and in front
+				{
+#endif
 					//enemy within 80, if very close, use melee attack to slap away
 					if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
 					{
@@ -7857,11 +6491,19 @@ void NPC_BSST_Attack(void)
 						NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
 						{
+#ifdef SP_GAME
 							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(10000, 15000));
 						}
 						else
 						{
 							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(5000, 10000));
+#else
+							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
+						}
+						else
+						{
+							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(5000, 10000));
+#endif
 						}
 						//delay the hurt until the proper point in the anim
 						TIMER_Set(NPCS.NPC, "smackTime", 300);
@@ -7870,10 +6512,17 @@ void NPC_BSST_Attack(void)
 				}
 			}
 		}
+#ifdef SP_GAME
 		if (NPCS.NPC->client->NPC_class == CLASS_NOGHRI
 			&& NPCS.NPC->client->playerTeam == TEAM_PLAYER
 			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
 		{
+#else
+		if (NPCS.NPC->client->NPC_class == CLASS_NOGHRI
+			&& NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER
+			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
+		{
+#endif
 			if (NPCS.NPC->client->ps.torsoAnim == BOTH_TUSKENATTACK2 || NPCS.NPC->client->ps.torsoAnim == BOTH_A7_HILT)
 			{
 				shoot = qfalse;
@@ -7881,6 +6530,7 @@ void NPC_BSST_Attack(void)
 				{
 					//time to smack
 					//recheck enemyDist and InFront
+#ifdef SP_GAME
 					if (enemyDist < MELEE_DIST_SQUARED
 						&& !NPCS.NPC->client->ps.weaponTime //not firing
 						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
@@ -7888,12 +6538,27 @@ void NPC_BSST_Attack(void)
 					{
 						vec3_t smack_dir = { 0 };
 						VectorSubtract(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, smack_dir);
+#else
+					if (enemyDist < MELEE_DIST_SQUARED
+						&& !NPCS.NPC->client->ps.weaponTime //not firing
+						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					{
+						vec3_t smack_dir = { 0 };
+						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
+#endif
 						smack_dir[2] += 30;
 						VectorNormalize(smack_dir);
 						//hurt them
+#ifdef SP_GAME
 						SHR_Sound(NPCS.NPC->enemy, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
 						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->SHR_currentOrigin,
 							(SHR_SPSKILL + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#else
+						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
+						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
+							(g_npcspskill.integer + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#endif
 
 						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
 						//done with the damage
@@ -7903,12 +6568,21 @@ void NPC_BSST_Attack(void)
 			}
 			else
 			{
+#ifdef SP_GAME
 				if (enemyDist < MELEE_DIST_SQUARED
 					&& !NPCS.NPC->client->ps.weaponTime //not firing
 					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
 					&& InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
 					//within 80 and in front
 				{
+#else
+				if (enemyDist < MELEE_DIST_SQUARED
+					&& !NPCS.NPC->client->ps.weaponTime //not firing
+					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+					&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					//within 80 and in front
+				{
+#endif
 					//enemy within 80, if very close, use melee attack to slap away
 					if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
 					{
@@ -7926,11 +6600,19 @@ void NPC_BSST_Attack(void)
 						NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
 						{
+#ifdef SP_GAME
 							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(10000, 15000));
 						}
 						else
 						{
 							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(5000, 10000));
+#else
+							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
+						}
+						else
+						{
+							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(5000, 10000));
+#endif
 						}
 						//delay the hurt until the proper point in the anim
 						TIMER_Set(NPCS.NPC, "smackTime", 300);
@@ -7942,6 +6624,7 @@ void NPC_BSST_Attack(void)
 
 		//slap end
 		//==
+#ifdef SP_GAME
 		if (NPCS.NPC->client->NPC_class == CLASS_IMPERIAL ||
 			NPCS.NPC->client->NPC_class == CLASS_REELO ||
 			NPCS.NPC->client->NPC_class == CLASS_SABOTEUR
@@ -7949,6 +6632,15 @@ void NPC_BSST_Attack(void)
 			&& !NPCS.NPC->client->ps.weaponTime
 			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
 		{
+#else
+		if (NPCS.NPC->client->NPC_class == CLASS_IMPERIAL ||
+			NPCS.NPC->client->NPC_class == CLASS_REELO ||
+			NPCS.NPC->client->NPC_class == CLASS_SABOTEUR
+			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
+			&& !NPCS.NPC->client->ps.weaponTime
+			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
+		{
+#endif
 			if (NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_F
 				|| NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_F2
 				|| NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_B2
@@ -7959,6 +6651,7 @@ void NPC_BSST_Attack(void)
 				{
 					//time to smack
 					//recheck enemyDist and InFront
+#ifdef SP_GAME
 					if (enemyDist < MELEE_DIST_SQUARED
 						&& !NPCS.NPC->client->ps.weaponTime //not firing
 						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
@@ -7966,12 +6659,27 @@ void NPC_BSST_Attack(void)
 					{
 						vec3_t smack_dir = { 0 };
 						VectorSubtract(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, smack_dir);
+#else
+					if (enemyDist < MELEE_DIST_SQUARED
+						&& !NPCS.NPC->client->ps.weaponTime //not firing
+						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					{
+						vec3_t smack_dir = { 0 };
+						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
+#endif
 						smack_dir[2] += 30;
 						VectorNormalize(smack_dir);
 						//hurt them
+#ifdef SP_GAME
 						SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/chars/%s/misc/pain0%d"));
 						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->SHR_currentOrigin,
 							(SHR_SPSKILL + 1) * Q_irand(1, 3), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#else
+						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/chars/%s/misc/pain0%d"));
+						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
+							(g_npcspskill.integer + 1) * Q_irand(1, 3), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#endif
 
 						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
 						//done with the damage
@@ -7982,6 +6690,7 @@ void NPC_BSST_Attack(void)
 		}
 
 		//slap
+#ifdef SP_GAME
 		if (NPCS.NPC->client->NPC_class == CLASS_IMPERIAL ||
 			NPCS.NPC->client->NPC_class == CLASS_REELO ||
 			NPCS.NPC->client->NPC_class == CLASS_SABOTEUR
@@ -7995,33 +6704,73 @@ void NPC_BSST_Attack(void)
 				&& InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
 				//within 80 and in front
 			{
+#else
+		if (NPCS.NPC->client->NPC_class == CLASS_IMPERIAL ||
+			NPCS.NPC->client->NPC_class == CLASS_REELO ||
+			NPCS.NPC->client->NPC_class == CLASS_SABOTEUR
+			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
+			&& !NPCS.NPC->client->ps.weaponTime
+			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
+		{
+			if (enemyDist < MELEE_DIST_SQUARED
+				&& !NPCS.NPC->client->ps.weaponTime //not firing
+				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+				&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+				//within 80 and in front
+			{
+#endif
 				//enemy within 80, if very close, use melee attack to slap away
 				if (TIMER_Done(NPCS.NPC, "attackDelay"))
 				{
 					//animate me
 					const int swing_anim = Q_irand(BOTH_A7_KICK_F, BOTH_A7_KICK_F2);
+#ifdef SP_GAME
 					SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/weapons/melee/kick2.mp3"));
+#else
+					G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/weapons/melee/kick2.mp3"));
+#endif
 					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+#ifdef SP_GAME
 					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(15000, 20000));
+#else
+					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(15000, 20000));
+#endif
 					//delay the hurt until the proper point in the anim
 					TIMER_Set(NPCS.NPC, "smackTime", 300);
 					NPCS.NPCInfo->blockedDebounceTime = 0;
 				}
 			}
+#ifdef SP_GAME
 			else if (enemyDist < MELEE_DIST_SQUARED
 				&& !NPCS.NPC->client->ps.weaponTime //not firing
 				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
 				&& !InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, -0.25f))
 				//within 80 and generally behind
 			{
+#else
+			else if (enemyDist < MELEE_DIST_SQUARED
+				&& !NPCS.NPC->client->ps.weaponTime //not firing
+				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+				&& !InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, -0.25f))
+				//within 80 and generally behind
+			{
+#endif
 				//enemy within 80, if very close, use melee attack to slap away
 				if (TIMER_Done(NPCS.NPC, "attackDelay"))
 				{
 					//animate me
 					const int swing_anim = Q_irand(BOTH_A7_KICK_B2, BOTH_A7_KICK_B);
+#ifdef SP_GAME
 					SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/weapons/melee/kick1.mp3"));
+#else
+					G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/weapons/melee/kick1.mp3"));
+#endif
 					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+#ifdef SP_GAME
 					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(15000, 20000));
+#else
+					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(15000, 20000));
+#endif
 					//delay the hurt until the proper point in the anim
 					TIMER_Set(NPCS.NPC, "smackTime", 300);
 					NPCS.NPCInfo->blockedDebounceTime = 0;
@@ -8029,6 +6778,7 @@ void NPC_BSST_Attack(void)
 			}
 		}
 		//===================================================
+#ifdef SP_GAME
 		if (NPCS.NPC->client->NPC_class == CLASS_TRANDOSHAN ||
 			NPCS.NPC->client->NPC_class == CLASS_WEEQUAY ||
 			NPCS.NPC->client->NPC_class == CLASS_RODIAN
@@ -8036,6 +6786,15 @@ void NPC_BSST_Attack(void)
 			&& !NPCS.NPC->client->ps.weaponTime
 			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
 		{
+#else
+		if (NPCS.NPC->client->NPC_class == CLASS_TRANDOSHAN ||
+			NPCS.NPC->client->NPC_class == CLASS_WEEQUAY ||
+			NPCS.NPC->client->NPC_class == CLASS_RODIAN
+			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
+			&& !NPCS.NPC->client->ps.weaponTime
+			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
+		{
+#endif
 			if (NPCS.NPC->client->ps.torsoAnim == BOTH_MELEE_L
 				|| NPCS.NPC->client->ps.torsoAnim == BOTH_MELEE_R
 				|| NPCS.NPC->client->ps.torsoAnim == BOTH_MELEEUP
@@ -8046,6 +6805,7 @@ void NPC_BSST_Attack(void)
 				{
 					//time to smack
 					//recheck enemyDist and InFront
+#ifdef SP_GAME
 					if (enemyDist < MELEE_DIST_SQUARED
 						&& !NPCS.NPC->client->ps.weaponTime //not firing
 						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
@@ -8053,12 +6813,27 @@ void NPC_BSST_Attack(void)
 					{
 						vec3_t smack_dir = { 0 };
 						VectorSubtract(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, smack_dir);
+#else
+					if (enemyDist < MELEE_DIST_SQUARED
+						&& !NPCS.NPC->client->ps.weaponTime //not firing
+						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					{
+						vec3_t smack_dir = { 0 };
+						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
+#endif
 						smack_dir[2] += 10;
 						VectorNormalize(smack_dir);
 						//hurt them
+#ifdef SP_GAME
 						SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/chars/%s/misc/pain0%d"));
 						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->SHR_currentOrigin, (SHR_SPSKILL + 1) * 1,
 							DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#else
+						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/chars/%s/misc/pain0%d"));
+						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin, (g_npcspskill.integer + 1) * 1,
+							DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#endif
 
 						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
 						//done with the damage
@@ -8069,6 +6844,7 @@ void NPC_BSST_Attack(void)
 		}
 
 		//slap
+#ifdef SP_GAME
 		if (NPCS.NPC->client->NPC_class == CLASS_TRANDOSHAN ||
 			NPCS.NPC->client->NPC_class == CLASS_WEEQUAY ||
 			NPCS.NPC->client->NPC_class == CLASS_RODIAN
@@ -8082,6 +6858,21 @@ void NPC_BSST_Attack(void)
 				&& InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
 				//within 80 and in front
 			{
+#else
+		if (NPCS.NPC->client->NPC_class == CLASS_TRANDOSHAN ||
+			NPCS.NPC->client->NPC_class == CLASS_WEEQUAY ||
+			NPCS.NPC->client->NPC_class == CLASS_RODIAN
+			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
+			&& !NPCS.NPC->client->ps.weaponTime
+			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
+		{
+			if (enemyDist < MELEE_DIST_SQUARED
+				&& !NPCS.NPC->client->ps.weaponTime //not firing
+				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+				&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+				//within 80 and in front
+			{
+#endif
 				//enemy within 80, if very close, use melee attack to slap away
 				if (TIMER_Done(NPCS.NPC, "attackDelay"))
 				{
@@ -8095,9 +6886,175 @@ void NPC_BSST_Attack(void)
 					{
 						swing_anim = Q_irand(BOTH_MELEE_L, BOTH_MELEE_R); //kick
 					}
+#ifdef SP_GAME
 					SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/weapons/melee/kick2.mp3"));
+#else
+					G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/weapons/melee/kick2.mp3"));
+#endif
 					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+#ifdef SP_GAME
 					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(15000, 20000));
+#else
+					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(15000, 20000));
+#endif
+					//delay the hurt until the proper point in the anim
+					TIMER_Set(NPCS.NPC, "smackTime", 300);
+					NPCS.NPCInfo->blockedDebounceTime = 0;
+				}
+			}
+		}
+
+#ifdef SP_GAME
+		if (NPCS.NPC->client->NPC_class == CLASS_BESPIN_COP ||
+			NPCS.NPC->client->NPC_class == CLASS_JAN ||
+			NPCS.NPC->client->NPC_class == CLASS_PRISONER ||
+			NPCS.NPC->client->NPC_class == CLASS_REBEL ||
+			NPCS.NPC->client->NPC_class == CLASS_WOOKIE
+			&& NPCS.NPC->client->playerTeam == TEAM_PLAYER
+			&& !PM_InKnockDown(&NPCS.NPC->client->ps)) //not knocked down ) )
+		{
+#else
+		if (NPCS.NPC->client->NPC_class == CLASS_BESPIN_COP ||
+			NPCS.NPC->client->NPC_class == CLASS_JAN ||
+			NPCS.NPC->client->NPC_class == CLASS_PRISONER ||
+			NPCS.NPC->client->NPC_class == CLASS_REBEL ||
+			NPCS.NPC->client->NPC_class == CLASS_WOOKIE
+			&& NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER
+			&& !PM_InKnockDown(&NPCS.NPC->client->ps)) //not knocked down ) )
+		{
+#endif
+			if (NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_F
+				|| NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_F2
+				|| NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_B2
+				|| NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_B)
+			{
+				shoot = qfalse;
+				if (TIMER_Done(NPCS.NPC, "smackTime") && !NPCS.NPCInfo->blockedDebounceTime)
+				{
+					//time to smack
+					//recheck enemyDist and InFront
+#ifdef SP_GAME
+					if (enemyDist < MELEE_DIST_SQUARED
+						&& !NPCS.NPC->client->ps.weaponTime //not firing
+						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+						&& InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					{
+						vec3_t smack_dir = { 0 };
+						VectorSubtract(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, smack_dir);
+#else
+					if (enemyDist < MELEE_DIST_SQUARED
+						&& !NPCS.NPC->client->ps.weaponTime //not firing
+						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					{
+						vec3_t smack_dir = { 0 };
+						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
+#endif
+						smack_dir[2] += 30;
+						VectorNormalize(smack_dir);
+						//hurt them
+#ifdef SP_GAME
+						SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/chars/%s/misc/pain0%d"));
+						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->SHR_currentOrigin,
+							(SHR_SPSKILL + 1) * Q_irand(5, 10), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#else
+						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/chars/%s/misc/pain0%d"));
+						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
+							(g_npcspskill.integer + 1) * Q_irand(5, 10), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#endif
+
+						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
+						//done with the damage
+						NPCS.NPCInfo->blockedDebounceTime = 1;
+					}
+				}
+			}
+		}
+
+		//slap
+#ifdef SP_GAME
+		if (NPCS.NPC->client->NPC_class == CLASS_BESPIN_COP ||
+			NPCS.NPC->client->NPC_class == CLASS_JAN ||
+			NPCS.NPC->client->NPC_class == CLASS_PRISONER ||
+			NPCS.NPC->client->NPC_class == CLASS_REBEL ||
+			NPCS.NPC->client->NPC_class == CLASS_WOOKIE
+			&& NPCS.NPC->client->playerTeam == TEAM_PLAYER
+			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
+		{
+			if (enemyDist < MELEE_DIST_SQUARED
+				&& !NPCS.NPC->client->ps.weaponTime //not firing
+				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+				&& InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+				//within 80 and in front
+			{
+#else
+		if (NPCS.NPC->client->NPC_class == CLASS_BESPIN_COP ||
+			NPCS.NPC->client->NPC_class == CLASS_JAN ||
+			NPCS.NPC->client->NPC_class == CLASS_PRISONER ||
+			NPCS.NPC->client->NPC_class == CLASS_REBEL ||
+			NPCS.NPC->client->NPC_class == CLASS_WOOKIE
+			&& NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER
+			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
+		{
+			if (enemyDist < MELEE_DIST_SQUARED
+				&& !NPCS.NPC->client->ps.weaponTime //not firing
+				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+				&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+				//within 80 and in front
+			{
+#endif
+				//enemy within 80, if very close, use melee attack to slap away
+				if (TIMER_Done(NPCS.NPC, "attackDelay"))
+				{
+					//animate me
+					const int swing_anim = Q_irand(BOTH_A7_KICK_F, BOTH_A7_KICK_F2);
+#ifdef SP_GAME
+					SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/weapons/melee/kick3.mp3"));
+#else
+					G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/weapons/melee/kick3.mp3"));
+#endif
+					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+#ifdef SP_GAME
+					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(15000, 20000));
+#else
+					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(15000, 20000));
+#endif
+					//delay the hurt until the proper point in the anim
+					TIMER_Set(NPCS.NPC, "smackTime", 300);
+					NPCS.NPCInfo->blockedDebounceTime = 0;
+				}
+			}
+#ifdef SP_GAME
+			else if (enemyDist < MELEE_DIST_SQUARED
+				&& !NPCS.NPC->client->ps.weaponTime //not firing
+				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+				&& !InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, -0.25f))
+				//within 80 and generally behind
+			{
+#else
+			else if (enemyDist < MELEE_DIST_SQUARED
+				&& !NPCS.NPC->client->ps.weaponTime //not firing
+				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+				&& !InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, -0.25f))
+				//within 80 and generally behind
+			{
+#endif
+				//enemy within 80, if very close, use melee attack to slap away
+				if (TIMER_Done(NPCS.NPC, "attackDelay"))
+				{
+					//animate me
+					const int swing_anim = Q_irand(BOTH_A7_KICK_B2, BOTH_A7_KICK_B);
+#ifdef SP_GAME
+					SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/weapons/melee/kick1.mp3"));
+#else
+					G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/weapons/melee/kick1.mp3"));
+#endif
+					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+#ifdef SP_GAME
+					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(15000, 20000));
+#else
+					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(15000, 20000));
+#endif
 					//delay the hurt until the proper point in the anim
 					TIMER_Set(NPCS.NPC, "smackTime", 300);
 					NPCS.NPCInfo->blockedDebounceTime = 0;
@@ -8110,7 +7067,6 @@ void NPC_BSST_Attack(void)
 			NPCS.NPC->client->NPC_class == CLASS_PRISONER ||
 			NPCS.NPC->client->NPC_class == CLASS_REBEL ||
 			NPCS.NPC->client->NPC_class == CLASS_WOOKIE
-			&& NPCS.NPC->client->playerTeam == TEAM_PLAYER
 			&& !PM_InKnockDown(&NPCS.NPC->client->ps)) //not knocked down ) )
 		{
 			if (NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_F
@@ -8123,6 +7079,7 @@ void NPC_BSST_Attack(void)
 				{
 					//time to smack
 					//recheck enemyDist and InFront
+#ifdef SP_GAME
 					if (enemyDist < MELEE_DIST_SQUARED
 						&& !NPCS.NPC->client->ps.weaponTime //not firing
 						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
@@ -8130,12 +7087,27 @@ void NPC_BSST_Attack(void)
 					{
 						vec3_t smack_dir = { 0 };
 						VectorSubtract(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, smack_dir);
+#else
+					if (enemyDist < MELEE_DIST_SQUARED
+						&& !NPCS.NPC->client->ps.weaponTime //not firing
+						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+					{
+						vec3_t smack_dir = { 0 };
+						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
+#endif
 						smack_dir[2] += 30;
 						VectorNormalize(smack_dir);
 						//hurt them
+#ifdef SP_GAME
 						SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/chars/%s/misc/pain0%d"));
 						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->SHR_currentOrigin,
 							(SHR_SPSKILL + 1) * Q_irand(5, 10), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#else
+						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/chars/%s/misc/pain0%d"));
+						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
+							(g_npcspskill.integer + 1) * Q_irand(5, 10), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
+#endif
 
 						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
 						//done with the damage
@@ -8151,129 +7123,75 @@ void NPC_BSST_Attack(void)
 			NPCS.NPC->client->NPC_class == CLASS_PRISONER ||
 			NPCS.NPC->client->NPC_class == CLASS_REBEL ||
 			NPCS.NPC->client->NPC_class == CLASS_WOOKIE
-			&& NPCS.NPC->client->playerTeam == TEAM_PLAYER
 			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
 		{
+#ifdef SP_GAME
 			if (enemyDist < MELEE_DIST_SQUARED
 				&& !NPCS.NPC->client->ps.weaponTime //not firing
 				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
 				&& InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
 				//within 80 and in front
 			{
-				//enemy within 80, if very close, use melee attack to slap away
-				if (TIMER_Done(NPCS.NPC, "attackDelay"))
-				{
-					//animate me
-					const int swing_anim = Q_irand(BOTH_A7_KICK_F, BOTH_A7_KICK_F2);
-					SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/weapons/melee/kick3.mp3"));
-					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(15000, 20000));
-					//delay the hurt until the proper point in the anim
-					TIMER_Set(NPCS.NPC, "smackTime", 300);
-					NPCS.NPCInfo->blockedDebounceTime = 0;
-				}
-			}
-			else if (enemyDist < MELEE_DIST_SQUARED
-				&& !NPCS.NPC->client->ps.weaponTime //not firing
-				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-				&& !InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, -0.25f))
-				//within 80 and generally behind
-			{
-				//enemy within 80, if very close, use melee attack to slap away
-				if (TIMER_Done(NPCS.NPC, "attackDelay"))
-				{
-					//animate me
-					const int swing_anim = Q_irand(BOTH_A7_KICK_B2, BOTH_A7_KICK_B);
-					SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/weapons/melee/kick1.mp3"));
-					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(15000, 20000));
-					//delay the hurt until the proper point in the anim
-					TIMER_Set(NPCS.NPC, "smackTime", 300);
-					NPCS.NPCInfo->blockedDebounceTime = 0;
-				}
-			}
-		}
-
-		if (NPCS.NPC->client->NPC_class == CLASS_BESPIN_COP ||
-			NPCS.NPC->client->NPC_class == CLASS_JAN ||
-			NPCS.NPC->client->NPC_class == CLASS_PRISONER ||
-			NPCS.NPC->client->NPC_class == CLASS_REBEL ||
-			NPCS.NPC->client->NPC_class == CLASS_WOOKIE
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps)) //not knocked down ) )
-		{
-			if (NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_F
-				|| NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_F2
-				|| NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_B2
-				|| NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_B)
-			{
-				shoot = qfalse;
-				if (TIMER_Done(NPCS.NPC, "smackTime") && !NPCS.NPCInfo->blockedDebounceTime)
-				{
-					//time to smack
-					//recheck enemyDist and InFront
-					if (enemyDist < MELEE_DIST_SQUARED
-						&& !NPCS.NPC->client->ps.weaponTime //not firing
-						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-						&& InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					{
-						vec3_t smack_dir = { 0 };
-						VectorSubtract(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, smack_dir);
-						smack_dir[2] += 30;
-						VectorNormalize(smack_dir);
-						//hurt them
-						SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/chars/%s/misc/pain0%d"));
-						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->SHR_currentOrigin,
-							(SHR_SPSKILL + 1) * Q_irand(5, 10), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
-
-						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
-						//done with the damage
-						NPCS.NPCInfo->blockedDebounceTime = 1;
-					}
-				}
-			}
-		}
-
-		//slap
-		if (NPCS.NPC->client->NPC_class == CLASS_BESPIN_COP ||
-			NPCS.NPC->client->NPC_class == CLASS_JAN ||
-			NPCS.NPC->client->NPC_class == CLASS_PRISONER ||
-			NPCS.NPC->client->NPC_class == CLASS_REBEL ||
-			NPCS.NPC->client->NPC_class == CLASS_WOOKIE
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
-		{
+#else
 			if (enemyDist < MELEE_DIST_SQUARED
 				&& !NPCS.NPC->client->ps.weaponTime //not firing
 				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-				&& InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
+				&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
 				//within 80 and in front
 			{
+#endif
 				//enemy within 80, if very close, use melee attack to slap away
 				if (TIMER_Done(NPCS.NPC, "attackDelay"))
 				{
 					//animate me
 					const int swing_anim = Q_irand(BOTH_A7_KICK_F, BOTH_A7_KICK_F2);
+#ifdef SP_GAME
 					SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/weapons/melee/kick3.mp3"));
+#else
+					G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/weapons/melee/kick3.mp3"));
+#endif
 					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+#ifdef SP_GAME
 					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(15000, 20000));
+#else
+					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(15000, 20000));
+#endif
 					//delay the hurt until the proper point in the anim
 					TIMER_Set(NPCS.NPC, "smackTime", 300);
 					NPCS.NPCInfo->blockedDebounceTime = 0;
 				}
 			}
+#ifdef SP_GAME
 			else if (enemyDist < MELEE_DIST_SQUARED
 				&& !NPCS.NPC->client->ps.weaponTime //not firing
 				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
 				&& !InFront(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin, NPCS.NPC->client->ps.viewangles, -0.25f))
 				//within 80 and generally behind
 			{
+#else
+			else if (enemyDist < MELEE_DIST_SQUARED
+				&& !NPCS.NPC->client->ps.weaponTime //not firing
+				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
+				&& !InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, -0.25f))
+				//within 80 and generally behind
+			{
+#endif
 				//enemy within 80, if very close, use melee attack to slap away
 				if (TIMER_Done(NPCS.NPC, "attackDelay"))
 				{
 					//animate me
 					const int swing_anim = Q_irand(BOTH_A7_KICK_B2, BOTH_A7_KICK_B);
+#ifdef SP_GAME
 					SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/weapons/melee/kick1.mp3"));
+#else
+					G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/weapons/melee/kick1.mp3"));
+#endif
 					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+#ifdef SP_GAME
 					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.SHR_torsoAnimTimer + Q_irand(15000, 20000));
+#else
+					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(15000, 20000));
+#endif
 					//delay the hurt until the proper point in the anim
 					TIMER_Set(NPCS.NPC, "smackTime", 300);
 					NPCS.NPCInfo->blockedDebounceTime = 0;
@@ -8332,6 +7250,9 @@ void NPC_BSST_Attack(void)
 		}
 	}
 	//FIXME: don't shoot right away!
+	//FIXME: don't shoot right away!
+	// (2026-12-22) SP's fireDelay, not ps.weaponTime: that also runs after every normal rocket (each one was followed by
+	// "attackDelay" once more, 3-5 s), and set for the homing one it kept that one from being fired at all
 	if (NPCS.NPC->client->fireDelay)
 	{
 		if (NPCS.NPC->client->NPC_class == CLASS_SABOTEUR)
@@ -8369,1469 +7290,57 @@ void NPC_BSST_Attack(void)
 			//NASTY
 			if (NPCS.NPC->s.weapon == WP_ROCKET_LAUNCHER)
 			{
+#ifdef SP_GAME
 				if (NPCS.ucmd.buttons & BUTTON_ATTACK
 					&& !doMove
 					&& SHR_SPSKILL > 1
 					&& !Q_irand(0, 3))
 				{
+#else
+				if (NPCS.ucmd.buttons & BUTTON_ATTACK
+					&& !doMove
+					&& g_npcspskill.integer > 1
+					&& !Q_irand(0, 3))
+				{
+#endif
 					//every now and then, shoot a homing rocket
 					NPCS.ucmd.buttons &= ~BUTTON_ATTACK;
 					NPCS.ucmd.buttons |= BUTTON_ALT_ATTACK;
 					NPCS.NPC->client->fireDelay = Q_irand(1000, 2500);
 				}
 			}
+#ifdef SP_GAME
 			else if (NPCS.NPC->s.weapon == WP_NOGHRI_STICK
 				&& enemyDist < 48 * 48) //?
 			{
+#else
+			else if (NPCS.NPC->s.weapon == WP_NOGHRI_STICK
+				&& NPCS.ucmd.buttons & BUTTON_ATTACK
+				&& enemyDist < 48 * 48)
+			{
+#endif
+				// (2026-12-22) as SP: this close he swings the stick and then waits a moment
 				NPCS.ucmd.buttons &= ~BUTTON_ATTACK;
 				NPCS.ucmd.buttons |= BUTTON_ALT_ATTACK;
+#ifdef SP_GAME
 				NPCS.NPC->client->fireDelay = Q_irand(1500, 2000);
-			}
-		}
-	}
-	else
-	{
-		if (NPCS.NPC->attackDebounceTime < level.time)
-		{
-			if (NPCS.NPC->client->NPC_class == CLASS_SABOTEUR)
-			{
-				Saboteur_Cloak(NPCS.NPC);
-			}
-		}
-	}
-}
-#else // MP keeps its own version of this function
-void NPC_BSST_Attack(void)
-{
-	//Don't do anything if we're hurt
-	if (NPCS.NPC->painDebounceTime > level.time)
-	{
-		NPC_UpdateAngles(qtrue, qtrue);
-
-		if (NPCS.NPC->client->ps.torsoAnim == BOTH_KYLE_GRAB)
-		{
-			//see if we grabbed enemy
-			if (NPCS.NPC->client->ps.torsoTimer <= 200)
-			{
-				if (Melee_CanDoGrab()
-					&& NPC_EnemyRangeFromBolt(0) <= 88.0f)
-				{
-					//grab him!
-					Melee_GrabEnemy();
-					return;
-				}
-				NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, BOTH_KYLE_MISS, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-				NPCS.NPC->client->ps.weaponTime = NPCS.NPC->client->ps.torsoTimer;
-				return;
-			}
-		}
-		else
-		{
-			ST_Speech(NPCS.NPC, SPEECH_COVER, 0);
-
-			NPC_CheckEvasion();
-		}
-		return;
-	}
-	if (!st_in_camera && (TIMER_Done(NPCS.NPC, "flee") &&
-		NPC_CheckForDanger(NPC_CheckAlertEvents(qtrue, qtrue, -1, qfalse, AEL_DANGER))))
-	{
-		ST_Speech(NPCS.NPC, SPEECH_COVER, 0);
-		NPC_CheckEvasion();
-	}
-
-	//If we don't have an enemy, just idle
-	if (NPC_CheckEnemyExt(qfalse) == qfalse)
-	{
-		NPCS.NPC->enemy = NULL;
-		if (NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER)
-		{
-			NPC_BSPatrol();
-		}
-		else
-		{
-			NPC_BSST_Patrol();
-		}
-		return;
-	}
-
-	// now if this timer is done and the enemy is no longer in our line of sight, try to get a new enemy later
-	if (TIMER_Done(NPCS.NPC, "sje_check_enemy"))
-	{
-		TIMER_Set(NPCS.NPC, "sje_check_enemy", Q_irand(5000, 10000));
-
-		if (NPCS.NPC->enemy && !NPC_ClearLOS4(NPCS.NPC->enemy) && NPCS.NPC->health > 0)
-		{
-			// if enemy cant be seen, try getting one later
-			if (NPCS.NPC->client)
-			{
-				NPCS.NPC->enemy = NULL;
-				if (NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER)
-				{
-					NPC_BSPatrol();
-				}
-				else
-				{
-					NPC_BSST_Patrol();
-				}
-				return;
-			}
-			if (NPCS.NPC->client)
-			{
-				// guardians have a different way to find enemies. He tries to find the quest player and his allies
-				for (int sje_it = 0; sje_it < level.maxclients; sje_it++)
-				{
-					gentity_t* allied_player = &g_entities[sje_it];
-
-					if (allied_player && allied_player->client &&
-						NPC_ClearLOS4(allied_player))
-					{
-						// the quest player or one of his allies. If one of them is in line of sight, choose him as enemy
-						NPCS.NPC->enemy = allied_player;
-					}
-				}
-			}
-		}
-	}
-
-	//Get our group info
-	if (TIMER_Done(NPCS.NPC, "interrogating"))
-	{
-		AI_GetGroup(NPCS.NPC); //, 45, 512, NPCS.NPC->enemy );
-	}
-	else
-	{
-		ST_Speech(NPCS.NPC, SPEECH_YELL, 0);
-	}
-
-	if (NPCS.NPCInfo->group)
-	{
-		//I belong to a squad of guys - we should *always* have a group
-		if (!NPCS.NPCInfo->group->processed)
-		{
-			//I'm the first ent in my group, I'll make the command decisions
-#if	AI_TIMERS
-			int	startTime = GetTime(0);
-#endif//	AI_TIMERS
-			ST_Commander();
-#if	AI_TIMERS
-			int commTime = GetTime(startTime);
-			if (commTime > 20)
-			{
-				Com_Printf(S_COLOR_RED"ERROR: Commander time: %d\n", commTime);
-			}
-			else if (commTime > 10)
-			{
-				Com_Printf(S_COLOR_YELLOW"WARNING: Commander time: %d\n", commTime);
-			}
-			else if (commTime > 2)
-			{
-				Com_Printf(S_COLOR_GREEN"Commander time: %d\n", commTime);
-			}
-#endif//	AI_TIMERS
-		}
-	}
-	else if (TIMER_Done(NPCS.NPC, "flee") && NPC_CheckForDanger(NPC_CheckAlertEvents(qtrue, qtrue, -1, qfalse, AEL_DANGER)))
-	{
-		//not already fleeing, and going to run
-		ST_Speech(NPCS.NPC, SPEECH_COVER, 0);
-		NPC_UpdateAngles(qtrue, qtrue);
-		return;
-	}
-
-	if (!NPCS.NPC->enemy)
-	{
-		//WTF?  somehow we lost our enemy?
-		NPC_BSST_Patrol(); //FIXME: or patrol?
-		return;
-	}
-
-	if (NPCS.NPCInfo->goalEntity && NPCS.NPCInfo->goalEntity != NPCS.NPC->enemy)
-	{
-		NPCS.NPCInfo->goalEntity = UpdateGoal();
-	}
-
-	enemyLOS = enemyCS = enemyInFOV = qfalse;
-	doMove = qtrue;
-	faceEnemy = qfalse;
-	shoot = qfalse;
-	hitAlly = qfalse;
-	VectorClear(impactPos);
-	enemyDist = DistanceSquared(NPCS.NPC->r.currentOrigin, NPCS.NPC->enemy->r.currentOrigin);
-
-	vec3_t enemy_dir = { 0 }, shoot_dir = { 0 };
-	VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, enemy_dir);
-	VectorNormalize(enemy_dir);
-	AngleVectors(NPCS.NPC->client->ps.viewangles, shoot_dir, NULL, NULL);
-	const float dot = DotProduct(enemy_dir, shoot_dir);
-
-	if (dot > 0.5f || enemyDist * (1.0f - dot) < 10000)
-	{
-		//enemy is in front of me or they're very close and not behind me
-		enemyInFOV = qtrue;
-	}
-
-	if (enemyDist < MIN_ROCKET_DIST_SQUARED) //128
-	{
-		//enemy within 128
-		if ((NPCS.NPC->client->ps.weapon == WP_FLECHETTE || NPCS.NPC->client->ps.weapon == WP_REPEATER) &&
-			NPCS.NPCInfo->scriptFlags & SCF_ALT_FIRE)
-		{
-			//shooting an explosive, but enemy too close, switch to primary fire
-			NPCS.NPCInfo->scriptFlags &= ~SCF_ALT_FIRE;
-		}
-	}
-	else if (enemyDist > 65536) //256 squared
-	{
-		if (NPCS.NPC->client->ps.weapon == WP_DISRUPTOR)
-		{
-			//sniping...
-			if (!(NPCS.NPCInfo->scriptFlags & SCF_ALT_FIRE))
-			{
-				//use primary fire
-				NPCS.NPCInfo->scriptFlags |= SCF_ALT_FIRE;
-				//reset fire-timing variables
-				NPC_ChangeWeapon(WP_DISRUPTOR);
-				NPC_UpdateAngles(qtrue, qtrue);
-				return;
-			}
-		}
-	}
-
-	//can we see our target?
-	if (NPC_ClearLOS4(NPCS.NPC->enemy))
-	{
-		AI_GroupUpdateEnemyLastSeen(NPCS.NPCInfo->group, NPCS.NPC->enemy->r.currentOrigin);
-		NPCS.NPCInfo->enemyLastSeenTime = level.time;
-		enemyLOS = qtrue;
-
-		if (NPCS.NPC->client->ps.weapon == WP_NONE)
-		{
-			enemyCS = qfalse; //not qtrue, but should stop us from firing
-			NPC_AimAdjust(-1); //adjust aim worse longer we have no weapon
-		}
-		else
-		{
-			//can we shoot our target?
-			if (enemyDist < MIN_ROCKET_DIST_SQUARED &&
-				(NPCS.NPC->client->ps.weapon == WP_ROCKET_LAUNCHER
-					|| NPCS.NPC->client->ps.weapon == WP_CONCUSSION && !(NPCS.NPCInfo->scriptFlags & SCF_ALT_FIRE)
-					|| NPCS.NPC->client->ps.weapon == WP_FLECHETTE && NPCS.NPCInfo->scriptFlags & SCF_ALT_FIRE))
-			{
-				enemyCS = qfalse; //not qtrue, but should stop us from firing
-				hitAlly = qtrue; //us!
-			}
-			else if (enemyInFOV)
-			{
-				//if enemy is FOV, go ahead and check for shooting
-				const int hit = NPC_ShotEntity(NPCS.NPC->enemy, impactPos);
-				const gentity_t* hitEnt = &g_entities[hit];
-
-				if (hit == NPCS.NPC->enemy->s.number
-					|| hitEnt && hitEnt->client && hitEnt->client->playerTeam == NPCS.NPC->client->enemyTeam
-					|| hitEnt && hitEnt->takedamage && (hitEnt->r.svFlags & SVF_GLASS_BRUSH || hitEnt->health < 40 ||
-						NPCS.NPC
-						->s.weapon == WP_EMPLACED_GUN))
-				{
-					//can hit enemy or enemy ally or will hit glass or other minor breakable (or in emplaced gun), so shoot anyway
-					AI_GroupUpdateClearShotTime(NPCS.NPCInfo->group);
-					enemyCS = qtrue;
-					NPC_AimAdjust(2); //adjust aim better longer we have clear shot at enemy
-					VectorCopy(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPCInfo->enemyLastSeenLocation);
-				}
-				else
-				{
-					//Hmm, have to get around this bastard
-					NPC_AimAdjust(1); //adjust aim better longer we can see enemy
-					ST_ResolveBlockedShot(hit);
-					if (hitEnt && hitEnt->client && hitEnt->client->playerTeam == NPCS.NPC->client->playerTeam)
-					{
-						//would hit an ally, don't fire!!!
-						hitAlly = qtrue;
-					}
-					else
-					{
-						//Check and see where our shot *would* hit... if it's not close to the enemy (within 256?), then don't fire
-					}
-				}
-			}
-			else
-			{
-				enemyCS = qfalse; //not qtrue, but should stop us from firing
-			}
-		}
-	}
-	else if (trap->InPVS(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin))
-	{
-		NPCS.NPCInfo->enemyLastSeenTime = level.time;
-		faceEnemy = qtrue;
-		NPC_AimAdjust(-1); //adjust aim worse longer we cannot see enemy
-	}
-
-	if (NPCS.NPC->client->ps.weapon == WP_NONE)
-	{
-		faceEnemy = qfalse;
-		shoot = qfalse;
-	}
-	else if (NPCS.NPC->client->ps.weapon == WP_MELEE)
-	{
-		faceEnemy = qtrue;
-		shoot = qtrue;
-	}
-	else
-	{
-		if (enemyLOS)
-		{
-			//FIXME: no need to face enemy if we're moving to some other goal and he's too far away to shoot?
-			faceEnemy = qtrue;
-		}
-		if (enemyCS)
-		{
-			shoot = qtrue;
-		}
-	}
-
-	//Check for movement to take care of
-	ST_CheckMoveState();
-
-	//See if we should override shooting decision with any special considerations
-	ST_CheckFireState();
-
-	if (faceEnemy)
-	{
-		//face the enemy
-		NPC_FaceEnemy(qtrue);
-	}
-
-	if (!(NPCS.NPCInfo->scriptFlags & SCF_CHASE_ENEMIES))
-	{
-		//not supposed to chase my enemies
-		if (NPCS.NPCInfo->goalEntity == NPCS.NPC->enemy)
-		{
-			//goal is my entity, so don't doMove
-			doMove = qfalse;
-		}
-	}
-	else if (NPCS.NPC->NPC->scriptFlags & SCF_NO_GROUPS)
-	{
-		NPCS.NPCInfo->goalEntity = enemyLOS ? NULL : NPCS.NPC->enemy;
-	}
-
-	if (NPCS.NPC->client->ps.weaponTime && NPCS.NPC->s.weapon == WP_ROCKET_LAUNCHER)
-	{
-		doMove = qfalse;
-	}
-
-	if (!NPCS.ucmd.rightmove)
-	{
-		//only if not already strafing for some strange reason...?
-		if (!TIMER_Done(NPCS.NPC, "strafeLeft"))
-		{
-			NPCS.ucmd.rightmove = -127;
-			//re-check the duck as we might want to be rolling
-			VectorClear(NPCS.NPC->client->ps.moveDir);
-			doMove = qfalse;
-		}
-		else if (!TIMER_Done(NPCS.NPC, "strafeRight"))
-		{
-			NPCS.ucmd.rightmove = 127;
-			VectorClear(NPCS.NPC->client->ps.moveDir);
-			doMove = qfalse;
-		}
-	}
-
-	if (NPCS.NPC->client->ps.legsAnim == BOTH_GUARD_LOOKAROUND1)
-	{
-		//don't doMove when doing silly look around thing
-		doMove = qfalse;
-	}
-	if (doMove)
-	{
-		//doMove toward goal
-		if (NPCS.NPCInfo->goalEntity)
-		{
-			doMove = ST_Move();
-
-			if ((NPCS.NPC->client->NPC_class != CLASS_ROCKETTROOPER || NPCS.NPC->s.weapon != WP_ROCKET_LAUNCHER || enemyDist <
-				MIN_ROCKET_DIST_SQUARED)
-				//rockettroopers who use rocket launchers turn around and run if you get too close (closer than 128)
-				&& NPCS.ucmd.forwardmove <= -32)
-			{
-				//moving backwards at least 45 degrees
-				if (NPCS.NPCInfo->goalEntity
-					&& DistanceSquared(NPCS.NPCInfo->goalEntity->r.currentOrigin, NPCS.NPC->r.currentOrigin) >
-					MIN_TURN_AROUND_DIST_SQ)
-				{
-					//don't stop running backwards if your goal is less than 100 away
-					if (TIMER_Done(NPCS.NPC, "runBackwardsDebounce"))
-					{
-						//not already waiting for next run backwards
-						if (!TIMER_Exists(NPCS.NPC, "runningBackwards"))
-						{
-							//start running backwards
-							TIMER_Set(NPCS.NPC, "runningBackwards", Q_irand(500, 1000)); //Q_irand( 2000, 3500 ) );
-						}
-						else if (TIMER_Done2(NPCS.NPC, "runningBackwards", qtrue))
-						{
-							//done running backwards
-							TIMER_Set(NPCS.NPC, "runBackwardsDebounce", Q_irand(3000, 5000));
-						}
-					}
-				}
-			}
-			else
-			{
-				//not running backwards
-				//TIMER_Remove( NPCS.NPC, "runningBackwards" );
-			}
-		}
-		else
-		{
-			doMove = qfalse;
-		}
-	}
-
-	if (!doMove)
-	{
-		if (NPCS.NPC->client->NPC_class != CLASS_ASSASSIN_DROID && NPCS.NPC->client->NPC_class != CLASS_DROIDEKA)
-		{
-			if (!TIMER_Done(NPCS.NPC, "duck"))
-			{
-				NPCS.ucmd.upmove = -127;
-			}
-		}
-	}
-	else
-	{
-		//stop ducking!
-		TIMER_Set(NPCS.NPC, "duck", -1);
-	}
-
-	if (g_allowgunnerbash.integer)
-	{
-		// slap
-		if (NPCS.NPC->client->NPC_class == CLASS_STORMCOMMANDO
-			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
-		{
-			if (enemyDist < MELEE_DIST_SQUARED
-				&& !NPCS.NPC->client->ps.weaponTime //not firing
-				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-				&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-				//within 80 and in front
-			{
-				//enemy within 80, if very close, use melee attack to slap away
-				if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
-				{
-					//animate me
-					const int swing_anim = BOTH_TUSKENLUNGE1;
-					G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/chars/stofficer1/misc/victory1.mp3"));
-					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-					TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
-					//delay the hurt until the proper point in the anim
-					TIMER_Set(NPCS.NPC, "smackTime", 300);
-					NPCS.NPCInfo->blockedDebounceTime = 0;
-				}
-			}
-		}
-
-		// SLAP
-		if ((NPCS.NPC->client->NPC_class == CLASS_STORMTROOPER || NPCS.NPC->client->NPC_class == CLASS_REBEL)
-			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
-		{
-			if (NPCS.NPC->client->ps.torsoAnim == BOTH_TUSKENATTACK2 || NPCS.NPC->client->ps.torsoAnim == BOTH_A7_HILT)
-			{
-				shoot = qfalse;
-				if (TIMER_Done(NPCS.NPC, "smackTime") && !NPCS.NPCInfo->blockedDebounceTime)
-				{
-					//time to smack
-					//recheck enemyDist and InFront
-					if (enemyDist < MELEE_DIST_SQUARED
-						&& !NPCS.NPC->client->ps.weaponTime //not firing
-						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					{
-						vec3_t smack_dir = { 0 };
-						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
-						smack_dir[2] += 30;
-						VectorNormalize(smack_dir);
-						//hurt them
-						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
-						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
-							(g_npcspskill.integer + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
-
-						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
-						//done with the damage
-						NPCS.NPCInfo->blockedDebounceTime = 1;
-					}
-				}
-			}
-			else
-			{
-				if (enemyDist < MELEE_DIST_SQUARED
-					&& !NPCS.NPC->client->ps.weaponTime //not firing
-					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-					&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					//within 80 and in front
-				{
-					//enemy within 80, if very close, use melee attack to slap away
-					if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
-					{
-						//animate me
-						int swing_anim = 0;
-						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
-						{
-							swing_anim = BOTH_TUSKENATTACK2;
-						}
-						else
-						{
-							swing_anim = BOTH_A7_HILT;
-						}
-						G_AddVoiceEvent(NPCS.NPC, Q_irand(EV_OUTFLANK1, EV_OUTFLANK2), 2000);
-						NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
-						{
-							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
-						}
-						else
-						{
-							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(5000, 10000));
-						}
-						//delay the hurt until the proper point in the anim
-						TIMER_Set(NPCS.NPC, "smackTime", 300);
-						NPCS.NPCInfo->blockedDebounceTime = 0;
-					}
-				}
-			}
-		}
-
-		if ((NPCS.NPC->client->NPC_class == CLASS_STORMTROOPER || NPCS.NPC->client->NPC_class == CLASS_REBEL)
-			&& NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
-		{
-			if (NPCS.NPC->client->ps.torsoAnim == BOTH_TUSKENATTACK2 || NPCS.NPC->client->ps.torsoAnim == BOTH_A7_HILT)
-			{
-				shoot = qfalse;
-				if (TIMER_Done(NPCS.NPC, "smackTime") && !NPCS.NPCInfo->blockedDebounceTime)
-				{
-					//time to smack
-					//recheck enemyDist and InFront
-					if (enemyDist < MELEE_DIST_SQUARED
-						&& !NPCS.NPC->client->ps.weaponTime //not firing
-						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					{
-						vec3_t smack_dir = { 0 };
-						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
-						smack_dir[2] += 30;
-						VectorNormalize(smack_dir);
-						//hurt them
-						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
-						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
-							(g_npcspskill.integer + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
-
-						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
-						//done with the damage
-						NPCS.NPCInfo->blockedDebounceTime = 1;
-					}
-				}
-			}
-			else
-			{
-				if (enemyDist < MELEE_DIST_SQUARED
-					&& !NPCS.NPC->client->ps.weaponTime //not firing
-					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-					&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					//within 80 and in front
-				{
-					//enemy within 80, if very close, use melee attack to slap away
-					if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
-					{
-						//animate me
-						int swing_anim = 0;
-						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
-						{
-							swing_anim = BOTH_TUSKENATTACK2;
-						}
-						else
-						{
-							swing_anim = BOTH_A7_HILT;
-						}
-						G_AddVoiceEvent(NPCS.NPC, Q_irand(EV_OUTFLANK1, EV_OUTFLANK2), 2000);
-						NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
-						{
-							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
-						}
-						else
-						{
-							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(5000, 10000));
-						}
-						//delay the hurt until the proper point in the anim
-						TIMER_Set(NPCS.NPC, "smackTime", 300);
-						NPCS.NPCInfo->blockedDebounceTime = 0;
-					}
-				}
-			}
-		}
-
-		///////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-		if (NPCS.NPC->client->NPC_class == CLASS_CLONETROOPER
-			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
-		{
-			if (NPCS.NPC->client->ps.torsoAnim == BOTH_TUSKENATTACK1)
-			{
-				shoot = qfalse;
-				if (TIMER_Done(NPCS.NPC, "smackTime") && !NPCS.NPCInfo->blockedDebounceTime)
-				{
-					//time to smack
-					//recheck enemyDist and InFront
-					if (enemyDist < MELEE_DIST_SQUARED
-						&& !NPCS.NPC->client->ps.weaponTime //not firing
-						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					{
-						vec3_t smack_dir = { 0 };
-						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
-						smack_dir[2] += 30;
-						VectorNormalize(smack_dir);
-						//hurt them
-						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
-						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
-							(g_npcspskill.integer + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
-
-						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
-						//done with the damage
-						NPCS.NPCInfo->blockedDebounceTime = 1;
-					}
-				}
-			}
-			else
-			{
-				if (enemyDist < MELEE_DIST_SQUARED
-					&& !NPCS.NPC->client->ps.weaponTime //not firing
-					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-					&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					//within 80 and in front
-				{
-					//enemy within 80, if very close, use melee attack to slap away
-					if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
-					{
-						//animate me
-						const int swing_anim = BOTH_TUSKENATTACK1;
-						G_AddVoiceEvent(NPCS.NPC, Q_irand(EV_OUTFLANK1, EV_OUTFLANK2), 2000);
-						NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
-						{
-							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
-						}
-						else
-						{
-							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(5000, 10000));
-						}
-						//delay the hurt until the proper point in the anim
-						TIMER_Set(NPCS.NPC, "smackTime", 300);
-						NPCS.NPCInfo->blockedDebounceTime = 0;
-					}
-				}
-			}
-		}
-
-		// SLAP
-		if (NPCS.NPC->client->NPC_class == CLASS_CLONETROOPER
-			&& NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
-		{
-			if (NPCS.NPC->client->ps.torsoAnim == BOTH_TUSKENATTACK1)
-			{
-				shoot = qfalse;
-				if (TIMER_Done(NPCS.NPC, "smackTime") && !NPCS.NPCInfo->blockedDebounceTime)
-				{
-					//time to smack
-					//recheck enemyDist and InFront
-					if (enemyDist < MELEE_DIST_SQUARED
-						&& !NPCS.NPC->client->ps.weaponTime //not firing
-						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					{
-						vec3_t smack_dir = { 0 };
-						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
-						smack_dir[2] += 30;
-						VectorNormalize(smack_dir);
-						//hurt them
-						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
-						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
-							(g_npcspskill.integer + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
-
-						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
-						//done with the damage
-						NPCS.NPCInfo->blockedDebounceTime = 1;
-					}
-				}
-			}
-			else
-			{
-				if (enemyDist < MELEE_DIST_SQUARED
-					&& !NPCS.NPC->client->ps.weaponTime //not firing
-					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-					&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					//within 80 and in front
-				{
-					//enemy within 80, if very close, use melee attack to slap away
-					if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
-					{
-						//animate me
-						const int swing_anim = BOTH_TUSKENATTACK1;
-						G_AddVoiceEvent(NPCS.NPC, Q_irand(EV_OUTFLANK1, EV_OUTFLANK2), 2000);
-						NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
-						{
-							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
-						}
-						else
-						{
-							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(5000, 10000));
-						}
-						//delay the hurt until the proper point in the anim
-						TIMER_Set(NPCS.NPC, "smackTime", 300);
-						NPCS.NPCInfo->blockedDebounceTime = 0;
-					}
-				}
-			}
-		}
-		if (NPCS.NPC->client->NPC_class == CLASS_SBD
-			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
-		{
-			if (NPCS.NPC->client->ps.torsoAnim == BOTH_A7_SLAP_R || NPCS.NPC->client->ps.torsoAnim == BOTH_A7_SLAP_L)
-			{
-				shoot = qfalse;
-				if (TIMER_Done(NPCS.NPC, "smackTime") && !NPCS.NPCInfo->blockedDebounceTime)
-				{
-					//time to smack
-					//recheck enemyDist and InFront
-					if (enemyDist < MELEE_DIST_SQUARED
-						&& !NPCS.NPC->client->ps.weaponTime //not firing
-						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					{
-						vec3_t smack_dir = { 0 };
-						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
-						smack_dir[2] += 30;
-						VectorNormalize(smack_dir);
-						//hurt them
-						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
-						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
-							(g_npcspskill.integer + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
-
-						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
-						//done with the damage
-						NPCS.NPCInfo->blockedDebounceTime = 1;
-					}
-				}
-			}
-			else
-			{
-				if (enemyDist < MELEE_DIST_SQUARED
-					&& !NPCS.NPC->client->ps.weaponTime //not firing
-					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-					&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					//within 80 and in front
-				{
-					//enemy within 80, if very close, use melee attack to slap away
-					if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
-					{
-						//animate me
-						int swing_anim = 0;
-						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
-						{
-							swing_anim = BOTH_A7_SLAP_R;
-						}
-						else
-						{
-							swing_anim = BOTH_A7_SLAP_L;
-						}
-						G_AddVoiceEvent(NPCS.NPC, Q_irand(EV_OUTFLANK1, EV_OUTFLANK2), 2000);
-						NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
-						{
-							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
-						}
-						else
-						{
-							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(5000, 10000));
-						}
-						//delay the hurt until the proper point in the anim
-						TIMER_Set(NPCS.NPC, "smackTime", 300);
-						NPCS.NPCInfo->blockedDebounceTime = 0;
-					}
-				}
-			}
-		}
-		if (NPCS.NPC->client->NPC_class == CLASS_SBD
-			&& NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
-		{
-			if (NPCS.NPC->client->ps.torsoAnim == BOTH_A7_SLAP_R || NPCS.NPC->client->ps.torsoAnim == BOTH_A7_SLAP_L)
-			{
-				shoot = qfalse;
-				if (TIMER_Done(NPCS.NPC, "smackTime") && !NPCS.NPCInfo->blockedDebounceTime)
-				{
-					//time to smack
-					//recheck enemyDist and InFront
-					if (enemyDist < MELEE_DIST_SQUARED
-						&& !NPCS.NPC->client->ps.weaponTime //not firing
-						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					{
-						vec3_t smack_dir = { 0 };
-						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
-						smack_dir[2] += 30;
-						VectorNormalize(smack_dir);
-						//hurt them
-						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
-						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
-							(g_npcspskill.integer + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
-
-						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
-						//done with the damage
-						NPCS.NPCInfo->blockedDebounceTime = 1;
-					}
-				}
-			}
-			else
-			{
-				if (enemyDist < MELEE_DIST_SQUARED
-					&& !NPCS.NPC->client->ps.weaponTime //not firing
-					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-					&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					//within 80 and in front
-				{
-					//enemy within 80, if very close, use melee attack to slap away
-					if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
-					{
-						//animate me
-						int swing_anim = 0;
-						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
-						{
-							swing_anim = BOTH_A7_SLAP_R;
-						}
-						else
-						{
-							swing_anim = BOTH_A7_SLAP_L;
-						}
-						G_AddVoiceEvent(NPCS.NPC, Q_irand(EV_OUTFLANK1, EV_OUTFLANK2), 2000);
-						NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
-						{
-							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
-						}
-						else
-						{
-							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(5000, 10000));
-						}
-						//delay the hurt until the proper point in the anim
-						TIMER_Set(NPCS.NPC, "smackTime", 300);
-						NPCS.NPCInfo->blockedDebounceTime = 0;
-					}
-				}
-			}
-		}
-		if (NPCS.NPC->client->NPC_class == CLASS_NOGHRI
-			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
-		{
-			if (NPCS.NPC->client->ps.torsoAnim == BOTH_TUSKENATTACK2 || NPCS.NPC->client->ps.torsoAnim == BOTH_A7_HILT)
-			{
-				shoot = qfalse;
-				if (TIMER_Done(NPCS.NPC, "smackTime") && !NPCS.NPCInfo->blockedDebounceTime)
-				{
-					//time to smack
-					//recheck enemyDist and InFront
-					if (enemyDist < MELEE_DIST_SQUARED
-						&& !NPCS.NPC->client->ps.weaponTime //not firing
-						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					{
-						vec3_t smack_dir = { 0 };
-						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
-						smack_dir[2] += 30;
-						VectorNormalize(smack_dir);
-						//hurt them
-						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
-						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
-							(g_npcspskill.integer + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
-
-						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
-						//done with the damage
-						NPCS.NPCInfo->blockedDebounceTime = 1;
-					}
-				}
-			}
-			else
-			{
-				if (enemyDist < MELEE_DIST_SQUARED
-					&& !NPCS.NPC->client->ps.weaponTime //not firing
-					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-					&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					//within 80 and in front
-				{
-					//enemy within 80, if very close, use melee attack to slap away
-					if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
-					{
-						//animate me
-						int swing_anim = 0;
-						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
-						{
-							swing_anim = BOTH_TUSKENATTACK2;
-						}
-						else
-						{
-							swing_anim = BOTH_A7_HILT;
-						}
-						G_AddVoiceEvent(NPCS.NPC, Q_irand(EV_OUTFLANK1, EV_OUTFLANK2), 2000);
-						NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
-						{
-							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
-						}
-						else
-						{
-							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(5000, 10000));
-						}
-						//delay the hurt until the proper point in the anim
-						TIMER_Set(NPCS.NPC, "smackTime", 300);
-						NPCS.NPCInfo->blockedDebounceTime = 0;
-					}
-				}
-			}
-		}
-		if (NPCS.NPC->client->NPC_class == CLASS_NOGHRI
-			&& NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
-		{
-			if (NPCS.NPC->client->ps.torsoAnim == BOTH_TUSKENATTACK2 || NPCS.NPC->client->ps.torsoAnim == BOTH_A7_HILT)
-			{
-				shoot = qfalse;
-				if (TIMER_Done(NPCS.NPC, "smackTime") && !NPCS.NPCInfo->blockedDebounceTime)
-				{
-					//time to smack
-					//recheck enemyDist and InFront
-					if (enemyDist < MELEE_DIST_SQUARED
-						&& !NPCS.NPC->client->ps.weaponTime //not firing
-						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					{
-						vec3_t smack_dir = { 0 };
-						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
-						smack_dir[2] += 30;
-						VectorNormalize(smack_dir);
-						//hurt them
-						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
-						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
-							(g_npcspskill.integer + 1) * Q_irand(2, 5), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
-
-						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
-						//done with the damage
-						NPCS.NPCInfo->blockedDebounceTime = 1;
-					}
-				}
-			}
-			else
-			{
-				if (enemyDist < MELEE_DIST_SQUARED
-					&& !NPCS.NPC->client->ps.weaponTime //not firing
-					&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-					&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					//within 80 and in front
-				{
-					//enemy within 80, if very close, use melee attack to slap away
-					if (TIMER_Done(NPCS.NPC, "slapattackDelay"))
-					{
-						//animate me
-						int swing_anim = 0;
-						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
-						{
-							swing_anim = BOTH_TUSKENATTACK2;
-						}
-						else
-						{
-							swing_anim = BOTH_A7_HILT;
-						}
-						G_AddVoiceEvent(NPCS.NPC, Q_irand(EV_OUTFLANK1, EV_OUTFLANK2), 2000);
-						NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-						if (NPCS.NPC->health > BLOCKPOINTS_THIRTY)
-						{
-							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(10000, 15000));
-						}
-						else
-						{
-							TIMER_Set(NPCS.NPC, "slapattackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(5000, 10000));
-						}
-						//delay the hurt until the proper point in the anim
-						TIMER_Set(NPCS.NPC, "smackTime", 300);
-						NPCS.NPCInfo->blockedDebounceTime = 0;
-					}
-				}
-			}
-		}
-
-		//slap end
-		//==
-		if (NPCS.NPC->client->NPC_class == CLASS_IMPERIAL ||
-			NPCS.NPC->client->NPC_class == CLASS_REELO ||
-			NPCS.NPC->client->NPC_class == CLASS_SABOTEUR
-			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
-			&& !NPCS.NPC->client->ps.weaponTime
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
-		{
-			if (NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_F
-				|| NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_F2
-				|| NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_B2
-				|| NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_B)
-			{
-				shoot = qfalse;
-				if (TIMER_Done(NPCS.NPC, "smackTime") && !NPCS.NPCInfo->blockedDebounceTime)
-				{
-					//time to smack
-					//recheck enemyDist and InFront
-					if (enemyDist < MELEE_DIST_SQUARED
-						&& !NPCS.NPC->client->ps.weaponTime //not firing
-						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					{
-						vec3_t smack_dir = { 0 };
-						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
-						smack_dir[2] += 30;
-						VectorNormalize(smack_dir);
-						//hurt them
-						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/chars/%s/misc/pain0%d"));
-						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
-							(g_npcspskill.integer + 1) * Q_irand(1, 3), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
-
-						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
-						//done with the damage
-						NPCS.NPCInfo->blockedDebounceTime = 1;
-					}
-				}
-			}
-		}
-
-		//slap
-		if (NPCS.NPC->client->NPC_class == CLASS_IMPERIAL ||
-			NPCS.NPC->client->NPC_class == CLASS_REELO ||
-			NPCS.NPC->client->NPC_class == CLASS_SABOTEUR
-			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
-			&& !NPCS.NPC->client->ps.weaponTime
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
-		{
-			if (enemyDist < MELEE_DIST_SQUARED
-				&& !NPCS.NPC->client->ps.weaponTime //not firing
-				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-				&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-				//within 80 and in front
-			{
-				//enemy within 80, if very close, use melee attack to slap away
-				if (TIMER_Done(NPCS.NPC, "attackDelay"))
-				{
-					//animate me
-					const int swing_anim = Q_irand(BOTH_A7_KICK_F, BOTH_A7_KICK_F2);
-					G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/weapons/melee/kick2.mp3"));
-					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(15000, 20000));
-					//delay the hurt until the proper point in the anim
-					TIMER_Set(NPCS.NPC, "smackTime", 300);
-					NPCS.NPCInfo->blockedDebounceTime = 0;
-				}
-			}
-			else if (enemyDist < MELEE_DIST_SQUARED
-				&& !NPCS.NPC->client->ps.weaponTime //not firing
-				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-				&& !InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, -0.25f))
-				//within 80 and generally behind
-			{
-				//enemy within 80, if very close, use melee attack to slap away
-				if (TIMER_Done(NPCS.NPC, "attackDelay"))
-				{
-					//animate me
-					const int swing_anim = Q_irand(BOTH_A7_KICK_B2, BOTH_A7_KICK_B);
-					G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/weapons/melee/kick1.mp3"));
-					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(15000, 20000));
-					//delay the hurt until the proper point in the anim
-					TIMER_Set(NPCS.NPC, "smackTime", 300);
-					NPCS.NPCInfo->blockedDebounceTime = 0;
-				}
-			}
-		}
-		//===================================================
-		if (NPCS.NPC->client->NPC_class == CLASS_TRANDOSHAN ||
-			NPCS.NPC->client->NPC_class == CLASS_WEEQUAY ||
-			NPCS.NPC->client->NPC_class == CLASS_RODIAN
-			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
-			&& !NPCS.NPC->client->ps.weaponTime
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
-		{
-			if (NPCS.NPC->client->ps.torsoAnim == BOTH_MELEE_L
-				|| NPCS.NPC->client->ps.torsoAnim == BOTH_MELEE_R
-				|| NPCS.NPC->client->ps.torsoAnim == BOTH_MELEEUP
-				|| NPCS.NPC->client->ps.torsoAnim == BOTH_MELEE3)
-			{
-				shoot = qfalse;
-				if (TIMER_Done(NPCS.NPC, "smackTime") && !NPCS.NPCInfo->blockedDebounceTime)
-				{
-					//time to smack
-					//recheck enemyDist and InFront
-					if (enemyDist < MELEE_DIST_SQUARED
-						&& !NPCS.NPC->client->ps.weaponTime //not firing
-						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					{
-						vec3_t smack_dir = { 0 };
-						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
-						smack_dir[2] += 10;
-						VectorNormalize(smack_dir);
-						//hurt them
-						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/chars/%s/misc/pain0%d"));
-						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin, (g_npcspskill.integer + 1) * 1,
-							DAMAGE_NO_KNOCKBACK, MOD_MELEE);
-
-						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
-						//done with the damage
-						NPCS.NPCInfo->blockedDebounceTime = 1;
-					}
-				}
-			}
-		}
-
-		//slap
-		if (NPCS.NPC->client->NPC_class == CLASS_TRANDOSHAN ||
-			NPCS.NPC->client->NPC_class == CLASS_WEEQUAY ||
-			NPCS.NPC->client->NPC_class == CLASS_RODIAN
-			&& NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY
-			&& !NPCS.NPC->client->ps.weaponTime
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
-		{
-			if (enemyDist < MELEE_DIST_SQUARED
-				&& !NPCS.NPC->client->ps.weaponTime //not firing
-				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-				&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-				//within 80 and in front
-			{
-				//enemy within 80, if very close, use melee attack to slap away
-				if (TIMER_Done(NPCS.NPC, "attackDelay"))
-				{
-					//animate me
-					int swing_anim = 0;
-					if (NPCS.NPC->health > 50)
-					{
-						swing_anim = Q_irand(BOTH_MELEEUP, BOTH_MELEE3); //kick
-					}
-					else
-					{
-						swing_anim = Q_irand(BOTH_MELEE_L, BOTH_MELEE_R); //kick
-					}
-					G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/weapons/melee/kick2.mp3"));
-					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(15000, 20000));
-					//delay the hurt until the proper point in the anim
-					TIMER_Set(NPCS.NPC, "smackTime", 300);
-					NPCS.NPCInfo->blockedDebounceTime = 0;
-				}
-			}
-		}
-
-		if (NPCS.NPC->client->NPC_class == CLASS_BESPIN_COP ||
-			NPCS.NPC->client->NPC_class == CLASS_JAN ||
-			NPCS.NPC->client->NPC_class == CLASS_PRISONER ||
-			NPCS.NPC->client->NPC_class == CLASS_REBEL ||
-			NPCS.NPC->client->NPC_class == CLASS_WOOKIE
-			&& NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps)) //not knocked down ) )
-		{
-			if (NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_F
-				|| NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_F2
-				|| NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_B2
-				|| NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_B)
-			{
-				shoot = qfalse;
-				if (TIMER_Done(NPCS.NPC, "smackTime") && !NPCS.NPCInfo->blockedDebounceTime)
-				{
-					//time to smack
-					//recheck enemyDist and InFront
-					if (enemyDist < MELEE_DIST_SQUARED
-						&& !NPCS.NPC->client->ps.weaponTime //not firing
-						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					{
-						vec3_t smack_dir = { 0 };
-						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
-						smack_dir[2] += 30;
-						VectorNormalize(smack_dir);
-						//hurt them
-						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/chars/%s/misc/pain0%d"));
-						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
-							(g_npcspskill.integer + 1) * Q_irand(5, 10), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
-
-						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
-						//done with the damage
-						NPCS.NPCInfo->blockedDebounceTime = 1;
-					}
-				}
-			}
-		}
-
-		//slap
-		if (NPCS.NPC->client->NPC_class == CLASS_BESPIN_COP ||
-			NPCS.NPC->client->NPC_class == CLASS_JAN ||
-			NPCS.NPC->client->NPC_class == CLASS_PRISONER ||
-			NPCS.NPC->client->NPC_class == CLASS_REBEL ||
-			NPCS.NPC->client->NPC_class == CLASS_WOOKIE
-			&& NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
-		{
-			if (enemyDist < MELEE_DIST_SQUARED
-				&& !NPCS.NPC->client->ps.weaponTime //not firing
-				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-				&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-				//within 80 and in front
-			{
-				//enemy within 80, if very close, use melee attack to slap away
-				if (TIMER_Done(NPCS.NPC, "attackDelay"))
-				{
-					//animate me
-					const int swing_anim = Q_irand(BOTH_A7_KICK_F, BOTH_A7_KICK_F2);
-					G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/weapons/melee/kick3.mp3"));
-					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(15000, 20000));
-					//delay the hurt until the proper point in the anim
-					TIMER_Set(NPCS.NPC, "smackTime", 300);
-					NPCS.NPCInfo->blockedDebounceTime = 0;
-				}
-			}
-			else if (enemyDist < MELEE_DIST_SQUARED
-				&& !NPCS.NPC->client->ps.weaponTime //not firing
-				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-				&& !InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, -0.25f))
-				//within 80 and generally behind
-			{
-				//enemy within 80, if very close, use melee attack to slap away
-				if (TIMER_Done(NPCS.NPC, "attackDelay"))
-				{
-					//animate me
-					const int swing_anim = Q_irand(BOTH_A7_KICK_B2, BOTH_A7_KICK_B);
-					G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/weapons/melee/kick1.mp3"));
-					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(15000, 20000));
-					//delay the hurt until the proper point in the anim
-					TIMER_Set(NPCS.NPC, "smackTime", 300);
-					NPCS.NPCInfo->blockedDebounceTime = 0;
-				}
-			}
-		}
-
-		if (NPCS.NPC->client->NPC_class == CLASS_BESPIN_COP ||
-			NPCS.NPC->client->NPC_class == CLASS_JAN ||
-			NPCS.NPC->client->NPC_class == CLASS_PRISONER ||
-			NPCS.NPC->client->NPC_class == CLASS_REBEL ||
-			NPCS.NPC->client->NPC_class == CLASS_WOOKIE
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps)) //not knocked down ) )
-		{
-			if (NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_F
-				|| NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_F2
-				|| NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_B2
-				|| NPCS.NPC->client->ps.torsoAnim == BOTH_A7_KICK_B)
-			{
-				shoot = qfalse;
-				if (TIMER_Done(NPCS.NPC, "smackTime") && !NPCS.NPCInfo->blockedDebounceTime)
-				{
-					//time to smack
-					//recheck enemyDist and InFront
-					if (enemyDist < MELEE_DIST_SQUARED
-						&& !NPCS.NPC->client->ps.weaponTime //not firing
-						&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-						&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-					{
-						vec3_t smack_dir = { 0 };
-						VectorSubtract(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, smack_dir);
-						smack_dir[2] += 30;
-						VectorNormalize(smack_dir);
-						//hurt them
-						G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/chars/%s/misc/pain0%d"));
-						G_Damage(NPCS.NPC->enemy, NPCS.NPC, NPCS.NPC, smack_dir, NPCS.NPC->r.currentOrigin,
-							(g_npcspskill.integer + 1) * Q_irand(5, 10), DAMAGE_NO_KNOCKBACK, MOD_MELEE);
-
-						WP_AbsorbKick(NPCS.NPC->enemy, NPCS.NPC, smack_dir);
-						//done with the damage
-						NPCS.NPCInfo->blockedDebounceTime = 1;
-					}
-				}
-			}
-		}
-
-		//slap
-		if (NPCS.NPC->client->NPC_class == CLASS_BESPIN_COP ||
-			NPCS.NPC->client->NPC_class == CLASS_JAN ||
-			NPCS.NPC->client->NPC_class == CLASS_PRISONER ||
-			NPCS.NPC->client->NPC_class == CLASS_REBEL ||
-			NPCS.NPC->client->NPC_class == CLASS_WOOKIE
-			&& !PM_InKnockDown(&NPCS.NPC->client->ps))
-		{
-			if (enemyDist < MELEE_DIST_SQUARED
-				&& !NPCS.NPC->client->ps.weaponTime //not firing
-				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-				&& InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, 0.3f))
-				//within 80 and in front
-			{
-				//enemy within 80, if very close, use melee attack to slap away
-				if (TIMER_Done(NPCS.NPC, "attackDelay"))
-				{
-					//animate me
-					const int swing_anim = Q_irand(BOTH_A7_KICK_F, BOTH_A7_KICK_F2);
-					G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/weapons/melee/kick3.mp3"));
-					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(15000, 20000));
-					//delay the hurt until the proper point in the anim
-					TIMER_Set(NPCS.NPC, "smackTime", 300);
-					NPCS.NPCInfo->blockedDebounceTime = 0;
-				}
-			}
-			else if (enemyDist < MELEE_DIST_SQUARED
-				&& !NPCS.NPC->client->ps.weaponTime //not firing
-				&& !PM_InKnockDown(&NPCS.NPC->client->ps) //not knocked down
-				&& !InFront(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin, NPCS.NPC->client->ps.viewangles, -0.25f))
-				//within 80 and generally behind
-			{
-				//enemy within 80, if very close, use melee attack to slap away
-				if (TIMER_Done(NPCS.NPC, "attackDelay"))
-				{
-					//animate me
-					const int swing_anim = Q_irand(BOTH_A7_KICK_B2, BOTH_A7_KICK_B);
-					G_Sound(NPCS.NPC->enemy, CHAN_AUTO, G_SoundIndex("sound/weapons/melee/kick1.mp3"));
-					NPC_SetAnim(NPCS.NPC, SETANIM_BOTH, swing_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
-					TIMER_Set(NPCS.NPC, "attackDelay", NPCS.NPC->client->ps.torsoTimer + Q_irand(15000, 20000));
-					//delay the hurt until the proper point in the anim
-					TIMER_Set(NPCS.NPC, "smackTime", 300);
-					NPCS.NPCInfo->blockedDebounceTime = 0;
-				}
-			}
-		}
-	}
-
-	if (NPCS.NPC->client->NPC_class == CLASS_REBORN //cultist using a gun
-		&& NPCS.NPCInfo->rank >= RANK_LT_COMM //commando or better
-		&& NPCS.NPC->enemy->s.weapon == WP_SABER) //fighting a saber-user
-	{
-		//commando saboteur vs. jedi/reborn
-		//see if we need to avoid their saber
-		NPC_EvasionSaber();
-	}
-
-	if ( //!TIMER_Done( NPCS.NPC, "flee" ) ||
-		doMove && !TIMER_Done(NPCS.NPC, "runBackwardsDebounce"))
-	{
-		//running away
-		faceEnemy = qfalse;
-	}
-
-	//FIXME: check scf_face_move_dir here?
-
-	if (!faceEnemy)
-	{
-		//we want to face in the dir we're running
-		if (!doMove)
-		{
-			//if we haven't moved, we should look in the direction we last looked?
-			VectorCopy(NPCS.NPC->client->ps.viewangles, NPCS.NPCInfo->lastPathAngles);
-		}
-		NPCS.NPCInfo->desiredYaw = NPCS.NPCInfo->lastPathAngles[YAW];
-		NPCS.NPCInfo->desiredPitch = 0;
-		NPC_UpdateAngles(qtrue, qtrue);
-		if (doMove)
-		{
-			//don't run away and shoot
-			shoot = qfalse;
-		}
-	}
-
-	if (NPCS.NPCInfo->scriptFlags & SCF_DONT_FIRE)
-	{
-		shoot = qfalse;
-	}
-
-	if (NPCS.NPC->enemy && NPCS.NPC->enemy->enemy)
-	{
-		if (NPCS.NPC->enemy->s.weapon == WP_SABER && NPCS.NPC->enemy->enemy->s.weapon == WP_SABER)
-		{
-			//don't shoot at an enemy jedi who is fighting another jedi, for fear of injuring one or causing rogue blaster deflections (a la Obi Wan/Vader duel at end of ANH)
-			shoot = qfalse;
-		}
-	}
-	//FIXME: don't shoot right away!
-	if (NPCS.NPC->client->ps.weaponTime)
-	{
-		if (NPCS.NPC->client->NPC_class == CLASS_SABOTEUR)
-		{
-			Saboteur_Decloak(NPCS.NPC, 2000);
-		}
-		if (NPCS.NPC->s.weapon == WP_ROCKET_LAUNCHER
-			|| NPCS.NPC->s.weapon == WP_CONCUSSION && !(NPCS.NPCInfo->scriptFlags & SCF_ALT_FIRE))
-		{
-			if (!enemyLOS || !enemyCS)
-			{
-				//cancel it
-				NPCS.NPC->client->ps.weaponTime = 0;
-			}
-			else
-			{
-				//delay our next attempt
-				TIMER_Set(NPCS.NPC, "attackDelay", Q_irand(3000, 5000));
-			}
-		}
-	}
-	else if (shoot)
-	{
-		//try to shoot if it's time
-		if (NPCS.NPC->client->NPC_class == CLASS_SABOTEUR)
-		{
-			Saboteur_Decloak(NPCS.NPC, 2000);
-		}
-		if (TIMER_Done(NPCS.NPC, "attackDelay"))
-		{
-			if (!(NPCS.NPCInfo->scriptFlags & SCF_FIRE_WEAPON)) // we've already fired, no need to do it again here
-			{
-				WeaponThink();
-			}
-			//NASTY
-			if (NPCS.NPC->s.weapon == WP_ROCKET_LAUNCHER)
-			{
-				if (NPCS.ucmd.buttons & BUTTON_ATTACK
-					&& !doMove
-					&& g_npcspskill.integer > 1
-					&& !Q_irand(0, 3))
-				{
-					//every now and then, shoot a homing rocket
-					NPCS.ucmd.buttons &= ~BUTTON_ATTACK;
-					NPCS.ucmd.buttons |= BUTTON_ALT_ATTACK;
-					NPCS.NPC->client->ps.weaponTime = Q_irand(1000, 2500);
-				}
-			}
-		}
-	}
-	else
-	{
-		if (NPCS.NPC->attackDebounceTime < level.time)
-		{
-			if (NPCS.NPC->client->NPC_class == CLASS_SABOTEUR)
-			{
-				Saboteur_Cloak(NPCS.NPC);
-			}
-		}
-	}
-}
+#else
+				TIMER_Set(NPCS.NPC, "attackDelay", Q_irand(1500, 2000));
 #endif
+			}
+		}
+	}
+	else
+	{
+		if (NPCS.NPC->attackDebounceTime < level.time)
+		{
+			if (NPCS.NPC->client->NPC_class == CLASS_SABOTEUR)
+			{
+				Saboteur_Cloak(NPCS.NPC);
+			}
+		}
+	}
+}
 
 //===========Enhanced AI====================
 extern qboolean NPC_MoveDirClear(int forwardmove, int rightmove, qboolean reset);
@@ -9852,7 +7361,6 @@ static void Gunner_HoldPosition(void)
 	NPCS.NPCInfo->combatMove = qfalse;
 }
 
-#ifdef SP_GAME
 static qboolean Gunner_Move(gentity_t* goal, const qboolean retreat)
 {
 	// Safety: ensure NPC, NPCInfo, and client exist
@@ -9877,12 +7385,21 @@ static qboolean Gunner_Move(gentity_t* goal, const qboolean retreat)
 	const qboolean moved = (NPC_MoveToGoal(qtrue) == qtrue) ? qtrue : qfalse;
 
 	// Retrieve last navigation info
+#ifdef SP_GAME
 	navInfo_t info;
 	SHR_NAV_GetLastMove(info);
 
 	if (SHR_CVAR(d_combatinfo).integer)
 	{
 		gi.Printf("Attempt to move toward enemy\n");
+#else
+	navInfo_t info SHR_NAVINFO_INIT;
+	NAV_GetLastMove(&info);
+
+	if (d_combatinfo.integer)
+	{
+		Com_Printf("Attempt to move toward enemy\n");
+#endif
 	}
 
 	// If we collided with our enemy, stop and hold position
@@ -9917,72 +7434,6 @@ static qboolean Gunner_Move(gentity_t* goal, const qboolean retreat)
 	// Movement succeeded
 	return qtrue;
 }
-#else // MP keeps its own version of this function
-static qboolean Gunner_Move(gentity_t* goal, const qboolean retreat)
-{
-	// Safety: ensure NPCS.NPC, NPCS.NPCInfo, and client exist
-	if (NPCS.NPC == NULL || NPCS.NPCInfo == NULL || NPCS.NPC->client == NULL)
-	{
-		return qfalse;
-	}
-
-	// Safety: ensure goal exists
-	if (goal == NULL)
-	{
-		return qfalse;
-	}
-
-	// Set the goal BEFORE moving: NPC_MoveToGoal moves toward NPCS.NPCInfo->goalEntity. It used to be set after
-	// the move, so the move went to the old goal (often none) and failed, and the failure below cleared the
-	// goal again - the NPCS.NPC stood still until other code happened to give it a goal.
-	NPCS.NPCInfo->combatMove = qtrue;
-	NPCS.NPCInfo->goalEntity = goal;
-
-	// Attempt to move toward goal using NAV system
-	const qboolean moved = (NPC_MoveToGoal(qtrue) == qtrue) ? qtrue : qfalse;
-
-	// Retrieve last navigation info
-	navInfo_t info SHR_NAVINFO_INIT;
-	NAV_GetLastMove(&info);
-
-	if (d_combatinfo.integer)
-	{
-		Com_Printf("Attempt to move toward enemy\n");
-	}
-
-	// If we collided with our enemy, stop and hold position
-	const qboolean collidedWithEnemy = ((info.flags & NIF_COLLISION) != 0 && info.blocker == NPCS.NPC->enemy) ? qtrue : qfalse;
-
-	if (collidedWithEnemy == qtrue)
-	{
-		Gunner_HoldPosition();
-		return moved;
-	}
-
-	// If movement failed, reset goal and combat movement
-	if (moved == qfalse)
-	{
-		Gunner_HoldPosition();
-		return qfalse;
-	}
-
-	// Retreat: invert movement direction. Done last: this used to be followed by ST_Move(), which ran
-	// NPC_MoveToGoal again and replaced the reversed move with a forward one, so a retreating NPCS.NPC
-	// alternated between backing off and advancing (stutter).
-	if (retreat == qtrue)
-	{
-		NPCS.ucmd.forwardmove = -NPCS.ucmd.forwardmove;
-		NPCS.ucmd.rightmove = -NPCS.ucmd.rightmove;
-		VectorScale(NPCS.NPC->client->ps.moveDir, -1.0f, NPCS.NPC->client->ps.moveDir);
-	}
-
-	// First successful move: say what we're doing (what ST_Move did here)
-	NPC_ST_SayMovementSpeech();
-
-	// Movement succeeded
-	return qtrue;
-}
-#endif
 
 static void Gunner_FaceEnemy(const qboolean do_pitch)
 {
@@ -10081,7 +7532,7 @@ static qboolean Gunner_HasClearShot(void)
 
 // Advanced (g_npc_is_smart) gunners shoot whenever they have a clear shot within their weapon's range,
 // also while moving. They used to fire only inside 64-192 units, so at mid range they stood and waited.
-#ifdef SP_GAME
+
 static void Gunner_FireIfClearShot(const float enemy_dist)
 {
 	float max_fire_dist = NPCS.NPCInfo->stats.visrange;
@@ -10098,6 +7549,7 @@ static void Gunner_FireIfClearShot(const float enemy_dist)
 	if (Gunner_HasClearShot() == qtrue)
 	{
 		NPC_AimAdjust(2); // aim improves while we keep a clear shot, as in the normal AI
+#ifdef SP_GAME
 		VectorCopy(NPCS.NPC->enemy->SHR_currentOrigin, NPCS.NPCInfo->enemyLastSeenLocation);
 		WeaponThink();
 		if (SHR_CVAR(d_combatinfo).integer)
@@ -10118,25 +7570,7 @@ static void Gunner_FireIfClearShot(const float enemy_dist)
 				gi.Printf("Gunner suppresses\n");
 			}
 		}
-	}
-}
-#else // MP keeps its own version of this function
-static void Gunner_FireIfClearShot(const float enemy_dist)
-{
-	float max_fire_dist = NPCS.NPCInfo->stats.visrange;
-	if (max_fire_dist > 2048.0f)
-	{
-		max_fire_dist = 2048.0f;
-	}
-
-	if (enemy_dist > max_fire_dist || TIMER_Done(NPCS.NPC, "attackDelay") == qfalse)
-	{
-		return;
-	}
-
-	if (Gunner_HasClearShot() == qtrue)
-	{
-		NPC_AimAdjust(2); // aim improves while we keep a clear shot, as in the normal AI
+#else
 		VectorCopy(NPCS.NPC->enemy->r.currentOrigin, NPCS.NPCInfo->enemyLastSeenLocation);
 		WeaponThink();
 		if (d_combatinfo.integer)
@@ -10147,9 +7581,9 @@ static void Gunner_FireIfClearShot(const float enemy_dist)
 	else
 	{
 		NPC_AimAdjust(-1);
+#endif
 	}
 }
-#endif
 
 static void Enhanced_Gunner_SetEnemyInfo(vec3_t enemy_dest,
 	vec3_t enemy_dir,
@@ -10291,7 +7725,6 @@ static qboolean Gunner_Strafe(const int strafeTimeMin,
 	return qfalse;
 }
 
-#ifdef SP_GAME
 static void Gunner_CombatTimersUpdate(const int enemy_dist)
 {
 	// Safety: ensure NPC, NPCInfo, and enemy exist
@@ -10317,7 +7750,11 @@ static void Gunner_CombatTimersUpdate(const int enemy_dist)
 			case WP_SABER:
 			{
 				// If enemy saber is NOT active, charge harder
+#ifdef SP_GAME
 				const qboolean saberActive = (SHR_SaberActive(&NPCS.NPC->enemy->client->ps) == qtrue) ? qtrue : qfalse;
+#else
+				const qboolean saberActive = ((!NPCS.NPC->enemy->client->ps.saberHolstered) == qtrue) ? qtrue : qfalse;
+#endif
 
 				if (saberActive == qfalse)
 				{
@@ -10378,109 +7815,15 @@ static void Gunner_CombatTimersUpdate(const int enemy_dist)
 
 			if (strafed == qtrue)
 			{
+#ifdef SP_GAME
 				if (SHR_CVAR(d_combatinfo).integer)
 				{
 					gi.Printf("off strafe\n");
-				}
-			}
-		}
-		else
-		{
-			// Postpone strafing
-			TIMER_Set(NPCS.NPC, "noStrafe", Q_irand(1000, 3000));
-		}
-	}
-}
-#else // MP keeps its own version of this function
-static void Gunner_CombatTimersUpdate(const int enemy_dist)
-{
-	// Safety: ensure NPCS.NPC, NPCS.NPCInfo, and enemy exist
-	if (NPCS.NPC == NULL || NPCS.NPCInfo == NULL)
-	{
-		return;
-	}
-
-	// Handle roam/aggression timer
-	if (TIMER_Done(NPCS.NPC, "roamTime") == qtrue)
-	{
-		// Reset roam timer
-		TIMER_Set(NPCS.NPC, "roamTime", Q_irand(2000, 5000));
-
-		// Adjust aggression based on enemy weapon and behaviour
-		const qboolean hasEnemy = (NPCS.NPC->enemy != NULL) ? qtrue : qfalse;
-		const qboolean enemyHasClient = (hasEnemy == qtrue && NPCS.NPC->enemy->client != NULL) ? qtrue : qfalse;
-
-		if (hasEnemy == qtrue && enemyHasClient == qtrue)
-		{
-			switch (NPCS.NPC->enemy->client->ps.weapon)
-			{
-			case WP_SABER:
-			{
-				// If enemy saber is NOT active, charge harder
-				const qboolean saberActive = ((!NPCS.NPC->enemy->client->ps.saberHolstered) == qtrue) ? qtrue : qfalse;
-
-				if (saberActive == qfalse)
-				{
-					ST_AggressionAdjust(NPCS.NPC, 2);
-				}
-				else
-				{
-					ST_AggressionAdjust(NPCS.NPC, 1);
-				}
-				break;
-			}
-
-			case WP_BLASTER:
-			case WP_BRYAR_PISTOL:
-			case WP_DISRUPTOR:
-			case WP_BOWCASTER:
-			case WP_REPEATER:
-			case WP_DEMP2:
-			case WP_FLECHETTE:
-			case WP_ROCKET_LAUNCHER:
-			{
-				// If enemy is not shooting at us, increase aggression
-				const qboolean enemyNotShooting = (NPCS.NPC->enemy->attackDebounceTime < level.time) ? qtrue : qfalse;
-
-				if (enemyNotShooting == qtrue)
-				{
-					ST_AggressionAdjust(NPCS.NPC, 1);
-				}
-
-				// If enemy is close enough that we can deflect, increase aggression
-				if (enemy_dist < 256)
-				{
-					ST_AggressionAdjust(NPCS.NPC, 1);
-				}
-				break;
-			}
-
-			default:
-				break;
-			}
-		}
-	}
-
-	// Handle strafing timers
-	const qboolean noStrafeDone = (TIMER_Done(NPCS.NPC, "noStrafe") == qtrue) ? qtrue : qfalse;
-	const qboolean leftDone = (TIMER_Done(NPCS.NPC, "strafeLeft") == qtrue) ? qtrue : qfalse;
-	const qboolean rightDone = (TIMER_Done(NPCS.NPC, "strafeRight") == qtrue) ? qtrue : qfalse;
-
-	if (noStrafeDone == qtrue && leftDone == qtrue && rightDone == qtrue)
-	{
-		// 1 in 5 chance to start strafing
-		const qboolean startStrafe = (Q_irand(0, 4) == 0) ? qtrue : qfalse;
-
-		if (startStrafe == qtrue)
-		{
-			// Attempt to initiate a strafe
-			const qboolean strafed = (Gunner_Strafe(1000, 3000, 0, 4000, qtrue) == qtrue) ? qtrue : qfalse;
-
-			if (strafed == qtrue)
-			{
+#else
 				if (d_combatinfo.integer)
 				{
 					Com_Printf("off strafe\n");
+#endif
 				}
 			}
 		}
@@ -10491,7 +7834,6 @@ static void Gunner_CombatTimersUpdate(const int enemy_dist)
 		}
 	}
 }
-#endif
 
 extern void G_UcmdMoveForDir(const gentity_t* self, usercmd_t* cmd, vec3_t dir);
 
@@ -10524,7 +7866,7 @@ static void Gunner_DirectMove(const qboolean away)
 // Movement for advanced gunners. The choice (advance, back off, or hold and strafe) is kept for a
 // short time instead of being re-made every frame: re-deciding every frame is what made them stand and
 // stutter. Timers "gunnerAdvance"/"gunnerRetreat"/"gunnerHold" hold the current choice.
-#ifdef SP_GAME
+
 static void Gunner_CombatDistance(const float enemy_dist)
 {
 	if (NPCS.NPC == NULL || NPCS.NPCInfo == NULL || NPCS.NPC->enemy == NULL)
@@ -10532,6 +7874,7 @@ static void Gunner_CombatDistance(const float enemy_dist)
 		return;
 	}
 
+#ifdef SP_GAME
 	const bool advancing = TIMER_Done(NPCS.NPC, "gunnerAdvance") == qfalse;
 	const bool retreating = TIMER_Done(NPCS.NPC, "gunnerRetreat") == qfalse;
 	const bool holding = TIMER_Done(NPCS.NPC, "gunnerHold") == qfalse;
@@ -10577,74 +7920,14 @@ static void Gunner_CombatDistance(const float enemy_dist)
 
 	if (!squad_holder && !advancing && !retreating && !holding)
 	{
-		// Pick a new move. Aggressive NPCs (smart mode raises aggression during the fight) push in more.
-		const int aggression = NPCS.NPCInfo->stats.aggression;
-
-		if (enemy_dist > 512.0f)
-		{
-			TIMER_Set(NPCS.NPC, "gunnerAdvance", Q_irand(1000, 2000));
-		}
-		else if (enemy_dist < 128.0f && aggression < 5)
-		{
-			TIMER_Set(NPCS.NPC, "gunnerRetreat", Q_irand(600, 1200));
-		}
-		else if (Q_irand(0, 9) < aggression + 2)
-		{
-			TIMER_Set(NPCS.NPC, "gunnerAdvance", Q_irand(700, 1500));
-		}
-		else
-		{
-			TIMER_Set(NPCS.NPC, "gunnerHold", Q_irand(700, 1500));
-		}
-	}
-
-	if (TIMER_Done(NPCS.NPC, "gunnerAdvance") == qfalse)
-	{
-		if (enemy_dist < 96.0f)
-		{
-			// Close enough: stop pushing (don't run into him), let strafing take over
-			TIMER_Set(NPCS.NPC, "gunnerAdvance", 0);
-			TIMER_Set(NPCS.NPC, "gunnerHold", Q_irand(500, 1000));
-		}
-		else if (Gunner_Move(NPCS.NPC->enemy, qfalse) == qfalse)
-		{
-			Gunner_DirectMove(qfalse);
-		}
-		if (SHR_CVAR(d_combatinfo).integer)
-		{
-			gi.Printf("Gunner advance\n");
-		}
-	}
-	else if (TIMER_Done(NPCS.NPC, "gunnerRetreat") == qfalse)
-	{
-		if (Gunner_Move(NPCS.NPC->enemy, qtrue) == qfalse)
-		{
-			Gunner_DirectMove(qtrue);
-		}
-		if (SHR_CVAR(d_combatinfo).integer)
-		{
-			gi.Printf("Gunner back off\n");
-		}
-	}
-	// else hold: stay put and let the strafe timers (Gunner_CombatTimersUpdate) move us sideways
-
-	Gunner_FaceEnemy(qtrue);
-	Gunner_FireIfClearShot(enemy_dist);
-}
-#else // MP keeps its own version of this function
-static void Gunner_CombatDistance(const float enemy_dist)
-{
-	if (NPCS.NPC == NULL || NPCS.NPCInfo == NULL || NPCS.NPC->enemy == NULL)
-	{
-		return;
-	}
-
+#else
 	const qboolean advancing = TIMER_Done(NPCS.NPC, "gunnerAdvance") == qfalse;
 	const qboolean retreating = TIMER_Done(NPCS.NPC, "gunnerRetreat") == qfalse;
 	const qboolean holding = TIMER_Done(NPCS.NPC, "gunnerHold") == qfalse;
 
 	if (!advancing && !retreating && !holding)
 	{
+#endif
 		// Pick a new move. Aggressive NPCs (smart mode raises aggression during the fight) push in more.
 		const int aggression = NPCS.NPCInfo->stats.aggression;
 
@@ -10678,9 +7961,15 @@ static void Gunner_CombatDistance(const float enemy_dist)
 		{
 			Gunner_DirectMove(qfalse);
 		}
+#ifdef SP_GAME
+		if (SHR_CVAR(d_combatinfo).integer)
+		{
+			gi.Printf("Gunner advance\n");
+#else
 		if (d_combatinfo.integer)
 		{
 			Com_Printf("Gunner advance\n");
+#endif
 		}
 	}
 	else if (TIMER_Done(NPCS.NPC, "gunnerRetreat") == qfalse)
@@ -10689,9 +7978,15 @@ static void Gunner_CombatDistance(const float enemy_dist)
 		{
 			Gunner_DirectMove(qtrue);
 		}
+#ifdef SP_GAME
+		if (SHR_CVAR(d_combatinfo).integer)
+		{
+			gi.Printf("Gunner back off\n");
+#else
 		if (d_combatinfo.integer)
 		{
 			Com_Printf("Gunner back off\n");
+#endif
 		}
 	}
 	// else hold: stay put and let the strafe timers (Gunner_CombatTimersUpdate) move us sideways
@@ -10699,7 +7994,6 @@ static void Gunner_CombatDistance(const float enemy_dist)
 	Gunner_FaceEnemy(qtrue);
 	Gunner_FireIfClearShot(enemy_dist);
 }
-#endif
 
 static void Enhanced_Gunner_Combat(void)
 {
@@ -10779,7 +8073,6 @@ static void Enhanced_Gunner_Combat(void)
 	}
 }
 
-#ifdef SP_GAME
 static void Enhanced_Attack(void)
 {
 	// Safety: ensure NPC, NPCInfo, and client exist before any dereference
@@ -10806,7 +8099,11 @@ static void Enhanced_Attack(void)
 	{
 		const qboolean enemyDead = (NPCS.NPC->enemy->health <= 0) ? qtrue : qfalse;
 		const qboolean weKilledEnemy = (NPCS.NPC->enemy->enemy == NPCS.NPC) ? qtrue : qfalse;
+#ifdef SP_GAME
 		const qboolean isGoodGuy = (NPCS.NPC->client->playerTeam == TEAM_PLAYER) ? qtrue : qfalse;
+#else
+		const qboolean isGoodGuy = (NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER) ? qtrue : qfalse;
+#endif
 
 		if (enemyDead == qtrue && weKilledEnemy == qtrue && isGoodGuy == qfalse)
 		{
@@ -10816,9 +8113,15 @@ static void Enhanced_Attack(void)
 			// If still in gloat time, walk toward the corpse if allowed to chase
 			if (TIMER_Done(NPCS.NPC, "gloatTime") == qfalse)
 			{
+#ifdef SP_GAME
 				const float distSq = DistanceHorizontalSquared(
 					NPCS.NPC->client->renderInfo.eyePoint,
 					NPCS.NPC->enemy->SHR_currentOrigin);
+#else
+				const float distSq = DistanceHorizontalSquared(
+					NPCS.NPC->client->renderInfo.eyePoint,
+					NPCS.NPC->enemy->r.currentOrigin);
+#endif
 
 				if (distSq > 4096.0f &&
 					(NPCS.NPCInfo->scriptFlags & SCF_CHASE_ENEMIES))
@@ -10857,137 +8160,33 @@ static void Enhanced_Attack(void)
 	// Script flag: do not fire
 	if ((NPCS.NPCInfo->scriptFlags & SCF_DONT_FIRE) != 0)
 	{
+#ifdef SP_GAME
 		NPCS.ucmd.buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK | BUTTON_FORCE_FOCUS);
+#else
+		NPCS.ucmd.buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK | BUTTON_FORCEPOWER);
+#endif
 	}
 
 	// Script flag: no acrobatics
 	if ((NPCS.NPCInfo->scriptFlags & SCF_NO_ACROBATICS) != 0)
 	{
 		NPCS.ucmd.upmove = 0;
-		NPCS.NPC->client->ps.forceJumpCharge = 0;
+		NPCS.NPC->client->ps.SHR_forceJumpCharge = 0;
 	}
 
+#ifdef SP_GAME
 	// Enemy attack vocalization (anger noises) for TEAM_ENEMY
 	if ((NPCS.ucmd.buttons & BUTTON_ATTACK) != 0 &&
 		NPCS.NPC->client->playerTeam == TEAM_ENEMY)
 	{
 		const int angerRoll = Q_irand(0, SHR_MAXHEALTH(NPCS.NPC) + 10);
-		const qboolean moreHurt = (angerRoll > NPCS.NPC->health) ? qtrue : qfalse;
-		const qboolean playSound = (Q_irand(0, 3) == 0) ? qtrue : qfalse;
-
-		if (moreHurt == qtrue && playSound == qtrue)
-		{
-			G_AddVoiceEvent(NPCS.NPC, Q_irand(EV_COMBAT1, EV_COMBAT3), 10000);
-		}
-	}
-
-	// If NAV is not moving us but ucmds are, set movement speed manually
-	if (VectorCompare(NPCS.NPC->client->ps.moveDir, vec3_origin) == qtrue &&
-		(NPCS.ucmd.forwardmove != 0 || NPCS.ucmd.rightmove != 0))
-	{
-		if ((NPCS.ucmd.buttons & BUTTON_WALKING) != 0)
-		{
-			NPCS.NPC->client->ps.speed = NPCS.NPCInfo->stats.walkSpeed;
-		}
-		else
-		{
-			NPCS.NPC->client->ps.speed = NPCS.NPCInfo->stats.runSpeed;
-		}
-	}
-}
-#else // MP keeps its own version of this function
-static void Enhanced_Attack(void)
-{
-	// Safety: ensure NPCS.NPC, NPCS.NPCInfo, and client exist before any dereference
-	if (NPCS.NPC == NULL || NPCS.NPCInfo == NULL || NPCS.NPC->client == NULL)
-	{
-		return;
-	}
-
-	// If in pain animation, do not attack
-	if (NPCS.NPC->painDebounceTime > level.time)
-	{
-		if (Q_irand(0, 1) == 1)
-		{
-			// Face enemy while in pain, if possible
-			Gunner_FaceEnemy(qtrue);
-		}
-
-		NPC_UpdateAngles(qtrue, qtrue);
-		return;
-	}
-
-	// Handle simple gloat walk toward fallen enemy (non‑player team)
-	if (NPCS.NPC->enemy != NULL)
-	{
-		const qboolean enemyDead = (NPCS.NPC->enemy->health <= 0) ? qtrue : qfalse;
-		const qboolean weKilledEnemy = (NPCS.NPC->enemy->enemy == NPCS.NPC) ? qtrue : qfalse;
-		const qboolean isGoodGuy = (NPCS.NPC->client->playerTeam == NPCTEAM_PLAYER) ? qtrue : qfalse;
-
-		if (enemyDead == qtrue && weKilledEnemy == qtrue && isGoodGuy == qfalse)
-		{
-			// Keep looking for other enemies
-			NPCS.NPCInfo->enemyCheckDebounceTime = 0;
-
-			// If still in gloat time, walk toward the corpse if allowed to chase
-			if (TIMER_Done(NPCS.NPC, "gloatTime") == qfalse)
-			{
-				const float distSq = DistanceHorizontalSquared(
-					NPCS.NPC->client->renderInfo.eyePoint,
-					NPCS.NPC->enemy->r.currentOrigin);
-
-				if (distSq > 4096.0f &&
-					(NPCS.NPCInfo->scriptFlags & SCF_CHASE_ENEMIES))
-				{
-					NPCS.NPCInfo->goalEntity = NPCS.NPC->enemy;
-					Gunner_Move(NPCS.NPC->enemy, qfalse);
-					NPCS.ucmd.buttons |= BUTTON_WALKING;
-				}
-				else
-				{
-					// Reached the fallen enemy; original code did nothing here
-				}
-
-				Gunner_FaceEnemy(qtrue);
-				NPC_UpdateAngles(qtrue, qtrue);
-				return;
-			}
-		}
-	}
-
-	// Refresh enemy tracking
-	NPC_CheckEnemy(qtrue, qtrue, qtrue);
-
-	// Always allow combat movement when attacking
-	NPCS.NPCInfo->combatMove = qtrue;
-
-	// Core gunner combat logic (movement, strafing, firing decisions)
-	Enhanced_Gunner_Combat();
-
-	// Duck timer: force crouch while active
-	if (TIMER_Done(NPCS.NPC, "duck") == qfalse)
-	{
-		NPCS.ucmd.upmove = -127;
-	}
-
-	// Script flag: do not fire
-	if ((NPCS.NPCInfo->scriptFlags & SCF_DONT_FIRE) != 0)
-	{
-		NPCS.ucmd.buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK | BUTTON_FORCEPOWER);
-	}
-
-	// Script flag: no acrobatics
-	if ((NPCS.NPCInfo->scriptFlags & SCF_NO_ACROBATICS) != 0)
-	{
-		NPCS.ucmd.upmove = 0;
-		NPCS.NPC->client->ps.fd.forceJumpCharge = 0;
-	}
-
+#else
 	// Enemy attack vocalization (anger noises) for NPCTEAM_ENEMY
 	if ((NPCS.ucmd.buttons & BUTTON_ATTACK) != 0 &&
 		NPCS.NPC->client->playerTeam == NPCTEAM_ENEMY)
 	{
 		const int angerRoll = Q_irand(0, NPCS.NPC->client->pers.maxHealth + 10);
+#endif
 		const qboolean moreHurt = (angerRoll > NPCS.NPC->health) ? qtrue : qfalse;
 		const qboolean playSound = (Q_irand(0, 3) == 0) ? qtrue : qfalse;
 
@@ -11011,7 +8210,6 @@ static void Enhanced_Attack(void)
 		}
 	}
 }
-#endif
 
 static void NPC_BSST_AttackAdvanced(void)
 {
@@ -11094,6 +8292,13 @@ static qboolean NPC_ShouldUseAdvancedFighting(void)
 	{
 		return qfalse;
 	}
+	// (2026-12-22) A script told him not to chase his enemies (SET_CHASE_ENEMIES false: a guard who is to stay at his post):
+	// the normal tactics, which keep to that. The advanced ones never asked: he walked up to his enemy, backed off from him and
+	// strafed away from his post. SET_CHASE_ENEMIES true gives him the advanced tactics back.
+	if (!(NPCS.NPCInfo->scriptFlags & SCF_CHASE_ENEMIES))
+	{
+		return qfalse;
+	}
 
 	// Distance to enemy
 	const float dist = GunnerDistanceToEnemy(NPCS.NPC);
@@ -11164,7 +8369,6 @@ static qboolean NPC_ShouldUseAdvancedFighting(void)
 	}
 }
 
-#ifdef SP_GAME
 void NPC_BSST_Default(void)
 {
 	if (NPCS.NPCInfo->scriptFlags & SCF_FIRE_WEAPON)
@@ -11172,78 +8376,13 @@ void NPC_BSST_Default(void)
 		WeaponThink();
 	}
 
+#ifdef SP_GAME
 	if (NPCS.NPC->s.weapon == WP_NOGHRI_STICK)
 	{
 		if (G_TuskenAttackAnimDamage(NPCS.NPC))
 		{
 			Noghri_StickTracenew(NPCS.NPC);
-		}
-	}
-
-	if (!NPCS.NPC->enemy)
-	{//don't have an enemy, look for one
-		NPC_BSST_Patrol();
-	}
-	else
-	{//have an enemy
-		Squad_Stamp(NPCS.NPC);
-		if (NPCS.NPC->enemy->client &&
-			(NPCS.NPC->enemy->client->NPC_class == CLASS_UGNAUGHT || NPCS.NPC->enemy->client->NPC_class == CLASS_JAWA) &&
-			NPCS.NPC->enemy->enemy != NPCS.NPC
-			&& (!NPCS.NPC->enemy->enemy ||
-				!NPCS.NPC->enemy->enemy->client ||
-				NPCS.NPC->enemy->enemy->client->NPC_class != CLASS_RANCOR &&
-				NPCS.NPC->enemy->enemy->client->NPC_class != CLASS_WAMPA))
-		{//enemy's enemy is not a client or is not a wampa or rancor (which is scarier than me)
-			//they should be scared of ME and no-one else
-			G_SetEnemy(NPCS.NPC->enemy, NPCS.NPC);
-		}
-		else
-		{//have an enemy
-			if (SHR_SPSKILL > 1)
-			{
-				if (NPC_ShouldUseAdvancedFighting())
-				{
-					TIMER_Set(NPCS.NPC, "advTactics", 2000);
-					NPC_CheckGetNewWeapon();
-					NPC_BSST_AttackAdvanced();
-					if (SHR_CVAR(d_combatinfo).integer)
-					{
-						gi.Printf("Using Advanced Tactics\n");
-					}
-				}
-				else
-				{
-					NPC_CheckGetNewWeapon();
-					NPC_BSST_Attack();
-					if (SHR_CVAR(d_combatinfo).integer)
-					{
-						gi.Printf("Using Normal Tactics\n");
-					}
-				}
-			}
-			else
-			{
-				NPC_CheckGetNewWeapon();
-				NPC_BSST_Attack();
-				if (SHR_CVAR(d_combatinfo).integer)
-				{
-					gi.Printf("Using Basic Tactics\n");
-				}
-			}
-
-			npc_check_speak(NPCS.NPC);
-		}
-	}
-}
-#else // MP keeps its own version of this function
-void NPC_BSST_Default(void)
-{
-	if (NPCS.NPCInfo->scriptFlags & SCF_FIRE_WEAPON)
-	{
-		WeaponThink();
-	}
-
+#else
 	if (Q_stricmp("saboteur", NPCS.NPC->NPC_type) == 0) //Makes saboteur's cloak (MP)
 	{
 		if (NPCS.NPC->health <= 0 ||
@@ -11259,6 +8398,7 @@ void NPC_BSST_Default(void)
 		{
 			//still alive, not taking pain and not being gripped
 			Saboteur_Cloak(NPCS.NPC);
+#endif
 		}
 	}
 
@@ -11268,6 +8408,9 @@ void NPC_BSST_Default(void)
 	}
 	else
 	{//have an enemy
+#ifdef SP_GAME
+		Squad_Stamp(NPCS.NPC);
+#endif
 		if (NPCS.NPC->enemy->client &&
 			(NPCS.NPC->enemy->client->NPC_class == CLASS_UGNAUGHT || NPCS.NPC->enemy->client->NPC_class == CLASS_JAWA) &&
 			NPCS.NPC->enemy->enemy != NPCS.NPC
@@ -11281,25 +8424,42 @@ void NPC_BSST_Default(void)
 		}
 		else
 		{//have an enemy
+#ifdef SP_GAME
+			if (SHR_SPSKILL > 1)
+			{
+#else
 			if (g_npcspskill.integer > 1)
 			{
+#endif
 				if (NPC_ShouldUseAdvancedFighting())
 				{
 					TIMER_Set(NPCS.NPC, "advTactics", 2000);
 					NPC_CheckGetNewWeapon();
 					NPC_BSST_AttackAdvanced();
+#ifdef SP_GAME
+					if (SHR_CVAR(d_combatinfo).integer)
+					{
+						gi.Printf("Using Advanced Tactics\n");
+#else
 					if (d_combatinfo.integer)
 					{
 						Com_Printf("Using Advanced Tactics\n");
+#endif
 					}
 				}
 				else
 				{
 					NPC_CheckGetNewWeapon();
 					NPC_BSST_Attack();
+#ifdef SP_GAME
+					if (SHR_CVAR(d_combatinfo).integer)
+					{
+						gi.Printf("Using Normal Tactics\n");
+#else
 					if (d_combatinfo.integer)
 					{
 						Com_Printf("Using Normal Tactics\n");
+#endif
 					}
 				}
 			}
@@ -11307,6 +8467,18 @@ void NPC_BSST_Default(void)
 			{
 				NPC_CheckGetNewWeapon();
 				NPC_BSST_Attack();
+#ifdef SP_GAME
+				if (SHR_CVAR(d_combatinfo).integer)
+				{
+					gi.Printf("Using Basic Tactics\n");
+				}
+			}
+
+			npc_check_speak(NPCS.NPC);
+		}
+	}
+}
+#else
 				if (d_combatinfo.integer)
 				{
 					Com_Printf("Using Basic Tactics\n");
@@ -11317,9 +8489,7 @@ void NPC_BSST_Default(void)
 		}
 	}
 }
-#endif
 
-#ifndef SP_GAME
 // MP's idle combat chatter (g_Advancedaitalk): the MP version of SP's npc_check_speak (AI_Default.c), moved here with
 // the rest of the old codemp/game/NPC_AI_Stormtrooper.c (2026-11-22; NPC.c, NPC_combat.c and the Jedi AI call it).
 extern qboolean npc_is_dark_jedi(const gentity_t* self);
@@ -11460,4 +8630,4 @@ void npc_check_speak(gentity_t* speaker_npc) // (not static: the other AIs call 
 		}
 	}
 }
-#endif // !SP_GAME
+#endif

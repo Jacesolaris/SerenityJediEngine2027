@@ -30,7 +30,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "snd_ambient.h"
 #include "FXExport.h"
 #include "FxUtil.h"
-#include <ghoul2\G2_gore.h>
+#include <ghoul2/ghoul2_gore.h>
 
 extern IHeapAllocator* G2VertSpaceClient;
 extern botlib_export_t* botlib_export;

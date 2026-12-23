@@ -9,6 +9,13 @@ set(SPRend2IncludeDirectories
 	"${SPDir}"
 	"${SPDir}/rd-rend2"
 	"${GSLIncludeDirectory}"
+	"${SharedDir}/game"
+	"${SharedDir}/cgame"
+	"${SharedDir}/ui"
+	"${SharedDir}/client"
+	"${SharedDir}/qcommon"
+	"${SharedDir}/icarus"
+	"${SharedDir}/rd-common"
 	)
 
 set(SPRend2Files
@@ -16,13 +23,13 @@ set(SPRend2Files
 	"${SharedDir}/rd-rend2/glext.h"
 	"${SharedDir}/rd-rend2/qgl.h"
 	"${SharedDir}/rd-rend2/stb_image.h"
-	"${SPDir}/rd-rend2/G2_API.cpp"
-	"${SPDir}/rd-rend2/G2_bolts.cpp"
-	"${SPDir}/rd-rend2/G2_bones.cpp"
+	"${SharedDir}/rd-rend2/G2_API.cpp"
+	"${SharedDir}/rd-rend2/G2_bolts.cpp"
+	"${SharedDir}/rd-rend2/G2_bones.cpp"
 	"${SharedDir}/rd-rend2/G2_gore_r2.cpp"
 	"${SharedDir}/rd-rend2/G2_gore_r2.h"
-	"${SPDir}/rd-rend2/G2_misc.cpp"
-	"${SPDir}/rd-rend2/G2_surfaces.cpp"
+	"${SharedDir}/rd-rend2/G2_misc.cpp"
+	"${SharedDir}/rd-rend2/G2_surfaces.cpp"
 	"${SharedDir}/rd-rend2/tr_allocator.cpp"
 	"${SharedDir}/rd-rend2/tr_allocator.h"
 	"${SharedDir}/rd-rend2/tr_animation.cpp"
@@ -49,7 +56,7 @@ set(SPRend2Files
 	"${SharedDir}/rd-rend2/tr_glsl_parse.cpp"
 	"${SharedDir}/rd-rend2/tr_image.cpp"
 	"${SharedDir}/rd-rend2/tr_image_stb.cpp"
-	"${SPDir}/rd-rend2/tr_init.cpp"
+	"${SharedDir}/rd-rend2/tr_init.cpp"
 	"${SharedDir}/rd-rend2/tr_light.cpp"
 	"${SharedDir}/rd-rend2/tr_local.h"
 	"${SharedDir}/rd-rend2/tr_main.cpp"
@@ -87,30 +94,30 @@ source_group("MikktSpace" FILES ${SPRend2MikktFiles})
 set(SPRend2Files ${SPRend2Files} ${SPRend2MikktFiles})
 
 set(SPRend2Ghoul2Files
-	"${SPDir}/ghoul2/G2.h"
-	"${SPDir}/ghoul2/ghoul2_gore.h")
+	"${SharedDir}/ghoul2/G2.h"
+	"${SharedDir}/ghoul2/ghoul2_gore.h")
 source_group("ghoul2" FILES ${SPRend2Ghoul2Files})
 set(SPRend2Files ${SPRend2Files} ${SPRend2Ghoul2Files})
 
 set(SPRend2RdCommonFiles
-	"${SPDir}/rd-common/mdx_format.h"
-	"${SPDir}/rd-common/tr_common.h"
-	"${SPDir}/rd-common/tr_font.cpp"
+	"${SharedDir}/rd-common/mdx_format.h"
+	"${SharedDir}/rd-common/tr_common.h"
+	"${SharedDir}/rd-common/tr_font.cpp"
 	"${SharedDir}/rd-common/tr_font.h"
 	"${SharedDir}/rd-common/tr_image_load.cpp"
-	"${SPDir}/rd-common/tr_image_jpg.cpp"
+	"${SharedDir}/rd-common/tr_image_jpg.cpp"
 	"${SPDir}/rd-common/tr_video_encoder.cpp"
 	"${SharedDir}/rd-common/tr_image_tga.cpp"
 	"${SharedDir}/rd-common/tr_image_png.cpp"
 	"${SharedDir}/rd-common/tr_noise.cpp"
-	"${SPDir}/rd-common/tr_public.h"
-	"${SPDir}/rd-common/tr_types.h")
+	"${SharedDir}/rd-common/tr_public.h"
+	"${SharedDir}/rd-common/tr_types.h")
 source_group("rd-common" FILES ${SPRend2RdCommonFiles})
 set(SPRend2Files ${SPRend2Files} ${SPRend2RdCommonFiles})
 
 set(SPRend2CommonFiles
-	"${SPDir}/qcommon/matcomp.cpp"
-	"${SPDir}/qcommon/q_shared.cpp"
+	"${SharedDir}/qcommon/matcomp.cpp"
+	"${SharedDir}/qcommon/q_shared.c"
 	"${SharedCommonFiles}")
 source_group("common" FILES ${SPRend2CommonFiles})
 set(SPRend2Files ${SPRend2Files} ${SPRend2CommonFiles})
@@ -192,7 +199,7 @@ function(add_sp_renderer_project ProjectName Label EngineName InstallDir Compone
 endfunction(add_sp_renderer_project)
 
 # Defines
-set(SPRend2Defines ${SharedDefines} "RENDERER" "REND2_SP" "REND2_SP_GORE")
+set(SPRend2Defines ${SharedDefines} "RENDERER" "REND2_SP" "REND2_SP_GORE" "SP_GAME")
 
 if(BuildSPRend2)
 	add_sp_renderer_project(${SPRend2} "SP Rend2 Renderer" ${SPEngine} ${JKAInstallDir} ${JKASPClientComponent})
@@ -210,7 +217,7 @@ add_executable(SerenityJediEngine2027-glsl-SP
 	${SharedDir}/rd-rend2/tr_allocator.h
 	${SharedDir}/rd-rend2/tr_glsl_parse.cpp)
 target_sources(SerenityJediEngine2027-glsl-SP PRIVATE ../win32/SerenityJediEngine2027-glsl-SP.rc)
-target_compile_definitions(SerenityJediEngine2027-glsl-SP PRIVATE "GLSL_BUILDTOOL" "NOMINMAX" "REND2_SP")
+target_compile_definitions(SerenityJediEngine2027-glsl-SP PRIVATE "GLSL_BUILDTOOL" "NOMINMAX" "REND2_SP" "SP_GAME")
 if (NOT WIN32 AND NOT APPLE)
 	target_compile_definitions(SerenityJediEngine2027-glsl-SP PRIVATE "ARCH_STRING=\"${Architecture}\"")
 endif()
@@ -240,3 +247,8 @@ add_custom_command(
 	DEPENDS
 		SerenityJediEngine2027-glsl-SP ${SPRend2GLSLFiles})
 endif()
+
+# files of shared/ that SP and MP both build: C in MP, C++ here
+set_source_files_properties(
+	"${SharedDir}/qcommon/q_shared.c"
+	PROPERTIES LANGUAGE CXX)

@@ -933,6 +933,12 @@ vec3 SliceSeam()
 	{
 		if (c >= u_SliceCount)
 			break;
+		// Only where the plane cuts (2026-12-22): between a bone that is cut away whole and one that is kept the value
+		// goes from 1000 to -1000 within a triangle and crosses 0 with no cut there - a line far thinner than a pixel,
+		// it showed as glowing dots along the edges of the triangles all over a cut cape.
+		float onPlane = (dot(u_SlicePlanes[c].xyz, var_SlicePos) - u_SlicePlanes[c].w) * u_SliceSign[c];
+		if (abs(var_SliceD[c] - onPlane) > 1.0)
+			continue;
 		d = min(d, -var_SliceD[c]);	// distance from the cut on the kept side
 	}
 	const float width = 1.6;

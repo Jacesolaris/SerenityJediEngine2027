@@ -1,0 +1,5363 @@
+/*
+===========================================================================
+Copyright (C) 1999 - 2005, Id Software, Inc.
+Copyright (C) 2000 - 2013, Raven Software, Inc.
+Copyright (C) 2001 - 2013, Activision, Inc.
+Copyright (C) 2005 - 2015, ioquake3 contributors
+Copyright (C) 2013 - 2015, SerenityJediEngine2027 contributors
+
+This file is part of the SerenityJediEngine2027 source code.
+
+SerenityJediEngine2027 is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License version 2 as
+published by the Free Software Foundation.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+===========================================================================
+*/
+
+#ifdef SP_GAME
+/// /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////// ///
+///																																///
+///																																///
+///													SERENITY JEDI ENGINE														///
+///										          LIGHTSABER COMBAT SYSTEM													    ///
+///																																///
+///						      System designed by Serenity and modded by JaceSolaris. (c) 2026 SJE   		                    ///
+///								    https://www.moddb.com/mods/serenityjediengine-20											///
+///																																///
+/// /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////// ///
+
+// cl_main.c  -- client main loop
+
+#include "server/exe_headers.h"
+#include "q_profile.h"
+#endif
+// cl_main.c  -- client main loop
+
+#include "client/client.h"
+#ifdef SP_GAME
+#include "client/client_ui.h"
+#else
+#include "q_profile.h"
+#endif
+#include <climits>
+#include "ghoul2/G2.h"
+#ifndef SP_GAME
+#include "qcommon/cm_public.h"
+#include "qcommon/MiniHeap.h"
+#endif
+#include "qcommon/stringed_ingame.h"
+#ifndef SP_GAME
+#include "client/cl_cgameapi.h"
+#include "client/cl_uiapi.h"
+#include "client/cl_lan.h"
+#include "client/cl_voip.h"
+#include "client/snd_local.h"
+#endif
+#include "sys/sys_loadlib.h"
+#ifdef SP_GAME
+#include "qcommon/ojk_saved_game.h"
+#include <qcommon\q_shared.h>
+#include <game\ghoul2_shared.h>
+#include <rd-common\tr_public.h>
+#include <qcommon\qcommon.h>
+#include <qcommon\q_platform.h>
+#include "client/snd_public.h"
+#include <qcommon\q_string.h>
+#include <sys\sys_public.h>
+#include <string.h>
+#include <cstdlib>
+#include <cstdio>
+#include <qcommon\q_color.h>
+#include "client/keys.h"
+#include <cstdarg>
+#include <qcommon\qfiles.h>
+#include <qcommon\q_math.h>
+#include <qcommon\cm_public.h>
+#include <server\server.h>
+
+constexpr auto RETRANSMIT_TIMEOUT = 3000; // time between connection packet retransmits;
+#else
+#include <game\bg_public.h>
+#include <cstdio>
+#endif
+
+cvar_t* cl_renderer;
+
+cvar_t* cl_nodelta;
+cvar_t* cl_debugMove;
+
+cvar_t* cl_noprint;
+
+#ifdef SP_GAME
+cvar_t* cl_timeout;
+#else
+cvar_t* cl_motd;
+cvar_t* cl_motdServer[MAX_MASTER_SERVERS];
+
+cvar_t* rcon_client_password;
+cvar_t* rconAddress;
+
+cvar_t* cl_timeout;
+cvar_t* cl_maxpackets;
+#endif
+cvar_t* cl_packetdup;
+cvar_t* cl_timeNudge;
+cvar_t* cl_showTimeDelta;
+#ifdef SP_GAME
+cvar_t* cl_newClock = nullptr;
+
+cvar_t* cl_shownet;
+cvar_t* cl_avidemo;
+
+cvar_t* cl_pano;
+cvar_t* cl_panoNumShots;
+cvar_t* cl_skippingcin;
+cvar_t* cl_endcredits;
+#else
+cvar_t* cl_freezeDemo;
+
+cvar_t* cl_shownet;
+cvar_t* cl_showSend;
+cvar_t* cl_timedemo;
+cvar_t* cl_aviFrameRate;
+cvar_t* cl_aviMotionJpeg;
+cvar_t* cl_avi2GBLimit;
+cvar_t* cl_forceavidemo;
+#endif
+
+cvar_t* cl_freelook;
+cvar_t* cl_sensitivity;
+
+cvar_t* cl_mouseAccel;
+#ifdef SP_GAME
+cvar_t* cl_showMouseRate;
+cvar_t* cl_framerate;
+#else
+cvar_t* cl_mouseAccelOffset;
+cvar_t* cl_mouseAccelStyle;
+cvar_t* cl_showMouseRate;
+
+cvar_t* m_pitchVeh;
+#endif
+
+cvar_t* m_pitch;
+cvar_t* m_yaw;
+cvar_t* m_forward;
+cvar_t* m_side;
+cvar_t* m_filter;
+
+cvar_t* cl_activeAction;
+
+#ifdef SP_GAME
+cvar_t* cl_allowAltEnter;
+
+cvar_t* cl_inGameVideo;
+#else
+cvar_t* cl_motdString;
+
+cvar_t* cl_allowDownload;
+cvar_t* cl_allowAltEnter;
+cvar_t* cl_conXOffset;
+cvar_t* cl_inGameVideo;
+
+cvar_t* cl_serverStatusResendTime;
+cvar_t* cl_framerate;
+
+// cvar to enable sending a "ja_guid" player identifier in userinfo to servers
+// ja_guid is a persistent "cookie" that allows servers to track players across game sessions
+cvar_t* cl_enableGuid;
+cvar_t* cl_guidServerUniq;
+
+cvar_t* cl_autolodscale;
+#endif
+
+cvar_t* cl_consoleKeys;
+cvar_t* cl_consoleUseScanCode;
+
+#ifdef SP_GAME
+cvar_t* cl_newgameplusJKA;
+cvar_t* cl_newgameplusJKO;
+cvar_t* cl_com_outcast;
+#else
+cvar_t* cl_lanForcePackets;
+
+cvar_t* cl_drawRecording;
+#endif
+
+cvar_t* cl_com_rend2;
+
+clientActive_t cl;
+clientConnection_t clc;
+clientStatic_t cls;
+
+#ifdef SP_GAME
+// Structure containing functions exported from refresh DLL
+refexport_t re;
+static void* rendererLib = nullptr;
+
+//RAZFIXME: BAD BAD, maybe? had to move it out of ghoul2_shared.h -> CGhoul2Info_v at the least..
+IGhoul2InfoArray& _TheGhoul2InfoArray()
+{
+	return re.TheGhoul2InfoArray();
+}
+#else
+netadr_t rcon_address;
+
+cvar_t* cl_reconnectArgs; // OpenJK: archived, so "reconnect" works after a restart too
+
+// Structure containing functions exported from refresh DLL
+refexport_t* re = nullptr;
+static void* rendererLib = nullptr;
+
+ping_t cl_pinglist[MAX_PINGREQUESTS];
+
+using serverStatus_t = struct serverStatus_s
+{
+	char string[BIG_INFO_STRING];
+	netadr_t address;
+	int time, startTime;
+	qboolean pending;
+	qboolean print;
+	qboolean retrieved;
+};
+
+serverStatus_t cl_serverStatusList[MAX_SERVERSTATUSREQUESTS];
+int serverStatusCount;
+
+IHeapAllocator* G2VertSpaceClient = nullptr;
+
+extern void SV_BotFrame(int time);
+void CL_CheckForResend(void);
+void CL_ShowIP_f(void);
+void CL_ServerStatus_f(void);
+void CL_ServerStatusResponse(netadr_t from, msg_t* msg);
+#endif
+
+static void CL_ShutdownRef(qboolean restarting);
+
+#ifdef SP_GAME
+void CL_InitRef();
+void CL_CheckForResend();
+extern void CL_FreeServerCommands();
+static void CL_InitRenderer();
+
+/*
+=======================================================================
+
+CLIENT RELIABLE COMMAND COMMUNICATION
+
+=======================================================================
+*/
+
+/*
+======================
+CL_AddReliableCommand
+
+The given command will be transmitted to the server, and is gauranteed to
+not have future usercmd_t executed before it is executed
+======================
+*/
+void CL_AddReliableCommand(const char* cmd)
+{
+	// if we would be losing an old command that hasn't been acknowledged,
+	// we must drop the connection
+	if (clc.reliableSequence - clc.reliableAcknowledge > MAX_RELIABLE_COMMANDS)
+	{
+		Com_Error(ERR_DROP, "Client command overflow");
+	}
+	clc.reliableSequence++;
+	const int index = clc.reliableSequence & MAX_RELIABLE_COMMANDS - 1;
+	if (clc.reliableCommands[index])
+	{
+		Z_Free(clc.reliableCommands[index]);
+	}
+	clc.reliableCommands[index] = CopyString(cmd);
+}
+
+//======================================================================
+
+/*
+=================
+CL_FlushMemory
+
+Called by CL_MapLoading, CL_Connect_f, and CL_ParseGamestate the only
+ways a client gets into a game
+Also called by Com_Error
+=================
+*/
+void CL_FlushMemory()
+{
+	// clear sounds (moved higher up within this func to avoid the odd sound stutter)
+	S_DisableSounds();
+
+	// unload the old VM
+	CL_ShutdownCGame();
+
+	CL_ShutdownUI();
+
+	if (re.Shutdown)
+	{
+		re.Shutdown(qfalse, qfalse); // don't destroy window or context
+	}
+
+	//rwwFIXMEFIXME: The game server appears to continue running, so clearing common bsp data causes crashing and other bad things
+	/*
+	CM_ClearMap();
+	*/
+
+	cls.soundRegistered = qfalse;
+	cls.rendererStarted = qfalse;
+}
+
+/*
+=====================
+CL_MapLoading
+
+A local server is starting to load a map, so update the
+screen to let the user know about it, then dump all client
+memory on the hunk from cgame, ui, and renderer
+=====================
+*/
+void CL_MapLoading()
+{
+	if (!com_cl_running->integer)
+	{
+		return;
+	}
+
+	Con_Close();
+	Key_SetCatcher(0);
+
+	// the loading splash, not the menu that started the map, stays on screen while the game spawns (23/10/2026)
+	if (cls.uiStarted)
+	{
+		Menus_HideAllForMapLoad();
+	}
+#else
+/*
+=======================================================================
+
+CLIENT RELIABLE COMMAND COMMUNICATION
+
+=======================================================================
+*/
+
+/*
+======================
+CL_AddReliableCommand
+
+The given command will be transmitted to the server, and is gauranteed to
+not have future usercmd_t executed before it is executed
+======================
+*/
+void CL_AddReliableCommand(const char* cmd, const qboolean isDisconnectCmd)
+{
+	const int unacknowledged = clc.reliableSequence - clc.reliableAcknowledge;
+
+	// if we would be losing an old command that hasn't been acknowledged,
+	// we must drop the connection
+	// also leave one slot open for the disconnect command in this case.
+
+	if (isDisconnectCmd && unacknowledged > MAX_RELIABLE_COMMANDS ||
+		!isDisconnectCmd && unacknowledged >= MAX_RELIABLE_COMMANDS)
+	{
+		if (com_errorEntered)
+			return;
+		Com_Error(ERR_DROP, "Client command overflow");
+	}
+
+	Q_strncpyz(clc.reliableCommands[++clc.reliableSequence & MAX_RELIABLE_COMMANDS - 1],
+		cmd, sizeof * clc.reliableCommands);
+}
+
+/*
+=======================================================================
+
+CLIENT SIDE DEMO RECORDING
+
+=======================================================================
+*/
+
+/*
+====================
+CL_WriteDemoMessage
+
+Dumps the current net message, prefixed by the length
+====================
+*/
+static void CL_WriteDemoMessage(const msg_t* msg, const int headerBytes)
+{
+	int swlen = 0;
+
+	// write the packet sequence
+	int len = clc.serverMessageSequence;
+	swlen = LittleLong len;
+	FS_Write(&swlen, 4, clc.demofile);
+
+	// skip the packet sequencing information
+	len = msg->cursize - headerBytes;
+	swlen = LittleLong len;
+	FS_Write(&swlen, 4, clc.demofile);
+	FS_Write(msg->data + headerBytes, len, clc.demofile);
+}
+
+/*
+====================
+CL_StopRecording_f
+
+stop recording a demo
+====================
+*/
+static void CL_StopRecord_f(void)
+{
+	int len = 0;
+
+	if (!clc.demorecording)
+	{
+		Com_Printf("Not recording a demo.\n");
+		return;
+	}
+
+	// finish up
+	len = -1;
+	FS_Write(&len, 4, clc.demofile);
+	FS_Write(&len, 4, clc.demofile);
+	FS_FCloseFile(clc.demofile);
+	clc.demofile = 0;
+	clc.demorecording = qfalse;
+	clc.spDemoRecording = qfalse;
+	Com_Printf("Stopped demo.\n");
+}
+
+/*
+==================
+CL_DemoFilename
+==================
+*/
+static void CL_DemoFilename(char* buf, const int bufSize)
+{
+	time_t rawtime = 0;
+	char timeStr[32] = { 0 }; // should really only reach ~19 chars
+
+	time(&rawtime);
+	strftime(timeStr, sizeof timeStr, "%Y-%m-%d_%H-%M-%S", localtime(&rawtime)); // or gmtime
+
+	Com_sprintf(buf, bufSize, "demo%s", timeStr);
+}
+
+/*
+====================
+CL_Record_f
+
+record <demoname>
+
+Begins recording a demo from the current position
+====================
+*/// Demo name is kept static due to historical compiler issues with large stack usage
+static char demoName[MAX_QPATH];
+
+// Static message buffer to avoid large stack usage in CL_Record_f
+static byte cl_recordMsgBuffer[MAX_MSGLEN];
+
+static void CL_Record_f(void)
+{
+	char           name[MAX_OSPATH];
+	msg_t          buf;
+	int            i = 0;
+	int            len = 0;
+	entityState_t  nullstate;
+	char* s = nullptr;
+
+	if (Cmd_Argc() > 2)
+	{
+		Com_Printf("record <demoname>\n");
+		return;
+	}
+
+	if (clc.demorecording)
+	{
+		if (!clc.spDemoRecording)
+		{
+			Com_Printf("Already recording.\n");
+		}
+		return;
+	}
+
+	if (cls.state != CA_ACTIVE)
+	{
+		Com_Printf("You must be in a level to record.\n");
+		return;
+	}
+
+	// sync 0 doesn't prevent recording, so not forcing it off .. everyone does g_sync 1 ; record ; g_sync 0 ..
+	if (NET_IsLocalAddress(clc.serverAddress) && !Cvar_VariableValue("g_synchronousClients"))
+	{
+		Com_Printf(S_COLOR_YELLOW "WARNING: You should set 'g_synchronousClients 1' for smoother demo recording\n");
+	}
+
+	if (Cmd_Argc() == 2)
+	{
+		s = Cmd_Argv(1);
+		Q_strncpyz(demoName, s, sizeof(demoName));
+		Com_sprintf(name, sizeof(name), "demos/%s.dm_%d", demoName, PROTOCOL_VERSION);
+	}
+	else
+	{
+		// timestamp the file
+		CL_DemoFilename(demoName, sizeof(demoName));
+
+		Com_sprintf(name, sizeof(name), "demos/%s.dm_%d", demoName, PROTOCOL_VERSION);
+
+		if (FS_FileExists(name))
+		{
+			Com_Printf("Record: Couldn't create a file\n");
+			return;
+		}
+	}
+
+	// open the demo file
+	Com_Printf("recording to %s.\n", name);
+	clc.demofile = FS_FOpenFileWrite(name);
+	if (!clc.demofile)
+	{
+		Com_Printf("ERROR: couldn't open.\n");
+		return;
+	}
+
+	clc.demorecording = qtrue;
+	if (Cvar_VariableValue("ui_recordSPDemo"))
+	{
+		clc.spDemoRecording = qtrue;
+	}
+	else
+	{
+		clc.spDemoRecording = qfalse;
+	}
+
+	Q_strncpyz(clc.demoName, demoName, sizeof(clc.demoName));
+
+	// don't start saving messages until a non-delta compressed message is received
+	clc.demowaiting = qtrue;
+
+	// write out the gamestate message
+	MSG_Init(&buf, cl_recordMsgBuffer, sizeof(cl_recordMsgBuffer));
+	MSG_Bitstream(&buf);
+
+	// NOTE, MRE: all server->client messages now acknowledge
+	MSG_WriteLong(&buf, clc.reliableSequence);
+
+	MSG_WriteByte(&buf, svc_gamestate);
+	MSG_WriteLong(&buf, clc.serverCommandSequence);
+
+	// configstrings
+	for (i = 0; i < MAX_CONFIGSTRINGS; i++)
+	{
+		if (!cl.gameState.stringOffsets[i])
+		{
+			continue;
+		}
+
+		s = cl.gameState.stringData + cl.gameState.stringOffsets[i];
+		MSG_WriteByte(&buf, svc_configstring);
+		MSG_WriteShort(&buf, i);
+		MSG_WriteBigString(&buf, s);
+	}
+
+	// baselines
+	Com_Memset(&nullstate, 0, sizeof(nullstate));
+	for (i = 0; i < MAX_GENTITIES; i++)
+	{
+		entityState_t* ent = &cl.entityBaselines[i];
+
+		if (!ent->number)
+		{
+			continue;
+		}
+
+		MSG_WriteByte(&buf, svc_baseline);
+		MSG_WriteDeltaEntity(&buf, &nullstate, ent, qtrue);
+	}
+
+	MSG_WriteByte(&buf, svc_EOF);
+
+	// finished writing the gamestate stuff
+
+	// write the client num
+	MSG_WriteLong(&buf, clc.clientNum);
+	// write the checksum feed
+	MSG_WriteLong(&buf, clc.checksumFeed);
+
+	// Filler for old RMG system.
+	MSG_WriteShort(&buf, 0);
+
+	// finished writing the client packet
+	MSG_WriteByte(&buf, svc_EOF);
+
+	// write it to the demo file
+	len = LittleLong(clc.serverMessageSequence - 1);
+	FS_Write(&len, 4, clc.demofile);
+
+	len = LittleLong(buf.cursize);
+	FS_Write(&len, 4, clc.demofile);
+	FS_Write(buf.data, buf.cursize, clc.demofile);
+
+	// the rest of the demo file will be copied from net messages
+}
+void CL_Disconnect_f(void);
+void CL_NextDemo(void);
+
+/*
+=======================================================================
+
+CLIENT SIDE DEMO PLAYBACK
+
+=======================================================================
+*/
+
+/*
+=================
+CL_DemoCompleted
+=================
+*/
+static void CL_DemoCompleted(void)
+{
+	if (cl_timedemo && cl_timedemo->integer)
+	{
+		const int time = Sys_Milliseconds() - clc.timeDemoStart;
+		if (time > 0)
+		{
+			Com_Printf("%i frames, %3.1f seconds: %3.1f fps\n", clc.timeDemoFrames,
+				time / 1000.0, clc.timeDemoFrames * 1000.0 / time);
+		}
+	}
+
+	/*	CL_Disconnect( qtrue );
+		CL_NextDemo();
+		*/
+
+		//rww - The above code seems to just stick you in a no-menu state and you can't do anything there.
+		//I'm not sure why it ever worked in TA, but whatever. This code will bring us back to the main menu
+		//after a demo is finished playing instead.
+	CL_Disconnect_f();
+	S_StopAllSounds();
+	UIVM_SetActiveMenu(UIMENU_MAIN);
+
+	CL_NextDemo();
+}
+
+/*
+=================
+CL_ReadDemoMessage
+=================
+*/
+void CL_ReadDemoMessage(void)
+{
+	msg_t buf;
+	byte* bufData = static_cast<byte*>(Z_Malloc(MAX_MSGLEN, TAG_TEMP_WORKSPACE, qfalse)); // Allocate on the heap to avoid large stack usage
+	int s = 0;
+
+	if (!clc.demofile)
+	{
+		CL_DemoCompleted();
+		Z_Free(bufData);
+		return;
+	}
+
+	// get the sequence number
+	int r = FS_Read(&s, 4, clc.demofile);
+	if (r != 4)
+	{
+		CL_DemoCompleted();
+		Z_Free(bufData);
+		return;
+	}
+	clc.serverMessageSequence = LittleLong s;
+
+	// init the message
+	MSG_Init(&buf, bufData, MAX_MSGLEN);
+
+	// get the length
+	r = FS_Read(&buf.cursize, 4, clc.demofile);
+	if (r != 4)
+	{
+		CL_DemoCompleted();
+		Z_Free(bufData);
+		return;
+	}
+	buf.cursize = LittleLong buf.cursize;
+	if (buf.cursize == -1)
+	{
+		CL_DemoCompleted();
+		Z_Free(bufData);
+		return;
+	}
+	if (buf.cursize > buf.maxsize)
+	{
+		Z_Free(bufData);
+		Com_Error(ERR_DROP, "CL_ReadDemoMessage: demoMsglen > MAX_MSGLEN");
+	}
+	r = FS_Read(buf.data, buf.cursize, clc.demofile);
+	if (r != buf.cursize)
+	{
+		Com_Printf("Demo file was truncated.\n");
+		CL_DemoCompleted();
+		Z_Free(bufData);
+		return;
+	}
+
+	clc.lastPacketTime = cls.realtime;
+	buf.readcount = 0;
+	CL_ParseServerMessage(&buf);
+
+	Z_Free(bufData);
+}
+
+/*
+====================
+CL_CompleteDemoName
+====================
+*/
+static void CL_CompleteDemoName(char* args, const int argNum)
+{
+	if (argNum == 2)
+	{
+		char demoExt[16];
+
+		Com_sprintf(demoExt, sizeof demoExt, ".dm_%d", PROTOCOL_VERSION);
+		Field_CompleteFilename("demos", demoExt, qtrue, qtrue);
+	}
+}
+void CL_Disconnect(const qboolean showMainMenu);
+
+/*
+====================
+CL_PlayDemo_f
+
+demo <demoname>
+
+====================
+*/
+static void CL_PlayDemo_f(void)
+{
+	char name[MAX_OSPATH], extension[32];
+
+	if (Cmd_Argc() != 2)
+	{
+		Com_Printf("demo <demoname>\n");
+		return;
+	}
+
+	// make sure a local server is killed
+	// 2 means don't force disconnect of local client
+	Cvar_Set("sv_killserver", "2");
+
+	// open the demo file
+	char* arg = Cmd_Argv(1);
+
+	CL_Disconnect(qtrue);
+
+	Com_sprintf(extension, sizeof extension, ".dm_%d", PROTOCOL_VERSION);
+	if (!Q_stricmp(arg + strlen(arg) - strlen(extension), extension))
+	{
+		Com_sprintf(name, sizeof name, "demos/%s", arg);
+	}
+	else
+	{
+		Com_sprintf(name, sizeof name, "demos/%s.dm_%d", arg, PROTOCOL_VERSION);
+	}
+
+	FS_FOpenFileRead(name, &clc.demofile, qtrue);
+	if (!clc.demofile)
+	{
+		if (!Q_stricmp(arg, "(null)"))
+		{
+			Com_Error(ERR_DROP, SE_GetString("CON_TEXT_NO_DEMO_SELECTED"));
+		}
+		Com_Error(ERR_DROP, "couldn't open %s", name);
+	}
+	Q_strncpyz(clc.demoName, Cmd_Argv(1), sizeof clc.demoName);
+
+	Con_Close();
+
+	cls.state = CA_CONNECTED;
+	clc.demoplaying = qtrue;
+	Q_strncpyz(cls.servername, Cmd_Argv(1), sizeof cls.servername);
+
+	// read demo messages until connected
+	while (cls.state >= CA_CONNECTED && cls.state < CA_PRIMED)
+	{
+		CL_ReadDemoMessage();
+	}
+	// don't get the first snapshot this frame, to prevent the long
+	// time from the gamestate load from messing causing a time skip
+	clc.firstDemoFrameSkipped = qfalse;
+}
+
+/*
+====================
+CL_StartDemoLoop
+
+Closing the main menu will restart the demo loop
+====================
+*/
+void CL_StartDemoLoop(void)
+{
+	// start the demo loop again
+	Cbuf_AddText("d1\n");
+	Key_SetCatcher(0);
+}
+
+/*
+==================
+CL_NextDemo
+
+Called when a demo or cinematic finishes
+If the "nextdemo" cvar is set, that command will be issued
+==================
+*/
+void CL_NextDemo(void)
+{
+	char v[MAX_STRING_CHARS];
+
+	Q_strncpyz(v, Cvar_VariableString("nextdemo"), sizeof v);
+	v[MAX_STRING_CHARS - 1] = 0;
+	Com_DPrintf("CL_NextDemo: %s\n", v);
+	if (!v[0])
+	{
+		return;
+	}
+
+	Cvar_Set("nextdemo", "");
+	Cbuf_AddText(v);
+	Cbuf_AddText("\n");
+	Cbuf_Execute();
+}
+
+//======================================================================
+
+/*
+=====================
+CL_ShutdownAll
+=====================
+*/
+void CL_ShutdownAll(const qboolean shutdownRef)
+{
+	if (CL_VideoRecording())
+		CL_CloseAVI();
+
+	if (clc.demorecording)
+		CL_StopRecord_f();
+
+#if 0 //rwwFIXMEFIXME: Disable this before release!!!!!! I am just trying to find a crash bug.
+	//so it doesn't barf on shutdown saying refentities belong to each other
+	tr.refdef.num_entities = 0;
+#endif
+
+	// clear sounds
+	S_DisableSounds();
+	// shutdown CGame
+	CL_ShutdownCGame();
+	// shutdown UI
+	CL_ShutdownUI();
+
+	// shutdown the renderer
+	if (shutdownRef)
+		CL_ShutdownRef(qfalse);
+	if (re && re->Shutdown)
+	{
+		re->Shutdown(qfalse, qfalse); // don't destroy window or context
+	}
+
+	cls.uiStarted = qfalse;
+	cls.cgameStarted = qfalse;
+	cls.rendererStarted = qfalse;
+	cls.soundRegistered = qfalse;
+}
+void CL_StartHunkUsers(void);
+
+/*
+=================
+CL_FlushMemory
+
+Called by CL_MapLoading, CL_Connect_f, CL_PlayDemo_f, and CL_ParseGamestate the only
+ways a client gets into a game
+Also called by Com_Error
+=================
+*/
+void CL_FlushMemory(void)
+{
+	// shutdown all the client stuff
+	CL_ShutdownAll(qfalse);
+
+	// if not running a server clear the whole hunk
+	if (!com_sv_running->integer)
+	{
+		// clear collision map data
+		CM_ClearMap();
+		// clear the whole hunk
+		Hunk_Clear();
+	}
+	else
+	{
+		// clear all the client data on the hunk
+		Hunk_ClearToMark();
+	}
+
+	CL_StartHunkUsers();
+}
+
+/*
+=====================
+CL_MapLoading
+
+A local server is starting to load a map, so update the
+screen to let the user know about it, then dump all client
+memory on the hunk from cgame, ui, and renderer
+=====================
+*/
+void CL_MapLoading(void)
+{
+	if (!com_cl_running->integer)
+	{
+		return;
+	}
+
+	// Set this to localhost.
+	Cvar_Set("cl_currentServerAddress", "Localhost");
+	Cvar_Set("cl_currentServerIP", "loopback");
+
+	Con_Close();
+	Key_SetCatcher(0);
+#endif
+
+	// if we are already connected to the local host, stay connected
+	if (cls.state >= CA_CONNECTED && !Q_stricmp(cls.servername, "localhost"))
+	{
+		cls.state = CA_CONNECTED; // so the connect screen is drawn
+#ifdef SP_GAME
+		memset(cls.updateInfoString, 0, sizeof cls.updateInfoString);
+		//		memset( clc.serverMessage, 0, sizeof( clc.serverMessage ) );
+		memset(&cl.gameState, 0, sizeof cl.gameState);
+#else
+		Com_Memset(cls.updateInfoString, 0, sizeof cls.updateInfoString);
+		Com_Memset(clc.serverMessage, 0, sizeof clc.serverMessage);
+		Com_Memset(&cl.gameState, 0, sizeof cl.gameState);
+#endif
+		clc.lastPacketSentTime = -9999;
+		SCR_UpdateScreen();
+	}
+	else
+	{
+		// clear nextmap so the cinematic shutdown doesn't execute it
+		Cvar_Set("nextmap", "");
+#ifdef SP_GAME
+		CL_Disconnect();
+#else
+		CL_Disconnect(qtrue);
+#endif
+		Q_strncpyz(cls.servername, "localhost", sizeof cls.servername);
+		cls.state = CA_CHALLENGING; // so the connect screen is drawn
+		Key_SetCatcher(0);
+		SCR_UpdateScreen();
+		clc.connectTime = -RETRANSMIT_TIMEOUT;
+		NET_StringToAdr(cls.servername, &clc.serverAddress);
+		// we don't need a challenge on the localhost
+
+		CL_CheckForResend();
+	}
+
+#ifdef SP_GAME
+	CL_FlushMemory();
+}
+
+/*
+=====================
+CL_ClearState
+
+Called before parsing a gamestate
+=====================
+*/
+void CL_ClearState()
+{
+	CL_ShutdownCGame();
+
+	S_StopAllSounds();
+
+	memset(&cl, 0, sizeof cl);
+}
+
+/*
+=====================
+CL_FreeReliableCommands
+
+Wipes all reliableCommands strings from clc
+=====================
+*/
+static void CL_FreeReliableCommands()
+{
+	// wipe the client connection
+	for (auto& reliableCommand : clc.reliableCommands)
+	{
+		if (reliableCommand)
+		{
+			Z_Free(reliableCommand);
+			reliableCommand = nullptr;
+		}
+	}
+}
+
+/*
+=====================
+CL_Disconnect
+
+Called when a connection, or cinematic is being terminated.
+Goes from a connected state to either a menu state or a console state
+Sends a disconnect message to the server
+This is also called on Com_Error and Com_Quit, so it shouldn't cause any errors
+=====================
+*/
+void CL_Disconnect()
+{
+#else
+}
+
+/*
+=====================
+CL_ClearState
+
+Called before parsing a gamestate
+=====================
+*/
+void CL_ClearState(void)
+{
+	//	S_StopAllSounds();
+	Com_Memset(&cl, 0, sizeof cl);
+}
+
+/*
+====================
+CL_UpdateGUID
+
+update cl_guid using QKEY_FILE and optional prefix
+====================
+*/
+static void CL_UpdateGUID(const char* prefix, const int prefix_len)
+{
+	if (cl_enableGuid->integer)
+	{
+		fileHandle_t f = 0;
+
+		const int len = FS_SV_FOpenFileRead(QKEY_FILE, &f);
+		FS_FCloseFile(f);
+
+		// initialize the cvar here in case it's unset or was user-created
+		// while tracking was disabled (removes CVAR_USER_CREATED)
+		Cvar_Get("ja_guid", "", CVAR_USERINFO | CVAR_ROM, "Client GUID");
+
+		if (len != QKEY_SIZE)
+		{
+			Cvar_Set("ja_guid", "");
+		}
+		else
+		{
+			Cvar_Set("ja_guid", Com_MD5File(QKEY_FILE, QKEY_SIZE,
+				prefix, prefix_len));
+		}
+	}
+	else
+	{
+		// Remove the cvar entirely if tracking is disabled
+		const uint32_t flags = Cvar_Flags("ja_guid");
+		// keep the cvar if it's user-created, but destroy it otherwise
+		if (flags != CVAR_NONEXISTENT && !(flags & CVAR_USER_CREATED))
+		{
+			cvar_t* ja_guid = Cvar_Get("ja_guid", "", 0, "Client GUID");
+			Cvar_Unset(ja_guid);
+		}
+	}
+}
+
+/*
+=====================
+CL_Disconnect
+
+Called when a connection, demo, or cinematic is being terminated.
+Goes from a connected state to either a menu state or a console state
+Sends a disconnect message to the server
+This is also called on Com_Error and Com_Quit, so it shouldn't cause any errors
+=====================
+*/
+void CL_Disconnect(const qboolean showMainMenu)
+{
+#endif
+	if (!com_cl_running || !com_cl_running->integer)
+	{
+		return;
+	}
+
+#ifdef SP_GAME
+	if (cls.uiStarted)
+		UI_SetActiveMenu(nullptr, nullptr);
+#else
+	// shutting down the client so enter full screen ui mode
+	Cvar_Set("r_uiFullScreen", "1");
+
+	// (DH 2026-12-07) voice chat: nothing more to send or play from this server
+	CL_VoipDisconnect();
+
+	if (clc.demorecording)
+	{
+		CL_StopRecord_f();
+	}
+
+	if (clc.download)
+	{
+		FS_FCloseFile(clc.download);
+		clc.download = 0;
+	}
+	*clc.downloadTempName = *clc.downloadName = 0;
+	Cvar_Set("cl_downloadName", "");
+
+	if (clc.demofile)
+	{
+		FS_FCloseFile(clc.demofile);
+		clc.demofile = 0;
+	}
+
+	if (cls.uiStarted && showMainMenu)
+	{
+		UIVM_SetActiveMenu(UIMENU_NONE);
+	}
+#endif
+
+	SCR_StopCinematic();
+	S_ClearSoundBuffer();
+
+	// send a disconnect message to the server
+	// send it a few times in case one is dropped
+	if (cls.state >= CA_CONNECTED)
+	{
+#ifdef SP_GAME
+		CL_AddReliableCommand("disconnect");
+#else
+		CL_AddReliableCommand("disconnect", qtrue);
+#endif
+		CL_WritePacket();
+		CL_WritePacket();
+		CL_WritePacket();
+	}
+
+#ifdef SP_GAME
+	CL_ClearState();
+
+	CL_FreeReliableCommands();
+	CL_FreeServerCommands();
+
+	memset(&clc, 0, sizeof clc);
+
+	cls.state = CA_DISCONNECTED;
+
+	// allow cheats locally
+	Cvar_Set("timescale", "1"); //jic we were skipping
+	Cvar_Set("skippingCinematic", "0"); //jic we were skipping
+}
+
+/*
+===================
+CL_ForwardCommandToServer
+
+adds the current command line as a clientCommand
+things like godmode, noclip, etc, are commands directed to the server,
+so when they are typed in at the console, they will need to be forwarded.
+===================
+*/
+void CL_ForwardCommandToServer()
+{
+	char string[MAX_STRING_CHARS];
+
+	const char* cmd = Cmd_Argv(0);
+
+	// ignore key up commands
+	if (cmd[0] == '-')
+	{
+		return;
+	}
+
+	if (cls.state != CA_ACTIVE || cmd[0] == '+')
+	{
+		Com_Printf("Unknown command \"%s\"\n", cmd);
+		return;
+	}
+
+	if (Cmd_Argc() > 1)
+	{
+		Com_sprintf(string, sizeof string, "%s %s", cmd, Cmd_Args());
+	}
+	else
+	{
+		Q_strncpyz(string, cmd, sizeof string);
+	}
+
+	CL_AddReliableCommand(string);
+}
+
+/*
+======================================================================
+
+CONSOLE COMMANDS
+
+======================================================================
+*/
+
+/*
+==================
+CL_ForwardToServer_f
+==================
+*/
+static void CL_ForwardToServer_f()
+{
+	if (cls.state != CA_ACTIVE)
+	{
+#else
+	// Remove pure paks
+	FS_PureServerSetLoadedPaks("", "");
+	FS_PureServerSetReferencedPaks("", "");
+
+	CL_ClearState();
+
+	// wipe the client connection
+	Com_Memset(&clc, 0, sizeof clc);
+
+	cls.state = CA_DISCONNECTED;
+
+	// allow cheats locally
+	Cvar_Set("sv_cheats", "1");
+
+	// not connected to a pure server anymore
+	cl_connectedToPureServer = qfalse;
+
+	// Stop recording any video
+	if (CL_VideoRecording())
+	{
+		// Finish rendering current frame
+		SCR_UpdateScreen();
+		CL_CloseAVI();
+	}
+
+	CL_UpdateGUID(nullptr, 0);
+}
+
+/*
+===================
+CL_ForwardCommandToServer
+
+adds the current command line as a clientCommand
+things like godmode, noclip, etc, are commands directed to the server,
+so when they are typed in at the console, they will need to be forwarded.
+===================
+*/
+void CL_ForwardCommandToServer(const char* string)
+{
+	char* cmd = Cmd_Argv(0);
+
+	// ignore key up commands
+	if (cmd[0] == '-')
+	{
+		return;
+	}
+
+	if (clc.demoplaying || cls.state < CA_CONNECTED || cmd[0] == '+')
+	{
+		Com_Printf("Unknown command \"%s" S_COLOR_WHITE "\"\n", cmd);
+		return;
+	}
+
+	if (Cmd_Argc() > 1)
+	{
+		CL_AddReliableCommand(string, qfalse);
+	}
+	else
+	{
+		CL_AddReliableCommand(cmd, qfalse);
+	}
+}
+
+/*
+===================
+CL_RequestMotd
+
+===================
+*/
+static void CL_RequestMotd(void)
+{
+	netadr_t to;
+	char command[MAX_STRING_CHARS], info[MAX_INFO_STRING]{};
+
+	if (!cl_motd->integer)
+	{
+		return;
+	}
+
+	if (cl_motd->integer < 1 || cl_motd->integer > MAX_MASTER_SERVERS)
+	{
+		Com_Printf("CL_RequestMotd: Invalid motd server num. Valid values are 1-%d or 0 to disable\n",
+			MAX_MASTER_SERVERS);
+		return;
+	}
+
+	Com_sprintf(command, sizeof command, "cl_motdServer%d", cl_motd->integer);
+	char* motdaddress = Cvar_VariableString(command);
+
+	if (!*motdaddress)
+	{
+		Com_Printf("CL_RequestMotd: Error: No motd server address given.\n");
+		return;
+	}
+
+	const int i = NET_StringToAdr(motdaddress, &to);
+
+	if (!i)
+	{
+		Com_Printf("CL_RequestMotd: Error: could not resolve address of motd server %s\n", motdaddress);
+		return;
+	}
+	to.type = NA_IP;
+	to.port = BigShort(PORT_UPDATE);
+
+	Com_Printf("Requesting motd from update %s (%s)...\n", motdaddress, NET_AdrToString(to));
+
+	cls.updateServer = to;
+
+	info[0] = 0;
+	// NOTE TTimo xoring against Com_Milliseconds, otherwise we may not have a true randomization
+	// only srand I could catch before here is tr_noise.c l:26 srand(1001)
+	// https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=382
+	// NOTE: the Com_Milliseconds xoring only affects the lower 16-bit word,
+	//   but I decided it was enough randomization
+	Com_sprintf(cls.updateChallenge, sizeof cls.updateChallenge, "%i", rand() << 16 ^ rand() ^ Com_Milliseconds());
+
+	Info_SetValueForKey(info, "challenge", cls.updateChallenge);
+	Info_SetValueForKey(info, "renderer", cls.glconfig.renderer_string);
+	Info_SetValueForKey(info, "rvendor", cls.glconfig.vendor_string);
+	Info_SetValueForKey(info, "version", com_version->string);
+
+	//If raven starts filtering for this, add this code back in
+#if 0
+	Info_SetValueForKey(info, "cputype", "Intel Pentium IV");
+	Info_SetValueForKey(info, "mhz", "3000");
+	Info_SetValueForKey(info, "memory", "4096");
+#endif
+	Info_SetValueForKey(info, "joystick", Cvar_VariableString("in_joystick"));
+	Info_SetValueForKey(info, "colorbits", va("%d", cls.glconfig.colorBits));
+
+	NET_OutOfBandPrint(NS_CLIENT, cls.updateServer, "getmotd \"%s\"\n", info);
+}
+
+/*
+======================================================================
+
+CONSOLE COMMANDS
+
+======================================================================
+*/
+
+/*
+==================
+CL_ForwardToServer_f
+==================
+*/
+static void CL_ForwardToServer_f(void)
+{
+	if (cls.state != CA_ACTIVE || clc.demoplaying)
+	{
+#endif
+		Com_Printf("Not connected to a server.\n");
+		return;
+	}
+
+	// don't forward the first argument
+	if (Cmd_Argc() > 1)
+	{
+#ifdef SP_GAME
+		CL_AddReliableCommand(Cmd_Args());
+	}
+}
+
+/*
+==================
+CL_Pazaak_f
+
+The Pazaak key (bind "pazaak"): the game module starts the match (g_pazaak.cpp). Pressed while a
+level is still loading there is nothing to play yet, so it is dropped quietly instead of giving
+"Unknown command".
+==================
+*/
+static void CL_Pazaak_f()
+{
+	if (cls.state == CA_ACTIVE)
+	{
+		CL_ForwardCommandToServer();
+	}
+}
+
+/*
+==================
+CL_Disconnect_f
+==================
+*/
+void CL_Disconnect_f()
+{
+	SCR_StopCinematic();
+#else
+		CL_AddReliableCommand(Cmd_Args(), qfalse);
+	}
+}
+
+/*
+==================
+CL_Disconnect_f
+==================
+*/
+void CL_Disconnect_f(void)
+{
+	SCR_StopCinematic();
+	Cvar_Set("ui_singlePlayerActive", "0");
+#endif
+
+	//FIXME:
+	// TA codebase added additional CA_CINEMATIC check below, presumably so they could play cinematics
+	//	in the menus when disconnected, although having the SCR_StopCinematic() call above is weird.
+	// Either there's a bug, or the new version of that function conditionally-doesn't stop cinematics...
+	//
+	if (cls.state != CA_DISCONNECTED && cls.state != CA_CINEMATIC)
+	{
+		Com_Error(ERR_DISCONNECT, "Disconnected from server");
+	}
+}
+
+#ifdef SP_GAME
+/*
+=================
+CL_Vid_Restart_f
+
+Restart the video subsystem
+=================
+*/
+void CL_Vid_Restart_f()
+{
+	// the video size may change: stop recording now (as MP)
+	if (CL_VideoRecording())
+	{
+		CL_CloseAVI();
+	}
+
+	S_StopAllSounds(); // don't let them loop during the restart
+	S_BeginRegistration(); // all sound handles are now invalid
+#else
+/*
+================
+CL_Reconnect_f
+
+================
+*/
+static void CL_Reconnect_f(void)
+{
+	if (!cl_reconnectArgs || !strlen(cl_reconnectArgs->string))
+	{
+		return;
+	}
+	Cvar_Set("ui_singlePlayerActive", "0");
+	Cbuf_AddText(va("connect %s\n", cl_reconnectArgs->string));
+}
+
+/*
+================
+CL_Connect_f
+
+================
+*/
+static void CL_Connect_f(void)
+{
+	if (Cmd_Argc() != 2)
+	{
+		Com_Printf("usage: connect [server]\n");
+		return;
+	}
+
+	// save arguments for reconnect
+	Cvar_Set("cl_reconnectArgs", Cmd_Args());
+
+	Cvar_Set("ui_singlePlayerActive", "0");
+
+	// fire a message off to the motd server
+	CL_RequestMotd();
+
+	// clear any previous "server full" type messages
+	clc.serverMessage[0] = 0;
+
+	const char* server = Cmd_Argv(1);
+
+	if (com_sv_running->integer && strcmp(server, "localhost") == 0)
+	{
+		// if running a local server, kill it
+		SV_Shutdown("Server quit\n");
+	}
+
+	// make sure a local server is killed
+	Cvar_Set("sv_killserver", "1");
+	SV_Frame(0);
+
+	CL_Disconnect(qtrue);
+	Con_Close();
+
+	Q_strncpyz(cls.servername, server, sizeof cls.servername);
+
+	if (!NET_StringToAdr(cls.servername, &clc.serverAddress))
+	{
+		Com_Printf("Bad server address\n");
+		cls.state = CA_DISCONNECTED;
+		return;
+	}
+	if (clc.serverAddress.port == 0)
+	{
+		clc.serverAddress.port = BigShort(PORT_SERVER);
+	}
+
+	const char* serverString = NET_AdrToString(clc.serverAddress);
+
+	Com_Printf("%s resolved to %s\n", cls.servername, serverString);
+
+	if (cl_guidServerUniq->integer)
+		CL_UpdateGUID(serverString, strlen(serverString));
+	else
+		CL_UpdateGUID(nullptr, 0);
+
+	// if we aren't playing on a lan, we need to authenticate
+	if (NET_IsLocalAddress(clc.serverAddress))
+	{
+		cls.state = CA_CHALLENGING;
+	}
+	else
+	{
+		cls.state = CA_CONNECTING;
+
+		// Set a client challenge number that ideally is mirrored back by the server.
+		clc.challenge = rand() << 16 ^ rand() ^ Com_Milliseconds();
+	}
+
+	Key_SetCatcher(0);
+	clc.connectTime = -99999; // CL_CheckForResend() will fire immediately
+	clc.connectPacketCount = 0;
+
+	// server connection string
+	Cvar_Set("cl_currentServerAddress", server);
+	Cvar_Set("cl_currentServerIP", serverString);
+}
+
+constexpr auto MAX_RCON_MESSAGE = 1024;
+
+/*
+==================
+CL_CompleteRcon
+==================
+*/
+static void CL_CompleteRcon(char* args, const int argNum)
+{
+	if (argNum == 2)
+	{
+		// Skip "rcon "
+		char* p = Com_SkipTokens(args, 1, " ");
+
+		if (p > args)
+			Field_CompleteCommand(p, qtrue, qtrue);
+	}
+}
+
+/*
+=====================
+CL_Rcon_f
+
+  Send the rest of the command line over as
+  an unconnected command.
+=====================
+*/
+static void CL_Rcon_f(void)
+{
+	char message[MAX_RCON_MESSAGE]{};
+
+	if (!rcon_client_password->string[0])
+	{
+		Com_Printf("You must set 'rconpassword' before issuing an rcon command.\n");
+		return;
+	}
+
+	message[0] = -1;
+	message[1] = -1;
+	message[2] = -1;
+	message[3] = -1;
+	message[4] = 0;
+
+	Q_strcat(message, MAX_RCON_MESSAGE, "rcon ");
+
+	Q_strcat(message, MAX_RCON_MESSAGE, rcon_client_password->string);
+	Q_strcat(message, MAX_RCON_MESSAGE, " ");
+
+	// https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=543
+	Q_strcat(message, MAX_RCON_MESSAGE, Cmd_Cmd() + 5);
+
+	if (cls.state >= CA_CONNECTED)
+	{
+		rcon_address = clc.netchan.remoteAddress;
+	}
+	else
+	{
+		if (!strlen(rconAddress->string))
+		{
+			Com_Printf("You must either be connected,\n"
+				"or set the 'rconAddress' cvar\n"
+				"to issue rcon commands\n");
+
+			return;
+		}
+		NET_StringToAdr(rconAddress->string, &rcon_address);
+		if (rcon_address.port == 0)
+		{
+			rcon_address.port = BigShort(PORT_SERVER);
+		}
+	}
+
+	NET_SendPacket(NS_CLIENT, strlen(message) + 1, message, rcon_address);
+}
+
+/*
+=================
+CL_SendPureChecksums
+=================
+*/
+static void CL_SendPureChecksums(void)
+{
+	char cMsg[MAX_INFO_VALUE];
+
+	// if we are pure we need to send back a command with our referenced pk3 checksums
+	Com_sprintf(cMsg, sizeof cMsg, "cp %s", FS_ReferencedPakPureChecksums());
+
+	CL_AddReliableCommand(cMsg, qfalse);
+}
+
+/*
+=================
+CL_ResetPureClientAtServer
+=================
+*/
+static void CL_ResetPureClientAtServer(void)
+{
+	CL_AddReliableCommand("vdr", qfalse);
+}
+
+/*
+=================
+CL_Vid_Restart_f
+
+Restart the video subsystem
+
+we also have to reload the UI and CGame because the renderer
+doesn't know what graphics to reload
+=================
+*/
+extern bool g_nOverrideChecked;
+void CL_InitRef(void);
+
+void CL_Vid_Restart_f(void)
+{
+	// Settings may have changed so stop recording now
+	if (CL_VideoRecording())
+	{
+		CL_CloseAVI();
+	}
+
+	if (clc.demorecording)
+		CL_StopRecord_f();
+
+	//rww - sort of nasty, but when a user selects a mod
+	//from the menu all it does is a vid_restart, so we
+	//have to check for new net overrides for the mod then.
+	g_nOverrideChecked = false;
+
+	// don't let them loop during the restart
+	S_StopAllSounds();
+#endif
+	// the UI and the cgame first, while the renderer is still there, as when quitting (CL_Shutdown): they free
+	// ghoul2 models the renderer holds (cg_holster.cpp's holstered guns), and a call into an unloaded renderer
+	// crashed (switching renderer with vid_restart)
+	CL_ShutdownUI();
+	// shutdown the CGame
+	CL_ShutdownCGame();
+	// shutdown the renderer and clear the renderer interface
+	CL_ShutdownRef(qtrue);
+
+#ifdef SP_GAME
+	CL_InitRef();
+
+	// Start the new renderer right away instead of in the next CL_Frame: Com_Frame
+	// runs SV_Frame first, and the game's ghoul2 calls (e.g. an NPC changing its
+	// saber model) would reach a renderer that is loaded but not initialised yet.
+	cls.rendererStarted = qtrue;
+	CL_InitRenderer();
+#else
+	// client is no longer pure untill new checksums are sent
+	CL_ResetPureClientAtServer();
+	// clear pak references
+	FS_ClearPakReferences(FS_UI_REF | FS_CGAME_REF);
+	// reinitialize the filesystem if the game directory or checksum has changed
+	FS_ConditionalRestart(clc.checksumFeed);
+
+	cls.rendererStarted = qfalse;
+#endif
+
+	cls.uiStarted = qfalse;
+	cls.cgameStarted = qfalse;
+	cls.soundRegistered = qfalse;
+
+	// unpause so the cgame definately gets a snapshot and renders a frame
+	Cvar_Set("cl_paused", "0");
+
+#ifdef SP_GAME
+}
+
+/*
+=================
+CL_Snd_Restart_f
+
+Restart the sound subsystem
+The cgame and game must also be forced to restart because
+handles will be invalid
+=================
+*/
+extern void S_ReloadAllUsedSounds();
+void CL_Snd_Restart_f()
+{
+#else
+	// if not running a server clear the whole hunk
+	if (!com_sv_running->integer)
+	{
+		CM_ClearMap();
+		// clear the whole hunk
+		Hunk_Clear();
+	}
+	else
+	{
+		// clear all the client data on the hunk
+		Hunk_ClearToMark();
+	}
+
+	// initialize the renderer interface
+	CL_InitRef();
+
+	// startup all the client stuff
+	CL_StartHunkUsers();
+
+	// start the cgame if connected
+	if (cls.state > CA_CONNECTED && cls.state != CA_CINEMATIC)
+	{
+		cls.cgameStarted = qtrue;
+		CL_InitCGame();
+		// send pure checksums
+		CL_SendPureChecksums();
+	}
+}
+
+/*
+=================
+CL_Snd_Restart_f
+
+Restart the sound subsystem
+The cgame and game must also be forced to restart because
+handles will be invalid
+=================
+*/
+// extern void S_UnCacheDynamicMusic( void );
+void CL_Snd_Restart_f(void)
+{
+#endif
+	S_Shutdown();
+
+	S_Init();
+
+	//	CL_Vid_Restart_f();
+
+	extern qboolean s_soundMuted;
+	s_soundMuted = qfalse; // we can play again
+
+#ifdef SP_GAME
+	S_RestartMusic();
+	S_ReloadAllUsedSounds();
+
+	extern void AS_ParseSets();
+	AS_ParseSets();
+}
+
+/*
+==================
+CL_StartMP_f
+
+startmp: start the SerenityJediEngine2027 MP exe from this folder and quit SP (the SP main menu's MULTIPLAYER button)
+==================
+*/
+#if defined(_WIN32) && !defined(JK2_MODE)
+extern qboolean Sys_StartOtherGame(qboolean multiplayer);
+static void CL_StartMP_f()
+{
+	if (Sys_StartOtherGame(qtrue))
+	{
+		Cbuf_ExecuteText(EXEC_APPEND, "quit\n");
+	}
+}
+#endif
+
+/*
+==================
+CL_Configstrings_f
+==================
+*/
+static void CL_Configstrings_f()
+{
+#else
+	extern void S_RestartMusic(void);
+	S_RestartMusic();
+
+	// TaystJK fix: reload this level's sounds and its ambient sets, which snd_restart dropped until the next map.
+	// Only inside a level: outside one the precache list can name sets from server pk3s that are gone.
+	extern void S_ReloadAllUsedSounds(void);
+	extern void AS_ParseSets(void);
+	S_ReloadAllUsedSounds();
+	if (cls.cgameStarted && cls.state >= CA_PRIMED)
+	{
+		AS_ParseSets();
+	}
+}
+
+/*
+==================
+CL_PK3List_f
+==================
+*/
+static void CL_OpenedPK3List_f(void)
+{
+	Com_Printf("Opened PK3 Names: %s\n", FS_LoadedPakNames());
+}
+
+/*
+==================
+CL_PureList_f
+==================
+*/
+static void CL_ReferencedPK3List_f(void)
+{
+	Com_Printf("Referenced PK3 Names: %s\n", FS_ReferencedPakNames());
+}
+
+/*
+==================
+CL_StartSP_f
+
+startsp: start the SerenityJediEngine2027 SP exe from this folder and quit MP (the MP main menu's SINGLEPLAYER button)
+==================
+*/
+#if defined(_WIN32) && !defined(DEDICATED)
+extern qboolean Sys_StartOtherGame(qboolean multiplayer);
+static void CL_StartSP_f(void)
+{
+	if (Sys_StartOtherGame(qfalse))
+	{
+		Cbuf_ExecuteText(EXEC_APPEND, "quit\n");
+	}
+}
+#endif
+
+/*
+==================
+CL_Configstrings_f
+==================
+*/
+static void CL_Configstrings_f(void)
+{
+#endif
+	if (cls.state != CA_ACTIVE)
+	{
+		Com_Printf("Not connected to a server.\n");
+		return;
+	}
+
+	for (int i = 0; i < MAX_CONFIGSTRINGS; i++)
+	{
+		const int ofs = cl.gameState.stringOffsets[i];
+		if (!ofs)
+		{
+			continue;
+		}
+		Com_Printf("%4i: %s\n", i, cl.gameState.stringData + ofs);
+	}
+
+	// GCJ: Add this line to be able to report how much data our config strings are using
+	Com_Printf("Config String Length: %i\n", cl.gameState.dataCount);
+}
+
+/*
+==============
+CL_Clientinfo_f
+==============
+*/
+#ifdef SP_GAME
+static void CL_Clientinfo_f()
+{
+#else
+static void CL_Clientinfo_f(void)
+{
+#endif
+	Com_Printf("--------- Client Information ---------\n");
+	Com_Printf("state: %i\n", cls.state);
+	Com_Printf("Server: %s\n", cls.servername);
+	Com_Printf("User info settings:\n");
+	Info_Print(Cvar_InfoString(CVAR_USERINFO));
+	Com_Printf("--------------------------------------\n");
+}
+
+#ifdef SP_GAME
+//====================================================================
+
+void UI_UpdateConnectionString(const char* string);
+
+/*
+=================
+CL_CheckForResend
+
+Resend a connect message if the last one has timed out
+=================
+*/
+void CL_CheckForResend()
+{
+	int port = 0;
+	char info[MAX_INFO_STRING];
+
+	//	if ( cls.state == CA_CINEMATIC )
+	if (cls.state == CA_CINEMATIC || CL_IsRunningInGameCinematic())
+	{
+		return;
+	}
+
+	// resend if we haven't gotten a reply yet
+	if (cls.state < CA_CONNECTING || cls.state > CA_CHALLENGING)
+	{
+#else
+//====================================================================
+
+/*
+=================
+CL_DownloadsComplete
+
+Called when all downloading has been completed
+=================
+*/
+static void CL_DownloadsComplete(void)
+{
+	// if we downloaded files we need to restart the file system
+	if (clc.downloadRestart)
+	{
+		clc.downloadRestart = qfalse;
+
+		FS_Restart(clc.checksumFeed); // We possibly downloaded a pak, restart the file system to load it
+
+		// inform the server so we get new gamestate info
+		CL_AddReliableCommand("donedl", qfalse);
+
+		// by sending the donedl command we request a new gamestate
+		// so we don't want to load stuff yet
+		return;
+	}
+
+	// let the client game init and load data
+	cls.state = CA_LOADING;
+
+	// Pump the loop, this may change gamestate!
+	Com_EventLoop();
+
+	// if the gamestate was changed by calling Com_EventLoop
+	// then we loaded everything already and we don't want to do it again.
+	if (cls.state != CA_LOADING)
+	{
+		return;
+	}
+
+	// starting to load a map so we get out of full screen ui mode
+	Cvar_Set("r_uiFullScreen", "0");
+
+	// flush client memory and start loading stuff
+	// this will also (re)load the UI
+	// if this is a local client then only the client part of the hunk
+	// will be cleared, note that this is done after the hunk mark has been set
+	CL_FlushMemory();
+
+	// initialize the CGame
+	cls.cgameStarted = qtrue;
+	CL_InitCGame();
+
+	// set pure checksums
+	CL_SendPureChecksums();
+
+	CL_WritePacket();
+	CL_WritePacket();
+	CL_WritePacket();
+}
+
+/*
+=================
+CL_BeginDownload
+
+Requests a file to download from the server.  Stores it in the current
+game directory.
+=================
+*/
+
+static void CL_BeginDownload(const char* localName, const char* remoteName)
+{
+	Com_DPrintf("***** CL_BeginDownload *****\n"
+		"Localname: %s\n"
+		"Remotename: %s\n"
+		"****************************\n", localName, remoteName);
+
+	Q_strncpyz(clc.downloadName, localName, sizeof clc.downloadName);
+	Com_sprintf(clc.downloadTempName, sizeof clc.downloadTempName, "%s.tmp", localName);
+
+	// Set so UI gets access to it
+	Cvar_Set("cl_downloadName", remoteName);
+	Cvar_Set("cl_downloadSize", "0");
+	Cvar_Set("cl_downloadCount", "0");
+	Cvar_SetValue("cl_downloadTime", static_cast<float>(cls.realtime));
+
+	clc.downloadBlock = 0; // Starting new file
+	clc.downloadCount = 0;
+
+	CL_AddReliableCommand(va("download %s", remoteName), qfalse);
+}
+
+/*
+=================
+CL_NextDownload
+
+A download completed or failed
+=================
+*/
+void CL_NextDownload(void)
+{
+	// A download has finished, check whether this matches a referenced checksum
+	if (*clc.downloadName)
+	{
+		char* zippath = FS_BuildOSPath(Cvar_VariableString("fs_homepath"), clc.downloadName, "");
+		zippath[strlen(zippath) - 1] = '\0';
+
+		if (!FS_CompareZipChecksum(zippath))
+			Com_Error(ERR_DROP, "Incorrect checksum for file: %s", clc.downloadName);
+	}
+
+	*clc.downloadTempName = *clc.downloadName = 0;
+	Cvar_Set("cl_downloadName", "");
+
+	// We are looking to start a download here
+	if (*clc.downloadList)
+	{
+		char* s = clc.downloadList;
+
+		// format is:
+		//  @remotename@localname@remotename@localname, etc.
+
+		if (*s == '@')
+			s++;
+		const char* remoteName = s;
+
+		if ((s = strchr(s, '@')) == nullptr)
+		{
+			CL_DownloadsComplete();
+			return;
+		}
+
+		*s++ = 0;
+		char* localName = s;
+		if ((s = strchr(s, '@')) != nullptr)
+			*s++ = 0;
+		else
+			s = localName + strlen(localName); // point at the nul byte
+
+		if (!cl_allowDownload->integer)
+		{
+			Com_Error(ERR_DROP, "UDP Downloads are disabled on your client. (cl_allowDownload is %d)",
+				cl_allowDownload->integer);
+		}
+		CL_BeginDownload(localName, remoteName);
+
+		clc.downloadRestart = qtrue;
+
+		// move over the rest
+		memmove(clc.downloadList, s, strlen(s) + 1);
+
+		return;
+	}
+
+	CL_DownloadsComplete();
+}
+
+/*
+=================
+CL_InitDownloads
+
+After receiving a valid game state, we valid the cgame and local zip files here
+and determine if we need to download them
+=================
+*/
+void CL_InitDownloads(void)
+{
+	if (!cl_allowDownload->integer)
+	{
+		char missingfiles[1024];
+		// autodownload is disabled on the client
+		// but it's possible that some referenced files on the server are missing
+		if (FS_ComparePaks(missingfiles, sizeof missingfiles, qfalse))
+		{
+			// NOTE TTimo I would rather have that printed as a modal message box
+			//   but at this point while joining the game we don't know wether we will successfully join or not
+			Com_Printf("\nWARNING: You are missing some files referenced by the server:\n%s"
+				"You might not be able to join the game\n"
+				"Go to the setting menu to turn on autodownload, or get the file elsewhere\n\n", missingfiles);
+		}
+	}
+	else if (FS_ComparePaks(clc.downloadList, sizeof clc.downloadList, qtrue))
+	{
+		Com_Printf("Need paks: %s\n", clc.downloadList);
+
+		if (*clc.downloadList)
+		{
+			// if autodownloading is not enabled on the server
+			cls.state = CA_CONNECTED;
+
+			*clc.downloadTempName = *clc.downloadName = 0;
+			Cvar_Set("cl_downloadName", "");
+
+			CL_NextDownload();
+			return;
+		}
+	}
+	CL_DownloadsComplete();
+}
+
+/*
+=================
+CL_CheckForResend
+
+Resend a connect message if the last one has timed out
+=================
+*/
+void CL_CheckForResend(void)
+{
+	int port = 0;
+	char info[MAX_INFO_STRING];
+	char data[MAX_INFO_STRING + 10];
+
+	// don't send anything if playing back a demo
+	if (clc.demoplaying)
+	{
+		return;
+	}
+
+	// resend if we haven't gotten a reply yet
+	if (cls.state != CA_CONNECTING && cls.state != CA_CHALLENGING)
+	{
+#endif
+		return;
+	}
+
+	if (cls.realtime - clc.connectTime < RETRANSMIT_TIMEOUT)
+	{
+		return;
+	}
+
+	clc.connectTime = cls.realtime; // for retransmit requests
+	clc.connectPacketCount++;
+
+	// requesting a challenge
+	switch (cls.state)
+	{
+	case CA_CONNECTING:
+#ifdef SP_GAME
+		UI_UpdateConnectionString(va("(%i)", clc.connectPacketCount));
+
+		NET_OutOfBandPrint(NS_CLIENT, clc.serverAddress, "getchallenge");
+		break;
+
+	case CA_CHALLENGING:
+		// sending back the challenge
+		port = Cvar_VariableIntegerValue("net_qport");
+
+		UI_UpdateConnectionString(va("(%i)", clc.connectPacketCount));
+#else
+		// requesting a challenge
+
+		// The challenge request shall be followed by a client challenge so no malicious server can hijack this connection.
+		Com_sprintf(data, sizeof data, "getchallenge %d", clc.challenge);
+
+		NET_OutOfBandPrint(NS_CLIENT, clc.serverAddress, data);
+		break;
+
+	case CA_CHALLENGING:
+		// sending back the challenge
+		port = static_cast<int>(Cvar_VariableValue("net_qport"));
+#endif
+
+		Q_strncpyz(info, Cvar_InfoString(CVAR_USERINFO), sizeof info);
+		Info_SetValueForKey(info, "protocol", va("%i", PROTOCOL_VERSION));
+		Info_SetValueForKey(info, "qport", va("%i", port));
+		Info_SetValueForKey(info, "challenge", va("%i", clc.challenge));
+
+#ifdef SP_GAME
+		NET_OutOfBandPrint(NS_CLIENT, clc.serverAddress, "connect \"%s\"", info);
+#else
+		Com_sprintf(data, sizeof data, "connect \"%s\"", info);
+		NET_OutOfBandData(NS_CLIENT, clc.serverAddress, reinterpret_cast<byte*>(data), strlen(data));
+#endif
+		// the most current userinfo has been sent, so watch for any
+		// newer changes to userinfo variables
+		cvar_modifiedFlags &= ~CVAR_USERINFO;
+		break;
+
+	default:
+		Com_Error(ERR_FATAL, "CL_CheckForResend: bad cls.state");
+	}
+}
+
+/*
+===================
+CL_DisconnectPacket
+
+Sometimes the server can drop the client and the netchan based
+disconnect can be lost.  If the client continues to send packets
+to the server, the server will send out of band disconnect packets
+to the client so it doesn't have to wait for the full timeout period.
+===================
+*/
+static void CL_DisconnectPacket(const netadr_t from)
+{
+#ifdef SP_GAME
+	if (cls.state != CA_ACTIVE)
+	{
+#else
+	if (cls.state < CA_AUTHORIZING)
+	{
+#endif
+		return;
+	}
+
+	// if not from our server, ignore it
+	if (!NET_CompareAdr(from, clc.netchan.remoteAddress))
+	{
+		return;
+	}
+
+	// if we have received packets within three seconds, ignore it
+	// (it might be a malicious spoof)
+	if (cls.realtime - clc.lastPacketTime < 3000)
+	{
+		return;
+	}
+
+	// drop the connection (FIXME: connection dropped dialog)
+	Com_Printf("Server disconnected for unknown reason\n");
+
+#ifdef SP_GAME
+	CL_Disconnect();
+}
+#else
+	CL_Disconnect(qtrue);
+}
+
+/*
+===================
+CL_MotdPacket
+
+===================
+*/
+static void CL_MotdPacket(const netadr_t from)
+{
+	// if not from our server, ignore it
+	if (!NET_CompareAdr(from, cls.updateServer))
+	{
+		return;
+	}
+
+	const char* info = Cmd_Argv(1);
+
+	// check challenge
+	const char* challenge = Info_ValueForKey(info, "challenge");
+	if (strcmp(challenge, cls.updateChallenge) != 0)
+	{
+		return;
+	}
+
+	challenge = Info_ValueForKey(info, "motd");
+
+	Q_strncpyz(cls.updateInfoString, info, sizeof cls.updateInfoString);
+	Cvar_Set("cl_motdString", challenge);
+}
+
+/*
+===================
+CL_InitServerInfo
+===================
+*/
+static void CL_InitServerInfo(serverInfo_t* server, const netadr_t* address)
+{
+	server->adr = *address;
+	server->clients = 0;
+	server->hostName[0] = '\0';
+	server->mapName[0] = '\0';
+	server->maxClients = 0;
+	server->maxPing = 0;
+	server->minPing = 0;
+	server->netType = 0;
+	server->needPassword = qfalse;
+	server->trueJedi = 0;
+	server->weaponDisable = 0;
+	server->forceDisable = 0;
+	server->ping = -1;
+	server->game[0] = '\0';
+	server->gameType = 0;
+	server->humans = server->bots = 0;
+}
+
+constexpr auto MAX_SERVERSPERPACKET = 256;
+
+/*
+===================
+CL_ServersResponsePacket
+===================
+*/
+static void CL_ServersResponsePacket(const msg_t* msg)
+{
+	int i = 0, j = 0;
+	netadr_t addresses[MAX_SERVERSPERPACKET]{};
+
+	Com_Printf("CL_ServersResponsePacket\n");
+
+	if (cls.numglobalservers == -1)
+	{
+		// state to detect lack of servers or lack of response
+		cls.numglobalservers = 0;
+		cls.numGlobalServerAddresses = 0;
+	}
+
+	// parse through server response string
+	int numservers = 0;
+	byte* buffptr = msg->data;
+	const byte* buffend = buffptr + msg->cursize;
+
+	// advance to initial token
+	do
+	{
+		if (*buffptr == '\\')
+			break;
+
+		buffptr++;
+	} while (buffptr < buffend);
+
+	while (buffptr + 1 < buffend)
+	{
+		// IPv4 address
+		if (*buffptr == '\\')
+		{
+			buffptr++;
+
+			if (buffend - buffptr < static_cast<int>(sizeof addresses[numservers].ip + sizeof addresses[numservers].port
+				+ 1))
+				break;
+
+			for (unsigned char& c : addresses[numservers].ip)
+				c = *buffptr++;
+
+			addresses[numservers].type = NA_IP;
+		}
+		else
+			// syntax error!
+			break;
+
+		// parse out port
+		addresses[numservers].port = *buffptr++ << 8;
+		addresses[numservers].port += *buffptr++;
+		addresses[numservers].port = BigShort(addresses[numservers].port);
+
+		// syntax check
+		if (*buffptr != '\\')
+			break;
+
+		numservers++;
+		if (numservers >= MAX_SERVERSPERPACKET)
+			break;
+	}
+
+	int count = cls.numglobalservers;
+
+	for (i = 0; i < numservers && count < MAX_GLOBAL_SERVERS; i++)
+	{
+		// build net address
+		serverInfo_t* server = &cls.globalServers[count];
+
+		// Tequila: It's possible to have sent many master server requests. Then
+		// we may receive many times the same addresses from the master server.
+		// We just avoid to add a server if it is still in the global servers list.
+		for (j = 0; j < count; j++)
+		{
+			if (NET_CompareAdr(cls.globalServers[j].adr, addresses[i]))
+				break;
+		}
+
+		if (j < count)
+			continue;
+
+		CL_InitServerInfo(server, &addresses[i]);
+		// advance to next slot
+		count++;
+	}
+
+	// if getting the global list
+	if (count >= MAX_GLOBAL_SERVERS && cls.numGlobalServerAddresses < MAX_GLOBAL_SERVERS)
+	{
+		// if we couldn't store the servers in the main list anymore
+		for (; i < numservers && cls.numGlobalServerAddresses < MAX_GLOBAL_SERVERS; i++)
+		{
+			// just store the addresses in an additional list
+			cls.globalServerAddresses[cls.numGlobalServerAddresses++] = addresses[i];
+		}
+	}
+
+	cls.numglobalservers = count;
+	const int total = count + cls.numGlobalServerAddresses;
+
+	Com_Printf("%d servers parsed (total %d)\n", numservers, total);
+}
+
+#ifndef MAX_STRINGED_SV_STRING
+#define MAX_STRINGED_SV_STRING 1024
+#endif
+static void CL_CheckSVStringEdRef(char* buf, const char* str)
+{
+	//I don't really like doing this. But it utilizes the system that was already in place.
+	int i = 0;
+	int b = 0;
+
+	if (!str || !str[0])
+	{
+		if (str)
+		{
+			strcpy(buf, str);
+		}
+		return;
+	}
+
+	strcpy(buf, str);
+
+	const int strLen = strlen(str);
+
+	if (strLen >= MAX_STRINGED_SV_STRING)
+	{
+		return;
+	}
+
+	while (i < strLen && str[i])
+	{
+		constexpr qboolean gotStrip = qfalse;
+
+		if (str[i] == '@' && i + 1 < strLen)
+		{
+			if (str[i + 1] == '@' && i + 2 < strLen)
+			{
+				if (str[i + 2] == '@' && i + 3 < strLen)
+				{
+					//@@@ should mean to insert a stringed reference here, so insert it into buf at the current place
+					char stripRef[MAX_STRINGED_SV_STRING]{};
+					int r = 0;
+
+					while (i < strLen && str[i] == '@')
+					{
+						i++;
+					}
+
+					while (i < strLen && str[i] && str[i] != ' ' && str[i] != ':' && str[i] != '.' && str[i] != '\n')
+					{
+						stripRef[r] = str[i];
+						r++;
+						i++;
+					}
+					stripRef[r] = 0;
+
+					buf[b] = 0;
+					Q_strcat(buf, MAX_STRINGED_SV_STRING, SE_GetString(va("MP_SVGAME_%s", stripRef)));
+					b = strlen(buf);
+				}
+			}
+		}
+
+		if (!gotStrip)
+		{
+			buf[b] = str[i];
+			b++;
+		}
+		i++;
+	}
+
+	buf[b] = 0;
+}
+void CL_ServerInfoPacket(netadr_t from, msg_t* msg);
+#endif
+
+/*
+=================
+CL_ConnectionlessPacket
+
+Responses to broadcasts, etc
+=================
+*/
+static void CL_ConnectionlessPacket(const netadr_t from, msg_t* msg)
+{
+#ifdef SP_GAME
+	MSG_BeginReading(msg);
+	MSG_ReadLong(msg); // skip the -1
+
+	char* s = MSG_ReadStringLine(msg);
+
+	Cmd_TokenizeString(s);
+
+	const char* c = Cmd_Argv(0);
+
+	Com_DPrintf("CL packet %s: %s\n", NET_AdrToString(from), c);
+
+	// challenge from the server we are connecting to
+	if (strcmp(c, "challengeResponse") == 0)
+	{
+#else
+	MSG_BeginReadingOOB(msg);
+	MSG_ReadLong(msg); // skip the -1
+
+	const char* s = MSG_ReadStringLine(msg);
+
+	Cmd_TokenizeString(s);
+
+	char* c = Cmd_Argv(0);
+
+	if (com_developer->integer)
+	{
+		Com_Printf("CL packet %s: %s\n", NET_AdrToString(from), c);
+	}
+
+	// challenge from the server we are connecting to
+	if (!Q_stricmp(c, "challengeResponse"))
+	{
+		int challenge = 0;
+#endif
+		if (cls.state != CA_CONNECTING)
+		{
+			Com_Printf("Unwanted challenge response received.  Ignored.\n");
+#ifdef SP_GAME
+		}
+		else
+		{
+#else
+			return;
+		}
+
+		c = Cmd_Argv(2);
+		if (*c)
+			challenge = atoi(c);
+
+		if (!NET_CompareAdr(from, clc.serverAddress))
+		{
+			// This challenge response is not coming from the expected address.
+			// Check whether we have a matching client challenge to prevent
+			// connection hi-jacking.
+
+			if (!*c || challenge != clc.challenge)
+			{
+				Com_DPrintf("Challenge response received from unexpected source. Ignored.\n");
+				return;
+			}
+		}
+#endif
+			// start sending challenge repsonse instead of challenge request packets
+			clc.challenge = atoi(Cmd_Argv(1));
+			cls.state = CA_CHALLENGING;
+			clc.connectPacketCount = 0;
+			clc.connectTime = -99999;
+
+			// take this address as the new server address.  This allows
+			// a server proxy to hand off connections to multiple servers
+			clc.serverAddress = from;
+#ifdef SP_GAME
+		}
+		return;
+	}
+
+	// server connection
+	if (strcmp(c, "connectResponse") == 0)
+	{
+		if (cls.state >= CA_CONNECTED)
+		{
+			Com_Printf("Dup connect received.  Ignored.\n");
+			return;
+		}
+		if (cls.state != CA_CHALLENGING)
+		{
+			Com_Printf("connectResponse packet while not connecting.  Ignored.\n");
+			return;
+		}
+		if (!NET_CompareBaseAdr(from, clc.serverAddress))
+		{
+			Com_Printf("connectResponse from a different address.  Ignored.\n");
+			Com_Printf("%s should have been %s\n", NET_AdrToString(from),
+				NET_AdrToString(clc.serverAddress));
+			return;
+		}
+		Netchan_Setup(NS_CLIENT, &clc.netchan, from, Cvar_VariableIntegerValue("net_qport"));
+#else
+		Com_DPrintf("challengeResponse: %d\n", clc.challenge);
+		return;
+	}
+
+	// server connection
+	if (!Q_stricmp(c, "connectResponse"))
+	{
+		if (cls.state >= CA_CONNECTED)
+		{
+			Com_Printf("Dup connect received. Ignored.\n");
+			return;
+		}
+		if (cls.state != CA_CHALLENGING)
+		{
+			Com_Printf("connectResponse packet while not connecting. Ignored.\n");
+			return;
+		}
+		if (!NET_CompareAdr(from, clc.serverAddress))
+		{
+			Com_Printf("connectResponse from wrong address. Ignored.\n");
+			return;
+		}
+		Netchan_Setup(NS_CLIENT, &clc.netchan, from, Cvar_VariableValue("net_qport"));
+#endif
+		cls.state = CA_CONNECTED;
+		clc.lastPacketSentTime = -9999; // send first packet immediately
+		return;
+	}
+
+#ifdef SP_GAME
+	// a disconnect message from the server, which will happen if the server
+	// dropped the connection but it is still getting packets from us
+	if (strcmp(c, "disconnect") == 0)
+	{
+		CL_DisconnectPacket(from);
+		return;
+	}
+
+	// echo request from server
+	if (strcmp(c, "echo") == 0)
+	{
+#else
+	// server responding to an info broadcast
+	if (!Q_stricmp(c, "infoResponse"))
+	{
+		CL_ServerInfoPacket(from, msg);
+		return;
+	}
+
+	// server responding to a get playerlist
+	if (!Q_stricmp(c, "statusResponse"))
+	{
+		CL_ServerStatusResponse(from, msg);
+		return;
+	}
+
+	// a disconnect message from the server, which will happen if the server
+	// dropped the connection but it is still getting packets from us
+	if (!Q_stricmp(c, "disconnect"))
+	{
+		CL_DisconnectPacket(from);
+		return;
+	}
+
+	// echo request from server
+	if (!Q_stricmp(c, "echo"))
+	{
+#endif
+		NET_OutOfBandPrint(NS_CLIENT, from, "%s", Cmd_Argv(1));
+		return;
+	}
+
+#ifdef SP_GAME
+	// print request from server
+	if (strcmp(c, "print") == 0)
+	{
+		s = MSG_ReadString(msg);
+		UI_UpdateConnectionMessageString(s);
+		Com_Printf("%s", s);
+#else
+	// cd check
+	if (!Q_stricmp(c, "keyAuthorize"))
+	{
+		// we don't use these now, so dump them on the floor
+		return;
+	}
+
+	// global MOTD from id
+	if (!Q_stricmp(c, "motd"))
+	{
+		CL_MotdPacket(from);
+		return;
+	}
+
+	// echo request from server
+	if (!Q_stricmp(c, "print"))
+	{
+		// NOTE: we may have to add exceptions for auth and update servers
+		if (NET_CompareAdr(from, clc.serverAddress) || NET_CompareAdr(from, rcon_address))
+		{
+			char sTemp[MAX_STRINGED_SV_STRING];
+
+			s = MSG_ReadString(msg);
+			CL_CheckSVStringEdRef(sTemp, s);
+			Q_strncpyz(clc.serverMessage, sTemp, sizeof clc.serverMessage);
+			Com_Printf("%s", sTemp);
+		}
+		return;
+	}
+
+	// list of servers sent back by a master server (classic)
+	if (!Q_strncmp(c, "getserversResponse", 18))
+	{
+		CL_ServersResponsePacket(msg);
+#endif
+		return;
+	}
+
+	Com_DPrintf("Unknown connectionless packet command.\n");
+}
+
+/*
+=================
+CL_PacketEvent
+
+A packet has arrived from the main event loop
+=================
+*/
+void CL_PacketEvent(const netadr_t from, msg_t* msg)
+{
+	clc.lastPacketTime = cls.realtime;
+
+	if (msg->cursize >= 4 && *reinterpret_cast<int*>(msg->data) == -1)
+	{
+		CL_ConnectionlessPacket(from, msg);
+		return;
+	}
+
+	if (cls.state < CA_CONNECTED)
+	{
+		return; // can't be a valid sequenced packet
+	}
+
+#ifdef SP_GAME
+	if (msg->cursize < 8)
+	{
+#else
+	if (msg->cursize < 4)
+	{
+#endif
+		Com_Printf("%s: Runt packet\n", NET_AdrToString(from));
+		return;
+	}
+
+	//
+	// packet from server
+	//
+	if (!NET_CompareAdr(from, clc.netchan.remoteAddress))
+	{
+#ifdef SP_GAME
+		Com_DPrintf("%s:sequenced packet without connection\n"
+			, NET_AdrToString(from));
+		// FIXME: send a client disconnect?
+		return;
+	}
+
+	if (!Netchan_Process(&clc.netchan, msg))
+	{
+		return; // out of order, duplicated, etc
+	}
+#else
+		if (com_developer->integer)
+		{
+			Com_Printf("%s:sequenced packet without connection\n",
+				NET_AdrToString(from));
+		}
+		// FIXME: send a client disconnect?
+		return;
+	}
+
+	if (!CL_Netchan_Process(&clc.netchan, msg))
+	{
+		return; // out of order, duplicated, etc
+	}
+
+	// the header is different lengths for reliable and unreliable messages
+	const int headerBytes = msg->readcount;
+
+	// track the last message received so it can be returned in
+	// client messages, allowing the server to detect a dropped
+	// gamestate
+	clc.serverMessageSequence = LittleLong * reinterpret_cast<int*>(msg->data);
+#endif
+
+	clc.lastPacketTime = cls.realtime;
+	CL_ParseServerMessage(msg);
+
+#ifdef SP_GAME
+}
+
+/*
+==================
+CL_CheckTimeout
+
+==================
+*/
+static void CL_CheckTimeout()
+{
+	//
+	// check timeout
+	//
+	if ((!CL_CheckPaused() || !sv_paused->integer)
+		//		&& cls.state >= CA_CONNECTED && cls.state != CA_CINEMATIC
+		&& cls.state >= CA_CONNECTED && (cls.state != CA_CINEMATIC && !CL_IsRunningInGameCinematic())
+		&& cls.realtime - clc.lastPacketTime > cl_timeout->value * 1000)
+	{
+		if (++cl.timeoutcount > 5)
+		{
+			// timeoutcount saves debugger
+			Com_Printf("\nServer connection timed out.\n");
+			CL_Disconnect();
+		}
+	}
+	else
+	{
+		cl.timeoutcount = 0;
+	}
+}
+
+/*
+==================
+CL_CheckPaused
+Check whether client has been paused.
+==================
+*/
+qboolean CL_CheckPaused()
+{
+#else
+	//
+	// we don't know if it is ok to save a demo message until
+	// after we have parsed the frame
+	//
+	if (clc.demorecording && !clc.demowaiting)
+	{
+		CL_WriteDemoMessage(msg, headerBytes);
+	}
+}
+qboolean CL_CheckPaused(void);
+
+/*
+==================
+CL_CheckTimeout
+
+==================
+*/
+static void CL_CheckTimeout(void)
+{
+	//
+	// check timeout
+	//
+	if ((!CL_CheckPaused() || !sv_paused->integer)
+		&& cls.state >= CA_CONNECTED && cls.state != CA_CINEMATIC
+		&& cls.realtime - clc.lastPacketTime > cl_timeout->value * 1000)
+	{
+		if (++cl.timeoutcount > 5)
+		{
+			// timeoutcount saves debugger
+			const char* psTimedOut = SE_GetString("MP_SVGAME_SERVER_CONNECTION_TIMED_OUT");
+			Com_Printf("\n%s\n", psTimedOut);
+			Com_Error(ERR_DROP, psTimedOut);
+		}
+	}
+	else
+	{
+		cl.timeoutcount = 0;
+	}
+}
+
+/*
+==================
+CL_CheckPaused
+Check whether client has been paused.
+==================
+*/
+qboolean CL_CheckPaused(void)
+{
+#endif
+	// if cl_paused->modified is set, the cvar has only been changed in
+	// this frame. Keep paused in this frame to ensure the server doesn't
+	// lag behind.
+	if (cl_paused->integer || cl_paused->modified)
+		return qtrue;
+
+	return qfalse;
+}
+
+//============================================================================
+
+/*
+==================
+CL_CheckUserinfo
+
+==================
+*/
+#ifdef SP_GAME
+static void CL_CheckUserinfo()
+{
+	if (cls.state < CA_CHALLENGING)
+	{
+#else
+static void CL_CheckUserinfo(void)
+{
+	// don't add reliable commands when not yet connected
+	if (cls.state < CA_CONNECTED)
+	{
+#endif
+		return;
+	}
+	// don't overflow the reliable command buffer when paused
+	if (CL_CheckPaused())
+	{
+		return;
+	}
+	// send a reliable userinfo update if needed
+	if (cvar_modifiedFlags & CVAR_USERINFO)
+	{
+		cvar_modifiedFlags &= ~CVAR_USERINFO;
+#ifdef SP_GAME
+		CL_AddReliableCommand(va("userinfo \"%s\"", Cvar_InfoString(CVAR_USERINFO)));
+	}
+}
+
+/*
+==================
+CL_Frame
+
+==================
+*/
+extern cvar_t* cl_newClock;
+static unsigned int frameCount;
+float avgFrametime = 0.0;
+
+void CL_Frame(int msec, const float fractionMsec)
+{
+	PROFILE_ZONE("Client frame");
+	if (!com_cl_running->integer)
+	{
+		return;
+	}
+
+	// load the ref / cgame if needed
+	CL_StartHunkUsers();
+
+	if (cls.state == CA_DISCONNECTED && !(Key_GetCatcher() & KEYCATCH_UI)
+		&& !com_sv_running->integer)
+	{
+		// if disconnected, bring up the menu
+		if (!CL_CheckPendingCinematic()) // this avoid having the menu flash for one frame before pending cinematics
+		{
+			if (!cl_newgameplusJKA->integer && !cl_newgameplusJKO->integer)
+			{
+				UI_SetActiveMenu("mainMenu", nullptr);
+			}
+			else
+			{
+				if (cl_newgameplusJKA->integer && !cl_newgameplusJKO->integer)
+				{
+					UI_SetActiveMenu("mainplusjkaMenu", nullptr);
+				}
+				else if (cl_newgameplusJKO->integer && !cl_newgameplusJKA->integer)
+				{
+					UI_SetActiveMenu("mainplusjkoMenu", nullptr);
+				}
+				else if (cl_newgameplusJKO->integer && cl_newgameplusJKA->integer)
+				{
+					UI_SetActiveMenu("mainplusbothmenu", nullptr);
+				}
+			}
+		}
+	}
+
+	// if recording an avi, lock to a fixed fps
+	if (cl_avidemo->integer)
+	{
+		// save the current screen
+		if (cls.state == CA_ACTIVE)
+		{
+			if (cl_avidemo->integer > 0)
+			{
+				Cbuf_ExecuteText(EXEC_NOW, "screenshot silent\n");
+			}
+			else
+			{
+				Cbuf_ExecuteText(EXEC_NOW, "screenshot_tga silent\n");
+			}
+		}
+		// fixed time for next frame
+		if (cl_avidemo->integer > 0)
+		{
+			msec = 1000 / cl_avidemo->integer;
+		}
+		else
+		{
+			msec = 1000 / -cl_avidemo->integer;
+#else
+		CL_AddReliableCommand(va("userinfo \"%s\"", Cvar_InfoString(CVAR_USERINFO)), qfalse);
+	}
+}
+
+/*
+==================
+CL_Frame
+
+==================
+*/
+static unsigned int frameCount;
+static float avgFrametime = 0.0;
+extern void SE_CheckForLanguageUpdates(void);
+
+void CL_Frame(int msec)
+{
+	PROFILE_ZONE("Client frame");
+	qboolean takeVideoFrame = qfalse;
+
+	if (!com_cl_running->integer)
+	{
+		return;
+	}
+
+	SE_CheckForLanguageUpdates(); // will take zero time to execute unless language changes, then will reload strings.
+	//	of course this still doesn't work for menus...
+
+	if (cls.state == CA_DISCONNECTED && !(Key_GetCatcher() & KEYCATCH_UI)
+		&& !com_sv_running->integer && cls.uiStarted)
+	{
+		// if disconnected, bring up the menu
+		S_StopAllSounds();
+		UIVM_SetActiveMenu(UIMENU_MAIN);
+	}
+
+	// if recording an avi, lock to a fixed fps
+	if (CL_VideoRecording() && cl_aviFrameRate->integer && msec)
+	{
+		if (cls.state == CA_ACTIVE || cl_forceavidemo->integer)
+		{
+			const float fps = Q_min(cl_aviFrameRate->value * com_timescale->value, 1000.0f);
+			const float frameDuration = Q_max(1000.0f / fps, 1.0f) + clc.aviVideoFrameRemainder;
+			takeVideoFrame = qtrue;
+
+			msec = static_cast<int>(frameDuration);
+			clc.aviVideoFrameRemainder = frameDuration - msec;
+#endif
+		}
+	}
+
+	// save the msec before checking pause
+	cls.realFrametime = msec;
+
+	// decide the simulation time
+	cls.frametime = msec;
+	if (cl_framerate->integer)
+	{
+		avgFrametime += msec;
+		if (!(frameCount & 0x1f))
+		{
+			char mess[256];
+#ifdef SP_GAME
+			sprintf(mess, "Frame rate=%f\n\n", 1000.0f * (1.0 / (avgFrametime / 32.0f)));
+			//		OutputDebugString(mess);
+			Com_Printf(mess);
+			avgFrametime = 0.0f;
+		}
+		frameCount++;
+	}
+	cls.frametimeFraction = fractionMsec;
+	cls.realtime += msec;
+	cls.realtimeFraction += fractionMsec;
+	if (cls.realtimeFraction >= 1.0f)
+	{
+		if (cl_newClock && cl_newClock->integer)
+		{
+			cls.realtime++;
+		}
+		cls.realtimeFraction -= 1.0f;
+	}
+#else
+			Com_sprintf(mess, sizeof mess, "Frame rate=%f\n\n", 1000.0f * (1.0 / (avgFrametime / 32.0f)));
+			//		Com_OPrintf("%s", mess);
+			Com_Printf("%s", mess);
+			avgFrametime = 0.0f;
+		}
+		frameCount++;
+	}
+
+	cls.realtime += cls.frametime;
+#endif
+	if (cl_timegraph->integer)
+	{
+		SCR_DebugGraph(cls.realFrametime * 0.25, 0);
+	}
+
+	// see if we need to update any userinfo
+	CL_CheckUserinfo();
+
+	// if we haven't gotten a packet in a long time,
+	// drop the connection
+	CL_CheckTimeout();
+
+#ifndef SP_GAME
+	// (DH 2026-12-07) voice chat: microphone recorded, cleaned and encoded for this frame's packet
+	CL_VoipFrame();
+#endif
+
+	// send intentions now
+	CL_SendCmd();
+
+	// resend a connection request if necessary
+	CL_CheckForResend();
+
+	// decide on the serverTime to render
+	CL_SetCGameTime();
+
+#ifdef SP_GAME
+	if (cl_pano->integer && cls.state == CA_ACTIVE)
+	{
+		//grab some panoramic shots
+		int i = 1;
+		const int pref = cl_pano->integer;
+		const int oldnoprint = cl_noprint->integer;
+		Con_Close();
+		cl_noprint->integer = 1; //hide the screen shot msgs
+		for (; i <= cl_panoNumShots->integer; i++)
+		{
+			Cvar_SetValue("pano", i);
+			SCR_UpdateScreen(); // update the screen
+			Cbuf_ExecuteText(EXEC_NOW, va("screenshot %dpano%02d\n", pref, i)); //grab this screen
+		}
+		Cvar_SetValue("pano", 0); //done
+		cl_noprint->integer = oldnoprint;
+	}
+
+	if (cl_skippingcin->integer && !cl_endcredits->integer && !com_developer->integer)
+	{
+		if (cl_skippingcin->modified)
+		{
+			S_StopSounds(); //kill em all but music
+			cl_skippingcin->modified = qfalse;
+			Com_Printf(S_COLOR_YELLOW "%s", SE_GetString("CON_TEXT_SKIPPING"));
+			SCR_UpdateScreen();
+		}
+	}
+	else
+	{
+		// update the screen
+		SCR_UpdateScreen();
+	}
+#else
+	// update the screen
+	SCR_UpdateScreen();
+#endif
+	// update audio
+	S_Update();
+
+	// advance local effects for next frame
+	SCR_RunCinematic();
+
+	Con_RunConsole();
+
+#ifdef SP_GAME
+	cls.framecount++;
+#else
+	// reset the heap for Ghoul2 vert transform space gameside
+	if (G2VertSpaceServer)
+	{
+		G2VertSpaceServer->ResetHeap();
+	}
+
+	cls.framecount++;
+
+	if (takeVideoFrame)
+	{
+		// save the current screen
+		CL_TakeVideoFrame();
+	}
+#endif
+}
+
+//============================================================================
+
+/*
+============
+CL_ShutdownRef
+============
+*/
+static void CL_ShutdownRef(const qboolean restarting)
+{
+#ifdef SP_GAME
+	if (re.Shutdown)
+	{
+		re.Shutdown(qtrue, restarting);
+	}
+
+	memset(&re, 0, sizeof re);
+#else
+	if (re)
+	{
+		if (re->Shutdown)
+		{
+			re->Shutdown(qtrue, restarting);
+		}
+	}
+
+	re = nullptr;
+#endif
+
+	if (rendererLib != nullptr)
+	{
+		Sys_UnloadDll(rendererLib);
+		rendererLib = nullptr;
+	}
+}
+
+#ifdef SP_GAME
+/*
+============================
+CL_StartSound
+
+Convenience function for the sound system to be started
+REALLY early on Xbox, helps with memory fragmentation.
+============================
+*/
+static void CL_StartSound()
+{
+	if (!cls.soundStarted)
+	{
+		cls.soundStarted = qtrue;
+		S_Init();
+	}
+
+	if (!cls.soundRegistered)
+	{
+		cls.soundRegistered = qtrue;
+		S_BeginRegistration();
+	}
+}
+
+/*
+============
+CL_InitRenderer
+============
+*/
+static void CL_InitRenderer()
+{
+	PROFILE_ZONE("Load: renderer init");
+	// this sets up the renderer and calls R_Init
+	re.BeginRegistration(&cls.glconfig);
+
+	// load character sets
+	cls.charSetShader = re.RegisterShaderNoMip("gfx/2d/charsgrid_med");
+	cls.whiteShader = re.RegisterShader("white");
+	cls.consoleShader = re.RegisterShader("console");
+#else
+/*
+============
+CL_InitRenderer
+============
+*/
+static void CL_InitRenderer(void)
+{
+	PROFILE_ZONE("Load: renderer init");
+	// this sets up the renderer and calls R_Init
+	re->BeginRegistration(&cls.glconfig);
+
+	// load character sets
+	cls.charSetShader = re->RegisterShaderNoMip("gfx/2d/charsgrid_med");
+
+	cls.whiteShader = re->RegisterShader("white");
+	cls.consoleShader = re->RegisterShader("console");
+#endif
+	g_console_field_width = cls.glconfig.vidWidth / SMALLCHAR_WIDTH - 2;
+	g_consoleField.widthInChars = g_console_field_width;
+}
+
+/*
+============================
+CL_StartHunkUsers
+
+After the server has cleared the hunk, these will need to be restarted
+This is the only place that any of these functions are called from
+============================
+*/
+#ifdef SP_GAME
+void CL_StartHunkUsers()
+{
+#else
+void CL_StartHunkUsers(void)
+{
+	if (!com_cl_running)
+	{
+		return;
+	}
+#endif
+	if (!com_cl_running->integer)
+	{
+		return;
+	}
+
+	if (!cls.rendererStarted)
+	{
+		cls.rendererStarted = qtrue;
+		CL_InitRenderer();
+	}
+
+	if (!cls.soundStarted)
+	{
+		cls.soundStarted = qtrue;
+		S_Init();
+	}
+
+	if (!cls.soundRegistered)
+	{
+		cls.soundRegistered = qtrue;
+		S_BeginRegistration();
+	}
+
+	//we require the ui to be loaded here or else it crashes trying to access the ui on command line map loads
+	if (!cls.uiStarted)
+	{
+		cls.uiStarted = qtrue;
+		CL_InitUI();
+	}
+
+#ifdef SP_GAME
+	if (!cls.cgameStarted && cls.state > CA_CONNECTED && (cls.state != CA_CINEMATIC && !CL_IsRunningInGameCinematic()))
+	{
+		cls.cgameStarted = qtrue;
+		CL_InitCGame();
+	}
+#endif
+}
+
+/*
+================
+CL_RefPrintf
+
+DLL glue
+================
+*/
+static void QDECL CL_RefPrintf(const int print_level, const char* fmt, ...)
+{
+	va_list argptr;
+	char msg[MAXPRINTMSG];
+
+	va_start(argptr, fmt);
+	Q_vsnprintf(msg, sizeof msg, fmt, argptr);
+	va_end(argptr);
+
+	if (print_level == PRINT_ALL)
+	{
+		Com_Printf("%s", msg);
+	}
+	else if (print_level == PRINT_WARNING)
+	{
+		Com_Printf(S_COLOR_GREEN "%s", msg); // yellow
+	}
+	else if (print_level == PRINT_DEVELOPER)
+	{
+		Com_DPrintf(S_COLOR_RED "%s", msg); // red
+	}
+}
+
+#ifdef SP_GAME
+/*
+============
+String_GetStringValue
+
+DLL glue, but highly reusuable DLL glue at that
+============
+*/
+
+static const char* String_GetStringValue(const char* reference)
+{
+#ifndef JK2_MODE
+	return SE_GetString(reference);
+#else
+	return JK2SP_GetStringTextString(reference);
+#endif
+}
+
+extern qboolean gbAlreadyDoingLoad;
+extern void* gpvCachedMapDiskImage;
+extern char gsCachedMapDiskImage[MAX_QPATH];
+#else
+/*
+============
+CL_InitRef
+============
+*/
+qboolean Com_TheHunkMarkHasBeenMade(void);
+
+//qcommon/cm_load.cpp
+extern void* gpvCachedMapDiskImage;
+#endif
+extern qboolean gbUsingCachedMapDataRightNow;
+
+#ifdef SP_GAME
+static char* get_gsCachedMapDiskImage()
+{
+	return gsCachedMapDiskImage;
+}
+
+static void* get_gpvCachedMapDiskImage()
+{
+	return gpvCachedMapDiskImage;
+}
+
+static qboolean* get_gbUsingCachedMapDataRightNow()
+{
+	return &gbUsingCachedMapDataRightNow;
+}
+
+static qboolean* get_gbAlreadyDoingLoad()
+{
+	return &gbAlreadyDoingLoad;
+}
+
+static int get_com_frameTime()
+{
+	return com_frameTime;
+}
+
+/*
+============
+CL_InitRef
+============
+*/
+extern qboolean S_FileExists(const char* psFilename);
+extern bool CM_CullWorldBox(const cplane_t* frustum, const vec3pair_t bounds);
+extern qboolean SND_RegisterAudio_LevelLoadEnd(qboolean bDeleteEverythingNotUsedThisLevel /* 99% qfalse */);
+extern cvar_t* Cvar_Set2(const char* var_name, const char* value, qboolean force);
+extern CMiniHeap* G2VertSpaceServer;
+
+static CMiniHeap* GetG2VertSpaceServer()
+{
+	return G2VertSpaceServer;
+}
+
+// NOTENOTE: If you change the output name of SerenityJediEngine2027-rdsp, change this define too!
+
+#define DEFAULT_RENDER_LIBRARY	"SerenityJediEngine2027-rdsp-rend2"	// rend2 is the default (DH 2026-11-15)
+#define VANILLA_RENDER_LIBRARY	"SerenityJediEngine2027-rdsp"	// used when the default renderer DLL is missing
+
+void CL_InitRef()
+{
+	static refimport_t rit;
+#else
+static char* GetSharedMemory(void) { return cl.mSharedMemory; }
+static vm_t* GetCurrentVM(void) { return currentVM; }
+static qboolean CGVMLoaded(void) { return cls.cgameStarted; }
+static void* CM_GetCachedMapDiskImage(void) { return gpvCachedMapDiskImage; }
+static void CM_SetCachedMapDiskImage(void* ptr) { gpvCachedMapDiskImage = ptr; }
+static void CM_SetUsingCache(const qboolean usingCache) { gbUsingCachedMapDataRightNow = usingCache; }
+
+constexpr auto G2_VERT_SPACE_SERVER_SIZE = 16384; // KB, was 2048 (as sv_init.cpp, 2026-12-01)
+IHeapAllocator* G2VertSpaceServer = nullptr;
+CMiniHeap IHeapAllocator_singleton(G2_VERT_SPACE_SERVER_SIZE * 1024);
+
+static IHeapAllocator* GetG2VertSpaceServer(void)
+{
+	return G2VertSpaceServer;
+}
+
+#define DEFAULT_RENDER_LIBRARY "SerenityJediEngine2027-rdmp-rend2"	// rend2 is the default (DH 2026-11-15)
+#define VANILLA_RENDER_LIBRARY "SerenityJediEngine2027-rdmp"	// used when the default renderer DLL is missing
+
+void CL_InitRef(void)
+{
+	static refimport_t ri;
+#endif
+	char dllName[MAX_OSPATH];
+
+	Com_Printf("----- Initializing Renderer ----\n");
+
+#ifdef SP_GAME
+	cl_renderer = Cvar_Get("cl_renderer", DEFAULT_RENDER_LIBRARY, CVAR_ARCHIVE | CVAR_LATCH);
+#else
+	cl_renderer = Cvar_Get("cl_renderer", DEFAULT_RENDER_LIBRARY, CVAR_ARCHIVE | CVAR_LATCH, "Which renderer library to use");
+#endif
+
+	Com_sprintf(dllName, sizeof dllName, "%s_" ARCH_STRING DLL_EXT, cl_renderer->string);
+
+	if (!((rendererLib = Sys_LoadDll(dllName, qfalse))) && strcmp(cl_renderer->string, cl_renderer->resetString) != 0)
+	{
+		Com_Printf("failed: trying to load fallback renderer\n");
+		Cvar_ForceReset("cl_renderer");
+
+		Com_sprintf(dllName, sizeof dllName, DEFAULT_RENDER_LIBRARY "_" ARCH_STRING DLL_EXT);
+		rendererLib = Sys_LoadDll(dllName, qfalse);
+	}
+
+	if (!rendererLib && strcmp(cl_renderer->string, VANILLA_RENDER_LIBRARY) != 0)
+	{
+		Com_Printf("failed: trying to load the vanilla renderer\n");
+#ifdef SP_GAME
+		Cvar_Set2("cl_renderer", VANILLA_RENDER_LIBRARY, qtrue);
+#else
+		Cvar_Set2("cl_renderer", VANILLA_RENDER_LIBRARY, 0, qtrue);
+#endif
+
+		Com_sprintf(dllName, sizeof dllName, VANILLA_RENDER_LIBRARY "_" ARCH_STRING DLL_EXT);
+		rendererLib = Sys_LoadDll(dllName, qfalse);
+	}
+
+	if (!rendererLib)
+	{
+		Com_Error(ERR_FATAL, "Failed to load renderer\n");
+	}
+
+#ifdef SP_GAME
+	memset(&rit, 0, sizeof rit);
+#else
+	memset(&ri, 0, sizeof ri);
+#endif
+
+	const auto GetRefAPI = static_cast<GetRefAPI_t>(Sys_LoadFunction(rendererLib, "GetRefAPI"));
+	if (!GetRefAPI)
+		Com_Error(ERR_FATAL, "Can't load symbol GetRefAPI: '%s'", Sys_LibraryError());
+
+#ifdef SP_GAME
+#define RIT(y)	rit.y = y
+	RIT(CIN_PlayCinematic);
+	RIT(CIN_RunCinematic);
+	RIT(CIN_UploadCinematic);
+	RIT(CL_IsRunningInGameCinematic);
+	RIT(Cmd_AddCommand);
+	RIT(Cmd_Argc);
+	RIT(Cmd_ArgsBuffer);
+	RIT(Cmd_Argv);
+	RIT(Cmd_ExecuteString);
+	RIT(Cmd_RemoveCommand);
+	RIT(CM_ClusterPVS);
+	RIT(CM_CullWorldBox);
+	RIT(CM_DeleteCachedMap);
+	RIT(CM_DrawDebugSurface);
+	RIT(CM_PointContents);
+	RIT(Cvar_Get);
+	RIT(Cvar_Set);
+	RIT(Cvar_SetValue);
+	RIT(Cvar_CheckRange);
+	RIT(Cvar_VariableIntegerValue);
+	RIT(Cvar_VariableString);
+	RIT(Cvar_VariableStringBuffer);
+	RIT(Cvar_VariableValue);
+	RIT(FS_FCloseFile);
+	RIT(FS_FileIsInPAK);
+	RIT(FS_FOpenFileByMode);
+	RIT(FS_FOpenFileRead);
+	RIT(FS_FOpenFileWrite);
+	RIT(FS_FreeFile);
+	RIT(FS_FreeFileList);
+	RIT(FS_ListFiles);
+	RIT(FS_Read);
+	RIT(FS_ReadFile);
+	RIT(FS_Write);
+	RIT(FS_WriteFile);
+	RIT(Hunk_ClearToMark);
+	RIT(SND_RegisterAudio_LevelLoadEnd);
+	RIT(SV_Trace);
+	RIT(S_RestartMusic);
+	RIT(Z_Free);
+	RIT(Z_Malloc);
+	RIT(Z_MemSize);
+	RIT(Z_MorphMallocTag);
+
+	RIT(Hunk_ClearToMark);
+
+	rit.WIN_Init = WIN_Init;
+	rit.WIN_SetGamma = WIN_SetGamma;
+	rit.WIN_Shutdown = WIN_Shutdown;
+	rit.WIN_Present = WIN_Present;
+	rit.GL_GetProcAddress = WIN_GL_GetProcAddress;
+	rit.GL_ExtensionSupported = WIN_GL_ExtensionSupported;
+
+	rit.PD_Load = PD_Load;
+	rit.PD_Store = PD_Store;
+
+	rit.Error = Com_Error;
+	rit.FS_FileExists = S_FileExists;
+	rit.GetG2VertSpaceServer = GetG2VertSpaceServer;
+	rit.LowPhysicalMemory = Sys_LowPhysicalMemory;
+	rit.Milliseconds = Sys_Milliseconds2;
+	rit.Printf = CL_RefPrintf;
+	rit.SE_GetString = String_GetStringValue;
+
+	rit.SV_Trace = SV_Trace;
+
+	rit.gpvCachedMapDiskImage = get_gpvCachedMapDiskImage;
+	rit.gsCachedMapDiskImage = get_gsCachedMapDiskImage;
+	rit.gbUsingCachedMapDataRightNow = get_gbUsingCachedMapDataRightNow;
+	rit.gbAlreadyDoingLoad = get_gbAlreadyDoingLoad;
+	rit.com_frameTime = get_com_frameTime;
+	rit.CL_WriteAVIVideoFrame = CL_WriteAVIVideoFrame;
+
+	rit.SV_PointContents = SV_PointContents;
+
+	rit.saved_game = &ojk::SavedGame::get_instance();
+
+	const refexport_t* ret = GetRefAPI(REF_API_VERSION, &rit);
+#else
+	//set up the import table
+	ri.Printf = CL_RefPrintf;
+	ri.Error = Com_Error;
+	ri.OPrintf = Com_OPrintf;
+	ri.Milliseconds = Sys_Milliseconds2; //FIXME: unix+mac need this
+	ri.Hunk_AllocateTempMemory = Hunk_AllocateTempMemory;
+	ri.Hunk_FreeTempMemory = Hunk_FreeTempMemory;
+	ri.Hunk_Alloc = Hunk_Alloc;
+	ri.Hunk_MemoryRemaining = Hunk_MemoryRemaining;
+	ri.Z_Malloc = Z_Malloc;
+	ri.Z_Free = Z_Free;
+	ri.Z_MemSize = Z_MemSize;
+	ri.Z_MorphMallocTag = Z_MorphMallocTag;
+	ri.Cmd_ExecuteString = Cmd_ExecuteString;
+	ri.Cmd_Argc = Cmd_Argc;
+	ri.Cmd_Argv = Cmd_Argv;
+	ri.Cmd_ArgsBuffer = Cmd_ArgsBuffer;
+	ri.Cmd_AddCommand = Cmd_AddCommand;
+	ri.Cmd_RemoveCommand = Cmd_RemoveCommand;
+	ri.Cvar_Set = Cvar_Set;
+	ri.Cvar_Get = Cvar_Get;
+	ri.Cvar_SetValue = Cvar_SetValue;
+	ri.Cvar_CheckRange = Cvar_CheckRange;
+	ri.Cvar_VariableStringBuffer = Cvar_VariableStringBuffer;
+	ri.Cvar_VariableString = Cvar_VariableString;
+	ri.Cvar_VariableValue = Cvar_VariableValue;
+	ri.Cvar_VariableIntegerValue = Cvar_VariableIntegerValue;
+	ri.Sys_LowPhysicalMemory = Sys_LowPhysicalMemory;
+	ri.SE_GetString = SE_GetString;
+	ri.FS_FreeFile = FS_FreeFile;
+	ri.FS_FreeFileList = FS_FreeFileList;
+	ri.FS_Read = FS_Read;
+	ri.FS_ReadFile = FS_ReadFile;
+	ri.FS_FCloseFile = FS_FCloseFile;
+	ri.FS_FOpenFileRead = FS_FOpenFileRead;
+	ri.FS_FOpenFileWrite = FS_FOpenFileWrite;
+	ri.FS_FOpenFileByMode = FS_FOpenFileByMode;
+	ri.FS_FileExists = FS_FileExists;
+	ri.FS_FileIsInPAK = FS_FileIsInPAK;
+	ri.FS_ListFiles = FS_ListFiles;
+	ri.FS_Write = FS_Write;
+	ri.FS_WriteFile = FS_WriteFile;
+	ri.CM_BoxTrace = CM_BoxTrace;
+	ri.CM_DrawDebugSurface = CM_DrawDebugSurface;
+	ri.CM_CullWorldBox = CM_CullWorldBox;
+	ri.CM_ClusterPVS = CM_ClusterPVS;
+	ri.CM_LeafArea = CM_LeafArea;
+	ri.CM_LeafCluster = CM_LeafCluster;
+	ri.CM_PointLeafnum = CM_PointLeafnum;
+	ri.CM_PointContents = CM_PointContents;
+	ri.Com_TheHunkMarkHasBeenMade = Com_TheHunkMarkHasBeenMade;
+	ri.S_RestartMusic = S_RestartMusic;
+	ri.SND_RegisterAudio_LevelLoadEnd = SND_RegisterAudio_LevelLoadEnd;
+	ri.CIN_RunCinematic = CIN_RunCinematic;
+	ri.CIN_PlayCinematic = CIN_PlayCinematic;
+	ri.CIN_UploadCinematic = CIN_UploadCinematic;
+	ri.CL_WriteAVIVideoFrame = CL_WriteAVIVideoFrame;
+
+	// g2 data access
+	ri.GetSharedMemory = GetSharedMemory;
+
+	// (c)g vm callbacks
+	ri.GetCurrentVM = GetCurrentVM;
+	ri.CGVMLoaded = CGVMLoaded;
+	ri.CGVM_RagCallback = CGVM_RagCallback;
+
+	ri.WIN_Init = WIN_Init;
+	ri.WIN_SetGamma = WIN_SetGamma;
+	ri.WIN_Shutdown = WIN_Shutdown;
+	ri.WIN_Present = WIN_Present;
+	ri.GL_GetProcAddress = WIN_GL_GetProcAddress;
+	ri.GL_ExtensionSupported = WIN_GL_ExtensionSupported;
+
+	ri.CM_GetCachedMapDiskImage = CM_GetCachedMapDiskImage;
+	ri.CM_SetCachedMapDiskImage = CM_SetCachedMapDiskImage;
+	ri.CM_SetUsingCache = CM_SetUsingCache;
+
+	//FIXME: Might have to do something about this...
+	ri.GetG2VertSpaceServer = GetG2VertSpaceServer;
+	G2VertSpaceServer = &IHeapAllocator_singleton;
+
+	ri.PD_Store = PD_Store;
+	ri.PD_Load = PD_Load;
+
+	refexport_t* ret = GetRefAPI(REF_API_VERSION, &ri);
+#endif
+
+	//	Com_Printf( "-------------------------------\n");
+
+	if (!ret)
+	{
+		Com_Error(ERR_FATAL, "Couldn't initialize refresh");
+	}
+
+#ifdef SP_GAME
+	re = *ret;
+
+	Com_Printf("-------------------------------\n");
+
+	// unpause so the cgame definately gets a snapshot and renders a frame
+	Cvar_Set("cl_paused", "0");
+}
+
+//===========================================================================================
+
+void CL_CompleteCinematic(char* args, int argNum);
+#else
+	re = ret;
+
+	// unpause so the cgame definitely gets a snapshot and renders a frame
+	Cvar_Set("cl_paused", "0");
+}
+
+//===========================================================================================
+
+constexpr auto MODEL_CHANGE_DELAY = 5000;
+int gCLModelDelay = 0;
+
+static void CL_SetModel_f(void)
+{
+	const char* arg = Cmd_Argv(1);
+	if (arg[0])
+	{
+		/*
+		//If you wanted to be foolproof you would put this on the server I guess. But that
+		//tends to put things out of sync regarding cvar status. And I sort of doubt someone
+		//is going to write a client and figure out the protocol so that they can annoy people
+		//by changing models real fast.
+		int curTime = Com_Milliseconds();
+		if (gCLModelDelay > curTime)
+		{
+			Com_Printf("You can only change your model every %i seconds.\n", (MODEL_CHANGE_DELAY/1000));
+			return;
+		}
+
+		gCLModelDelay = curTime + MODEL_CHANGE_DELAY;
+		*/
+		//rwwFIXMEFIXME: This is currently broken and doesn't seem to work for connecting clients
+		Cvar_Set("model", arg);
+	}
+	else
+	{
+		char name[256];
+		Cvar_VariableStringBuffer("model", name, sizeof name);
+		Com_Printf("model is set to %s\n", name);
+	}
+}
+
+static void CL_SetForcePowers_f(void)
+{}
+
+/*
+==================
+CL_VideoFilename
+==================
+*/
+static void CL_VideoFilename(char* buf, const int bufSize)
+{
+	time_t rawtime = 0;
+	char timeStr[32] = { 0 }; // should really only reach ~19 chars
+
+	time(&rawtime);
+	strftime(timeStr, sizeof timeStr, "%Y-%m-%d_%H-%M-%S", localtime(&rawtime)); // or gmtime
+
+	Com_sprintf(buf, bufSize, "videos/video%s.avi", timeStr);
+}
+
+/*
+===============
+CL_Video_f
+
+video
+video [filename]
+===============
+*/
+static void CL_Video_f(void)
+{
+	char filename[MAX_OSPATH];
+
+	if (!clc.demoplaying)
+	{
+		Com_Printf("The video command can only be used when playing back demos\n");
+		return;
+	}
+
+	if (Cmd_Argc() == 2)
+	{
+		// explicit filename
+		Com_sprintf(filename, MAX_OSPATH, "videos/%s.avi", Cmd_Argv(1));
+	}
+	else
+	{
+		CL_VideoFilename(filename, MAX_OSPATH);
+
+		if (FS_FileExists(filename))
+		{
+			Com_Printf("Video: Couldn't create a file\n");
+			return;
+		}
+	}
+
+	CL_OpenAVIForWriting(filename);
+}
+
+/*
+===============
+CL_StopVideo_f
+===============
+*/
+static void CL_StopVideo_f(void)
+{
+	CL_CloseAVI();
+}
+
+static void CL_AddFavorite_f(void)
+{
+	const bool connected = cls.state == CA_ACTIVE && !clc.demoplaying;
+	const int argc = Cmd_Argc();
+	if (!connected && argc != 2)
+	{
+		Com_Printf("syntax: addFavorite <ip or hostname>\n");
+		return;
+	}
+
+	const char* server = argc == 2 ? Cmd_Argv(1) : NET_AdrToString(clc.serverAddress);
+	const int status = LAN_AddFavAddr(server);
+	switch (status)
+	{
+	case -1:
+		Com_Printf("error adding favorite server: too many favorite servers\n");
+		break;
+	case 0:
+		Com_Printf("error adding favorite server: server already exists\n");
+		break;
+	case 1:
+		Com_Printf("successfully added favorite server \"%s\"\n", server);
+		break;
+	default:
+		Com_Printf("unknown error (%i) adding favorite server\n", status);
+		break;
+	}
+}
+
+constexpr auto G2_VERT_SPACE_CLIENT_SIZE = 2048; // KB, was 256: ERR_DROP "Ran out of transform space" with vehicles / crowds (MD 9 uses 2048)
+
+/*
+===============
+CL_GenerateQKey
+
+test to see if a valid QKEY_FILE exists.  If one does not, try to generate
+it by filling it with 2048 bytes of random data.
+===============
+*/
+
+static void CL_GenerateQKey(void)
+{
+	if (cl_enableGuid->integer)
+	{
+		unsigned char buff[QKEY_SIZE];
+		fileHandle_t f = 0;
+
+		const int len = FS_SV_FOpenFileRead(QKEY_FILE, &f);
+		FS_FCloseFile(f);
+		if (len == QKEY_SIZE)
+		{
+			Com_Printf("QKEY found.\n");
+			return;
+		}
+		if (len > 0)
+		{
+			Com_Printf("QKEY file size != %d, regenerating\n",
+				QKEY_SIZE);
+		}
+
+		Com_Printf("QKEY building random string\n");
+		Com_RandomBytes(buff, sizeof buff);
+
+		f = FS_SV_FOpenFileWrite(QKEY_FILE);
+		if (!f)
+		{
+			Com_Printf("QKEY could not open %s for write\n",
+				QKEY_FILE);
+			return;
+		}
+		FS_Write(buff, sizeof buff, f);
+		FS_FCloseFile(f);
+		Com_Printf("QKEY generated\n");
+	}
+}
+#endif
+
+/*
+====================
+CL_Init
+====================
+*/
+void Sys_BugReport_f(void); // shared/sys/sys_win32.cpp (2026-11-15)
+
+#ifdef SP_GAME
+void CL_Init()
+{
+	Com_Printf("----- Client Initialization -----\n");
+
+#ifdef JK2_MODE
+	JK2SP_Register("con_text", SP_REGISTER_REQUIRED);	//reference is CON_TEXT
+	JK2SP_Register("keynames", SP_REGISTER_REQUIRED);	// reference is KEYNAMES
+#endif
+
+	Con_Init();
+
+	CL_ClearState();
+
+	cls.state = CA_DISCONNECTED; // no longer CA_UNINITIALIZED
+	//cls.keyCatchers = KEYCATCH_CONSOLE;
+	cls.realtime = 0;
+	cls.realtimeFraction = 0.0f; // fraction of a msec accumulated
+
+	CL_InitInput();
+
+	//
+	// register our variables
+	//
+	cl_noprint = Cvar_Get("cl_noprint", "0", 0);
+
+	cl_timeout = Cvar_Get("cl_timeout", "125", 0);
+
+	cl_timeNudge = Cvar_Get("cl_timeNudge", "0", CVAR_TEMP);
+	cl_shownet = Cvar_Get("cl_shownet", "0", CVAR_TEMP);
+	cl_showTimeDelta = Cvar_Get("cl_showTimeDelta", "0", CVAR_TEMP);
+	cl_newClock = Cvar_Get("cl_newClock", "1", 0);
+	cl_activeAction = Cvar_Get("activeAction", "", CVAR_TEMP);
+
+	cl_avidemo = Cvar_Get("cl_avidemo", "0", 0);
+	cl_pano = Cvar_Get("pano", "0", 0);
+	cl_panoNumShots = Cvar_Get("panoNumShots", "10", CVAR_ARCHIVE_ND);
+	cl_skippingcin = Cvar_Get("skippingCinematic", "0", CVAR_ROM);
+	cl_endcredits = Cvar_Get("cg_endcredits", "0", 0);
+
+	cl_yawspeed = Cvar_Get("cl_yawspeed", "140", CVAR_ARCHIVE_ND);
+	cl_pitchspeed = Cvar_Get("cl_pitchspeed", "140", CVAR_ARCHIVE_ND);
+	cl_anglespeedkey = Cvar_Get("cl_anglespeedkey", "1.5", CVAR_ARCHIVE_ND);
+
+	cl_packetdup = Cvar_Get("cl_packetdup", "1", CVAR_ARCHIVE_ND);
+
+	cl_run = Cvar_Get("cl_run", "1", CVAR_ARCHIVE_ND);
+	cl_sensitivity = Cvar_Get("sensitivity", "3.1", CVAR_ARCHIVE);
+	cl_mouseAccel = Cvar_Get("cl_mouseAccel", "0", CVAR_ARCHIVE_ND);
+	cl_freelook = Cvar_Get("cl_freelook", "1", CVAR_ARCHIVE_ND);
+
+	cl_showMouseRate = Cvar_Get("cl_showmouserate", "0", 0);
+
+	cl_allowAltEnter = Cvar_Get("cl_allowAltEnter", "1", CVAR_ARCHIVE_ND);
+	cl_inGameVideo = Cvar_Get("cl_inGameVideo", "1", CVAR_ARCHIVE_ND);
+	cl_framerate = Cvar_Get("cl_framerate", "0", CVAR_TEMP);
+
+	// init autoswitch so the ui will have it correctly even
+	// if the cgame hasn't been started
+	Cvar_Get("cg_autoswitch", "1", CVAR_ARCHIVE);
+
+	m_pitch = Cvar_Get("m_pitch", "0.022", CVAR_ARCHIVE_ND);
+	m_yaw = Cvar_Get("m_yaw", "0.022", CVAR_ARCHIVE_ND);
+	m_forward = Cvar_Get("m_forward", "0.25", CVAR_ARCHIVE_ND);
+	m_side = Cvar_Get("m_side", "0.25", CVAR_ARCHIVE_ND);
+	m_filter = Cvar_Get("m_filter", "1", CVAR_ARCHIVE_ND);
+
+	// ~ and `, as keys and characters
+	cl_consoleKeys = Cvar_Get("cl_consoleKeys", "~ ` 0x7e 0x60 0xb2", CVAR_ARCHIVE);
+	cl_consoleUseScanCode = Cvar_Get("cl_consoleUseScanCode", "1", CVAR_ARCHIVE);
+
+	// userinfo
+	if (com_outcast && com_outcast->integer == 0) //playing academy
+	{
+		Cvar_Get("name", "Jaden", CVAR_USERINFO | CVAR_ARCHIVE_ND);
+	}
+	else if (com_outcast && com_outcast->integer == 1) //playing outcast
+	{
+		Cvar_Get("name", "Kyle", CVAR_USERINFO | CVAR_ARCHIVE_ND);
+	}
+	else if (com_outcast && com_outcast->integer == 2) //playing creative
+	{
+		Cvar_Get("name", "Jaden", CVAR_USERINFO | CVAR_ARCHIVE_ND);
+	}
+	else if (com_outcast && com_outcast->integer == 3) //playing yav
+	{
+		Cvar_Get("name", "Jaden", CVAR_USERINFO | CVAR_ARCHIVE_ND);
+	}
+	else if (com_outcast && com_outcast->integer == 4) //playing darkforces
+	{
+		Cvar_Get("name", "Kyle", CVAR_USERINFO | CVAR_ARCHIVE_ND);
+	}
+	else if (com_outcast && com_outcast->integer == 5) //playing kotor
+	{
+		Cvar_Get("name", "Jaden", CVAR_USERINFO | CVAR_ARCHIVE_ND);
+	}
+	else if (com_outcast && com_outcast->integer == 6) //playing survival
+	{
+		Cvar_Get("name", "Jaden", CVAR_USERINFO | CVAR_ARCHIVE_ND);
+	}
+	else if (com_outcast && com_outcast->integer == 7) //playing nina
+	{
+		Cvar_Get("name", "Jaden", CVAR_USERINFO | CVAR_ARCHIVE_ND);
+	}
+	else if (com_outcast && com_outcast->integer == 8) //playing veng
+	{
+		Cvar_Get("name", "Jaden", CVAR_USERINFO | CVAR_ARCHIVE_ND);
+	}
+	else
+	{
+		Cvar_Get("name", "Jaden", CVAR_USERINFO | CVAR_ARCHIVE_ND);
+	}
+
+	if (com_outcast && com_outcast->integer == 0) //playing academy
+	{
+		Cvar_Get("sex", "m", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("snd", "jaden_male", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("handicap", "100", CVAR_USERINFO | CVAR_SAVEGAME | CVAR_NORESTART);
+	}
+	else if (com_outcast && com_outcast->integer == 1) //playing outcast
+	{
+		Cvar_Get("sex", "m", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("snd", "Kyle", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("handicap", "100", CVAR_USERINFO | CVAR_SAVEGAME | CVAR_NORESTART);
+	}
+	else if (com_outcast && com_outcast->integer == 2) //playing creative
+	{
+		Cvar_Get("sex", "m", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("snd", "jaden_male", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("handicap", "100", CVAR_USERINFO | CVAR_SAVEGAME | CVAR_NORESTART);
+	}
+	else if (com_outcast && com_outcast->integer == 3) //playing yav
+	{
+		Cvar_Get("sex", "m", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("snd", "jaden_male", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("handicap", "100", CVAR_USERINFO | CVAR_SAVEGAME | CVAR_NORESTART);
+	}
+	else if (com_outcast && com_outcast->integer == 4) //playing darkforces
+	{
+		Cvar_Get("sex", "m", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("snd", "Kyle", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("handicap", "100", CVAR_USERINFO | CVAR_SAVEGAME | CVAR_NORESTART);
+	}
+	else if (com_outcast && com_outcast->integer == 5) //playing kotor
+	{
+		Cvar_Get("sex", "m", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("snd", "jaden_male", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("handicap", "100", CVAR_USERINFO | CVAR_SAVEGAME | CVAR_NORESTART);
+	}
+	else if (com_outcast && com_outcast->integer == 6) //playing survival
+	{
+		Cvar_Get("sex", "m", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("snd", "jaden_male", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("handicap", "100", CVAR_USERINFO | CVAR_SAVEGAME | CVAR_NORESTART);
+	}
+	else if (com_outcast && com_outcast->integer == 7) //playing nina
+	{
+		Cvar_Get("sex", "f", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("snd", "tavion", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("handicap", "100", CVAR_USERINFO | CVAR_SAVEGAME | CVAR_NORESTART);
+	}
+	else if (com_outcast && com_outcast->integer == 8) //playing veng
+	{
+		Cvar_Get("sex", "f", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("snd", "jaden_fmle", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("handicap", "100", CVAR_USERINFO | CVAR_SAVEGAME | CVAR_NORESTART);
+	}
+	else
+	{
+		Cvar_Get("sex", "f", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("snd", "jaden_fmle", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+		Cvar_Get("handicap", "100", CVAR_USERINFO | CVAR_SAVEGAME | CVAR_NORESTART);
+	}
+
+	cl_newgameplusJKA = Cvar_Get("g_newgameplusJKA", "0", CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+
+	cl_newgameplusJKO = Cvar_Get("g_newgameplusJKO", "0", CVAR_ARCHIVE | CVAR_SAVEGAME | CVAR_NORESTART);
+
+	cl_com_outcast = Cvar_Get("com_outcast", "0", CVAR_ARCHIVE | CVAR_SAVEGAME);
+
+	cl_com_rend2 = Cvar_Get("com_rend2", "1", CVAR_ARCHIVE | CVAR_SAVEGAME);
+
+	//
+	// register our commands
+	//
+	Cmd_AddCommand("cmd", CL_ForwardToServer_f);
+#if defined(_WIN32) && !defined(JK2_MODE)
+	Cmd_AddCommand("startmp", CL_StartMP_f);
+#endif
+	Cmd_AddCommand("configstrings", CL_Configstrings_f);
+	Cmd_AddCommand("clientinfo", CL_Clientinfo_f);
+	Cmd_AddCommand("snd_restart", CL_Snd_Restart_f);
+	Cmd_AddCommand("vid_restart", CL_Vid_Restart_f);
+	Cmd_AddCommand("bugreport", Sys_BugReport_f);
+	{
+		// F12 makes a bug report when nothing else is bound to it
+		const char* f12 = Key_GetBinding(A_F12);
+		if (!f12 || !*f12)
+		{
+			Key_SetBinding(A_F12, "bugreport");
+		}
+	}
+	CL_InitVideoRecording();
+	Cmd_AddCommand("disconnect", CL_Disconnect_f);
+	Cmd_AddCommand("cinematic", CL_PlayCinematic_f);
+	Cmd_SetCommandCompletionFunc("cinematic", CL_CompleteCinematic);
+	Cmd_AddCommand("ingamecinematic", CL_PlayInGameCinematic_f);
+	Cmd_AddCommand("uimenu", CL_GenericMenu_f);
+	Cmd_AddCommand("datapad", CL_DataPad_f);
+	Cmd_AddCommand("endscreendissolve", CL_EndScreenDissolve_f);
+	Cmd_AddCommand("pazaak", CL_Pazaak_f);
+
+	CL_InitRef();
+
+	CL_StartHunkUsers();
+
+	SCR_Init();
+
+	Cbuf_Execute();
+
+	Cvar_Set("cl_running", "1");
+
+	Com_Printf("----- Client Initialization Complete -----\n");
+}
+
+/*
+===============
+CL_Shutdown
+
+===============
+*/
+void CL_Shutdown()
+{
+	static qboolean recursive = qfalse;
+
+	if (!com_cl_running || !com_cl_running->integer)
+	{
+		return;
+	}
+
+	Com_Printf("----- CL_Shutdown -----\n");
+
+	if (recursive)
+	{
+		Com_Printf("WARNING: Recursive shutdown\n");
+		return;
+	}
+	recursive = qtrue;
+
+	CL_ShutdownUI();
+	CL_Disconnect();
+
+	CL_ShutdownVideoRecording(); // finishes a video still recording
+	S_Shutdown();
+	CL_ShutdownRef(qfalse);
+
+	Cmd_RemoveCommand("cmd");
+#if defined(_WIN32) && !defined(JK2_MODE)
+	Cmd_RemoveCommand("startmp");
+#endif
+#else
+void CL_GlobalServers_f(void);
+void CL_LocalServers_f(void);
+void CL_Ping_f(void);
+
+void CL_Init(void)
+{
+	Com_Printf("----- Client Initialization -----\n");
+
+	Con_Init();
+
+	CL_ClearState();
+
+	cls.state = CA_DISCONNECTED; // no longer CA_UNINITIALIZED
+
+	cls.realtime = 0;
+
+	CL_InitInput();
+
+	//
+	// register our variables
+	//
+	cl_noprint = Cvar_Get("cl_noprint", "0", 0);
+	cl_motd = Cvar_Get("cl_motd", "1", CVAR_ARCHIVE_ND,
+		"Display welcome message from master server on the bottom of connection screen");
+	cl_motdServer[0] = Cvar_Get("cl_motdServer1", UPDATE_SERVER_NAME, 0);
+	cl_motdServer[1] = Cvar_Get("cl_motdServer2", JKHUB_UPDATE_SERVER_NAME, 0);
+	for (int index = 2; index < MAX_MASTER_SERVERS; index++)
+		cl_motdServer[index] = Cvar_Get(va("cl_motdServer%d", index + 1), "", CVAR_ARCHIVE_ND);
+
+	cl_timeout = Cvar_Get("cl_timeout", "200", 0);
+
+	cl_timeNudge = Cvar_Get("cl_timeNudge", "0", CVAR_TEMP);
+	cl_shownet = Cvar_Get("cl_shownet", "0", CVAR_TEMP);
+	cl_showSend = Cvar_Get("cl_showSend", "0", CVAR_TEMP);
+	cl_showTimeDelta = Cvar_Get("cl_showTimeDelta", "0", CVAR_TEMP);
+	cl_freezeDemo = Cvar_Get("cl_freezeDemo", "0", CVAR_TEMP);
+	rcon_client_password = Cvar_Get("rconPassword", "", CVAR_TEMP, "Password for remote console access");
+	cl_activeAction = Cvar_Get("activeAction", "", CVAR_TEMP);
+
+	cl_timedemo = Cvar_Get("timedemo", "0", 0);
+	cl_aviFrameRate = Cvar_Get("cl_aviFrameRate", "25", CVAR_ARCHIVE);
+	cl_aviMotionJpeg = Cvar_Get("cl_aviMotionJpeg", "1", CVAR_ARCHIVE);
+	cl_avi2GBLimit = Cvar_Get("cl_avi2GBLimit", "1", CVAR_ARCHIVE);
+	cl_forceavidemo = Cvar_Get("cl_forceavidemo", "0", 0);
+
+	rconAddress = Cvar_Get("rconAddress", "", 0, "Alternate server address to remotely access via rcon protocol");
+
+	cl_yawspeed = Cvar_Get("cl_yawspeed", "140", CVAR_ARCHIVE_ND);
+	cl_pitchspeed = Cvar_Get("cl_pitchspeed", "140", CVAR_ARCHIVE_ND);
+	cl_anglespeedkey = Cvar_Get("cl_anglespeedkey", "1.5", CVAR_ARCHIVE_ND);
+
+	cl_maxpackets = Cvar_Get("cl_maxpackets", "63", CVAR_ARCHIVE);
+	cl_packetdup = Cvar_Get("cl_packetdup", "1", CVAR_ARCHIVE_ND);
+
+	cl_run = Cvar_Get("cl_run", "1", CVAR_ARCHIVE_ND, "Always run");
+	cl_sensitivity = Cvar_Get("sensitivity", "3.1", CVAR_ARCHIVE, "Mouse sensitivity value");
+	cl_mouseAccel = Cvar_Get("cl_mouseAccel", "0", CVAR_ARCHIVE_ND, "Mouse acceleration value");
+	cl_freelook = Cvar_Get("cl_freelook", "1", CVAR_ARCHIVE_ND, "Mouse look");
+
+	// 0: legacy mouse acceleration
+	// 1: new implementation
+	cl_mouseAccelStyle = Cvar_Get("cl_mouseAccelStyle", "0", CVAR_ARCHIVE_ND,
+		"Mouse accelration style (0:legacy, 1:QuakeLive)");
+	// offset for the power function (for style 1, ignored otherwise)
+	// this should be set to the max rate value
+	cl_mouseAccelOffset = Cvar_Get("cl_mouseAccelOffset", "5", CVAR_ARCHIVE_ND,
+		"Mouse acceleration offset for style 1");
+
+	cl_showMouseRate = Cvar_Get("cl_showmouserate", "0", 0);
+	cl_framerate = Cvar_Get("cl_framerate", "0", CVAR_TEMP);
+	cl_allowDownload = Cvar_Get("cl_allowDownload", "0", CVAR_ARCHIVE_ND, "Allow downloading custom paks from server");
+	cl_allowAltEnter = Cvar_Get("cl_allowAltEnter", "1", CVAR_ARCHIVE_ND,
+		"Enables use of ALT+ENTER keyboard combo to toggle fullscreen");
+
+	cl_autolodscale = Cvar_Get("cl_autolodscale", "1", CVAR_ARCHIVE_ND);
+	cl_reconnectArgs = Cvar_Get("cl_reconnectArgs", "", CVAR_ARCHIVE); // arguments of the last connect
+
+	cl_conXOffset = Cvar_Get("cl_conXOffset", "0", 0);
+	cl_inGameVideo = Cvar_Get("r_inGameVideo", "1", CVAR_ARCHIVE_ND);
+
+	cl_serverStatusResendTime = Cvar_Get("cl_serverStatusResendTime", "750", 0);
+
+	cl_com_rend2 = Cvar_Get("com_rend2", "1", CVAR_ARCHIVE);
+
+	// init autoswitch so the ui will have it correctly even
+	// if the cgame hasn't been started
+	Cvar_Get("cg_autoswitch", "1", CVAR_ARCHIVE);
+
+	m_pitchVeh = Cvar_Get("m_pitchVeh", "0.022", CVAR_ARCHIVE_ND);
+	m_pitch = Cvar_Get("m_pitch", "0.022", CVAR_ARCHIVE_ND);
+	m_yaw = Cvar_Get("m_yaw", "0.022", CVAR_ARCHIVE_ND);
+	m_forward = Cvar_Get("m_forward", "0.25", CVAR_ARCHIVE_ND);
+	m_side = Cvar_Get("m_side", "0.25", CVAR_ARCHIVE_ND);
+#ifdef MACOS_X
+	// Input is jittery on OS X w/o this
+	m_filter = Cvar_Get("m_filter", "1", CVAR_ARCHIVE);
+#else
+	m_filter = Cvar_Get("m_filter", "1", CVAR_ARCHIVE_ND);
+#endif
+
+	cl_motdString = Cvar_Get("cl_motdString", "", CVAR_ROM);
+
+	Cvar_Get("cl_maxPing", "800", CVAR_ARCHIVE_ND, "Max. ping for servers when searching the serverlist");
+
+	cl_lanForcePackets = Cvar_Get("cl_lanForcePackets", "1", CVAR_ARCHIVE_ND);
+
+	cl_drawRecording = Cvar_Get("cl_drawRecording", "1", CVAR_ARCHIVE);
+
+	// enable the ja_guid player identifier in userinfo by default in SerenityJediEngine2027
+	cl_enableGuid = Cvar_Get("cl_enableGuid", "1", CVAR_ARCHIVE_ND, "Enable GUID userinfo identifier");
+	cl_guidServerUniq = Cvar_Get("cl_guidServerUniq", "1", CVAR_ARCHIVE_ND, "Use a unique guid value per server");
+
+	// ~ and `, as keys and characters
+	cl_consoleKeys = Cvar_Get("cl_consoleKeys", "~ ` 0x7e 0x60 0xb2", CVAR_ARCHIVE,
+		"Which keys are used to toggle the console");
+	cl_consoleUseScanCode = Cvar_Get("cl_consoleUseScanCode", "1", CVAR_ARCHIVE, "Use native console key detection");
+
+	// userinfo
+	Cvar_Get("name", "Padawan", CVAR_USERINFO | CVAR_ARCHIVE_ND, "Player name");
+	Cvar_Get("rate", "25000", CVAR_USERINFO | CVAR_ARCHIVE, "Data rate");
+	Cvar_Get("snaps", "50", CVAR_USERINFO | CVAR_ARCHIVE, "Client snapshots per second");
+	Cvar_Get("model", "jedi_hm/head_b1|torso_b1|lower_b1", CVAR_USERINFO | CVAR_ARCHIVE, "Player model");
+	Cvar_Get("forcepowers", "7-1-333300000030000333000000000000", CVAR_USERINFO | CVAR_ARCHIVE, "Player forcepowers");
+	Cvar_Get("color1", "3", CVAR_USERINFO | CVAR_ARCHIVE, "Player saber1 color");
+	Cvar_Get("color2", "4", CVAR_USERINFO | CVAR_ARCHIVE, "Player saber2 color");
+	Cvar_Get("handicap", "100", CVAR_USERINFO | CVAR_ARCHIVE, "Player handicap");
+	Cvar_Get("sex", "male", CVAR_USERINFO | CVAR_ARCHIVE, "Player sex");
+	Cvar_Get("password", "", CVAR_USERINFO, "Password to join server");
+	Cvar_Get("cg_predictItems", "1", CVAR_USERINFO | CVAR_ARCHIVE);
+
+	//default sabers
+	Cvar_Get("saber1", "Academy_saber_1", CVAR_USERINFO | CVAR_ARCHIVE, "Player default right hand saber");
+	Cvar_Get("saber2", "none", CVAR_USERINFO | CVAR_ARCHIVE, "Player left hand saber");
+
+	//skin color
+	Cvar_Get("char_color_red", "0", CVAR_USERINFO | CVAR_ARCHIVE, "Player tint (Red)");
+	Cvar_Get("char_color_green", "255", CVAR_USERINFO | CVAR_ARCHIVE, "Player tint (Green)");
+	Cvar_Get("char_color_blue", "0", CVAR_USERINFO | CVAR_ARCHIVE, "Player tint (Blue)");
+
+	// cgame might not be initialized before menu is used
+	Cvar_Get("cg_viewsize", "100", CVAR_ARCHIVE_ND);
+
+	//
+	// register our commands
+	//
+	Cmd_AddCommand("cmd", CL_ForwardToServer_f, "Forward command to server");
+#if defined(_WIN32) && !defined(DEDICATED)
+	Cmd_AddCommand("startsp", CL_StartSP_f, "Start SerenityJediEngine2027 single player and quit multiplayer");
+#endif
+	Cmd_AddCommand("globalservers", CL_GlobalServers_f, "Query the masterserver for serverlist");
+	Cmd_AddCommand("addFavorite", CL_AddFavorite_f, "Add server to favorites");
+	Cmd_AddCommand("recorddemo", CL_Record_f, "Record a demo");
+	Cmd_AddCommand("demo", CL_PlayDemo_f, "Playback a demo");
+	Cmd_SetCommandCompletionFunc("demo", CL_CompleteDemoName);
+	Cmd_AddCommand("stoprecord", CL_StopRecord_f, "Stop recording a demo");
+	Cmd_AddCommand("configstrings", CL_Configstrings_f, "Prints the configstrings list");
+	Cmd_AddCommand("clientinfo", CL_Clientinfo_f, "Prints the userinfo variables");
+	Cmd_AddCommand("snd_restart", CL_Snd_Restart_f, "Restart sound");
+	Cmd_AddCommand("vid_restart", CL_Vid_Restart_f, "Restart the renderer - or change the resolution");
+	Cmd_AddCommand("bugreport", Sys_BugReport_f, "Save a bug report folder: bugreport <what went wrong>");
+	{
+		// F12 makes a bug report when nothing else is bound to it
+		const char* f12 = Key_GetBinding(A_F12);
+		if (!f12 || !*f12)
+		{
+			Key_SetBinding(A_F12, "bugreport");
+		}
+	}
+	Cmd_AddCommand("disconnect", CL_Disconnect_f, "Disconnect from current server");
+	Cmd_AddCommand("cinematic", CL_PlayCinematic_f, "Play a cinematic video");
+	Cmd_AddCommand("connect", CL_Connect_f, "Connect to a server");
+	Cmd_AddCommand("reconnect", CL_Reconnect_f, "Reconnect to current server");
+	Cmd_AddCommand("localservers", CL_LocalServers_f, "Query LAN for local servers");
+	Cmd_AddCommand("rcon", CL_Rcon_f, "Execute commands remotely to a server");
+	Cmd_SetCommandCompletionFunc("rcon", CL_CompleteRcon);
+	Cmd_AddCommand("ping", CL_Ping_f, "Ping a server for info response");
+	Cmd_AddCommand("serverstatus", CL_ServerStatus_f, "Retrieve current or specified server's status");
+	Cmd_AddCommand("showip", CL_ShowIP_f, "Shows local IP");
+	Cmd_AddCommand("fs_openedList", CL_OpenedPK3List_f, "Lists open pak files");
+	Cmd_AddCommand("fs_referencedList", CL_ReferencedPK3List_f, "Lists referenced pak files");
+	Cmd_AddCommand("model", CL_SetModel_f, "Set the player model");
+	Cmd_AddCommand("forcepowers", CL_SetForcePowers_f);
+	Cmd_AddCommand("video", CL_Video_f, "Record demo to avi");
+	Cmd_AddCommand("stopvideo", CL_StopVideo_f, "Stop avi recording");
+
+	CL_InitRef();
+
+	SCR_Init();
+
+	// (DH 2026-12-07) voice chat cvars + commands
+	CL_VoipInit();
+
+	Cbuf_Execute();
+
+	Cvar_Set("cl_running", "1");
+
+	G2VertSpaceClient = new CMiniHeap(G2_VERT_SPACE_CLIENT_SIZE * 1024);
+
+	CL_GenerateQKey();
+	CL_UpdateGUID(nullptr, 0);
+
+	//	Com_Printf( "----- Client Initialization Complete -----\n" );
+}
+
+/*
+===============
+CL_Shutdown
+
+===============
+*/
+void CL_Shutdown(void)
+{
+	static qboolean recursive = qfalse;
+
+	//Com_Printf( "----- CL_Shutdown -----\n" );
+
+	if (recursive)
+	{
+		printf("recursive CL_Shutdown shutdown\n");
+		return;
+	}
+	recursive = qtrue;
+
+	if (G2VertSpaceClient)
+	{
+		delete G2VertSpaceClient;
+		G2VertSpaceClient = nullptr;
+	}
+
+	CL_Disconnect(qtrue);
+
+	// (DH 2026-12-07) voice chat: close the microphone, free the codecs
+	CL_VoipShutdown();
+
+	// RJ: added the shutdown all to close down the cgame (to free up some memory, such as in the fx system)
+	CL_ShutdownAll(qtrue);
+
+	S_Shutdown();
+	//CL_ShutdownUI();
+
+	Cmd_RemoveCommand("cmd");
+#if defined(_WIN32) && !defined(DEDICATED)
+	Cmd_RemoveCommand("startsp");
+#endif
+#endif
+	Cmd_RemoveCommand("configstrings");
+	Cmd_RemoveCommand("clientinfo");
+	Cmd_RemoveCommand("snd_restart");
+	Cmd_RemoveCommand("vid_restart");
+	Cmd_RemoveCommand("disconnect");
+#ifdef SP_GAME
+	Cmd_RemoveCommand("cinematic");
+	Cmd_RemoveCommand("ingamecinematic");
+	Cmd_RemoveCommand("uimenu");
+	Cmd_RemoveCommand("datapad");
+	Cmd_RemoveCommand("endscreendissolve");
+	Cmd_RemoveCommand("pazaak");
+#else
+	Cmd_RemoveCommand("record");
+	Cmd_RemoveCommand("demo");
+	Cmd_RemoveCommand("cinematic");
+	Cmd_RemoveCommand("stoprecord");
+	Cmd_RemoveCommand("connect");
+	Cmd_RemoveCommand("reconnect");
+	Cmd_RemoveCommand("localservers");
+	Cmd_RemoveCommand("globalservers");
+	Cmd_RemoveCommand("addFavorite");
+	Cmd_RemoveCommand("rcon");
+	Cmd_RemoveCommand("ping");
+	Cmd_RemoveCommand("serverstatus");
+	Cmd_RemoveCommand("showip");
+	Cmd_RemoveCommand("fs_openedList");
+	Cmd_RemoveCommand("fs_referencedList");
+	Cmd_RemoveCommand("model");
+	Cmd_RemoveCommand("forcepowers");
+	Cmd_RemoveCommand("video");
+	Cmd_RemoveCommand("stopvideo");
+
+	CL_ShutdownInput();
+	Con_Shutdown();
+#endif
+
+	Cvar_Set("cl_running", "0");
+
+	recursive = qfalse;
+
+#ifdef SP_GAME
+	memset(&cls, 0, sizeof cls);
+
+	Com_Printf("-----------------------\n");
+}
+#else
+	Com_Memset(&cls, 0, sizeof cls);
+	Key_SetCatcher(0);
+
+	//Com_Printf( "-----------------------\n" );
+}
+
+qboolean CL_ConnectedToRemoteServer(void)
+{
+	return static_cast<qboolean>(com_sv_running && !com_sv_running->integer && cls.state >= CA_CONNECTED && !clc.
+		demoplaying);
+}
+
+static void CL_SetServerInfo(serverInfo_t* server, const char* info, const int ping)
+{
+	if (server)
+	{
+		if (info)
+		{
+			server->clients = atoi(Info_ValueForKey(info, "clients"));
+			Q_strncpyz(server->hostName, Info_ValueForKey(info, "hostname"), MAX_NAME_LENGTH);
+			Q_strncpyz(server->mapName, Info_ValueForKey(info, "mapname"), MAX_NAME_LENGTH);
+			server->maxClients = atoi(Info_ValueForKey(info, "sv_maxclients"));
+			Q_strncpyz(server->game, Info_ValueForKey(info, "game"), MAX_NAME_LENGTH);
+			server->gameType = atoi(Info_ValueForKey(info, "gametype"));
+			server->netType = atoi(Info_ValueForKey(info, "nettype"));
+			server->minPing = atoi(Info_ValueForKey(info, "minping"));
+			server->maxPing = atoi(Info_ValueForKey(info, "maxping"));
+			//			server->allowAnonymous = atoi(Info_ValueForKey(info, "sv_allowAnonymous"));
+			server->needPassword = static_cast<qboolean>(atoi(Info_ValueForKey(info, "needpass")));
+			server->trueJedi = atoi(Info_ValueForKey(info, "truejedi"));
+			server->weaponDisable = atoi(Info_ValueForKey(info, "wdisable"));
+			server->forceDisable = atoi(Info_ValueForKey(info, "fdisable"));
+			server->humans = atoi(Info_ValueForKey(info, "g_humanplayers"));
+			server->bots = atoi(Info_ValueForKey(info, "bots"));
+			//			server->pure = (qboolean)atoi(Info_ValueForKey(info, "pure" ));
+		}
+		server->ping = ping;
+	}
+}
+
+static void CL_SetServerInfoByAddress(const netadr_t from, const char* info, const int ping)
+{
+	int i = 0;
+
+	for (i = 0; i < MAX_OTHER_SERVERS; i++)
+	{
+		if (NET_CompareAdr(from, cls.localServers[i].adr))
+		{
+			CL_SetServerInfo(&cls.localServers[i], info, ping);
+		}
+	}
+
+	for (i = 0; i < MAX_GLOBAL_SERVERS; i++)
+	{
+		if (NET_CompareAdr(from, cls.globalServers[i].adr))
+		{
+			CL_SetServerInfo(&cls.globalServers[i], info, ping);
+		}
+	}
+
+	for (i = 0; i < MAX_OTHER_SERVERS; i++)
+	{
+		if (NET_CompareAdr(from, cls.favoriteServers[i].adr))
+		{
+			CL_SetServerInfo(&cls.favoriteServers[i], info, ping);
+		}
+	}
+}
+
+/*
+===================
+CL_ServerInfoPacket
+===================
+*/
+void CL_ServerInfoPacket(netadr_t from, msg_t* msg)
+{
+	int i = 0, type = 0;
+	char info[MAX_INFO_STRING];
+
+	char* infoString = MSG_ReadString(msg);
+
+	// if this isn't the correct protocol version, ignore it
+	const int prot = atoi(Info_ValueForKey(infoString, "protocol"));
+	if (prot != PROTOCOL_VERSION)
+	{
+		Com_DPrintf("Different protocol info packet: %s\n", infoString);
+		return;
+	}
+
+	// iterate servers waiting for ping response
+	for (i = 0; i < MAX_PINGREQUESTS; i++)
+	{
+		if (cl_pinglist[i].adr.port && !cl_pinglist[i].time && NET_CompareAdr(from, cl_pinglist[i].adr))
+		{
+			// calc ping time
+			cl_pinglist[i].time = Sys_Milliseconds() - cl_pinglist[i].start;
+			if (com_developer->integer)
+			{
+				Com_Printf("ping time %dms from %s\n", cl_pinglist[i].time, NET_AdrToString(from));
+			}
+
+			// save of info
+			Q_strncpyz(cl_pinglist[i].info, infoString, sizeof cl_pinglist[i].info);
+
+			// tack on the net type
+			// NOTE: make sure these types are in sync with the netnames strings in the UI
+			switch (from.type)
+			{
+			case NA_BROADCAST:
+			case NA_IP:
+				type = 1;
+				break;
+
+			default:
+				type = 0;
+				break;
+			}
+			Info_SetValueForKey(cl_pinglist[i].info, "nettype", va("%d", type));
+			CL_SetServerInfoByAddress(from, infoString, cl_pinglist[i].time);
+
+			return;
+		}
+	}
+
+	// if not just sent a local broadcast or pinging local servers
+	if (cls.pingUpdateSource != AS_LOCAL)
+	{
+		return;
+	}
+
+	for (i = 0; i < MAX_OTHER_SERVERS; i++)
+	{
+		// empty slot
+		if (cls.localServers[i].adr.port == 0)
+		{
+			break;
+		}
+
+		// avoid duplicate
+		if (NET_CompareAdr(from, cls.localServers[i].adr))
+		{
+			return;
+		}
+	}
+
+	if (i == MAX_OTHER_SERVERS)
+	{
+		Com_DPrintf("MAX_OTHER_SERVERS hit, dropping infoResponse\n");
+		return;
+	}
+
+	// add this to the list
+	cls.numlocalservers = i + 1;
+	CL_InitServerInfo(&cls.localServers[i], &from);
+
+	Q_strncpyz(info, MSG_ReadString(msg), MAX_INFO_STRING);
+	if (strlen(info))
+	{
+		if (info[strlen(info) - 1] != '\n')
+		{
+			Q_strcat(info, sizeof info, "\n");
+		}
+		Com_Printf("%s: %s", NET_AdrToString(from), info);
+	}
+}
+
+/*
+===================
+CL_GetServerStatus
+===================
+*/
+static serverStatus_t* CL_GetServerStatus(const netadr_t from)
+{
+	int i = 0;
+
+	for (i = 0; i < MAX_SERVERSTATUSREQUESTS; i++)
+	{
+		if (NET_CompareAdr(from, cl_serverStatusList[i].address))
+		{
+			return &cl_serverStatusList[i];
+		}
+	}
+	for (i = 0; i < MAX_SERVERSTATUSREQUESTS; i++)
+	{
+		if (cl_serverStatusList[i].retrieved)
+		{
+			return &cl_serverStatusList[i];
+		}
+	}
+	int oldest = -1;
+	int oldestTime = 0;
+	for (i = 0; i < MAX_SERVERSTATUSREQUESTS; i++)
+	{
+		if (oldest == -1 || cl_serverStatusList[i].startTime < oldestTime)
+		{
+			oldest = i;
+			oldestTime = cl_serverStatusList[i].startTime;
+		}
+	}
+	if (oldest != -1)
+	{
+		return &cl_serverStatusList[oldest];
+	}
+	serverStatusCount++;
+	return &cl_serverStatusList[serverStatusCount & MAX_SERVERSTATUSREQUESTS - 1];
+}
+
+/*
+===================
+CL_ServerStatus
+===================
+*/
+int CL_ServerStatus(const char* serverAddress, char* serverStatusString, const int maxLen)
+{
+	netadr_t to;
+
+	// if no server address then reset all server status requests
+	if (!serverAddress)
+	{
+		for (auto& i : cl_serverStatusList)
+		{
+			i.address.port = 0;
+			i.retrieved = qtrue;
+		}
+		return qfalse;
+	}
+	// get the address
+	if (!NET_StringToAdr(serverAddress, &to))
+	{
+		return qfalse;
+	}
+	serverStatus_t* serverStatus = CL_GetServerStatus(to);
+	// if no server status string then reset the server status request for this address
+	if (!serverStatusString)
+	{
+		serverStatus->retrieved = qtrue;
+		return qfalse;
+	}
+
+	// if this server status request has the same address
+	if (NET_CompareAdr(to, serverStatus->address))
+	{
+		// if we received a response for this server status request
+		if (!serverStatus->pending)
+		{
+			Q_strncpyz(serverStatusString, serverStatus->string, maxLen);
+			serverStatus->retrieved = qtrue;
+			serverStatus->startTime = 0;
+			return qtrue;
+		}
+		// resend the request regularly
+		if (serverStatus->startTime < Com_Milliseconds() - cl_serverStatusResendTime->integer)
+		{
+			serverStatus->print = qfalse;
+			serverStatus->pending = qtrue;
+			serverStatus->retrieved = qfalse;
+			serverStatus->time = 0;
+			serverStatus->startTime = Com_Milliseconds();
+			NET_OutOfBandPrint(NS_CLIENT, to, "getstatus");
+			return qfalse;
+		}
+	}
+	// if retrieved
+	else if (serverStatus->retrieved)
+	{
+		serverStatus->address = to;
+		serverStatus->print = qfalse;
+		serverStatus->pending = qtrue;
+		serverStatus->retrieved = qfalse;
+		serverStatus->startTime = Com_Milliseconds();
+		serverStatus->time = 0;
+		NET_OutOfBandPrint(NS_CLIENT, to, "getstatus");
+		return qfalse;
+	}
+	return qfalse;
+}
+
+/*
+===================
+CL_ServerStatusResponse
+===================
+*/
+void CL_ServerStatusResponse(const netadr_t from, msg_t* msg)
+{
+	int i = 0, score = 0, ping = 0;
+
+	serverStatus_t* serverStatus = nullptr;
+	for (i = 0; i < MAX_SERVERSTATUSREQUESTS; i++)
+	{
+		if (NET_CompareAdr(from, cl_serverStatusList[i].address))
+		{
+			serverStatus = &cl_serverStatusList[i];
+			break;
+		}
+	}
+	// if we didn't request this server status
+	if (!serverStatus)
+	{
+		return;
+	}
+
+	char* s = MSG_ReadStringLine(msg);
+
+	int len = 0;
+	Com_sprintf(&serverStatus->string[len], sizeof serverStatus->string - len, "%s", s);
+
+	if (serverStatus->print)
+	{
+		char info[MAX_INFO_STRING]{};
+		Com_Printf("Server (%s)\n",
+			NET_AdrToString(serverStatus->address));
+		Com_Printf("Server settings:\n");
+		// print cvars
+		while (*s)
+		{
+			for (i = 0; i < 2 && *s; i++)
+			{
+				if (*s == '\\')
+					s++;
+				int l = 0;
+				while (*s)
+				{
+					info[l++] = *s;
+					if (l >= MAX_INFO_STRING - 1)
+						break;
+					s++;
+					if (*s == '\\')
+					{
+						break;
+					}
+				}
+				info[l] = '\0';
+				if (i)
+				{
+					Com_Printf("%s\n", info);
+				}
+				else
+				{
+					Com_Printf("%-24s", info);
+				}
+			}
+		}
+	}
+
+	len = strlen(serverStatus->string);
+	Com_sprintf(&serverStatus->string[len], sizeof serverStatus->string - len, "\\");
+
+	if (serverStatus->print)
+	{
+		Com_Printf("\nPlayers:\n");
+		Com_Printf("num: score: ping: name:\n");
+	}
+	for (i = 0, s = MSG_ReadStringLine(msg); *s; s = MSG_ReadStringLine(msg), i++)
+	{
+		len = strlen(serverStatus->string);
+		Com_sprintf(&serverStatus->string[len], sizeof serverStatus->string - len, "\\%s", s);
+
+		if (serverStatus->print)
+		{
+			score = ping = 0;
+			// Check the return value of sscanf to fix C6031
+			if (sscanf(s, "%d %d", &score, &ping) != 2) {
+				// Handle error: parsing failed
+				score = 0;
+				ping = 0;
+			}
+			s = strchr(s, ' ');
+			if (s)
+				s = strchr(s + 1, ' ');
+			if (s)
+				s++;
+			else
+				s = "unknown";
+			Com_Printf("%-2d   %-3d    %-3d   %s\n", i, score, ping, s);
+		}
+	}
+	len = strlen(serverStatus->string);
+	Com_sprintf(&serverStatus->string[len], sizeof serverStatus->string - len, "\\");
+
+	serverStatus->time = Com_Milliseconds();
+	serverStatus->address = from;
+	serverStatus->pending = qfalse;
+	if (serverStatus->print)
+	{
+		serverStatus->retrieved = qtrue;
+	}
+}
+
+/*
+==================
+CL_LocalServers_f
+==================
+*/
+void CL_LocalServers_f(void)
+{
+	int i = 0;
+	netadr_t to;
+
+	Com_Printf("Scanning for servers on the local network...\n");
+
+	// reset the list, waiting for response
+	cls.numlocalservers = 0;
+	cls.pingUpdateSource = AS_LOCAL;
+
+	for (i = 0; i < MAX_OTHER_SERVERS; i++)
+	{
+		const qboolean b = cls.localServers[i].visible;
+		Com_Memset(&cls.localServers[i], 0, sizeof cls.localServers[i]);
+		cls.localServers[i].visible = b;
+	}
+	Com_Memset(&to, 0, sizeof(netadr_t));
+
+	// The 'xxx' in the message is a challenge that will be echoed back
+	// by the server.  We don't care about that here, but master servers
+	// can use that to prevent spoofed server responses from invalid ip
+
+	// send each message twice in case one is dropped
+	for (i = 0; i < 2; i++)
+	{
+		// send a broadcast packet on each server port
+		// we support multiple server ports so a single machine
+		// can nicely run multiple servers
+		for (int j = 0; j < NUM_SERVER_PORTS; j++)
+		{
+			const auto message = "\377\377\377\377getinfo xxx";
+			to.port = BigShort((short)(PORT_SERVER + j));
+
+			to.type = NA_BROADCAST;
+			NET_SendPacket(NS_CLIENT, strlen(message), message, to);
+		}
+	}
+}
+
+/*
+==================
+CL_GlobalServers_f
+==================
+*/
+void CL_GlobalServers_f(void)
+{
+	netadr_t to;
+	int count = 0, i = 0, masterNum = 0;
+	char command[1024], * masteraddress = nullptr;
+
+	if ((count = Cmd_Argc()) < 3 || (masterNum = atoi(Cmd_Argv(1))) < 0 || masterNum > MAX_MASTER_SERVERS)
+	{
+		Com_Printf("usage: globalservers <master# 0-%d> <protocol> [keywords]\n", MAX_MASTER_SERVERS);
+		return;
+	}
+
+	// request from all master servers
+	if (masterNum == 0)
+	{
+		int numAddress = 0;
+
+		for (i = 1; i <= MAX_MASTER_SERVERS; i++)
+		{
+			Com_sprintf(command, sizeof command, "sv_master%d", i);
+			masteraddress = Cvar_VariableString(command);
+
+			if (!*masteraddress)
+				continue;
+
+			numAddress++;
+
+			Com_sprintf(command, sizeof command, "globalservers %d %s %s\n", i, Cmd_Argv(2), Cmd_ArgsFrom(3));
+			Cbuf_AddText(command);
+		}
+
+		if (!numAddress)
+		{
+			Com_Printf("CL_GlobalServers_f: Error: No master server addresses.\n");
+		}
+		return;
+	}
+
+	Com_sprintf(command, sizeof command, "sv_master%d", masterNum);
+	masteraddress = Cvar_VariableString(command);
+
+	if (!*masteraddress)
+	{
+		Com_Printf("CL_GlobalServers_f: Error: No master server address given for %s.\n", command);
+		return;
+	}
+
+	// reset the list, waiting for response
+	// -1 is used to distinguish a "no response"
+
+	i = NET_StringToAdr(masteraddress, &to);
+
+	if (!i)
+	{
+		Com_Printf("CL_GlobalServers_f: Error: could not resolve address of master %s\n", masteraddress);
+		return;
+	}
+	to.type = NA_IP;
+	to.port = BigShort(PORT_MASTER);
+
+	Com_Printf("Requesting servers from the master %s (%s)...\n", masteraddress, NET_AdrToString(to));
+
+	cls.numglobalservers = -1;
+	cls.pingUpdateSource = AS_GLOBAL;
+
+	Com_sprintf(command, sizeof command, "getservers %s", Cmd_Argv(2));
+
+	// tack on keywords
+	for (i = 3; i < count; i++)
+	{
+		Q_strcat(command, sizeof command, " ");
+		Q_strcat(command, sizeof command, Cmd_Argv(i));
+	}
+
+	NET_OutOfBandPrint(NS_SERVER, to, "%s", command);
+}
+
+/*
+==================
+CL_GetPing
+==================
+*/
+void CL_GetPing(const int n, char* buf, const int buflen, int* pingtime)
+{
+	if (n < 0 || n >= MAX_PINGREQUESTS || !cl_pinglist[n].adr.port)
+	{
+		// empty or invalid slot
+		buf[0] = '\0';
+		*pingtime = 0;
+		return;
+	}
+
+	const char* str = NET_AdrToString(cl_pinglist[n].adr);
+	Q_strncpyz(buf, str, buflen);
+
+	int time = cl_pinglist[n].time;
+	if (!time)
+	{
+		// check for timeout
+		time = Sys_Milliseconds() - cl_pinglist[n].start;
+		int maxPing = Cvar_VariableIntegerValue("cl_maxPing");
+		if (maxPing < 100)
+		{
+			maxPing = 100;
+		}
+		if (time < maxPing)
+		{
+			// not timed out yet
+			time = 0;
+		}
+	}
+
+	CL_SetServerInfoByAddress(cl_pinglist[n].adr, cl_pinglist[n].info, cl_pinglist[n].time);
+
+	*pingtime = time;
+}
+
+/*
+==================
+CL_GetPingInfo
+==================
+*/
+void CL_GetPingInfo(const int n, char* buf, const int buflen)
+{
+	if (n < 0 || n >= MAX_PINGREQUESTS || !cl_pinglist[n].adr.port)
+	{
+		// empty or invalid slot
+		if (buflen)
+			buf[0] = '\0';
+		return;
+	}
+
+	Q_strncpyz(buf, cl_pinglist[n].info, buflen);
+}
+
+/*
+==================
+CL_ClearPing
+==================
+*/
+void CL_ClearPing(const int n)
+{
+	if (n < 0 || n >= MAX_PINGREQUESTS)
+		return;
+
+	cl_pinglist[n].adr.port = 0;
+}
+
+/*
+==================
+CL_GetPingQueueCount
+==================
+*/
+int CL_GetPingQueueCount(void)
+{
+	int count = 0;
+	ping_t* pingptr = cl_pinglist;
+
+	for (int i = 0; i < MAX_PINGREQUESTS; i++, pingptr++)
+	{
+		if (pingptr->adr.port)
+		{
+			count++;
+		}
+	}
+
+	return count;
+}
+
+/*
+==================
+CL_GetFreePing
+==================
+*/
+static ping_t* CL_GetFreePing(void)
+{
+	int i = 0;
+
+	ping_t* pingptr = cl_pinglist;
+	for (i = 0; i < MAX_PINGREQUESTS; i++, pingptr++)
+	{
+		// find free ping slot
+		if (pingptr->adr.port)
+		{
+			if (!pingptr->time)
+			{
+				if (Sys_Milliseconds() - pingptr->start < 500)
+				{
+					// still waiting for response
+					continue;
+				}
+			}
+			else if (pingptr->time < 500)
+			{
+				// results have not been queried
+				continue;
+			}
+		}
+
+		// clear it
+		pingptr->adr.port = 0;
+		return pingptr;
+	}
+
+	// use oldest entry
+	pingptr = cl_pinglist;
+	ping_t* best = cl_pinglist;
+	int oldest = INT_MIN;
+	for (i = 0; i < MAX_PINGREQUESTS; i++, pingptr++)
+	{
+		// scan for oldest
+		const int time = Sys_Milliseconds() - pingptr->start;
+		if (time > oldest)
+		{
+			oldest = time;
+			best = pingptr;
+		}
+	}
+
+	return best;
+}
+
+/*
+==================
+CL_Ping_f
+==================
+*/
+void CL_Ping_f(void)
+{
+	netadr_t to;
+
+	if (Cmd_Argc() != 2)
+	{
+		Com_Printf("usage: ping [server]\n");
+		return;
+	}
+
+	Com_Memset(&to, 0, sizeof(netadr_t));
+
+	const char* server = Cmd_Argv(1);
+
+	if (!NET_StringToAdr(server, &to))
+	{
+		return;
+	}
+
+	ping_t* pingptr = CL_GetFreePing();
+
+	memcpy(&pingptr->adr, &to, sizeof(netadr_t));
+	pingptr->start = Sys_Milliseconds();
+	pingptr->time = 0;
+
+	CL_SetServerInfoByAddress(pingptr->adr, nullptr, 0);
+
+	NET_OutOfBandPrint(NS_CLIENT, to, "getinfo xxx");
+}
+
+/*
+==================
+CL_UpdateVisiblePings_f
+==================
+*/
+qboolean CL_UpdateVisiblePings_f(const int source)
+{
+	int i = 0;
+	int pingTime = 0;
+	qboolean status = qfalse;
+
+	if (source < 0 || source > AS_FAVORITES)
+	{
+		return qfalse;
+	}
+
+	cls.pingUpdateSource = source;
+
+	int slots = CL_GetPingQueueCount();
+	if (slots < MAX_PINGREQUESTS)
+	{
+		int max = 0;
+		serverInfo_t* server = nullptr;
+
+		switch (source)
+		{
+		case AS_LOCAL:
+			server = &cls.localServers[0];
+			max = cls.numlocalservers;
+			break;
+		case AS_GLOBAL:
+			server = &cls.globalServers[0];
+			max = cls.numglobalservers;
+			break;
+		case AS_FAVORITES:
+			server = &cls.favoriteServers[0];
+			max = cls.numfavoriteservers;
+			break;
+		default:
+			return qfalse;
+		}
+		for (i = 0; i < max; i++)
+		{
+			if (server[i].visible)
+			{
+				if (server[i].ping == -1)
+				{
+					int j = 0;
+
+					if (slots >= MAX_PINGREQUESTS)
+					{
+						break;
+					}
+					for (j = 0; j < MAX_PINGREQUESTS; j++)
+					{
+						if (!cl_pinglist[j].adr.port)
+						{
+							continue;
+						}
+						if (NET_CompareAdr(cl_pinglist[j].adr, server[i].adr))
+						{
+							// already on the list
+							break;
+						}
+					}
+					if (j >= MAX_PINGREQUESTS)
+					{
+						status = qtrue;
+						for (j = 0; j < MAX_PINGREQUESTS; j++)
+						{
+							if (!cl_pinglist[j].adr.port)
+							{
+								break;
+							}
+						}
+						memcpy(&cl_pinglist[j].adr, &server[i].adr, sizeof(netadr_t));
+						cl_pinglist[j].start = Sys_Milliseconds();
+						cl_pinglist[j].time = 0;
+						NET_OutOfBandPrint(NS_CLIENT, cl_pinglist[j].adr, "getinfo xxx");
+						slots++;
+					}
+				}
+				// if the server has a ping higher than cl_maxPing or
+				// the ping packet got lost
+				else if (server[i].ping == 0)
+				{
+					// if we are updating global servers
+					if (source == AS_GLOBAL)
+					{
+						//
+						if (cls.numGlobalServerAddresses > 0)
+						{
+							// overwrite this server with one from the additional global servers
+							cls.numGlobalServerAddresses--;
+							CL_InitServerInfo(&server[i], &cls.globalServerAddresses[cls.numGlobalServerAddresses]);
+							// NOTE: the server[i].visible flag stays untouched
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if (slots)
+	{
+		status = qtrue;
+	}
+	for (i = 0; i < MAX_PINGREQUESTS; i++)
+	{
+		char buff[MAX_STRING_CHARS];
+		if (!cl_pinglist[i].adr.port)
+		{
+			continue;
+		}
+		CL_GetPing(i, buff, MAX_STRING_CHARS, &pingTime);
+		if (pingTime != 0)
+		{
+			CL_ClearPing(i);
+			status = qtrue;
+		}
+	}
+
+	return status;
+}
+
+/*
+==================
+CL_ServerStatus_f
+==================
+*/
+void CL_ServerStatus_f(void)
+{
+	netadr_t to, * toptr = nullptr;
+
+	if (Cmd_Argc() != 2)
+	{
+		if (cls.state != CA_ACTIVE || clc.demoplaying)
+		{
+			Com_Printf("Not connected to a server.\n");
+			Com_Printf("Usage: serverstatus [server]\n");
+			return;
+		}
+
+		toptr = &clc.serverAddress;
+	}
+
+	if (!toptr)
+	{
+		Com_Memset(&to, 0, sizeof(netadr_t));
+
+		const char* server = Cmd_Argv(1);
+
+		toptr = &to;
+		if (!NET_StringToAdr(server, toptr))
+			return;
+	}
+
+	NET_OutOfBandPrint(NS_CLIENT, *toptr, "getstatus");
+
+	serverStatus_t* serverStatus = CL_GetServerStatus(*toptr);
+	serverStatus->address = *toptr;
+	serverStatus->print = qtrue;
+	serverStatus->pending = qtrue;
+}
+
+/*
+==================
+CL_ShowIP_f
+==================
+*/
+void CL_ShowIP_f(void)
+{
+	Sys_ShowIP();
+}
+#endif

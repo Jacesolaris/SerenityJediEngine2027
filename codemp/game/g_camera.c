@@ -505,6 +505,7 @@ typedef struct
 {
 	vec3_t origin;
 	vec3_t viewangles;
+	int viewheight;
 	qboolean inuse;
 } playerPos_t;
 
@@ -540,6 +541,12 @@ void UpdatePlayerCameraPos(void)
 		//move the player origin/angles to the camera's
 		VectorCopy(camerapos, player->client->ps.origin);
 		VectorCopy(cameraang, player->client->ps.viewangles);
+
+		// The snapshot is built from ps.origin + ps.viewheight (sv_snapshot.cpp). SP builds it from the camera itself. With
+		// the player's eye height on top the viewpoint of a camera close under a ceiling was in or above the ceiling, and
+		// the actor right in front of the camera was not sent: not seen, not heard (md_mof2_sith, the tunnel of the last
+		// scene). His pmove sets the eye height anew with every command. (2026-12-22)
+		player->client->ps.viewheight = 0;
 	}
 }
 
@@ -606,6 +613,7 @@ void EnablePlayerCameraPos(gentity_t* player)
 	//save our current position to the array
 	VectorCopy(player->client->ps.origin, playerCamPos[player->s.number].origin);
 	VectorCopy(player->client->ps.viewangles, playerCamPos[player->s.number].viewangles);
+	playerCamPos[player->s.number].viewheight = player->client->ps.viewheight;
 	playerCamPos[player->s.number].inuse = qtrue;
 }
 
@@ -639,6 +647,7 @@ void DisablePlayerCameraPos(void)
 		player->client->noclip = qfalse;
 		player->s.eFlags &= ~EF_NODRAW;
 		player->client->ps.eFlags &= ~EF_NODRAW;
+		player->client->ps.viewheight = playerCamPos[i].viewheight; // (UpdatePlayerCameraPos)
 
 		//check our respawn point
 		if (!SPSpawnpointCheck(playerCamPos[i].origin))

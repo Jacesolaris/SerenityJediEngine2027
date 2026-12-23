@@ -3343,6 +3343,7 @@ void RB_UpdateConstants(const trRefdef_t* refdef)
 	RB_UpdateLightsConstants(frame, refdef);
 	RB_UpdateFogsConstants(frame);
 	RB_UpdateGhoul2Constants(frame, refdef);
+	R_HolsteredGuns(const_cast<trRefdef_t*>(refdef));	// 2026-12-22 the bones of all are posed now, the models not yet placed
 	RB_UpdateEntityConstants(frame, refdef);
 
 	RB_EndConstantsUpdate(frame);

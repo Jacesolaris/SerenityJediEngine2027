@@ -42,9 +42,11 @@ extern void G_GetBoltPosition(gentity_t* self, int boltIndex, vec3_t pos, int mo
 extern qboolean NAV_DirSafe(const gentity_t* self, vec3_t dir, float dist);
 extern void G_Knockdown(gentity_t* self, gentity_t* attacker, const vec3_t push_dir, float strength, const qboolean breakSaberLock);
 extern float NPC_EntRangeFromBolt(const gentity_t* targ_ent, int boltIndex);
-#ifdef SP_GAME // MP declares its own (entity numbers)
+
+#ifdef SP_GAME
 extern int NPC_GetEntsNearBolt(gentity_t** radius_ents, float radius, int boltIndex, vec3_t bolt_org);
 #endif
+
 extern qboolean PM_InKnockDown(const playerState_t* ps);
 
 static void Howler_Attack(float enemy_dist, qboolean howl);
@@ -370,9 +372,11 @@ static void Howler_Howl(void)
 							if (tent != NULL)
 							{
 								tent->owner = ent;
+
 #ifndef SP_GAME
 								tent->s.owner = ent->s.number; // MP's cgame reads s.owner (tent->owner is not sent)
 #endif
+
 							}
 						}
 						else
@@ -385,9 +389,11 @@ static void Howler_Howl(void)
 							if (tent != NULL)
 							{
 								tent->owner = ent;
+
 #ifndef SP_GAME
 								tent->s.owner = ent->s.number; // MP's cgame reads s.owner (tent->owner is not sent)
 #endif
+
 							}
 						}
 					}
@@ -446,13 +452,13 @@ static void Howler_Howl(void)
 	// ----------------------------------------------------------------------
 	// Camera shake for player if close to howl origin
 	// ----------------------------------------------------------------------
+
 #ifdef SP_GAME
 	const float player_dist = NPC_EntRangeFromBolt(player, SHR_BoltField(NPCS.NPC, genericBolt1));
 	if (player_dist < 256.0f)
 	{
 		const float shakeScale = (1.0f * player_dist) / 64.0f;
 		CGCam_Shake(shakeScale, 200);
-	}
 #else
 	for (int shake_client = 0; shake_client < MAX_CLIENTS; shake_client++)
 	{
@@ -467,8 +473,9 @@ static void Howler_Howl(void)
 		{
 			G_ScreenShake(NPCS.NPC->SHR_currentOrigin, shake_ent, (1.0f * player_dist) / 64.0f, 200, qfalse);
 		}
-	}
 #endif
+	}
+
 }
 
 //------------------------------
@@ -556,6 +563,7 @@ static void Howler_Attack(const float enemy_dist, const qboolean howl)
 			Howler_Howl();
 			if (!NPCS.NPC->count)
 			{
+
 #ifdef SP_GAME
 				G_PlayEffect(G_EffectIndex("howler/sonic"), NPCS.NPC->playerModel, SHR_BoltField(NPCS.NPC, genericBolt1), NPCS.NPC->s.number,
 					NPCS.NPC->SHR_currentOrigin, 4750, qtrue);
@@ -567,6 +575,7 @@ static void Howler_Attack(const float enemy_dist, const qboolean howl)
 					G_PlayEffectID(G_EffectIndex("howler/sonic"), bolt_org, fwd);
 				}
 #endif
+
 				SHR_SoundOnEnt(NPCS.NPC, CHAN_VOICE, "sound/chars/howler/howl.mp3");
 				NPCS.NPC->count = 1;
 			}
@@ -687,9 +696,11 @@ void NPC_Howler_Pain(SHR_PAIN_PARAMS)
 
 		//if ( self->client->ps.legsAnim == BOTH_GESTURE1 )
 		{
-#ifdef SP_GAME // MP plays the howl once, nothing to stop
+
+#ifdef SP_GAME
 			G_StopEffect(G_EffectIndex("howler/sonic"), self->playerModel, self->genericBolt1, self->s.number);
 #endif
+
 		}
 
 		NPC_SetAnim(self, SETANIM_BOTH, BOTH_PAIN1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);

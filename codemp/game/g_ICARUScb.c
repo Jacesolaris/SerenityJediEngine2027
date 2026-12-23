@@ -29,12 +29,13 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "qcommon/q_shared.h"
 #include "bg_public.h"
 #include "b_local.h"
-#include "icarus/Q3_Interface.h"
+#include "game/Q3_Interface.h"
 #include "g_nav.h"
 #include "g_dynmusic.h"
 #include "g_roff.h"
 #include "g_camera.h"
 #include <qcommon/q_platform.h>
+#include "game/shr_names.h"
 #include "g_local.h"
 #include <qcommon/q_math.h>
 #include "bg_weapons.h"
@@ -68,6 +69,7 @@ static gentity_t* G_MissionSteeredTarget(const gentity_t* from, gentity_t* named
 void G_MissionPlayerMoved(const gentity_t* ent, const vec3_t from, const vec3_t to); // a script moved a player: the others may have to come along
 qboolean G_MissionCutsceneKeepsSpot(const gentity_t* ent, const vec3_t origin, const vec3_t angles); // (co-op, below)
 qboolean G_MissionCutsceneMutesVoice(const gentity_t* ent, const char* sound); // (co-op, below)
+qboolean G_MissionSceneFastOn(void);
 static qboolean G_CameraSkipMutes(void); // (a skipped cutscene, below)
 static void G_MissionSkipGhost(gentity_t* ent); // (a skip script's movers, below)
 
@@ -257,6 +259,10 @@ stringID_table_t setTable[] =
 	ENUM2STRING(SET_FACEBLINK),
 	ENUM2STRING(SET_FACEBLINKFROWN),
 	ENUM2STRING(SET_FACEFROWN),
+	ENUM2STRING(SET_FACESMILE), // (2026-12-22) these four were missing: "variable or field not found"
+	ENUM2STRING(SET_FACEGLAD),
+	ENUM2STRING(SET_FACEHAPPY),
+	ENUM2STRING(SET_FACESHOCKED),
 	ENUM2STRING(SET_FACENORMAL),
 	ENUM2STRING(SET_FACEEYESCLOSED),
 	ENUM2STRING(SET_FACEEYESOPENED),
@@ -1588,6 +1594,33 @@ static int Icarus_SoundTime(char soundName[MAX_QPATH])
 	return time;
 }
 
+// (2026-12-22) SP PlayIcarusSound: the text of a script's line, for the clients who are near enough or see the scene. Each
+// client knows whether he wants it (cg_subtitles) and has the words in his language; 1: this figure's lines always have it
+// (SET_USE_SUBTITLES, somebody who speaks no Basic), 2: a line of a cutscene
+static void Q3_SendSubtitle(const gentity_t* ent, const char* sound, const float range)
+{
+	const int flags = (ent->NPC && ent->NPC->scriptFlags & SCF_USE_SUBTITLES ? 1 : 0) | (in_camera ? 2 : 0);
+
+	if (strchr(sound, ' ') || strchr(sound, '"'))
+	{
+		return;
+	}
+	const int milliseconds = G_SoundFileMs(sound);
+	for (int i = 0; i < level.maxclients; i++)
+	{
+		const gentity_t* player = &g_entities[i];
+
+		if (!player->inuse || !player->client || player->client->pers.connected != CON_CONNECTED || player->r.svFlags & SVF_BOT)
+		{
+			continue;
+		}
+		if (in_camera || range <= 0 || DistanceSquared(ent->r.currentOrigin, player->r.currentOrigin) < range * range)
+		{
+			trap->SendServerCommand(i, va("mdsub %s %d %d", sound, flags, milliseconds));
+		}
+	}
+}
+
 int Q3_PlaySound(const int taskID, const int entID, const char* name, const char* channel)
 {
 	gentity_t* ent = &g_entities[entID];
@@ -1618,7 +1651,7 @@ int Q3_PlaySound(const int taskID, const int entID, const char* name, const char
 	}
 	else if (Q_stricmp(channel, "CHAN_VOICE_ATTEN") == 0)
 	{
-		voice_chan = CHAN_AUTO; //CHAN_VOICE_ATTEN;
+		voice_chan = CHAN_VOICE_ATTEN; // (2026-12-22) as SP; as CHAN_AUTO it was no voice: no lips, no stop of his line before
 		type_voice = qtrue;
 	}
 	else if (Q_stricmp(channel, "CHAN_VOICE_GLOBAL") == 0)
@@ -1627,6 +1660,11 @@ int Q3_PlaySound(const int taskID, const int entID, const char* name, const char
 		voice_chan = CHAN_VOICE_GLOBAL;
 		type_voice = qtrue;
 		bBroadcast = qtrue;
+	}
+
+	if ((type_voice || bBroadcast) && !G_MissionCutsceneMutesVoice(ent, finalName))
+	{
+		Q3_SendSubtitle(ent, finalName, bBroadcast ? 0 : voice_chan == CHAN_VOICE_ATTEN ? 350 : 1200);
 	}
 
 	if (type_voice)
@@ -1646,7 +1684,14 @@ int Q3_PlaySound(const int taskID, const int entID, const char* name, const char
 		//these should be playing on the entity in question, not a temp entity
 		if (!G_MissionCutsceneMutesVoice(ent, finalName)) // (Missions in co-op: no line of an unseen cutscene is heard)
 		{
-			G_EntitySound(ent, voice_chan, G_SoundIndex(finalName));
+			// (2026-12-22) for everyone, as in SP: a client only got it when he saw the speaker's place, so a line of
+			// somebody out of the camera's sight was lost. How loud he is there is the sound system's business
+			gentity_t* te = G_TempEntity(ent->r.currentOrigin, EV_ENTITY_SOUND);
+
+			te->s.eventParm = G_SoundIndex(finalName);
+			te->s.clientNum = ent->s.number;
+			te->s.trickedentindex = voice_chan;
+			te->r.svFlags |= SVF_BROADCAST;
 		}
 		//Remember we're waiting for this
 		trap->ICARUS_TaskIDSet((sharedEntity_t*)ent, TID_CHAN_VOICE, taskID);
@@ -1656,7 +1701,11 @@ int Q3_PlaySound(const int taskID, const int entID, const char* name, const char
 		return qfalse;
 	}
 
-	if (bBroadcast)
+	if (bBroadcast && G_MissionSceneFastOn())
+	{
+		// (Missions in co-op: nor a sound for everyone of an unseen cutscene that goes through its pauses fast)
+	}
+	else if (bBroadcast)
 	{
 		//Broadcast the sound
 
@@ -1718,6 +1767,11 @@ static void anglerCallback(gentity_t* ent)
 {
 	//Complete the task
 	trap->ICARUS_TaskIDComplete((sharedEntity_t*)ent, TID_ANGLE_FACE);
+
+	// (2026-12-22) his door sounds, as SP and as moverCallback: the big stone doors that swing open were silent
+	ent->s.loopSound = 0;
+	ent->s.loopIsSoundset = qfalse;
+	G_PlayDoorSound(ent, BMS_END);
 
 	//Set the currentAngles, clear all movement
 	VectorMA(ent->s.apos.trBase, ent->s.apos.trDuration * 0.001f, ent->s.apos.trDelta, ent->r.currentAngles);
@@ -2099,6 +2153,9 @@ void Q3_Lerp2Angles(const int taskID, const int entID, vec3_t angles, const floa
 
 	ent->think = anglerCallback;
 	ent->nextthink = level.time + duration;
+
+	G_PlayDoorLoopSound(ent); // (2026-12-22) as SP
+	G_PlayDoorSound(ent, BMS_START);
 
 	trap->LinkEntity((sharedEntity_t*)ent);
 }
@@ -2580,7 +2637,7 @@ int Q3_GetFloat(const int entID, int type, const char* name, float* value)
 			G_DebugPrint(WL_WARNING, "GetFloat: SET_FRICTION, %s not a client\n", ent->targetname);
 			return 0;
 		}
-		*value = ent->client->ps.friction;
+		*value = SHR_FRICTION_FROM_PS(ent->client->ps.friction);
 		break;
 	case SET_SHOOTDIST: //## %d="0" # How far the ent can shoot - 0 uses weapon
 		if (ent->NPC == NULL)
@@ -3430,6 +3487,9 @@ static void Q3_SetOrigin(const int entID, vec3_t origin)
 	trap->LinkEntity((sharedEntity_t*)ent);
 }
 
+void UpdatePlayerCameraOrigin(const gentity_t* ent, vec3_t newPos);
+void UpdatePlayerCameraAngle(const gentity_t* ent, vec3_t newAngle);
+
 /*
 =============
 Q3_SetCopyOrigin
@@ -3449,6 +3509,14 @@ static void Q3_SetCopyOrigin(const int entID, const char* name)
 		}
 		Q3_SetOrigin(entID, found->r.currentOrigin);
 		SetClientViewAngle(&g_entities[entID], found->s.angles);
+		if (in_camera && entID < MAX_CLIENTS)
+		{
+			// a player held at the camera of a cutscene: this is where he goes when it ends, as with SET_ORIGIN and
+			// SET_ANGLES. He came back to the place he had left before: outside of the hall where the fight begins
+			// (kor2). SP moves the player at once, its camera does not hold him. (2026-12-22)
+			UpdatePlayerCameraOrigin(&g_entities[entID], found->r.currentOrigin);
+			UpdatePlayerCameraAngle(&g_entities[entID], found->s.angles);
+		}
 	}
 	else
 	{
@@ -3957,9 +4025,11 @@ void G_ScriptHeldAnimThink(gentity_t* ent)
 	}
 	playerState_t* ps = &ent->client->ps;
 
+	// (2026-12-22) an enemy does not end it in a cutscene, nor does the time after a pain, as in SP: Dooku, who had one, dropped
+	// his arm at once after the throw in md_roc_sith
 	if (ent->health <= 0
-		|| ent->enemy
-		|| ent->painDebounceTime > level.time
+		|| ent->enemy && !in_camera
+		|| ent->painDebounceTime > level.time && !in_camera
 		|| PM_InKnockDown(ps)
 		|| ps->fd.forceGripBeingGripped > level.time
 		|| ps->forceHandExtend == HANDEXTEND_KNOCKDOWN
@@ -4499,7 +4569,24 @@ static void Q3_SetHealth(const int entID, int data)
 
 	ent->client->ps.stats[STAT_HEALTH] = data;
 
-	if (ent->client->ps.stats[STAT_HEALTH] > ent->client->ps.stats[STAT_MAX_HEALTH])
+	if (entID >= MAX_CLIENTS)
+	{
+		// (2026-12-22) an NPC, as SP: more health than his NPC file gives raises his maximum, only a player is held to
+		// his own. A boss the script gives 2500 kept the few hundred of his file.
+		if (data > ent->client->ps.stats[STAT_MAX_HEALTH])
+		{
+			ent->client->ps.stats[STAT_MAX_HEALTH] = ent->client->pers.maxHealth = data;
+		}
+		if (ent->maxHealth) // his health is shown
+		{
+			if (data > ent->maxHealth)
+			{
+				ent->maxHealth = data;
+			}
+			G_ScaleNetHealth(ent);
+		}
+	}
+	else if (ent->client->ps.stats[STAT_HEALTH] > ent->client->ps.stats[STAT_MAX_HEALTH])
 	{
 		ent->health = ent->client->ps.stats[STAT_HEALTH] = ent->client->ps.stats[STAT_MAX_HEALTH];
 	}
@@ -4549,7 +4636,8 @@ static void Q3_SetArmor(const int entID, const int data)
 	}
 
 	ent->client->ps.stats[STAT_ARMOR] = data;
-	if (ent->client->ps.stats[STAT_ARMOR] > ent->client->ps.stats[STAT_MAX_HEALTH])
+	if (entID < MAX_CLIENTS // (2026-12-22) only a player is held to his maximum, as SP
+		&& ent->client->ps.stats[STAT_ARMOR] > ent->client->ps.stats[STAT_MAX_HEALTH])
 	{
 		ent->client->ps.stats[STAT_ARMOR] = ent->client->ps.stats[STAT_MAX_HEALTH];
 	}
@@ -5085,7 +5173,9 @@ static void Q3_SetViewTarget(const int entID, const char* name)
 
 	//FIXME: should we set behavior to BS_FACE and keep facing this ent as it moves
 	//around for a script-specified length of time...?
-	VectorCopy(self->s.origin, selfspot);
+	// (2026-12-22) where they are now, as SP: an NPC's s.origin is only where he was spawned or put last, so one who had
+	// walked turned to a wrong side
+	VectorCopy(self->r.currentOrigin, selfspot);
 	selfspot[2] += self->client->ps.viewheight;
 
 	if (viewtarget->client && !skippingCutscene)
@@ -5094,7 +5184,7 @@ static void Q3_SetViewTarget(const int entID, const char* name)
 	}
 	else
 	{
-		VectorCopy(viewtarget->s.origin, viewspot);
+		VectorCopy(viewtarget->r.currentOrigin, viewspot);
 	}
 
 	VectorSubtract(viewspot, selfspot, viewvec);
@@ -5158,6 +5248,10 @@ static void Q3_SetLoopSound(const int entID, const char* name)
 	{
 		self->s.loopSound = 0;
 		self->s.loopIsSoundset = qfalse;
+		if (self->client && !self->NPC)
+		{
+			self->client->scriptLoopSound = 0;
+		}
 		return;
 	}
 
@@ -5167,6 +5261,10 @@ static void Q3_SetLoopSound(const int entID, const char* name)
 	{
 		self->s.loopSound = index;
 		self->s.loopIsSoundset = qfalse;
+		if (self->client && !self->NPC)
+		{
+			self->client->scriptLoopSound = index; // (a player's s.loopSound is his ps.loopSound, set anew every frame: G_SetClientSound)
+		}
 	}
 	else
 	{
@@ -5699,6 +5797,13 @@ static void G_SetWeapon(gentity_t* self, const int wp)
 	}
 	if (self->NPC)
 	{
+		if (wp == WP_SABER && self->client->ps.weapon != WP_SABER)
+		{
+			// (2026-12-22) as SP: the saber comes to his hand with its blade off, SET_SABERACTIVE or a fight lights it.
+			// With any other weapon (or none) in hand pmove holds saberHolstered at 0 (PM_Weapon), so he took it lit:
+			// md_roc_sith's opening had the Jedi walk up with lit blades and light them again at the end
+			self->client->ps.saberHolstered = 2;
+		}
 		//Should NPCs have only 1 weapon at a time?
 		BG_SetOnlyWeapon(self->client->ps.stats, wp);
 		self->client->ps.ammo[weaponData[wp].ammoIndex] = 999;
@@ -5996,7 +6101,7 @@ static void Q3_SetFriction(const int entID, const int int_data)
 		return;
 	}
 
-	self->client->ps.friction = int_data;
+	self->client->ps.friction = SHR_FRICTION_TO_PS(int_data);
 }
 
 /*
@@ -6056,6 +6161,11 @@ static void Q3_SetWait(const int entID, const float float_data)
 
 static void Q3_SetShotSpacing(const int entID, const int data)
 {
+	const gentity_t* self = &g_entities[entID];
+	if (self->NPC)
+	{
+		self->NPC->aiFlags &= ~NPCAI_BURST_WEAPON; // (2026-12-22) as SP: this spacing counts, not the weapon's bursts
+	}
 	SET_NPC(burstSpacing);
 }
 
@@ -6094,25 +6204,11 @@ static void Q3_SetScale(const int entID, const float float_data)
 
 	if (self->client)
 	{
-		if (float_data < 0)
-		{
-			self->client->ps.iModelScale = float_data;
-		}
-		else
-		{
-			self->client->ps.iModelScale = float_data * 100.0f;
-		}
+		self->client->ps.iModelScale = BG_ModelScaleToNet((int)(float_data * 100.0f));
 	}
 	else
 	{
-		if (float_data < 0)
-		{
-			self->s.iModelScale = float_data;
-		}
-		else
-		{
-			self->s.iModelScale = float_data * 100.0f;
-		}
+		self->s.iModelScale = BG_ModelScaleToNet((int)(float_data * 100.0f));
 	}
 }
 
@@ -6986,13 +7082,17 @@ static void Q3_SetLockedEnemy(const int entID, const qboolean locked)
 		return;
 	}
 
+	// both flags (2026-12-22): MP's enemy code (NPC_CheckEnemy, NPC_FindEnemy, G_ClearEnemy) reads and clears the one in
+	// aiFlags2. With only the svFlag the lock outlived its target: the NPC never turned to a closer enemy again
 	if (locked)
 	{
 		ent->r.svFlags |= SVF_LOCKEDENEMY;
+		ent->NPC->aiFlags2 |= NPCAI2_LOCKEDENEMY;
 	}
 	else
 	{
 		ent->r.svFlags &= ~SVF_LOCKEDENEMY;
+		ent->NPC->aiFlags2 &= ~NPCAI2_LOCKEDENEMY;
 	}
 }
 
@@ -7643,6 +7743,38 @@ static void Q3_SetDismemberable(const int entID, const qboolean dismemberable)
 
 /*
 ============
+Q3_SetMoreLightPlayer
+
+SP Q3_SetMoreLightnpc: any figure, not only an NPC (2026-12-22)
+============
+*/
+static void Q3_SetMoreLightPlayer(const int entID, const qboolean add)
+{
+	const gentity_t* ent = &g_entities[entID];
+
+	if (!ent->client)
+	{
+		return;
+	}
+
+	if (ent->s.number < MAX_CLIENTS)
+	{// for all players, until a script takes it away (ClientEndFrame gives it)
+		level.scriptPlayerLight = add;
+		return;
+	}
+
+	if (add)
+	{
+		ent->client->ps.eFlags |= EF_MORELIGHT;
+	}
+	else
+	{
+		ent->client->ps.eFlags &= ~EF_MORELIGHT;
+	}
+}
+
+/*
+============
 Q3_SetMoreLight
 
 ?
@@ -7672,6 +7804,7 @@ static void Q3_SetMoreLight(const int entID, const qboolean add)
 	{
 		ent->NPC->scriptFlags &= ~SCF_MORELIGHT;
 	}
+	Q3_SetMoreLightPlayer(entID, add); // (2026-12-22: the client draws him, and it does not know the scriptFlags)
 }
 
 /*
@@ -7856,6 +7989,10 @@ static void SolidifyOwner(gentity_t* self)
 	}
 	else
 	{
+		if (owner->NPC && !(owner->spawnflags & SFB_NOTSOLID))
+		{
+			owner->clipmask |= CONTENTS_BODY; // (2026-12-22) as SP, see Q3_SetSolid
+		}
 		trap->ICARUS_TaskIDComplete((sharedEntity_t*)owner, TID_RESIZE);
 	}
 }
@@ -7907,6 +8044,10 @@ static qboolean Q3_SetSolid(const int entID, const qboolean solid)
 		else
 		{
 			ent->r.contents = CONTENTS_CORPSE;
+		}
+		if (ent->NPC && !(ent->spawnflags & SFB_NOTSOLID))
+		{
+			ent->clipmask &= ~CONTENTS_BODY; // (2026-12-22) as SP: others do not stop him either
 		}
 	}
 	return qtrue;
@@ -8313,6 +8454,28 @@ static void Q3_Face(const int entID, const int expression, float holdtime)
 		ent->client->facial_blink = level.time + Q_flrand(3000.0, 5000.0);
 		break;
 	default:;
+	}
+
+	// (2026-12-22) the faces are drawn by the clients' cgame, which never heard of any of this: no scripted face, no closed
+	// eyes were ever seen in MP
+	{
+		const float blink = ent->client->facial_blink, timer = ent->client->facial_timer;
+		trap->SendServerCommand(-1, va("mdface %d %d %d %d", entID,
+			blink == 1 ? 1 : blink == -1 ? 2 : expression == SET_FACENORMAL ? 3 : 0,
+			timer < 0 ? ent->client->facial_anim : -1, timer < 0 ? (int)(-timer - level.time) : 0));
+	}
+}
+
+// who joins later: the eyes that are to stay shut (ClientBegin)
+void G_SendScriptFaces(const int clientNum)
+{
+	for (int i = MAX_CLIENTS; i < level.num_entities; i++)
+	{
+		const gentity_t* ent = &g_entities[i];
+		if (ent->inuse && ent->client && ent->NPC && ent->client->facial_blink == 1)
+		{
+			trap->SendServerCommand(clientNum, va("mdface %d 1 -1 0", i));
+		}
 	}
 }
 
@@ -8845,6 +9008,7 @@ Q3_SetSaberActive
 // depending on the 'active' parameter.
 // Behaviour preserved exactly as original, but made safe.
 // ------------------------------------------------------------
+extern void WP_GripPutOut(const gentity_t* ent, qboolean byGrip); // w_force.c
 static void Q3_SetSaberActive(const int entID, const qboolean active)
 {
 	// Validate entity index
@@ -8908,20 +9072,63 @@ static void Q3_SetSaberActive(const int entID, const qboolean active)
 	}
 
 	// ------------------------------------------------------------
-	// Toggle saber holster state
+	// Blades on / off
+	// (2026-12-22) set at once, as SP. It went through the player's key (Cmd_ToggleSaber_f), which does nothing while the
+	// weapon is busy (400 ms after every switching off as well), a hand is out, in water, in a saber lock - so a script's
+	// blade stayed on or off for the rest of the scene.
 	// ------------------------------------------------------------
-	const qboolean saberIsHolstered = (ent->client->ps.saberHolstered != 0) ? qtrue : qfalse;
-	const qboolean sabersOff = BG_SabersOff(&ent->client->ps);
+	playerState_t* ps = &ent->client->ps;
 
-	// If saber is out but should be holstered
-	if (saberIsHolstered == qfalse && active == qfalse)
+	WP_GripPutOut(ent, qfalse); // (2026-12-23) the script has the say now, not the end of a grip
+
+	if (level.intermissiontime || ent->client->sess.sessionTeam == TEAM_SPECTATOR || ent->client->tempSpectate >= level.time
+		|| ps->emplacedIndex || (active && ps->fd.forceGripCripple))
 	{
-		Cmd_ToggleSaber_f(ent);
+		return; // nobody there / no blade while gripped (WP_ForcePowersUpdate puts it out every frame)
 	}
-	// If saber is holstered/off but should be active
-	else if (sabersOff == qtrue && active == qtrue)
+	if (ps->m_iVehicleNum)
 	{
-		Cmd_ToggleSaber_f(ent);
+		const gentity_t* veh = &g_entities[ps->m_iVehicleNum];
+		if (veh->m_pVehicle && (veh->m_pVehicle->m_pVehicleInfo->type == VH_WALKER || veh->m_pVehicle->m_pVehicleInfo->type == VH_FIGHTER))
+		{
+			return;
+		}
+	}
+	if (ps->saberInFlight)
+	{
+		if (!active)
+		{
+			Cmd_ToggleSaber_f(ent); // thrown: called back
+		}
+		return;
+	}
+
+	if (active)
+	{
+		// (a player who fights with one of his two blades keeps it so)
+		if (ent->NPC ? ps->saberHolstered : BG_SabersOff(ps))
+		{
+			ps->saberHolstered = 0;
+			for (int i = 0; i < MAX_SABERS; i++)
+			{
+				if (ent->client->saber[i].soundOn && (i == 0 || ent->client->saber[i].model[0]))
+				{
+					G_Sound(ent, CHAN_AUTO, ent->client->saber[i].soundOn);
+				}
+			}
+		}
+	}
+	else if (ps->saberHolstered != 2)
+	{
+		ps->saberHolstered = 2;
+		for (int i = 0; i < MAX_SABERS; i++)
+		{
+			if (ent->client->saber[i].soundOff && (i == 0 || ent->client->saber[i].model[0]))
+			{
+				G_Sound(ent, CHAN_AUTO, ent->client->saber[i].soundOff);
+			}
+		}
+		ps->ManualBlockingFlags &= ~(1 << MBF_HOLDINGBLOCK | 1 << MBF_HOLDINGBLOCKANDATTACK);
 	}
 }
 
@@ -9690,6 +9897,14 @@ static void Q3_SetNPCSaber(gentity_t* ent, const int saberNum, const char* saber
 	ent->s.npcSaber2 = client->saber[1].model[0] ? NPC_SaberConfigIndex(ent, 1) : 0;
 	G_SaberModelSetupAll(ent);
 
+	if (client->ps.weapon == WP_SABER && client->saber[saberNum].model[0]
+		&& Q_stricmp("none", saberName) != 0 && Q_stricmp("remove", saberName) != 0)
+	{
+		// (2026-12-22) as SP (WP_SetSaber): a saber given to one who has his saber in hand comes lit, the Emperor's at the
+		// end of md_ithote_sith's opening
+		client->ps.saberHolstered = 0;
+	}
+
 	// the style goes with the sabers (two: dual, a staff: staff, back to a single one: no dual / staff), as SP
 	if (!WP_SaberStyleValidForSaber(&client->saber[0], &client->saber[1], client->ps.saberHolstered, client->ps.fd.saberAnimLevel))
 	{
@@ -9770,9 +9985,10 @@ static void Q3_SetNPCScaleMP(gentity_t* ent, float scale)
 	{
 		return; // (players: their own model in Missions)
 	}
-	if (scale > 10.23f)
+	const int netScale = BG_ModelScaleToNet((int)(scale * 100.0f + 0.5f));
+	if (netScale > MODEL_SCALE_PERCENT_MAX)
 	{
-		scale = 10.23f; // (MP's scale stops under 1024 %)
+		scale = BG_ModelScale(netScale); // (the size the clients draw)
 	}
 	const float oldMinZ = ent->r.mins[2];
 	for (int i = 0; i < 3; i++)
@@ -9782,7 +9998,7 @@ static void Q3_SetNPCScaleMP(gentity_t* ent, float scale)
 		ent->r.mins[i] = ent->r.mins[i] / old * scale;
 		ent->modelScale[i] = scale;
 	}
-	ent->client->ps.iModelScale = (int)(scale * 100.0f + 0.5f);
+	ent->client->ps.iModelScale = netScale;
 	if (ent->r.mins[2] < oldMinZ)
 	{
 		ent->client->ps.origin[2] += oldMinZ - ent->r.mins[2];
@@ -11638,7 +11854,7 @@ qboolean Q3_Set(const int taskID, const int entID, const char* type_name, const 
 		G_MissionSetObjective(data, 2); // (SET_OBJECTIVE_SUCCEEDED without its message)
 		break;
 	case SET_MORELIGHT_PLAYER:
-		Q3_SetMoreLight(entID, Q_stricmp("true", data) == 0);
+		Q3_SetMoreLightPlayer(entID, Q_stricmp("true", data) == 0);
 		break;
 
 	case SET_SKIN:
@@ -11771,6 +11987,7 @@ static void G_MissionCameraOffUnseen(void)
 {
 	const int scriptCameraLevel = mission_script_camera_level, have = mission_shot_have;
 
+	mission_script_camera_level = -1; // (its scripts are not through: G_MissionSceneFastEnd)
 	ICam_Disable();
 	mission_script_camera_level = scriptCameraLevel;
 	mission_shot_have = have;
@@ -11957,6 +12174,238 @@ void G_MissionMaintainScripts(const gentity_t* ent)
 	mission_skip_updating = ent->s.number == mission_skip_ent && G_MissionSkipRunning() ? qtrue : qfalse;
 	trap->ICARUS_MaintainTaskManager(ent->s.number);
 	mission_skip_updating = qfalse;
+}
+
+/*
+-------------------------
+Missions in co-op: a long cutscene nobody sees goes through its pauses fast (2026-12-22, g_missionSceneFast)
+
+In co-op a cutscene plays out unseen in its full length, up to four and a half minutes, and most of that is pauses for
+the actors' lines, while the players wait for the door or the next enemies at its end. After its first SCENE_FAST_AFTER
+the pauses (a script's wait, the time of a voice line, the hold of an anim) now pass g_missionSceneFast times as fast.
+The scripts' clock (the engine's Q3_GetTime: g_scriptClockAdd) goes on by further server frames before each real one, one
+at a time, and in each of them every entity's scripts are updated, as in a real frame: so all commands come in the order
+they always had. What takes its time in the world keeps it: while a script's walk, turn, mover or ROFF is under way, a
+door moves, an NPC is about to spawn or a delayed target to fire, the scripts' clock runs as always.
+Its lines are not played then (G_MissionCutsceneMutesVoice): they would run into each other.
+Not in a SOLO game (it shows its cutscenes, or skips them: G_CameraSkip), and not while a player sees one of its actors.
+-------------------------
+*/
+#define SCENE_FAST_AFTER	10000	// ms a cutscene has run unseen before
+#define SCENE_SEEN_HOLD		1000	// ms after a player saw one of its actors
+#define SCENE_SEEN_DIST		2048.0f
+
+extern void NPC_Begin(gentity_t* ent);
+static int scene_clock_add; // ms the scripts' clock is ahead of the server's on this map
+static int scene_unseen_start; // when the camera of the cutscene came on
+static int scene_seen_time;
+static int scene_clock_start; // scene_clock_add when the camera of the cutscene came on
+static int scene_seen_ms, scene_busy_ms; // how long it went at its own pace: seen, or something was under way
+static byte scene_ambient[MAX_GENTITIES]; // the trains that ran before the cutscene: scenery, they never stop
+
+static qboolean G_MissionSceneSeen(void)
+{
+	for (int i = 0; i < level.maxclients; i++)
+	{
+		gentity_t* player = &g_entities[i];
+		vec3_t eye = { 0 };
+
+		if (!player->inuse || !player->client || player->client->pers.connected != CON_CONNECTED
+			|| player->r.svFlags & SVF_BOT || player->client->sess.sessionTeam == TEAM_SPECTATOR)
+		{
+			continue;
+		}
+		VectorCopy(player->client->ps.origin, eye);
+		eye[2] += player->client->ps.viewheight;
+		for (int k = MAX_CLIENTS; k < level.num_entities; k++)
+		{
+			const gentity_t* actor = &g_entities[k];
+			trace_t tr = { 0 };
+			vec3_t spot = { 0 };
+
+			if (!actor->inuse || !actor->NPC || !actor->client || actor->NPC->behaviorState != BS_CINEMATIC
+				|| actor->health <= 0 || actor->s.eFlags & EF_NODRAW
+				|| Distance(eye, actor->r.currentOrigin) > SCENE_SEEN_DIST)
+			{
+				continue;
+			}
+			VectorCopy(actor->r.currentOrigin, spot);
+			spot[2] += actor->r.maxs[2] * 0.5f;
+			if (!InFOV3(spot, eye, player->client->ps.viewangles, 60, 60) || !trap->InPVS(eye, spot))
+			{
+				continue;
+			}
+			trap->Trace(&tr, eye, NULL, NULL, spot, i, MASK_OPAQUE, qfalse, 0, 0);
+			if (tr.fraction >= 1.0f || tr.entityNum == k)
+			{
+				return qtrue;
+			}
+		}
+	}
+	return qfalse;
+}
+
+// something of the scripts or of what they set off is under way in the world
+static qboolean G_MissionSceneBusy(void)
+{
+	for (int i = 0; i < level.num_entities; i++)
+	{
+		const gentity_t* ent = &g_entities[i];
+
+		if (!ent->inuse)
+		{
+			continue;
+		}
+		if (trap->ICARUS_TaskIDPending((sharedEntity_t*)ent, TID_MOVE_NAV)
+			|| trap->ICARUS_TaskIDPending((sharedEntity_t*)ent, TID_ANGLE_FACE))
+		{
+			return qtrue; // (a walk, a turn, a mover's move or rotation, a ROFF)
+		}
+		if (ent->s.eType == ET_MOVER && !scene_ambient[i]
+			&& (ent->moverState == MOVER_1TO2 || ent->moverState == MOVER_2TO1))
+		{
+			return qtrue;
+		}
+		if (ent->think && ent->nextthink > level.time && (ent->think == NPC_Begin || ent->classname
+			&& (!Q_stricmp(ent->classname, "target_delay") || !Q_stricmp(ent->classname, "target_scriptrunner")
+				|| !Q_stricmpn(ent->classname, "NPC_", 4))))
+		{
+			return qtrue; // (an NPC about to be there, a delayed target or spawner)
+		}
+	}
+	return qfalse;
+}
+
+// one further frame of the scripts; qfalse: something of it needs the world's next real frame first
+static qboolean G_MissionSceneFastStep(const int msec)
+{
+	qboolean more = qtrue;
+
+	scene_clock_add += msec;
+	trap->Cvar_Set("g_scriptClockAdd", va("%i", scene_clock_add));
+	for (int i = 0; i < level.num_entities; i++)
+	{
+		gentity_t* ent = &g_entities[i];
+
+		if (!ent->inuse || ent->s.eType == ET_NPC && ent->health <= 0)
+		{
+			continue;
+		}
+		if (trap->ICARUS_TaskIDPending((sharedEntity_t*)ent, TID_CHAN_VOICE))
+		{
+			ent->IcarusSoundTime -= msec;
+			if (ent->IcarusSoundTime < level.time)
+			{
+				trap->ICARUS_TaskIDComplete((sharedEntity_t*)ent, TID_CHAN_VOICE);
+			}
+		}
+		if (ent->client && ent->NPC && (trap->ICARUS_TaskIDPending((sharedEntity_t*)ent, TID_ANIM_LOWER)
+			|| trap->ICARUS_TaskIDPending((sharedEntity_t*)ent, TID_ANIM_UPPER)
+			|| trap->ICARUS_TaskIDPending((sharedEntity_t*)ent, TID_ANIM_BOTH)))
+		{
+			// (his next move ends them: that is a real frame's)
+			if (ent->client->ps.legsTimer > 0)
+			{
+				ent->client->ps.legsTimer = Q_max(1, ent->client->ps.legsTimer - msec);
+				more = ent->client->ps.legsTimer == 1 ? qfalse : more;
+			}
+			if (ent->client->ps.torsoTimer > 0)
+			{
+				ent->client->ps.torsoTimer = Q_max(1, ent->client->ps.torsoTimer - msec);
+				more = ent->client->ps.torsoTimer == 1 ? qfalse : more;
+			}
+		}
+		if (i < MAX_CLIENTS)
+		{
+			G_MissionMaintainScripts(ent);
+			continue;
+		}
+		SaveNPCGlobals();
+		if (NPCS.NPCInfo == NULL && ent->NPC != NULL)
+		{
+			SetNPCGlobals(ent);
+		}
+		trap->ICARUS_MaintainTaskManager(ent->s.number);
+		RestoreNPCGlobals();
+	}
+	return more;
+}
+
+// the unseen cutscene goes through its pauses fast (now, or as soon as nothing is under way)
+qboolean G_MissionSceneFastOn(void)
+{
+	return g_missionSceneFast.integer > 1 && mission_script_camera_level == level.startTime && !in_camera
+		&& level.time - scene_unseen_start >= SCENE_FAST_AFTER
+		&& (level.time < scene_seen_time || level.time - scene_seen_time >= SCENE_SEEN_HOLD)
+		&& !G_MissionSolo() && !G_MissionCreditsOn() ? qtrue : qfalse;
+}
+
+static void G_MissionSceneFastStart(void)
+{
+	scene_unseen_start = level.time;
+	scene_clock_start = scene_clock_add;
+	scene_seen_ms = scene_busy_ms = 0;
+	for (int i = 0; i < MAX_GENTITIES; i++)
+	{
+		const gentity_t* ent = &g_entities[i];
+
+		scene_ambient[i] = i < level.num_entities && ent->inuse && ent->classname
+			&& !Q_stricmp(ent->classname, "func_train")
+			&& (ent->moverState == MOVER_1TO2 || ent->moverState == MOVER_2TO1);
+	}
+}
+
+static void G_MissionSceneFastEnd(void)
+{
+	if (mission_script_camera_level == level.startTime && !G_MissionSolo() && g_missionSceneFast.integer > 1
+		&& level.time - scene_unseen_start > SCENE_FAST_AFTER && trap->Cvar_VariableIntegerValue("developer"))
+	{
+		Com_Printf("Missions: the unseen cutscene is over after %.1f s (its scripts' time: %.1f s, at its own pace %.1f s"
+			" while seen, %.1f s while something was under way)\n", (level.time - scene_unseen_start) * 0.001f,
+			(level.time - scene_unseen_start + scene_clock_add - scene_clock_start) * 0.001f, scene_seen_ms * 0.001f,
+			scene_busy_ms * 0.001f);
+	}
+}
+
+// before each server frame's scripts (g_main.c)
+void G_MissionSceneFast(const int msec)
+{
+	static int level_start = -1;
+
+	if (level_start != level.startTime)
+	{
+		level_start = level.startTime;
+		scene_clock_add = 0;
+		scene_seen_time = -SCENE_SEEN_HOLD;
+		trap->Cvar_Set("g_scriptClockAdd", "0");
+	}
+	if (g_missionSceneFast.integer <= 1 || msec <= 0 || mission_script_camera_level != level.startTime || in_camera
+		|| level.time - scene_unseen_start < SCENE_FAST_AFTER || G_MissionSolo())
+	{
+		return;
+	}
+	if (G_MissionSceneSeen())
+	{
+		scene_seen_time = level.time;
+	}
+	if (!G_MissionSceneFastOn())
+	{
+		scene_seen_ms += msec;
+		return;
+	}
+	if (G_MissionSceneBusy())
+	{
+		scene_busy_ms += msec;
+		return;
+	}
+	for (int i = 1; i < g_missionSceneFast.integer && i < 20; i++)
+	{
+		if (i > 1 && G_MissionSceneBusy() || !G_MissionSceneFastStep(msec)
+			|| mission_script_camera_level != level.startTime)
+		{
+			return;
+		}
+	}
 }
 
 /*
@@ -12277,8 +12726,14 @@ static qboolean G_MissionStandIn(const gentity_t* ent)
 // (2026-12-19) also, in any game, an actor's line of a shown cutscene that was skipped: its script goes on unseen in its own
 // time, and its conversation went on with it after the screen came back (G_CameraSkipMutes; the lines already playing
 // stop on the clients at the skip, cg_servercmds.c "cutsceneskip")
+// (2026-12-22) and every line, also one of a mission's own folder (sound/md_...), while an unseen cutscene goes through its
+// pauses fast
 qboolean G_MissionCutsceneMutesVoice(const gentity_t* ent, const char* sound)
 {
+	if (G_MissionSceneFastOn())
+	{
+		return qtrue;
+	}
 	if (!Q_stricmpn(sound, "sound/chars/", 12) && G_CameraSkipMutes())
 	{
 		return qtrue;
@@ -13223,6 +13678,7 @@ void ICam_Enable(void)
 	if (mission_script_camera_level != level.startTime)
 	{
 		mission_shot_have = 0; // (a camera of this map: nothing of an earlier one)
+		G_MissionSceneFastStart();
 	}
 	mission_script_camera_level = level.startTime;
 	if (G_MissionSkipsCutscenes())
@@ -13818,8 +14274,11 @@ static void G_MissionRespawnThink(void)
 	VectorCopy(lead->client->ps.origin, spot->s.origin);
 	VectorSet(spot->s.angles, 0.0f, lead->client->ps.viewangles[YAW], 0.0f);
 	G_MissionStateSpotMoved(spot->s.origin, spot->s.angles[YAW]); // (a checkpoint still waiting: there as well)
-	Com_Printf("Missions: who comes back starts from %.0f %.0f %.0f now\n", spot->s.origin[0], spot->s.origin[1],
-		spot->s.origin[2]);
+	if (developer.integer)
+	{
+		Com_Printf("Missions: who comes back starts from %.0f %.0f %.0f now\n", spot->s.origin[0], spot->s.origin[1],
+			spot->s.origin[2]);
+	}
 }
 
 /*
@@ -13903,6 +14362,7 @@ static void G_MissionCameraIntroEnd(void);
 //camera disable
 void ICam_Disable(void)
 {
+	G_MissionSceneFastEnd();
 	mission_scene_end = level.time;
 	mission_script_camera_level = -1;
 	mission_shot_have = 0;
@@ -14525,13 +14985,15 @@ void Q3_SetForcePower(const int entID, const int forcePower, const qboolean powe
 		G_DebugPrint(WL_WARNING, "Q3_SetForcePower: ent # %d not a client!\n", entID);
 		return;
 	}
+	// (2026-12-22) as SP: he is made to use the power (WP_CheckForcedPowers). The bit in forcePowersActive alone did
+	// nothing: lightning and grip were off again in the same frame, a push or a heal never started.
 	if (powerOn)
 	{
-		ent->client->ps.fd.forcePowersActive |= 1 << forcePower;
+		ent->client->forcePowersForced |= 1 << forcePower;
 	}
 	else
 	{
-		ent->client->ps.fd.forcePowersActive &= ~(1 << forcePower);
+		ent->client->forcePowersForced &= ~(1 << forcePower);
 	}
 }
 

@@ -1,6 +1,6 @@
 #include "files.h"
 
-#if defined( SP_GAME )
+#if defined(SP_GAME) && !defined(_JK2EXE)
 # define GAME_INCLUDE // so centity_t is defined in g_shared.h (alternatively include g_public.h?)
 # include "game/g_shared.h" // gi
 #else
@@ -15,7 +15,7 @@ namespace FS
 	{
 		if (buffer)
 		{
-#if defined( SP_GAME )
+#if defined(SP_GAME) && !defined(_JK2EXE)
 			gi.FS_FreeFile(buffer);
 #else
 			FS_FreeFile(buffer);
@@ -60,7 +60,7 @@ namespace FS
 	FileBuffer ReadFile(gsl::czstring path)
 	{
 		void* buffer = nullptr;
-#if defined( SP_GAME )
+#if defined(SP_GAME) && !defined(_JK2EXE)
 		const long size = gi.FS_ReadFile(path, &buffer);
 #else
 		const long size = FS_ReadFile(path, &buffer);
@@ -68,7 +68,7 @@ namespace FS
 		return size >= 0 ? FileBuffer{ buffer, size } : FileBuffer{};
 	}
 
-#if !defined( SP_GAME )
+#if !defined(SP_GAME) || defined(_JK2EXE) // the SP game library has no FS_ListFiles
 	//    FileList
 
 	FileList::FileList(char** files, const int numFiles) NOEXCEPT

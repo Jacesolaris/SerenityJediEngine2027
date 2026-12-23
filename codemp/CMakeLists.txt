@@ -134,12 +134,12 @@ if(BuildMPEngine OR BuildMPDed)
 	set(MPBotlibFiles ${MPBotlibFiles} ${MPBotlibGameFiles})
 
 	set(MPBotlibCommonFiles
-		"${MPDir}/qcommon/cm_public.h"
+		"${SharedDir}/qcommon/cm_public.h"
 		"${MPDir}/qcommon/disablewarnings.h"
-		"${MPDir}/qcommon/q_shared.h"
-		"${MPDir}/qcommon/qcommon.h"
-		"${MPDir}/qcommon/qfiles.h"
-		"${MPDir}/qcommon/tags.h"
+		"${SharedDir}/qcommon/q_shared.h"
+		"${SharedDir}/qcommon/qcommon.h"
+		"${SharedDir}/qcommon/qfiles.h"
+		"${SharedDir}/qcommon/tags.h"
 		
 		${SharedCommonFiles}
 		)
@@ -156,7 +156,7 @@ if(BuildMPEngine OR BuildMPDed)
 	set(MPBotlibFiles ${MPBotlibFiles} ${MPBotlibCommonSafeFiles})
 
 	set(MPBotlibServerFiles
-		"${MPDir}/server/server.h"
+		"${SharedDir}/server/server.h"
 		)
 	source_group("server" FILES ${MPBotlibServerFiles})
 	set(MPBotlibFiles ${MPBotlibFiles} ${MPBotlibServerFiles})
@@ -180,7 +180,15 @@ if(BuildMPEngine OR BuildMPDed)
 	endif(WIN32)
 
 	# Include directories
-	set(MPEngineAndDedIncludeDirectories ${MPDir} ${SharedDir} ${GSLIncludeDirectory}) # codemp folder, since includes are not always relative in the files
+	set(MPEngineAndDedIncludeDirectories ${MPDir} ${SharedDir} ${GSLIncludeDirectory}
+	"${SharedDir}/game"
+	"${SharedDir}/cgame"
+	"${SharedDir}/ui"
+	"${SharedDir}/client"
+	"${SharedDir}/qcommon"
+	"${SharedDir}/icarus"
+	"${SharedDir}/rd-common"
+	) # codemp folder, since includes are not always relative in the files
 
 	# Transparently use our bundled minizip.
 	list(APPEND MPEngineAndDedIncludeDirectories ${MINIZIP_INCLUDE_DIRS})
@@ -191,75 +199,75 @@ if(BuildMPEngine OR BuildMPDed)
 	list(APPEND MPEngineAndDedLibraries          ${ZLIB_LIBRARIES})
 
 	set(MPEngineAndDedCgameFiles
-		"${MPDir}/cgame/cg_public.h"
+		"${SharedDir}/cgame/cg_public.h"
 		)
 	source_group("cgame" FILES ${MPEngineAndDedCgameFiles})
 	set(MPEngineAndDedFiles ${MPEngineAndDedFiles} ${MPEngineAndDedCgameFiles})
 
 	set(MPEngineAndDedClientFiles
-		"${MPDir}/client/client.h"
+		"${SharedDir}/client/client.h"
 		"${SharedDir}/client/keys.h"
-		"${MPDir}/client/snd_public.h"
+		"${SharedDir}/client/snd_public.h"
 		)
 	source_group("client" FILES ${MPEngineAndDedClientFiles})
 	set(MPEngineAndDedFiles ${MPEngineAndDedFiles} ${MPEngineAndDedClientFiles})
 
 	set(MPEngineAndDedGameFiles
-		"${MPDir}/game/anims.h"
-		"${MPDir}/game/bg_public.h"
+		"${SharedDir}/game/anims.h"
+		"${SharedDir}/game/bg_public.h"
 		"${MPDir}/game/bg_weapons.h"
 		"${MPDir}/botlib/botlib.h"
-		"${MPDir}/game/g_public.h"
+		"${SharedDir}/game/g_public.h"
 		"${SharedDir}/game/surfaceflags.h"
 		)
 	source_group("game" FILES ${MPEngineAndDedGameFiles})
 	set(MPEngineAndDedFiles ${MPEngineAndDedFiles} ${MPEngineAndDedGameFiles})
 
 	set(MPEngineAndDedCommonFiles
-		"${MPDir}/qcommon/q_shared.h"
+		"${SharedDir}/qcommon/q_shared.h"
 		"${SharedDir}/qcommon/q_platform.h"
-		"${MPDir}/qcommon/cm_load.cpp"
-		"${MPDir}/qcommon/cm_local.h"
-		"${MPDir}/qcommon/cm_patch.cpp"
+		"${SharedDir}/qcommon/cm_load.cpp"
+		"${SharedDir}/qcommon/cm_local.h"
+		"${SharedDir}/qcommon/cm_patch.cpp"
 		"${SharedDir}/qcommon/cm_patch.h"
 		"${SharedDir}/qcommon/cm_polylib.cpp"
 		"${SharedDir}/qcommon/cm_polylib.h"
-		"${MPDir}/qcommon/cm_public.h"
-		"${MPDir}/qcommon/cm_test.cpp"
-		"${MPDir}/qcommon/cm_trace.cpp"
-		"${MPDir}/qcommon/cmd.cpp"
-		"${MPDir}/qcommon/common.cpp"
-		"${MPDir}/qcommon/cvar.cpp"
+		"${SharedDir}/qcommon/cm_public.h"
+		"${SharedDir}/qcommon/cm_test.cpp"
+		"${SharedDir}/qcommon/cm_trace.cpp"
+		"${SharedDir}/qcommon/cmd.cpp"
+		"${SharedDir}/qcommon/common.cpp"
+		"${SharedDir}/qcommon/cvar.cpp"
 		"${MPDir}/qcommon/disablewarnings.h"
-		"${MPDir}/qcommon/files.cpp"
+		"${SharedDir}/qcommon/files.cpp"
 		"${MPDir}/qcommon/game_version.h"
-		"${MPDir}/qcommon/GenericParser2.cpp"
-		"${MPDir}/qcommon/GenericParser2.h"
+		"${SharedDir}/game/genericparser2.cpp"
+		"${SharedDir}/game/genericparser2.h"
 		"${MPDir}/qcommon/huffman.cpp"
 		"${SharedDir}/qcommon/md4.cpp"
 		"${MPDir}/qcommon/md5.cpp"
 		"${MPDir}/qcommon/md5.h"
-		"${MPDir}/qcommon/MiniHeap.h"
-		"${MPDir}/qcommon/msg.cpp"
+		"${SharedDir}/qcommon/MiniHeap.h"
+		"${SharedDir}/qcommon/msg.cpp"
 		"${SharedDir}/qcommon/matcomp.h"
-		"${MPDir}/qcommon/matcomp.cpp"
-		"${MPDir}/qcommon/net_chan.cpp"
+		"${SharedDir}/qcommon/matcomp.cpp"
+		"${SharedDir}/qcommon/net_chan.cpp"
 		"${MPDir}/qcommon/net_ip.cpp"
 		"${SharedDir}/qcommon/persistence.cpp"
 		"${MPDir}/qcommon/q_shared.cpp"
-		"${MPDir}/qcommon/qcommon.h"
-		"${MPDir}/qcommon/qfiles.h"
+		"${SharedDir}/qcommon/qcommon.h"
+		"${SharedDir}/qcommon/qfiles.h"
 		"${MPDir}/qcommon/RoffSystem.cpp"
 		"${MPDir}/qcommon/RoffSystem.h"
 		"${SharedDir}/qcommon/sstring.h"
-		"${MPDir}/qcommon/stringed_ingame.cpp"
+		"${SharedDir}/qcommon/stringed_ingame.cpp"
 		"${SharedDir}/qcommon/stringed_ingame.h"
 		"${SharedDir}/qcommon/stringed_interface.cpp"
 		"${SharedDir}/qcommon/stringed_interface.h"
-		"${MPDir}/qcommon/tags.h"
+		"${SharedDir}/qcommon/tags.h"
 		"${SharedDir}/qcommon/timing.h"
 		"${MPDir}/qcommon/vm.cpp"
-		"${MPDir}/qcommon/z_memman_pc.cpp"
+		"${SharedDir}/qcommon/z_memman_pc.cpp"
 
 		${SharedCommonFiles}
 		)
@@ -278,17 +286,17 @@ if(BuildMPEngine OR BuildMPDed)
 	set(MPEngineAndDedFiles ${MPEngineAndDedFiles} ${MPEngineAndDedCommonSafeFiles})
 
 	set(MPEngineAndDedG2Files
-		"${MPDir}/ghoul2/G2.h"
-		"${MPDir}/ghoul2/G2_gore.h"
-		"${MPDir}/ghoul2/ghoul2_shared.h"
+		"${SharedDir}/ghoul2/G2.h"
+		"${SharedDir}/ghoul2/ghoul2_gore.h"
+		"${SharedDir}/game/ghoul2_shared.h"
 		"${MPDir}/ghoul2/g2_local.h"
 		)
 	source_group("ghoul2" FILES ${MPEngineAndDedG2Files})
 	set(MPEngineAndDedFiles ${MPEngineAndDedFiles} ${MPEngineAndDedG2Files})
 
 	set(MPEngineAndDedIcarusFiles
-		"${MPDir}/icarus/BlockStream.cpp"
-		"${MPDir}/icarus/blockstream.h"
+		"${SharedDir}/icarus/BlockStream.cpp"
+		"${SharedDir}/icarus/blockstream.h"
 		"${MPDir}/icarus/GameInterface.cpp"
 		"${MPDir}/icarus/GameInterface.h"
 		"${MPDir}/icarus/icarus.h"
@@ -298,16 +306,16 @@ if(BuildMPEngine OR BuildMPDed)
 		"${MPDir}/icarus/interface.h"
 		"${MPDir}/icarus/interpreter.h"
 		"${MPDir}/icarus/Memory.cpp"
-		"${MPDir}/icarus/Q3_Interface.cpp"
-		"${MPDir}/icarus/Q3_Interface.h"
+		"${SharedDir}/game/Q3_Interface.cpp"
+		"${SharedDir}/game/Q3_Interface.h"
 		"${MPDir}/icarus/Q3_Registers.cpp"
 		"${MPDir}/icarus/Q3_Registers.h"
-		"${MPDir}/icarus/Sequence.cpp"
-		"${MPDir}/icarus/sequence.h"
-		"${MPDir}/icarus/Sequencer.cpp"
-		"${MPDir}/icarus/sequencer.h"
-		"${MPDir}/icarus/TaskManager.cpp"
-		"${MPDir}/icarus/taskmanager.h"
+		"${SharedDir}/icarus/Sequence.cpp"
+		"${SharedDir}/icarus/sequence.h"
+		"${SharedDir}/icarus/Sequencer.cpp"
+		"${SharedDir}/icarus/sequencer.h"
+		"${SharedDir}/icarus/TaskManager.cpp"
+		"${SharedDir}/icarus/taskmanager.h"
 		"${MPDir}/icarus/tokenizer.h"
 		)
 	source_group("icarus" FILES ${MPEngineAndDedIcarusFiles})
@@ -316,18 +324,18 @@ if(BuildMPEngine OR BuildMPDed)
 	set(MPEngineAndDedServerFiles
 		"${MPDir}/server/NPCNav/navigator.cpp"
 		"${MPDir}/server/NPCNav/navigator.h"
-		"${MPDir}/server/server.h"
+		"${SharedDir}/server/server.h"
 		"${MPDir}/server/sv_bot.cpp"
-		"${MPDir}/server/sv_ccmds.cpp"
+		"${SharedDir}/server/sv_ccmds.cpp"
 		"${MPDir}/server/sv_challenge.cpp"
-		"${MPDir}/server/sv_client.cpp"
-		"${MPDir}/server/sv_game.cpp"
-		"${MPDir}/server/sv_init.cpp"
-		"${MPDir}/server/sv_main.cpp"
+		"${SharedDir}/server/sv_client.cpp"
+		"${SharedDir}/server/sv_game.cpp"
+		"${SharedDir}/server/sv_init.cpp"
+		"${SharedDir}/server/sv_main.cpp"
 		"${MPDir}/server/sv_net_chan.cpp"
-		"${MPDir}/server/sv_snapshot.cpp"
+		"${SharedDir}/server/sv_snapshot.cpp"
 		"${MPDir}/server/sv_voip.cpp"
-		"${MPDir}/server/sv_world.cpp"
+		"${SharedDir}/server/sv_world.cpp"
 		"${MPDir}/server/sv_gameapi.cpp"
 		"${MPDir}/server/sv_gameapi.h"
 		)
@@ -335,8 +343,8 @@ if(BuildMPEngine OR BuildMPDed)
 	set(MPEngineAndDedFiles ${MPEngineAndDedFiles} ${MPEngineAndDedServerFiles})
 
 	set(MPEngineAndDedUiFiles
-		"${MPDir}/ui/keycodes.h"
-		"${MPDir}/ui/ui_public.h"
+		"${SharedDir}/client/keycodes.h"
+		"${SharedDir}/ui/ui_public.h"
 		)
 	source_group("ui" FILES ${MPEngineAndDedUiFiles})
 	set(MPEngineAndDedFiles ${MPEngineAndDedFiles} ${MPEngineAndDedUiFiles})
@@ -425,43 +433,43 @@ if(BuildMPEngine)
 	#    Source Files
 
 	set(MPEngineClientFiles
-		"${MPDir}/client/cl_avi.cpp"
-		"${MPDir}/client/cl_cgame.cpp"
+		"${SharedDir}/client/cl_avi.cpp"
+		"${SharedDir}/client/cl_cgame.cpp"
 		"${MPDir}/client/cl_cgameapi.cpp"
 		"${MPDir}/client/cl_cgameapi.h"
-		"${MPDir}/client/cl_cin.cpp"
-		"${MPDir}/client/cl_console.cpp"
-		"${MPDir}/client/cl_input.cpp"
-		"${MPDir}/client/cl_keys.cpp"
+		"${SharedDir}/client/cl_cin.cpp"
+		"${SharedDir}/client/cl_console.cpp"
+		"${SharedDir}/client/cl_input.cpp"
+		"${SharedDir}/client/cl_keys.cpp"
 		"${MPDir}/client/cl_lan.cpp"
 		"${MPDir}/client/cl_lan.h"
-		"${MPDir}/client/cl_main.cpp"
+		"${SharedDir}/client/cl_main.cpp"
 		"${MPDir}/client/cl_net_chan.cpp"
-		"${MPDir}/client/cl_parse.cpp"
-		"${MPDir}/client/cl_scrn.cpp"
-		"${MPDir}/client/cl_ui.cpp"
+		"${SharedDir}/client/cl_parse.cpp"
+		"${SharedDir}/client/cl_scrn.cpp"
+		"${SharedDir}/client/cl_ui.cpp"
 		"${MPDir}/client/cl_uiapi.cpp"
 		"${MPDir}/client/cl_uiapi.h"
 		"${MPDir}/client/FXExport.cpp"
 		"${MPDir}/client/FXExport.h"
-		"${MPDir}/client/FxPrimitives.cpp"
-		"${MPDir}/client/FxPrimitives.h"
-		"${MPDir}/client/FxScheduler.cpp"
-		"${MPDir}/client/FxScheduler.h"
-		"${MPDir}/client/FxSystem.cpp"
-		"${MPDir}/client/FxSystem.h"
-		"${MPDir}/client/FxTemplate.cpp"
-		"${MPDir}/client/FxUtil.cpp"
-		"${MPDir}/client/FxUtil.h"
-		"${MPDir}/client/snd_ambient.cpp"
-		"${MPDir}/client/snd_ambient.h"
-		"${MPDir}/client/snd_dma.cpp"
-		"${MPDir}/client/snd_local.h"
-		"${MPDir}/client/snd_mem.cpp"
-		"${MPDir}/client/snd_mix.cpp"
-		"${MPDir}/client/snd_mp3.cpp"
-		"${MPDir}/client/snd_mp3.h"
-		"${MPDir}/client/snd_music.cpp"
+		"${SharedDir}/cgame/FxPrimitives.cpp"
+		"${SharedDir}/cgame/FxPrimitives.h"
+		"${SharedDir}/cgame/FxScheduler.cpp"
+		"${SharedDir}/cgame/FxScheduler.h"
+		"${SharedDir}/cgame/FxSystem.cpp"
+		"${SharedDir}/cgame/FxSystem.h"
+		"${SharedDir}/cgame/FxTemplate.cpp"
+		"${SharedDir}/cgame/FxUtil.cpp"
+		"${SharedDir}/cgame/FxUtil.h"
+		"${SharedDir}/client/snd_ambient.cpp"
+		"${SharedDir}/client/snd_ambient.h"
+		"${SharedDir}/client/snd_dma.cpp"
+		"${SharedDir}/client/snd_local.h"
+		"${SharedDir}/client/snd_mem.cpp"
+		"${SharedDir}/client/snd_mix.cpp"
+		"${SharedDir}/client/cl_mp3.cpp"
+		"${SharedDir}/client/cl_mp3.h"
+		"${SharedDir}/client/snd_music.cpp"
 		"${SharedDir}/client/snd_music.h"
 		"${MPDir}/client/cl_voip.cpp"
 		"${MPDir}/client/cl_voip.h"
@@ -474,7 +482,7 @@ if(BuildMPEngine)
 
 	set(MPEngineRatlFiles
 		"${SharedDir}/Ratl/bits_vs.h"
-		"${MPDir}/Ratl/ratl_common.h"
+		"${SharedDir}/Ratl/ratl_common.h"
 		"${SharedDir}/Ratl/vector_vs.h"
 		)
 	source_group("ratl" FILES ${MPEngineRatlFiles})
@@ -631,22 +639,22 @@ if(BuildMPDed)
 	# Dedicated renderer is compiled with the server.
 	set(MPDedicatedRendererFiles
 		"${MPDir}/ghoul2/G2_gore.cpp"
-		"${MPDir}/rd-common/mdx_format.h"
-		"${MPDir}/rd-common/tr_public.h"
-		"${MPDir}/rd-dedicated/tr_local.h"
-		"${MPDir}/rd-dedicated/G2_API.cpp"
-		"${MPDir}/rd-dedicated/G2_bolts.cpp"
-		"${MPDir}/rd-dedicated/G2_bones.cpp"
-		"${MPDir}/rd-dedicated/G2_misc.cpp"
-		"${MPDir}/rd-dedicated/G2_surfaces.cpp"
-		"${MPDir}/rd-dedicated/tr_backend.cpp"
-		"${MPDir}/rd-dedicated/tr_ghoul2.cpp"
-		"${MPDir}/rd-dedicated/tr_init.cpp"
-		"${MPDir}/rd-dedicated/tr_main.cpp"
-		"${MPDir}/rd-dedicated/tr_mesh.cpp"
-		"${MPDir}/rd-dedicated/tr_model.cpp"
-		"${MPDir}/rd-dedicated/tr_shader.cpp"
-		"${MPDir}/rd-dedicated/tr_skin.cpp")
+		"${SharedDir}/rd-common/mdx_format.h"
+		"${SharedDir}/rd-common/tr_public.h"
+		"${SharedDir}/rd-vanilla/tr_local.h"
+		"${SharedDir}/rd-vanilla/G2_API.cpp"
+		"${SharedDir}/rd-vanilla/G2_bolts.cpp"
+		"${SharedDir}/rd-vanilla/G2_bones.cpp"
+		"${SharedDir}/rd-vanilla/G2_misc.cpp"
+		"${SharedDir}/rd-vanilla/G2_surfaces.cpp"
+		"${SharedDir}/rd-vanilla/tr_backend.cpp"
+		"${SharedDir}/rd-vanilla/tr_ghoul2.cpp"
+		"${SharedDir}/rd-vanilla/tr_init.cpp"
+		"${SharedDir}/rd-vanilla/tr_main.cpp"
+		"${SharedDir}/rd-vanilla/tr_mesh.cpp"
+		"${SharedDir}/rd-vanilla/tr_model.cpp"
+		"${SharedDir}/rd-vanilla/tr_shader.cpp"
+		"${SharedDir}/rd-vanilla/tr_skin.cpp")
 	source_group("renderer" FILES ${MPDedicatedRendererFiles})
 	set(MPDedFiles ${MPDedFiles} ${MPDedicatedRendererFiles})
 

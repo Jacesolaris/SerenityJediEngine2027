@@ -102,6 +102,10 @@ int ICARUS_RunScript(const sharedEntity_t* ent, const char* name)
 		//Com_Printf( "%s : entity is not a valid script user\n", ent->classname );
 		return false;
 	}
+	// (the script's first commands run right here and use the va buffer the name may lie in: the debug line at the end
+	// named "*blade2" and the like, 2026-12-22)
+	char printName[MAX_QPATH];
+	Q_strncpyz(printName, name, sizeof printName);
 #ifdef _HACK_FOR_TESTING_ONLY_1
 	char namex[1024];
 	char* blah = strstr(name, "stu/");
@@ -151,7 +155,7 @@ int ICARUS_RunScript(const sharedEntity_t* ent, const char* name)
 
 	if (ICARUS_entFilter == -1 || ICARUS_entFilter == ent->s.number)
 	{
-		Q3_DebugPrint(WL_VERBOSE, "%d Script %s executed by %s %s\n", svs.time, const_cast<char*>(name), ent->classname,
+		Q3_DebugPrint(WL_VERBOSE, "%d Script %s executed by %s %s\n", svs.time, printName, ent->classname,
 			ent->targetname);
 	}
 
@@ -454,6 +458,13 @@ static void ICARUS_InterrogateScript(const char* filename)
 	char sFilename[MAX_FILENAME_LENGTH];
 	// should really be MAX_QPATH (and 64 bytes instead of 1024), but this fits the rest of the code
 	const char* scriptDir = ICARUS_GetScriptDirectory();
+
+	// a name may come with SP's folder in front ("scripts/md_fas/dark_ending"): the game takes that off when it runs the
+	// script (G_ScriptFileName), so it is taken off here too, or the script and its sounds are not loaded with the map (2026-12-22)
+	if (!Q_stricmpn(filename, "scripts/", 8) || !Q_stricmpn(filename, "scripts\\", 8))
+	{
+		filename += 8;
+	}
 
 	if (!Q_stricmpn(filename, scriptDir, strlen(scriptDir)))
 	{

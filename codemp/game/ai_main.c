@@ -24027,7 +24027,7 @@ int bot_ai_setup(const int restart)
 	trap->Cvar_Register(&bot_jumpSafeDrop, "bot_jumpSafeDrop", "512", CVAR_ARCHIVE);	// ... or further down than this
 	trap->Cvar_Register(&bot_selfPreserve, "bot_selfPreserve", "1", CVAR_ARCHIVE);	// hurt bots go for health / shields
 	trap->Cvar_Register(&bot_missionRevive, "bot_missionRevive", "1", CVAR_ARCHIVE);	// Missions: bots revive downed teammates
-	trap->Cvar_Register(&bot_focusFire, "bot_focusFire", "0", CVAR_ARCHIVE);	// bots prefer their squad leader's enemy
+	trap->Cvar_Register(&bot_focusFire, "bot_focusFire", "1", CVAR_ARCHIVE);	// bots prefer their squad leader's enemy
 	trap->Cvar_Register(&bot_movers, "bot_movers", "1", CVAR_ARCHIVE);	// bots wait for lifts and ride them, and let jump pads fly them
 	trap->Cvar_Register(&bot_aimBallistic, "bot_aimBallistic", "1", CVAR_ARCHIVE);	// bots lead by their shot's flight time
 	trap->Cvar_Register(&bot_aimHold, "bot_aimHold", "1", CVAR_ARCHIVE);	// bots fire only when their gun points at the target

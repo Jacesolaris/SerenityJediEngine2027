@@ -40,6 +40,13 @@ void turretG2_base_use(gentity_t* self, gentity_t* other, gentity_t* activator);
 #define name "models/map_objects/imp_mine/turret_canon.glm"
 #define name2 "models/map_objects/imp_mine/turret_damage.md3"
 #define name3 "models/map_objects/wedge/laser_cannon_model.glm"
+#define name4 "models/map_objects/nar_shaddar/turret/turret.glm"
+
+// SP's misc_ns_turret: misc_turret's gun in another body, hanging from the ceiling
+static qboolean turretG2_NarShaddaa(const gentity_t* self)
+{
+	return self->classname && !Q_stricmp(self->classname, "misc_ns_turret") ? qtrue : qfalse;
+}
 
 // An SP map's misc_turret turbolaser (g_turret.c SP_misc_turret): t2_wedge's, which its scripts aim at Wedge's X-wing.
 // As SP's (g_turret.cpp finish_spawning_turret, turret_find_enemies "HACK for t2_wedge"): twice the size, it can't be
@@ -152,12 +159,15 @@ static void G2Tur_SetBoneAngles(gentity_t* ent, const char* bone, vec3_t angles)
 
 void turretG2_set_models(gentity_t* self, const qboolean dying)
 {
+	const qboolean nar_shaddaa = turretG2_NarShaddaa(self);
+	const char* const model = nar_shaddaa ? name4 : name;
+
 	if (dying)
 	{
 		if (!(self->spawnflags & SPF_TURRETG2_TURBO))
 		{
 			self->s.modelIndex = G_model_index(name2);
-			self->s.model_index2 = G_model_index(name);
+			self->s.model_index2 = G_model_index(model);
 		}
 
 		trap->G2API_RemoveGhoul2Model(&self->ghoul2, 0);
@@ -180,11 +190,11 @@ void turretG2_set_models(gentity_t* self, const qboolean dying)
 	{
 		if (!(self->spawnflags & SPF_TURRETG2_TURBO))
 		{
-			self->s.modelIndex = G_model_index(name);
+			self->s.modelIndex = G_model_index(model);
 			self->s.model_index2 = G_model_index(name2);
 			//set the new onw
 			trap->G2API_InitGhoul2Model(&self->ghoul2,
-				name,
+				model,
 				0, //base->s.modelIndex,
 				//note, this is not the same kind of index - this one's referring to the actual
 				//index of the model in the g2 instance, whereas modelIndex is the index of a
@@ -231,7 +241,7 @@ void turretG2_set_models(gentity_t* self, const qboolean dying)
 		else
 		{
 			G2Tur_SetBoneAngles(self, "Bone_body", vec3_origin);
-			self->genericValue11 = trap->G2API_AddBolt(self->ghoul2, 0, "*flash03");
+			self->genericValue11 = trap->G2API_AddBolt(self->ghoul2, 0, nar_shaddaa ? "*flash02" : "*flash03");
 		}
 	}
 }
@@ -1127,14 +1137,10 @@ void SP_misc_turretG2(gentity_t* base)
 	base->genericValue8 = 0;
 
 	G_SpawnInt("customscale", "0", &customscaleVal);
-	base->s.iModelScale = customscaleVal;
+	base->s.iModelScale = BG_ModelScaleToNet(customscaleVal);
 	if (base->s.iModelScale)
 	{
-		if (base->s.iModelScale > 1023)
-		{
-			base->s.iModelScale = 1023;
-		}
-		base->modelScale[0] = base->modelScale[1] = base->modelScale[2] = base->s.iModelScale / 100.0f;
+		base->modelScale[0] = base->modelScale[1] = base->modelScale[2] = BG_ModelScale(base->s.iModelScale);
 	}
 
 	G_SpawnString("icon", "", &s);
@@ -1167,6 +1173,22 @@ void SP_misc_turretG2(gentity_t* base)
 #undef name
 #undef name2
 #undef name3
+#undef name4
+}
+
+/*QUAKED misc_ns_turret (1 0 0) (-8 -8 -32) (8 8 29) START_OFF
+SP's Nar Shaddaa turret that only hangs from the ceiling: misc_turret's keys. In missions, or with g_allowturret 1, as
+misc_turret (g_turret.c).
+*/
+void SP_misc_ns_turret(gentity_t* base)
+{
+	if (level.gametype != GT_SINGLE_PLAYER && !g_allowturret.integer)
+	{
+		G_FreeEntity(base);
+		return;
+	}
+	base->spawnflags &= 1; // START_OFF is all it knows
+	SP_misc_turretG2(base);
 }
 
 //-----------------------------------------------------
@@ -1381,7 +1403,7 @@ void finish_spawning_turretG2(gentity_t* base)
 	if (base->s.iModelScale)
 	{
 		//let's scale the bbox too...
-		const float fScale = base->s.iModelScale / 100.0f;
+		const float fScale = BG_ModelScale(base->s.iModelScale);
 		VectorScale(base->r.mins, fScale, base->r.mins);
 		VectorScale(base->r.maxs, fScale, base->r.maxs);
 	}

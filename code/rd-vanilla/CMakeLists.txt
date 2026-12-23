@@ -28,25 +28,33 @@ if(BuildSPRdVanilla OR BuildJK2SPRdVanilla)
 		${SharedDir}
 		${SPRDVanillaRendererIncludeDirectories}
 		"${SPDir}/rd-vanilla"
+		"${SharedDir}/rd-vanilla"
 		"${GSLIncludeDirectory}"
+	"${SharedDir}/game"
+	"${SharedDir}/cgame"
+	"${SharedDir}/ui"
+	"${SharedDir}/client"
+	"${SharedDir}/qcommon"
+	"${SharedDir}/icarus"
+	"${SharedDir}/rd-common"
 		)
 
 	# Modular Renderer crap (let's hope this works..)
 
 	# Defines
-	set(SPRDVanillaDefines ${SharedDefines} "RENDERER" "_JK2EXE")
+	set(SPRDVanillaDefines ${SharedDefines} "RENDERER" "_JK2EXE" "SP_GAME")
 
 	# Files
 
 	# GHOUL 2
 	set(SPRDVanillaG2Files
-		"${SPDir}/ghoul2/G2.h"
-		"${SPDir}/ghoul2/ghoul2_gore.h"
-		"${SPDir}/rd-vanilla/G2_API.cpp"
-		"${SPDir}/rd-vanilla/G2_bolts.cpp"
-		"${SPDir}/rd-vanilla/G2_bones.cpp"
-		"${SPDir}/rd-vanilla/G2_misc.cpp"
-		"${SPDir}/rd-vanilla/G2_surfaces.cpp"
+		"${SharedDir}/ghoul2/G2.h"
+		"${SharedDir}/ghoul2/ghoul2_gore.h"
+		"${SharedDir}/rd-vanilla/G2_API.cpp"
+		"${SharedDir}/rd-vanilla/G2_bolts.cpp"
+		"${SharedDir}/rd-vanilla/G2_bones.cpp"
+		"${SharedDir}/rd-vanilla/G2_misc.cpp"
+		"${SharedDir}/rd-vanilla/G2_surfaces.cpp"
 		)
 	source_group("ghoul2" FILES ${SPRDVanillaG2Files})
 	set(SPRDVanillaFiles ${SPRDVanillaFiles} ${SPRDVanillaG2Files})
@@ -74,9 +82,9 @@ if(BuildSPRdVanilla OR BuildJK2SPRdVanilla)
 
 	# Misc files
 	set(SPRDVanillaCommonFiles
-		"${SPDir}/qcommon/matcomp.cpp"
-		"${SPDir}/qcommon/q_shared.cpp"
-		"${SPDir}/qcommon/q_shared.h"
+		"${SharedDir}/qcommon/matcomp.cpp"
+		"${SharedDir}/qcommon/q_shared.c"
+		"${SharedDir}/qcommon/q_shared.h"
 		"${SPDir}/qcommon/ojk_i_saved_game.h"
 		"${SPDir}/qcommon/ojk_saved_game_class_archivers.h"
 		"${SPDir}/qcommon/ojk_saved_game_helper.h"
@@ -99,57 +107,57 @@ if(BuildSPRdVanilla OR BuildJK2SPRdVanilla)
 		"${SharedDir}/rd-vanilla/glext.h"
 		"${SharedDir}/rd-vanilla/qgl.h"
 		"${SharedDir}/rd-vanilla/tr_arb.cpp"
-		"${SPDir}/rd-vanilla/tr_backend.cpp"
-		"${SPDir}/rd-vanilla/tr_bsp.cpp"
-		"${SPDir}/rd-vanilla/tr_cmds.cpp"
-		"${SPDir}/rd-vanilla/tr_curve.cpp"
+		"${SharedDir}/rd-vanilla/tr_backend.cpp"
+		"${SharedDir}/rd-vanilla/tr_bsp.cpp"
+		"${SharedDir}/rd-vanilla/tr_cmds.cpp"
+		"${SharedDir}/rd-vanilla/tr_curve.cpp"
 		"${SPDir}/rd-vanilla/tr_draw.cpp"
-		"${SPDir}/rd-vanilla/tr_ghoul2.cpp"
+		"${SharedDir}/rd-vanilla/tr_ghoul2.cpp"
 		"${SharedDir}/rd-vanilla/tr_meshcloth.cpp"
 		"${SharedDir}/rd-vanilla/tr_meshcloth.h"
-		"${SPDir}/rd-vanilla/tr_image.cpp"
-		"${SPDir}/rd-vanilla/tr_init.cpp"
-		"${SPDir}/rd-vanilla/tr_light.cpp"
-		"${SPDir}/rd-vanilla/tr_local.h"
-		"${SPDir}/rd-vanilla/tr_main.cpp"
-		"${SPDir}/rd-vanilla/tr_marks.cpp"
-		"${SPDir}/rd-vanilla/tr_mesh.cpp"
-		"${SPDir}/rd-vanilla/tr_model.cpp"
+		"${SharedDir}/rd-vanilla/tr_image.cpp"
+		"${SharedDir}/rd-vanilla/tr_init.cpp"
+		"${SharedDir}/rd-vanilla/tr_light.cpp"
+		"${SharedDir}/rd-vanilla/tr_local.h"
+		"${SharedDir}/rd-vanilla/tr_main.cpp"
+		"${SharedDir}/rd-vanilla/tr_marks.cpp"
+		"${SharedDir}/rd-vanilla/tr_mesh.cpp"
+		"${SharedDir}/rd-vanilla/tr_model.cpp"
 		"${SharedDir}/rd-vanilla/tr_quicksprite.cpp"
 		"${SharedDir}/rd-vanilla/tr_quicksprite.h"
 		"${SharedDir}/rd-vanilla/tr_smp.cpp"
-		"${SPDir}/rd-vanilla/tr_scene.cpp"
-		"${SPDir}/rd-vanilla/tr_shade.cpp"
-		"${SPDir}/rd-vanilla/tr_shade_calc.cpp"
-		"${SPDir}/rd-vanilla/tr_shader.cpp"
-		"${SPDir}/rd-vanilla/tr_shadows.cpp"
-		"${SPDir}/rd-vanilla/tr_skin.cpp"
-		"${SPDir}/rd-vanilla/tr_sky.cpp"
+		"${SharedDir}/rd-vanilla/tr_scene.cpp"
+		"${SharedDir}/rd-vanilla/tr_shade.cpp"
+		"${SharedDir}/rd-vanilla/tr_shade_calc.cpp"
+		"${SharedDir}/rd-vanilla/tr_shader.cpp"
+		"${SharedDir}/rd-vanilla/tr_shadows.cpp"
+		"${SharedDir}/rd-vanilla/tr_skin.cpp"
+		"${SharedDir}/rd-vanilla/tr_sky.cpp"
 		"${SPDir}/rd-vanilla/tr_stl.cpp"
 		"${SPDir}/rd-vanilla/tr_stl.h"
-		"${SPDir}/rd-vanilla/tr_subs.cpp"
-		"${SPDir}/rd-vanilla/tr_surface.cpp"
-		"${SPDir}/rd-vanilla/tr_surfacesprites.cpp"
-		"${SPDir}/rd-vanilla/tr_world.cpp"
-		"${SPDir}/rd-vanilla/tr_WorldEffects.cpp"
-		"${SPDir}/rd-vanilla/tr_WorldEffects.h"
+		"${SharedDir}/rd-vanilla/tr_subs.cpp"
+		"${SharedDir}/rd-vanilla/tr_surface.cpp"
+		"${SharedDir}/rd-vanilla/tr_surfacesprites.cpp"
+		"${SharedDir}/rd-vanilla/tr_world.cpp"
+		"${SharedDir}/rd-vanilla/tr_WorldEffects.cpp"
+		"${SharedDir}/rd-vanilla/tr_WorldEffects.h"
 		)
 	source_group("renderer" FILES ${SPRDVanillaMainFiles})
 	set(SPRDVanillaFiles ${SPRDVanillaFiles} ${SPRDVanillaMainFiles})
 
 	set(SPRDVanillaRdCommonFiles
-		"${SPDir}/rd-common/mdx_format.h"
-		"${SPDir}/rd-common/tr_common.h"
-		"${SPDir}/rd-common/tr_font.cpp"
+		"${SharedDir}/rd-common/mdx_format.h"
+		"${SharedDir}/rd-common/tr_common.h"
+		"${SharedDir}/rd-common/tr_font.cpp"
 		"${SharedDir}/rd-common/tr_font.h"
 		"${SharedDir}/rd-common/tr_image_load.cpp"
-		"${SPDir}/rd-common/tr_image_jpg.cpp"
+		"${SharedDir}/rd-common/tr_image_jpg.cpp"
 		"${SPDir}/rd-common/tr_video_encoder.cpp"
 		"${SharedDir}/rd-common/tr_image_tga.cpp"
 		"${SharedDir}/rd-common/tr_image_png.cpp"
 		"${SharedDir}/rd-common/tr_noise.cpp"
-		"${SPDir}/rd-common/tr_public.h"
-		"${SPDir}/rd-common/tr_types.h")
+		"${SharedDir}/rd-common/tr_public.h"
+		"${SharedDir}/rd-common/tr_types.h")
 	source_group("rd-common" FILES ${SPRDVanillaRdCommonFiles})
 	set(SPRDVanillaFiles ${SPRDVanillaFiles} ${SPRDVanillaRdCommonFiles})
 
@@ -205,3 +213,8 @@ if(BuildSPRdVanilla OR BuildJK2SPRdVanilla)
 	endif(BuildJK2SPRdVanilla)
 
 endif(BuildSPRdVanilla OR BuildJK2SPRdVanilla)
+
+# files of shared/ that SP and MP both build: C in MP, C++ here
+set_source_files_properties(
+	"${SharedDir}/qcommon/q_shared.c"
+	PROPERTIES LANGUAGE CXX)
