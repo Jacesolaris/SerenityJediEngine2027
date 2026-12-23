@@ -3525,7 +3525,9 @@ qboolean NPC_ParseParms(const char* npc_name, gentity_t* npc)
 		// as Jedi Academy's stand-in does (NPC_type "player", just below). With no player there yet he stays Kyle.
 		// (Jace 2026-12-20) Only with the menus' "Story Gear" off (g_missionStoryGearAuto 0). With it on, the maps go as
 		// SP's story, and so does Kyle: the model of his NPC file ("kyle" / "kylejk2").
-		if (G_OutcastKyleType(npc_name) && !g_missionStoryGearAuto.integer
+		// (Jace 2026-12-22) With it on in a SOLO game the player is Kyle himself (g_client.c G_PlayerModelString): every
+		// stand-in, "kyle" and "kylejk2", has the player's look then, so the two are always the same.
+		if (G_OutcastKyleType(npc_name) && (!g_missionStoryGearAuto.integer || level.missionKyleState > 0)
 			&& G_Find(NULL, FOFS(script_targetname), "player"))
 		{
 			Q_strncpyz(playerModel, "player", sizeof playerModel);
@@ -3565,7 +3567,7 @@ qboolean NPC_ParseParms(const char* npc_name, gentity_t* npc)
 			{
 				char userinfo[MAX_INFO_STRING] = { 0 };
 				trap->GetUserinfo(player->s.number, userinfo, sizeof userinfo);
-				Q_strncpyz(playerModel, Info_ValueForKey(userinfo, "model"), sizeof playerModel);
+				Q_strncpyz(playerModel, G_PlayerModelString(player->s.number, userinfo), sizeof playerModel);
 				//copy over the customRGB data
 				npc->client->ps.customRGBA[0] = player->client->ps.customRGBA[0];
 				npc->client->ps.customRGBA[1] = player->client->ps.customRGBA[1];
@@ -3851,6 +3853,44 @@ int NPC_ForceLevelsOf(const char* npc_name, int levels[NUM_FORCE_POWERS])
 		count++;
 	}
 	return count;
+}
+
+// The look of an NPC type as a player's model string, "folder" or "folder/skin" (its definition's playerModel and
+// customSkin); qfalse: no such NPC type, or it wears the player's own model (2026-12-22, G_PlayerModelString)
+qboolean NPC_LookOf(const char* npc_name, char* model, const int modelSize)
+{
+	const char* p = npc_name && npc_name[0] ? NPC_ParmsFor(npc_name) : NULL;
+	char folder[MAX_QPATH] = { 0 };
+	char skin[MAX_QPATH] = { 0 };
+
+	COM_BeginParseSession("NPC_LookOf");
+	if (!p || BG_ParseLiteral(&p, "{"))
+	{
+		return qfalse;
+	}
+	while (1)
+	{
+		const char* token = COM_ParseExt(&p, qtrue);
+		const char* value = NULL;
+
+		if (!token[0] || !Q_stricmp(token, "}"))
+		{
+			break;
+		}
+		char* which = !Q_stricmp(token, "playerModel") ? folder : !Q_stricmp(token, "customSkin") ? skin : NULL;
+		if (!which || COM_ParseString(&p, &value))
+		{
+			SkipRestOfLine(&p); // another key and its value(s)
+			continue;
+		}
+		Q_strncpyz(which, value, MAX_QPATH);
+	}
+	if (!folder[0] || !Q_stricmp(folder, "player"))
+	{
+		return qfalse;
+	}
+	Com_sprintf(model, modelSize, skin[0] ? "%s/%s" : "%s", folder, skin);
+	return qtrue;
 }
 
 // The side of an NPC type: its definition's playerTeam and enemyTeam, each left as it is if there is no such line.

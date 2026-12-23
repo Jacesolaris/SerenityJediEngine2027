@@ -3013,6 +3013,56 @@ static const classModel_t* G_ClassModelFor(const char* model)
 	return i >= 0 ? &classModels[i] : NULL;
 }
 
+/*
+-------------------------
+Missions: the SOLO player is Kyle on Jedi Outcast's maps (Jace 2026-12-22)
+
+"In JKO missions the player model should be the same as the cutscene model, and the cutscene model in JKA missions the
+same as the player model." Jedi Academy's stand-ins (NPC_type "player") take the player's look by themselves
+(NPC_stats.c NPC_ParseParms). On a Jedi Outcast map with the menus' "Story Gear" on (g_missionStoryGearAuto 1) the
+cutscenes show Kyle: there the SOLO player gets the look of the NPC file's "Kyle" (NPC_LookOf), and the stand-ins his.
+
+Only the look used in the game: his own pick in the userinfo is not touched, so he has it back on the next map that is
+not like that. Decided once for a map, when he comes in: another model kills a player who is alive
+(client_userinfo_Message), so neither a second human who joins nor the setting changes it in the middle of a map.
+Everything in the game that asks for a player's model asks here.
+-------------------------
+*/
+extern qboolean G_MissionStoryGear(void);
+extern qboolean G_MissionSolo(void);
+
+static qboolean G_MissionPlaysKyle(const int clientNum)
+{
+	if (clientNum < 0 || clientNum >= MAX_CLIENTS || g_entities[clientNum].r.svFlags & SVF_BOT)
+	{
+		return qfalse;
+	}
+	if (!level.missionKyleState)
+	{
+		if (!level.clients || !level.clients[clientNum].pers.localClient)
+		{
+			return qfalse; // (not the one who started the game)
+		}
+		level.missionKyleState = -1;
+		if (level.is_outcast_map && G_MissionStoryGear() && G_MissionSolo())
+		{
+			if (!NPC_LookOf("Kyle", level.missionKyleModel, sizeof level.missionKyleModel))
+			{
+				Q_strncpyz(level.missionKyleModel, "kyle", sizeof level.missionKyleModel);
+			}
+			level.missionKyleState = 1;
+			level.missionKyleClient = clientNum;
+		}
+	}
+	return level.missionKyleState > 0 && level.missionKyleClient == clientNum ? qtrue : qfalse;
+}
+
+// the model a player has in the game: his pick (userinfo "model"), or Kyle's (above)
+const char* G_PlayerModelString(const int clientNum, const char* userinfo)
+{
+	return G_MissionPlaysKyle(clientNum) ? level.missionKyleModel : Info_ValueForKey(userinfo, "model");
+}
+
 static void G_AssignClassAndScaleFromModel(gentity_t* ent, const int clientNum, char* userinfo, char* model, const size_t modelSize)
 {
 	gclient_t* client = ent->client;
@@ -3307,7 +3357,7 @@ qboolean client_userinfo_changed(const int clientNum)
 	}
 
 	// set model
-	Q_strncpyz(model, Info_ValueForKey(userinfo, "model"), sizeof(model));
+	Q_strncpyz(model, G_PlayerModelString(clientNum, userinfo), sizeof(model));
 
 	//New class system
 	// ------------------------------------------------------------------
@@ -3377,6 +3427,10 @@ qboolean client_userinfo_changed(const int clientNum)
 	if (g_charRestrictRGB.integer && client->ps.customRGBA[0] + client->ps.customRGBA[1] + client->ps.customRGBA[2] <
 		100)
 		client->ps.customRGBA[0] = client->ps.customRGBA[1] = client->ps.customRGBA[2] = 255;
+	if (G_MissionPlaysKyle(clientNum))
+	{
+		client->ps.customRGBA[0] = client->ps.customRGBA[1] = client->ps.customRGBA[2] = 255; // (not in his own model's colours)
+	}
 
 	client->ps.customRGBA[3] = 255;
 
@@ -3425,7 +3479,7 @@ qboolean client_userinfo_changed(const int clientNum)
 			static char s_lastCharModel[MAX_CLIENTS][MAX_QPATH];
 			char charModel[MAX_QPATH] = { 0 };
 
-			Q_strncpyz(charModel, Info_ValueForKey(userinfo, "model"), sizeof charModel);
+			Q_strncpyz(charModel, G_PlayerModelString(clientNum, userinfo), sizeof charModel);
 			if (Q_stricmp(charModel, s_lastCharModel[clientNum]))
 			{
 				if (s_lastCharModel[clientNum][0] && charForce && ent->health > 0 && !level.intermissiontime
@@ -3579,7 +3633,7 @@ qboolean client_userinfo_changed(const int clientNum)
 
 	// gender hints
 	s = Info_ValueForKey(userinfo, "sex");
-	if (!Q_stricmp(s, "female"))
+	if (!Q_stricmp(s, "female") && !G_MissionPlaysKyle(clientNum))
 	{
 		gender = GENDER_FEMALE;
 	}
@@ -3677,7 +3731,8 @@ qboolean client_userinfo_changed(const int clientNum)
 	if (model_changed)
 	{
 		// update the server g2 instance if appropriate
-		char* modelname = Info_ValueForKey(userinfo, "model");
+		char modelname[MAX_QPATH];
+		Q_strncpyz(modelname, G_PlayerModelString(clientNum, userinfo), sizeof modelname);
 		SetupGameGhoul2Model(ent, modelname, NULL);
 
 		if (ent->ghoul2 && ent->client)
@@ -4109,7 +4164,8 @@ void ClientBegin(const int clientNum, const qboolean allowTeamReset)
 
 	// First time model setup for that player.
 	trap->GetUserinfo(clientNum, userinfo, sizeof userinfo);
-	char* modelname = Info_ValueForKey(userinfo, "model");
+	char modelname[MAX_QPATH];
+	Q_strncpyz(modelname, G_PlayerModelString(clientNum, userinfo), sizeof modelname);
 	SetupGameGhoul2Model(ent, modelname, NULL);
 
 	if (ent->ghoul2 && ent->client)
@@ -4776,7 +4832,7 @@ qboolean G_MissionCharacterForceFor(const gentity_t* ent, int levels[NUM_FORCE_P
 		return qfalse;
 	}
 	trap->GetUserinfo(ent->s.number, userinfo, sizeof userinfo);
-	Q_strncpyz(model, Info_ValueForKey(userinfo, "model"), sizeof model);
+	Q_strncpyz(model, G_PlayerModelString(ent->s.number, userinfo), sizeof model);
 	Q_strncpyz(saber1, Info_ValueForKey(userinfo, "saber1"), sizeof saber1);
 
 	(void)saber1;
@@ -5393,6 +5449,10 @@ spawn_done:
 	if (g_charRestrictRGB.integer && client->ps.customRGBA[0] + client->ps.customRGBA[1] + client->ps.customRGBA[2] <
 		100)
 		client->ps.customRGBA[0] = client->ps.customRGBA[1] = client->ps.customRGBA[2] = 255;
+	if (G_MissionPlaysKyle(ent->s.number))
+	{
+		client->ps.customRGBA[0] = client->ps.customRGBA[1] = client->ps.customRGBA[2] = 255; // (not in his own model's colours)
+	}
 
 	client->ps.customRGBA[3] = 255;
 

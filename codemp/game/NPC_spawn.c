@@ -1458,6 +1458,662 @@ static int npc_start_saber_style(const gentity_t* ent)
 }
 
 //--------------------------------------------------------------
+/*
+-------------------------
+The NPCs' names for the crosshair (cg_drawCrosshairNames, Jace 2026-12-22: "add the SP code to enable NPC names")
+
+As SP (cg_draw.cpp CG_DrawCrosshairNames): an NPC's own name - "fullName" of his NPC file, of the map or of a script
+(SET_FULLNAME) -, else one by his class and type (CG_DrawCrosshairBackupNames). MP's clients know neither his fullName
+nor his type, so the server picks the name: it goes out once as a configstring (CS_NPC_NAMES), the NPC has its number in
+s.userInt1. No room left there: 0, and the client goes by his class alone.
+-------------------------
+*/
+#define NPC_DEFAULT_FULLNAME "Humanoid Lifeform" // SP_NPC_spawner's filler, not a name (SP has none there)
+
+static const char* NPC_ClassNameFor(const gentity_t* ent)
+{
+	const char* name = NULL;
+
+	switch (ent->client->NPC_class)
+	{
+	case CLASS_REBEL:
+		if (Q_stricmp("rosh_penin_noforce", ent->NPC_type) == 0)
+		{
+			name = "Rosh Penin";
+		}
+		else if (Q_stricmp("rosh_penin", ent->NPC_type) == 0)
+		{
+			name = "Jedi Rosh";
+		}
+		else if (Q_stricmp("rosh_dark", ent->NPC_type) == 0)
+		{
+			name = "Dark Rosh";
+		}
+		else if (Q_stricmp("chewie", ent->NPC_type) == 0)
+		{
+			name = "Chewbacca";
+		}
+		else if (Q_stricmp("chewie_cin", ent->NPC_type) == 0)
+		{
+			name = "Chewbacca";
+		}
+		else
+		{
+			name = "Rebel";
+		}
+		break;
+	case CLASS_JEDI:
+		if (Q_stricmp("rosh_penin_noforce", ent->NPC_type) == 0)
+		{
+			name = "Rosh Penin";
+		}
+		else if (Q_stricmp("rosh_penin", ent->NPC_type) == 0)
+		{
+			name = "Jedi Rosh";
+		}
+		else if (Q_stricmp("rosh_dark", ent->NPC_type) == 0)
+		{
+			name = "Dark Rosh";
+		}
+		else
+		{
+			name = "Jedi Knight";
+		}
+		break;
+	case CLASS_KYLE:
+		if (Q_stricmp("kyle", ent->NPC_type) == 0)
+		{
+			name = "kyle Katarn";
+		}
+		else if (Q_stricmp("kyle2", ent->NPC_type) == 0)
+		{
+			name = "kyle Katarn";
+		}
+		else if (Q_stricmp("Kyle_boss", ent->NPC_type) == 0)
+		{
+			name = "kyle Katarn";
+		}
+		else if (Q_stricmp("KyleJK2", ent->NPC_type) == 0)
+		{
+			name = "kyle Katarn";
+		}
+		else if (Q_stricmp("Kyle_JKA", ent->NPC_type) == 0)
+		{
+			name = "kyle Katarn";
+		}
+		else if (Q_stricmp("Kyle_MOD", ent->NPC_type) == 0)
+		{
+			name = "kyle Katarn";
+		}
+		else if (Q_stricmp("jedi_kyle", ent->NPC_type) == 0)
+		{
+			name = "Master Katarn";
+		}
+		else
+		{
+			name = "Jedi Master";
+		}
+		break;
+	case CLASS_WOOKIE:
+		name = "Chewie";
+		break;
+	case CLASS_YODA:
+		name = "Master Yoda";
+		break;
+	case CLASS_LUKE:
+		if (Q_stricmp("luke", ent->NPC_type) == 0)
+		{
+			name = "Luke Skywalker";
+		}
+		else if (Q_stricmp("luke2", ent->NPC_type) == 0)
+		{
+			name = "Luke Skywalker";
+		}
+		else if (Q_stricmp("Luke_JKA1", ent->NPC_type) == 0)
+		{
+			name = "Luke Skywalker";
+		}
+		else if (Q_stricmp("Luke_JKA2", ent->NPC_type) == 0)
+		{
+			name = "Luke Skywalker";
+		}
+		else if (Q_stricmp("LukeJK2", ent->NPC_type) == 0)
+		{
+			name = "Luke Skywalker";
+		}
+		else if (Q_stricmp("Luke_MOD1", ent->NPC_type) == 0)
+		{
+			name = "Luke Skywalker";
+		}
+		else if (Q_stricmp("Luke_MOD2", ent->NPC_type) == 0)
+		{
+			name = "Luke Skywalker";
+		}
+		else if (Q_stricmp("Luke_EOC1", ent->NPC_type) == 0)
+		{
+			name = "Luke Skywalker";
+		}
+		else if (Q_stricmp("Luke_EOC2", ent->NPC_type) == 0)
+		{
+			name = "Luke Skywalker";
+		}
+		else if (Q_stricmp("jedi_luke", ent->NPC_type) == 0)
+		{
+			name = "Master Skywalker";
+		}
+		else
+		{
+			name = "Jedi GrandMaster";
+		}
+		break;
+	case CLASS_JAN:
+		name = "Jan Ors";
+		break;
+	case CLASS_MONMOTHA:
+		name = "Monmothma";
+		break;
+	case CLASS_MORGANKATARN:
+		name = "Morgan Katarn";
+		break;
+	case CLASS_GONK:
+		if (Q_stricmp("gonk", ent->NPC_type) == 0)
+		{
+			name = "gonk";
+		}
+		else if (Q_stricmp("gonk2", ent->NPC_type) == 0)
+		{
+			name = "gonk";
+		}
+		else
+		{
+			name = "gonk";
+		}
+		break;
+	case CLASS_CLONETROOPER:
+		name = "CloneTrooper";
+		break;
+	case CLASS_STORMCOMMANDO:
+		name = "StormCommando";
+		break;
+	case CLASS_OBJECT:
+		//
+		break;
+	case CLASS_STORMTROOPER:
+		if (Q_stricmp("human_merc", ent->NPC_type) == 0
+			|| Q_stricmp("human_merc_bow", ent->NPC_type) == 0
+			|| Q_stricmp("human_merc_rep", ent->NPC_type) == 0
+			|| Q_stricmp("human_merc_flc", ent->NPC_type) == 0
+			|| Q_stricmp("human_merc_cnc", ent->NPC_type) == 0
+			|| Q_stricmp("human_merc2", ent->NPC_type) == 0
+			|| Q_stricmp("human_merc_bow2", ent->NPC_type) == 0
+			|| Q_stricmp("human_merc_rep2", ent->NPC_type) == 0
+			|| Q_stricmp("human_merc_flc2", ent->NPC_type) == 0
+			|| Q_stricmp("human_merc_key", ent->NPC_type) == 0)
+		{
+			name = "Mercenary";
+		}
+		else if (Q_stricmp("lannik_racto", ent->NPC_type) == 0)
+		{
+			name = "lannik racto";
+		}
+		else if (Q_stricmp("STCommander", ent->NPC_type) == 0)
+		{
+			name = "Storm Commander";
+		}
+		else if (Q_stricmp("STOfficer", ent->NPC_type) == 0
+			|| Q_stricmp("STOfficer2", ent->NPC_type) == 0)
+		{
+			name = "Storm Officer";
+		}
+		else if (Q_stricmp("StormPilot", ent->NPC_type) == 0
+			|| Q_stricmp("StormPilot2", ent->NPC_type) == 0)
+		{
+			name = "Storm Pilot";
+		}
+		else
+		{
+			name = "Stormtrooper";
+		}
+		break;
+	case CLASS_SWAMPTROOPER:
+		name = "Swamptrooper";
+		break;
+	case CLASS_IMPWORKER:
+		name = "ImpWorker";
+		break;
+	case CLASS_IMPERIAL:
+		if (Q_stricmp("Galak", ent->NPC_type) == 0)
+		{
+			name = "Galak";
+		}
+		else
+		{
+			name = "Imperial";
+		}
+		break;
+	case CLASS_GALAKMECH:
+		name = "GalakMech";
+		break;
+	case CLASS_SHADOWTROOPER:
+		name = "Shadowtrooper";
+		break;
+	case CLASS_COMMANDO:
+		name = "Commando";
+		break;
+	case CLASS_TAVION:
+		if (Q_stricmp("Tavion", ent->NPC_type) == 0)
+		{
+			name = "Master Tavion";
+		}
+		else if (Q_stricmp("Tavion2", ent->NPC_type) == 0)
+		{
+			name = "Darth Tavion";
+		}
+		else if (Q_stricmp("Sith6", ent->NPC_type) == 0)
+		{
+			name = "Tavion";
+		}
+		else
+		{
+			name = "Sith Boss";
+		}
+		break;
+	case CLASS_ALORA:
+		if (Q_stricmp("alora", ent->NPC_type) == 0)
+		{
+			name = "Master alora";
+		}
+		else if (Q_stricmp("Sith5", ent->NPC_type) == 0)
+		{
+			name = "Alora";
+		}
+		else
+		{
+			name = "Sith Warrior";
+		}
+		break;
+	case CLASS_DESANN:
+		if (Q_stricmp("Desann", ent->NPC_type) == 0)
+		{
+			name = "Lord Desann";
+		}
+		else if (Q_stricmp("Sith7", ent->NPC_type) == 0)
+		{
+			name = "Desann";
+		}
+		else if (Q_stricmp("Darth_Vader", ent->NPC_type) == 0)
+		{
+			name = "Darth Vader";
+		}
+		else
+		{
+			name = "Sith Master";
+		}
+		break;
+	case CLASS_VADER:
+		if (Q_stricmp("Darth Vader", ent->NPC_type) == 0)
+		{
+			name = "Lord Vader";
+		}
+		else if (Q_stricmp("Darth_Vader", ent->NPC_type) == 0)
+		{
+			name = "Darth Vader";
+		}
+		else
+		{
+			name = "Darth Vader";
+		}
+		break;
+	case CLASS_REBORN:
+		if (Q_stricmp("human_merc", ent->NPC_type) == 0)
+		{
+			name = "scout";
+		}
+		else if (Q_stricmp("cultist_saber2", ent->NPC_type) == 0
+			|| Q_stricmp("cultist_saber_throw2", ent->NPC_type) == 0
+			|| Q_stricmp("cultist_saber_med2", ent->NPC_type) == 0
+			|| Q_stricmp("cultist_saber_med_throw2", ent->NPC_type) == 0
+			|| Q_stricmp("cultist_saber_strong2", ent->NPC_type) == 0
+			|| Q_stricmp("cultist_saber_strong_throw2", ent->NPC_type) == 0
+			|| Q_stricmp("cultist_saber_all2", ent->NPC_type) == 0
+			|| Q_stricmp("Sith1", ent->NPC_type) == 0
+			|| Q_stricmp("Sith2", ent->NPC_type) == 0
+			|| Q_stricmp("cultist_saber_all_throw2", ent->NPC_type) == 0)
+		{
+			name = "Dark cultist";
+		}
+		else if (Q_stricmp("cultist_saber", ent->NPC_type) == 0
+			|| Q_stricmp("cultist_saber_throw", ent->NPC_type) == 0
+			|| Q_stricmp("cultist_saber_med", ent->NPC_type) == 0
+			|| Q_stricmp("cultist_saber_med_throw", ent->NPC_type) == 0
+			|| Q_stricmp("cultist_saber_strong", ent->NPC_type) == 0
+			|| Q_stricmp("cultist_saber_strong_throw", ent->NPC_type) == 0
+			|| Q_stricmp("cultist_saber_all", ent->NPC_type) == 0
+			|| Q_stricmp("cultist_saber_all_throw", ent->NPC_type) == 0)
+		{
+			name = "Dark Cultist";
+		}
+		else if (Q_stricmp("Sith3", ent->NPC_type) == 0)
+		{
+			name = "RebornChiss";
+		}
+		else if (Q_stricmp("cultist", ent->NPC_type) == 0)
+		{
+			name = "Cultist Commando";
+		}
+		else if (Q_stricmp("RebornBoss", ent->NPC_type) == 0)
+		{
+			name = "Reborn Boss";
+		}
+		else if (Q_stricmp("Sith8", ent->NPC_type) == 0)
+		{
+			name = "Reborn Boss";
+		}
+		else if (Q_stricmp("Sith9", ent->NPC_type) == 0)
+		{
+			name = "Reborn Rodian";
+		}
+		else if (Q_stricmp("RebornRodian", ent->NPC_type) == 0)
+		{
+			name = "Reborn";
+		}
+		else if (Q_stricmp("Sith10", ent->NPC_type) == 0)
+		{
+			name = "Reborn Trandoshan";
+		}
+		else if (Q_stricmp("RebornTrandoshan", ent->NPC_type) == 0)
+		{
+			name = "Reborn";
+		}
+		else if (Q_stricmp("Sith11", ent->NPC_type) == 0)
+		{
+			name = "Reborn Acrobat";
+		}
+		else if (Q_stricmp("RebornAcrobat", ent->NPC_type) == 0)
+		{
+			name = "Reborn Acrobat";
+		}
+		else if (Q_stricmp("Sith12", ent->NPC_type) == 0)
+		{
+			name = "Reborn Fencer";
+		}
+		else if (Q_stricmp("RebornFencer", ent->NPC_type) == 0)
+		{
+			name = "Reborn Fencer";
+		}
+		else if (Q_stricmp("rosh_penin_noforce", ent->NPC_type) == 0)
+		{
+			name = "Rosh Penin";
+		}
+		else if (Q_stricmp("rosh_penin", ent->NPC_type) == 0)
+		{
+			name = "Jedi Rosh";
+		}
+		else if (Q_stricmp("Sith4", ent->NPC_type) == 0)
+		{
+			name = "Dark Rosh";
+		}
+		else if (Q_stricmp("rosh_dark", ent->NPC_type) == 0)
+		{
+			name = "Dark Rosh";
+		}
+		else if (Q_stricmp("RebornForceUser", ent->NPC_type) == 0)
+		{
+			name = "Reborn ForceUser";
+		}
+		else if (Q_stricmp("RebornWeequay", ent->NPC_type) == 0)
+		{
+			name = "Reborn";
+		}
+		else if (Q_stricmp("Reborn", ent->NPC_type) == 0)
+		{
+			name = "Reborn";
+		}
+		else if (Q_stricmp("reborn_dual", ent->NPC_type) == 0)
+		{
+			name = "Reborn";
+		}
+		else if (Q_stricmp("reborn_dual2", ent->NPC_type) == 0)
+		{
+			name = "Reborn";
+		}
+		else if (Q_stricmp("reborn_new", ent->NPC_type) == 0
+			|| Q_stricmp("reborn_new2", ent->NPC_type) == 0
+			|| Q_stricmp("reborn_staff", ent->NPC_type) == 0
+			|| Q_stricmp("reborn_staff2", ent->NPC_type) == 0)
+		{
+			name = "Reborn";
+		}
+		else if (Q_stricmp("DKothos", ent->NPC_type) == 0)
+		{
+			name = "DKothos";
+		}
+		else if (Q_stricmp("VKothos", ent->NPC_type) == 0)
+		{
+			name = "VKothos";
+		}
+		else if (Q_stricmp("RebornMaster", ent->NPC_type) == 0
+			|| Q_stricmp("RebornMasterDual", ent->NPC_type) == 0
+			|| Q_stricmp("RebornMasterStaff", ent->NPC_type) == 0)
+		{
+			name = "Reborn Master";
+		}
+		else
+		{
+			name = "Sith";
+		}
+		break;
+	case CLASS_BOBAFETT:
+		name = "Bobafett";
+		break;
+	case CLASS_MANDO:
+		if (Q_stricmp("human_merc2", ent->NPC_type) == 0)
+		{
+			name = "Mandolorian";
+		}
+		else if (Q_stricmp("human_merc_bow2", ent->NPC_type) == 0)
+		{
+			name = "Mandolorian";
+		}
+		else if (Q_stricmp("human_merc_rep2", ent->NPC_type) == 0)
+		{
+			name = "Mandolorian";
+		}
+		else if (Q_stricmp("human_merc_flc2", ent->NPC_type) == 0)
+		{
+			name = "Mandolorian";
+		}
+		else
+		{
+			name = "Mandolorian";
+		}
+		break;
+	case CLASS_ATST:
+		name = "Vehicle";
+		break;
+	case CLASS_CLAW:
+		name = "Animal";
+		break;
+	case CLASS_FISH:
+		name = "Animal";
+		break;
+	case CLASS_FLIER2:
+		name = "Animal";
+		break;
+	case CLASS_GLIDER:
+		name = "Animal";
+		break;
+	case CLASS_HOWLER:
+		name = "Howler";
+		break;
+	case CLASS_MINEMONSTER:
+		name = "MineMonster";
+		break;
+	case CLASS_LIZARD:
+		name = "Animal";
+		break;
+	case CLASS_SWAMP:
+		name = "Animal";
+		break;
+	case CLASS_RANCOR:
+		name = "Rancor";
+		break;
+	case CLASS_WAMPA:
+		name = "Wampa";
+		break;
+	case CLASS_VEHICLE:
+		name = "Vehicle";
+		break;
+	case CLASS_BESPIN_COP:
+		name = "Bespin Cop";
+		break;
+	case CLASS_LANDO:
+		name = "Lando";
+		break;
+	case CLASS_PRISONER:
+		name = "Prisoner";
+		break;
+	case CLASS_GALAK:
+		name = "Galak";
+		break;
+	case CLASS_GRAN:
+		name = "Gran";
+		break;
+	case CLASS_REELO:
+		name = "Reelo";
+		break;
+	case CLASS_MURJJ:
+		name = "Murjj";
+		break;
+	case CLASS_RODIAN:
+		name = "Rodian";
+		break;
+	case CLASS_TRANDOSHAN:
+		name = "Trandoshan";
+		break;
+	case CLASS_UGNAUGHT:
+		name = "Ugnaught";
+		break;
+	case CLASS_WEEQUAY:
+		name = "Weequay";
+		break;
+	case CLASS_BARTENDER:
+		name = "Bartender";
+		break;
+	case CLASS_JAWA:
+		name = "Jawa";
+		break;
+	case CLASS_REMOTE:
+		name = "Remote Droid";
+		break;
+	case CLASS_SEEKER:
+		name = "Seeker Droid";
+		break;
+	case CLASS_PROTOCOL:
+		name = "Protocol Droid";
+		break;
+	case CLASS_R2D2:
+		name = "R2 Astromech Droid";
+		break;
+	case CLASS_PROBE:
+		name = "Probe Droid";
+		break;
+	case CLASS_R5D2:
+		name = "R5 Astromech Droid";
+		break;
+	case CLASS_ASSASSIN_DROID:
+		name = "Assassin droid";
+		break;
+	case CLASS_SABER_DROID:
+		name = "Saber Droid";
+		break;
+	case CLASS_TUSKEN:
+		name = "Tusken";
+		break;
+	case CLASS_MARK1:
+		name = "Droid";
+		break;
+	case CLASS_MARK2:
+		name = "Droid";
+		break;
+	case CLASS_DROIDEKA:
+		if (Q_stricmp("Droideka_trooper", ent->NPC_type) == 0)
+		{
+			name = "Droideka";
+		}
+		else
+		{
+			name = "Droideka";
+		}
+		break;
+	case CLASS_BATTLEDROID:
+		if (Q_stricmp("Battle_Trooper", ent->NPC_type) == 0)
+		{
+			name = "Battle Droid";
+		}
+		else
+		{
+			name = "Battle Droid";
+		}
+		break;
+	case CLASS_SBD:
+		if (Q_stricmp("SBD_Trooper", ent->NPC_type) == 0)
+		{
+			name = "Super Battle Droid";
+		}
+		else
+		{
+			name = "Super Battle Droid";
+		}
+		break;
+	default:
+		name = "Unknown";
+		break;
+	}
+	return name;
+}
+
+void NPC_NameUpdate(gentity_t* ent)
+{
+	int own = 0;
+	const char* name;
+
+	if (!ent || !ent->inuse || !ent->client || !ent->NPC || ent->s.number < MAX_CLIENTS)
+	{
+		return;
+	}
+	ent->s.userInt1 = 0;
+	if (ent->fullName && ent->fullName[0] && Q_stricmp(ent->fullName, NPC_DEFAULT_FULLNAME))
+	{
+		name = ent->fullName;
+		own = NPC_NAME_OWN;
+	}
+	else
+	{
+		name = NPC_ClassNameFor(ent);
+	}
+	if (!name || !name[0])
+	{
+		return;
+	}
+	for (int i = 0; i < MAX_NPC_NAMES; i++)
+	{
+		char known[MAX_STRING_CHARS] = { 0 };
+
+		trap->GetConfigstring(CS_NPC_NAMES + i, known, sizeof known);
+		if (!known[0])
+		{
+			trap->SetConfigstring(CS_NPC_NAMES + i, name);
+		}
+		else if (strcmp(known, name))
+		{
+			continue;
+		}
+		ent->s.userInt1 = i + 1 | own;
+		return;
+	}
+}
+
 void NPC_Begin(gentity_t* ent)
 {
 	vec3_t spawn_origin = { 0 }, spawn_angles = { 0 };
@@ -1493,6 +2149,8 @@ void NPC_Begin(gentity_t* ent)
 			return;
 		}
 	}
+	NPC_NameUpdate(ent); // (his name for the crosshair)
+
 	//Spawn effect
 	NPC_SpawnEffect(ent);
 
@@ -2778,7 +3436,7 @@ void SP_NPC_spawner(gentity_t* self)
 	if (!self->fullName || !self->fullName[0])
 	{
 		//FIXME: make an index into an external string table for localization
-		self->fullName = "Humanoid Lifeform";
+		self->fullName = NPC_DEFAULT_FULLNAME;
 	}
 
 	if (!self->count)

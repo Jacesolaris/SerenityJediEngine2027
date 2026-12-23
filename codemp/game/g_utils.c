@@ -311,7 +311,7 @@ qboolean G_PlayerHasCustomSkeleton(gentity_t* ent)
 
 	trap->GetUserinfo(ent->s.number, userinfo, sizeof userinfo);
 	// (G_AssignClassAndScaleFromModel already resets a model the class may not use; this is the same rule)
-	const int skelFlags = G_ModelSkeletonFlags(Info_ValueForKey(userinfo, "model"));
+	const int skelFlags = G_ModelSkeletonFlags(G_PlayerModelString(ent->s.number, userinfo));
 	return skelFlags && BG_ClassSkeletonOk(ent->client->pers.botclass, skelFlags) ? qtrue : qfalse;
 }
 

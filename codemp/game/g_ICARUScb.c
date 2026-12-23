@@ -6341,6 +6341,8 @@ Q3_SetFullName
   Argument		: const char *fullName
 ============
 */
+extern void NPC_NameUpdate(gentity_t* ent); // NPC_spawn.c
+
 static void Q3_SetFullName(const int entID, const char* fullName)
 {
 	gentity_t* self = &g_entities[entID];
@@ -6359,6 +6361,7 @@ static void Q3_SetFullName(const int entID, const char* fullName)
 	{
 		self->fullName = G_NewString(fullName);
 	}
+	NPC_NameUpdate(self); // (the crosshair's name, 2026-12-22)
 }
 
 static void Q3_SetMusicState(const char* dms)

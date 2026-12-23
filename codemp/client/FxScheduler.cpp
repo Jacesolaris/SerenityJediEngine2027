@@ -799,7 +799,10 @@ void CFxScheduler::PlayEffect(const int id, vec3_t origin, matrix3_t axis, const
 	int modelNum = 0, boltNum = -1;
 	int entityNum = -1;
 
-	if (boltInfo > 0)
+	// (2026-12-22) 0 is a bolt too: entity 0, model 0, bolt 0 (G2API_AttachEnt) - the first player of a server. It was taken
+	// for "not bolted", the effect was made at once with the axis a bolted effect does not have, and the game crashed (Dark
+	// Stasis). A bolted effect comes with its ghoul2
+	if (boltInfo > 0 || boltInfo == 0 && ghoul2)
 	{
 		// extract the wraith ID from the bolt info
 		modelNum = boltInfo >> MODEL_SHIFT & MODEL_AND;
@@ -814,6 +817,12 @@ void CFxScheduler::PlayEffect(const int id, vec3_t origin, matrix3_t axis, const
 			//store off the id to reschedule every frame
 			ScheduleLoopedEffect(id, boltInfo, ghoul2, !!isPortal, iLoopTime, isRelative);
 		}
+	}
+
+	matrix3_t upAxis = { { 0, 0, 1 }, { 1, 0, 0 }, { 0, 1, 0 } };
+	if (!axis)
+	{
+		axis = upAxis; // (never without one)
 	}
 
 	// Get the effect.

@@ -5205,8 +5205,11 @@ void PlayerPain(gentity_t* self, const int damage)
 					if (self->painDebounceTime < level.time)
 					{
 						//temp HACK: these are the only 2 pain anims that look good when holding a saber
-						NPC_SetAnim(self, parts, PM_PickAnim(self->localAnimIndex, BOTH_PAIN2, BOTH_PAIN3),
-							SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+						const int pain_anim = PM_PickAnim(self->localAnimIndex, BOTH_PAIN2, BOTH_PAIN3);
+						if (pain_anim >= 0) // (-1: his model has none)
+						{
+							NPC_SetAnim(self, parts, pain_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+						}
 						self->client->ps.saberMove = LS_READY; //don't finish whatever saber move you may have been in
 					}
 					if (parts == SETANIM_BOTH && (damage > 30 || self->painDebounceTime > level.time && damage > 10))

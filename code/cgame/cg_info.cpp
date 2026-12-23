@@ -355,6 +355,26 @@ void CG_DrawDataPadObjectives(const centity_t* cent)
 	// No mission text?
 	if (!mission_ycnt)
 	{
+		// (2026-12-22, as MP's datapad) many maps show their objectives later on (t1_sour: at the locked door): the
+		// mission's brief until then, the one of the loading screen (BRIEFINGS_<map>)
+		char brief[2048] = { 0 };
+
+		if (cgi_SP_GetStringTextString(va("BRIEFINGS_%s", Info_ValueForKey(CG_ConfigString(CS_SERVERINFO), "mapname")),
+			brief, sizeof brief) && brief[0])
+		{
+			extern const char* CG_DisplayBoxedText(int iBoxX, int iBoxY, int iBoxWidth, int iBoxHeight,
+				const char* psText, int iFontHandle, float fScale,
+				const vec4_t v4Color);
+			extern float gf_advance_hack;
+
+			gf_advance_hack = 1.2f; // lines closer together than its own 1.5
+			CG_DisplayBoxedText(objectiveStartingXpos, objectiveStartingYpos + 4, objectiveTextBoxWidth, 200, brief,
+				4, // (arialnb, as the force page's text)
+				1.0f, colorTable[CT_BLUE3]);
+			gf_advance_hack = 0.0f; // restore
+			return;
+		}
+
 		// Set the message a quarter of the way down and in the center of the text box
 		constexpr int message_y_position = objectiveStartingYpos + objectiveTextBoxHeight / 4;
 

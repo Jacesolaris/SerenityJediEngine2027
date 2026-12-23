@@ -1503,8 +1503,15 @@ static void CG_DatapadObjectives(void)
 	if (!lines)
 	{
 		static const vec4_t color = { 0.367f, 0.261f, 0.722f, 1.0f }; // CT_LTBLUE1 (menudef.h has another of that name)
+		static char brief[2048];
 
-		if (CG_DatapadString("SP_INGAME_OBJNONE", text, sizeof text))
+		// the Jedi Academy maps' scripts show their objectives later on (t1_sour: at the locked door): the mission's brief
+		// until then, the one SP has on its loading screen (cg_info.cpp BRIEFINGS_<map>)
+		if (CG_DatapadString(va("BRIEFINGS_%s", Info_ValueForKey(CG_ConfigString(CS_SERVERINFO), "mapname")), brief, sizeof brief))
+		{
+			CG_DatapadBoxedText(DP_OBJ_X, DP_OBJ_Y + 4, DP_OBJ_WIDTH, 200, brief, dpMedia.fontSmall2, 1.0f, 1.2f, colorTable[CT_BLUE3]);
+		}
+		else if (CG_DatapadString("SP_INGAME_OBJNONE", text, sizeof text))
 		{
 			trap->R_Font_DrawString(DP_OBJ_X + DP_OBJ_WIDTH / 2
 				- trap->R_Font_StrLenPixels(text, dpMedia.fontMedium, 1.0f) / 2, DP_OBJ_Y + DP_OBJ_HEIGHT / 4, text,

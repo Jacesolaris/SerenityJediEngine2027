@@ -1723,8 +1723,11 @@ qboolean G_MissileImpact(gentity_t* ent, trace_t* trace)
 							{
 								parts = SETANIM_LEGS;
 							}
-							G_SetAnim(other, NULL, parts, pain_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD, 0);
-							other->client->ps.torsoTimer = 400;
+							if (pain_anim >= 0) // (-1: none for this hit)
+							{
+								G_SetAnim(other, NULL, parts, pain_anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD, 0);
+								other->client->ps.torsoTimer = 400;
+							}
 						}
 						other->client->painCooldownTime = level.time + 2000;// 2 second cooldown on pain anims
 					}

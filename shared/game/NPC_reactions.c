@@ -815,8 +815,11 @@ static void NPC_ChoosePainAnimation(gentity_t* self, const gentity_t* other, vec
 			}
 
 			self->NPC->aiFlags &= ~NPCAI_KNEEL;
-			NPC_SetAnim(self, parts, pain_anim,
-				SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+			if (pain_anim >= 0) // (-1: his model has none, e.g. the sentry; it dropped the clients out, 2026-12-22)
+			{
+				NPC_SetAnim(self, parts, pain_anim,
+					SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+			}
 
 			if (voiceEvent != -1)
 			{

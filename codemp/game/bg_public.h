@@ -81,7 +81,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define DEFAULT_REDTEAM_NAME	"Empire"
 #define DEFAULT_BLUETEAM_NAME	"Rebellion"
 
-#define CURRENT_SJE_CLIENTVERSION		"Day-22,Month-12,Year-26,BuildNum-01" // build date
+#define CURRENT_SJE_CLIENTVERSION		"Day-23,Month-12,Year-26,BuildNum-01" // build date
 
 #define	STEPSIZE		18
 
@@ -220,7 +220,11 @@ Ghoul2 Insert End
 #define CS_BREATH				(CS_CLOTH_ZONES + 1)	// an SP map's "breath" (worldspawn): 0 none, 1 cold breath + bubbles under water, 2 cold breath, 3 bubbles
 #define CS_MAP_STATICS			(CS_BREATH + 1)	// the map's crates (misc_model_static) the server made things of: "<number> <brush> ..." each, ';' between (g_things.c)
 #define CS_MAP_CRATES			(CS_MAP_STATICS + 1)	// the map's big crates of brushes (md_brushcrates.h): "" off; "+" on, then "<crate>:<entity>;" each the server made a thing of (g_things.c)
-#define CS_MAX					(CS_MAP_CRATES + 1)
+#define CS_NPC_NAMES			(CS_MAP_CRATES + 1)	// the NPCs' names for the crosshair (NPC_spawn.c NPC_NameUpdate): an NPC's s.userInt1 says which one is his
+#define MAX_NPC_NAMES			96
+#define NPC_NAME_INDEX			0xff	// s.userInt1 of an NPC: 1 + the number of his name, 0 none
+#define NPC_NAME_OWN			0x100	// ... it is a name of his own (fullName), not that of his class
+#define CS_MAX					(CS_NPC_NAMES + MAX_NPC_NAMES)
 
 #if (CS_MAX) > MAX_CONFIGSTRINGS
 #error overflow: (CS_MAX) > MAX_CONFIGSTRINGS

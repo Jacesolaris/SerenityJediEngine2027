@@ -11396,6 +11396,7 @@ static void CG_DrawCrosshairNames(void)
 
 	const char* name = NULL;
 	const centity_t* cent = NULL;
+	int npcName = 0; // an NPC's name from the server (CS_NPC_NAMES), 1 + its number
 
 	// Local index and safe guards
 	const int idx = cg.crosshairclientNum;
@@ -11427,14 +11428,21 @@ static void CG_DrawCrosshairNames(void)
 	{
 		cent = &cg_entities[idx];
 
-		if (cent->npcClient != NULL && cent->npcClient->infoValid != 0)
+		// (2026-12-22) An NPC: the name the server picked as SP does (NPC_spawn.c NPC_NameUpdate), "(NPC)" = by his class
+		// below. It was npcClient->cleanname, which nothing sets: always empty, so no NPC's name was ever drawn.
+		if (cent->currentState.eType == ET_NPC)
 		{
-			name = cent->npcClient->cleanname;
-		}
-		else if (cent->currentState.eType == ET_NPC)
-		{
-			// Fallback label for NPCs with no clientinfo
-			name = "(NPC)";
+			if (cent->currentState.eFlags & EF_DEAD)
+			{
+				trap->R_SetColor(NULL);
+				return; // as SP
+			}
+			npcName = cent->currentState.userInt1 & NPC_NAME_INDEX;
+			if (npcName > MAX_NPC_NAMES)
+			{
+				npcName = 0;
+			}
+			name = npcName ? CG_ConfigString(CS_NPC_NAMES + npcName - 1) : "(NPC)";
 		}
 		else
 		{
@@ -11473,8 +11481,36 @@ static void CG_DrawCrosshairNames(void)
 	{
 		const centity_t* ncent = &cg_entities[idx];
 
+		// the name from the server, in SP's colours (cg_draw.cpp CG_DrawCrosshairNames), over his head as a player's
+		if (npcName)
+		{
+			const float* npcColor = colorTable[CT_WHITE];
+
+			// own names in the colour of his side, those by class white
+			if (cent->currentState.userInt1 & NPC_NAME_OWN)
+			{
+				switch (cent->currentState.teamowner)
+				{
+				case NPCTEAM_ENEMY:
+					npcColor = colorTable[CT_RED];
+					break;
+				case NPCTEAM_PLAYER:
+					npcColor = colorTable[CT_GREEN];
+					break;
+				case NPCTEAM_SOLO:
+					npcColor = colorTable[CT_BLUE];
+					break;
+				case NPCTEAM_FREE:
+					npcColor = colorTable[CT_YELLOW];
+					break;
+				default:
+					break;
+				}
+			}
+			CG_DrawOverheadName(cent, sanitized, npcColor);
+		}
 		// Only show if within 256 units
-		if (distSq < (256.0f * 256.0f))
+		else if (distSq < (256.0f * 256.0f))
 		{
 			switch (ncent->currentState.NPC_class)
 			{

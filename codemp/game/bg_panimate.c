@@ -7562,8 +7562,40 @@ static void BG_AnimLog(const playerState_t* ps, const char* part, const int anim
 }
 #endif
 
+// (2026-12-22) an anim number that is none (-1, an anim nobody picked): the snapshot sends it as 65535, and every client dropped
+// out with "Bad animation number: 65535". The one he plays goes on; the server's console says who it was, once a second
+static qboolean BG_BadAnim(const playerState_t* ps, const char* part, const int anim)
+{
+	if (anim >= 0 && anim < MAX_TOTALANIMATIONS)
+	{
+		return qfalse;
+	}
+#ifdef _GAME
+	{
+		static int told;
+
+		if (level.time > told + 1000 || level.time < told)
+		{
+			const gentity_t* ent = ps->clientNum >= 0 && ps->clientNum < ENTITYNUM_WORLD ? &g_entities[ps->clientNum] : NULL;
+			const int legs = ps->legsAnim, torso = ps->torsoAnim;
+
+			told = level.time;
+			Com_Printf("^3BG_SetAnim: bad anim %d (%s) for %s %d: legs %s, torso %s, weapon %d, health %d\n", anim, part,
+				ent && ent->NPC_type ? ent->NPC_type : "client", ps->clientNum,
+				legs >= 0 && legs < MAX_ANIMATIONS ? animTable[legs].name : "?",
+				torso >= 0 && torso < MAX_ANIMATIONS ? animTable[torso].name : "?", ps->weapon, ps->stats[STAT_HEALTH]);
+		}
+	}
+#endif
+	return qtrue;
+}
+
 static void BG_StartLegsAnim(playerState_t* ps, const int anim)
 {
+	if (BG_BadAnim(ps, "legs", anim))
+	{
+		return;
+	}
 	if (ps->pm_type >= PM_DEAD)
 	{
 		//vehicles are allowed to do this.. IF it's a vehicle death anim
@@ -7704,6 +7736,10 @@ Override animations for upper body
 */
 static void BG_StartTorsoAnim(playerState_t* ps, int anim)
 {
+	if (BG_BadAnim(ps, "torso", anim))
+	{
+		return;
+	}
 	if (ps->pm_type >= PM_DEAD)
 	{
 		return;
@@ -8305,6 +8341,10 @@ extern int BG_ModelRemapAnim(const playerState_t* ps, const animation_t* animati
 
 void BG_SetAnim(playerState_t* ps, const animation_t* animations, int setAnimParts, int anim, const int setAnimFlags)
 {
+	if (BG_BadAnim(ps, "set", anim))
+	{
+		return;
+	}
 	if (!animations)
 	{
 		animations = bgAllAnims[0].anims;

@@ -3752,12 +3752,18 @@ static void CG_SetLerpFrameAnimation(centity_t* cent, clientInfo_t* ci, lerpFram
 
 	const int old_anim = lf->animationNumber;
 
-	lf->animationNumber = new_animation;
-
 	if (new_animation < 0 || new_animation >= MAX_TOTALANIMATIONS)
 	{
-		trap->Error(ERR_DROP, "Bad animation number: %i", new_animation);
+		// (2026-12-22) this dropped every client out of the game: he keeps his anim, or stands if he has none yet
+		if (lf->animation || new_animation == BOTH_STAND1)
+		{
+			return;
+		}
+		CG_SetLerpFrameAnimation(cent, ci, lf, BOTH_STAND1, anim_speed_mult, torso_only, flip_state);
+		return;
 	}
+
+	lf->animationNumber = new_animation;
 
 	animation_t* anim = &bgAllAnims[cent->localAnimIndex].anims[new_animation];
 
