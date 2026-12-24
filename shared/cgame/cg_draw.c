@@ -8206,6 +8206,13 @@ void CG_DrawForceSelect(void)
 	}
 }
 
+// the name an inventory item is looked up by: the binoculars are the light amp goggles in a mission on a Jedi Outcast
+// map (cgs.laGogglesMap, item 750)
+static char* CG_HoldableName(const int item_ndex)
+{
+	return cgs.laGogglesMap && bg_itemlist[item_ndex].giTag == HI_BINOCULARS ? "item_la_goggles" : bg_itemlist[item_ndex].classname;
+}
+
 /*
 ===================
 CG_DrawInventorySelect
@@ -8342,7 +8349,7 @@ void cg_draw_inventory_select(void)
 			char text[1024] = { 0 };
 			char upper_key[1024] = { 0 };
 
-			strcpy(upper_key, bg_itemlist[item_ndex].classname);
+			strcpy(upper_key, CG_HoldableName(item_ndex));
 
 			if (trap->SE_GetStringTextString(va("SP_INGAME_%s", Q_strupr(upper_key)), text, sizeof text)
 				|| trap->SE_GetStringTextString(va("SJE_MENUS_%s", Q_strupr(upper_key)), text, sizeof text))
@@ -8351,7 +8358,7 @@ void cg_draw_inventory_select(void)
 			}
 			else
 			{
-				CG_DrawProportionalString(320, y + 45, bg_itemlist[item_ndex].classname, UI_CENTER | UI_SMALLFONT,
+				CG_DrawProportionalString(320, y + 45, CG_HoldableName(item_ndex), UI_CENTER | UI_SMALLFONT,
 					text_color);
 			}
 		}

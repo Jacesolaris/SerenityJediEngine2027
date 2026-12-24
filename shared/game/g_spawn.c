@@ -1836,7 +1836,8 @@ qboolean G_CallSpawn(gentity_t* ent)
 	{
 		ent->classname = "weapon_blaster_pistol";
 	}
-	// (2026-11-19: JO's light amplification goggles, kejim; MP has no such item, so quietly none)
+	// (2026-11-19: JO's light amplification goggles, kejim: every player of a mission there has them from the
+	// start - G_MissionGiveGoggles - so quietly none)
 	if (!Q_stricmp(ent->classname, "item_la_goggles"))
 	{
 		G_FreeEntity(ent);

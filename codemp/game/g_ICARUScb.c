@@ -5551,7 +5551,7 @@ Their force powers (DH 2026-12-13): the story's gear is the weapons and items on
 the characters they play (g_missionCharForce 1), as on every other mission map, with the campaign's mind trick on top
 (G_MissionGiveMindTrick). Only with g_missionCharForce 0 the scripts set the force powers and their levels too, as
 SP's story does for Kyle (G_MissionStoryForce).
-g_missionStoryGear 0 (the default) = automatic: Jedi Outcast's maps (g_main.c G_IsOutcastSPMap, the list that also sets
+g_missionStoryGear 0 (the default) = automatic: Jedi Outcast's maps (bg_misc.c BG_IsOutcastSPMap, the list that also sets
 com_outcast) use SP's story gear when g_missionStoryGearAuto is on; t2_dpred remains automatic. On other maps each player
 keeps what he picked; 1 = every mission map uses SP's story gear; -1 = none. The player weapon and Force selectors can
 independently preserve those loadouts. (0 is the automatic setting: the cvar is archived, the configs hold its old "0".)
@@ -6489,6 +6489,21 @@ void G_MissionGiveMindTrick(gentity_t* ent)
 		ps->fd.forcePowerLevel[FP_TELEPATHY] = level.missionMindTrick;
 	}
 	ps->fd.forcePowersKnown |= 1 << FP_TELEPATHY;
+}
+
+/*
+The light amp goggles (Jace 2026-12-23, item 750): in a mission on a Jedi Outcast map every player has them on every
+spawn, solo and co-op, whatever the gear settings are - as SP, whose player there has INV_LIGHTAMP_GOGGLES in place of the
+binoculars. MP's binoculars slot is the goggles on these maps (level.laGogglesMap; the client: cgs.laGogglesMap).
+*/
+void G_MissionGiveGoggles(gentity_t* ent)
+{
+	if (!level.laGogglesMap || !ent->inuse || !ent->client || ent->NPC || ent->r.svFlags & SVF_BOT
+		|| ent->client->sess.sessionTeam == TEAM_SPECTATOR)
+	{
+		return;
+	}
+	G_GiveHoldable(ent, HI_BINOCULARS);
 }
 
 static void SetSpawnForcePower(const int forcePower, const int forceLevel)

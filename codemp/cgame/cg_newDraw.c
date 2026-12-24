@@ -1675,7 +1675,7 @@ static void CG_DatapadItemDesc(const int item, char* text, const int size)
 	switch (item)
 	{
 	case HI_BINOCULARS:
-		desc = "NEURO_SAAV_DESC";
+		desc = cgs.laGogglesMap ? "LA_GOGGLES_DESC" : "NEURO_SAAV_DESC";
 		break;
 	case HI_MEDPAC:
 	case HI_MEDPAC_BIG:

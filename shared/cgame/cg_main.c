@@ -9692,7 +9692,9 @@ void CG_Init(const int serverMessageNum, const int serverCommandSequence, const 
 		{
 			if (bg_itemlist[i].icon)
 			{
-				cgs.media.invenIcons[bg_itemlist[i].giTag] = trap->R_RegisterShaderNoMip(bg_itemlist[i].icon);
+				// (the binoculars are the light amp goggles in a mission on a Jedi Outcast map, item 750)
+				cgs.media.invenIcons[bg_itemlist[i].giTag] = trap->R_RegisterShaderNoMip(
+					cgs.laGogglesMap && bg_itemlist[i].giTag == HI_BINOCULARS ? "gfx/hud/i_icon_goggles" : bg_itemlist[i].icon);
 			}
 			else
 			{

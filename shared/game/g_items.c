@@ -789,6 +789,13 @@ void ItemUse_Binoculars(const gentity_t* ent)
 		return;
 	}
 
+	if (level.laGogglesMap)
+	{
+		// Missions on a Jedi Outcast map (item 750): this item is the light amp goggles, as SP's inventory there
+		G_MissionToggleGoggles(ent);
+		return;
+	}
+
 	if (ent->client->ps.zoomMode == 0) // not zoomed or currently zoomed with the disruptor
 	{
 		ent->client->ps.zoomMode = 2;

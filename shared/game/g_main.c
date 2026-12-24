@@ -1331,31 +1331,8 @@ extern void Load_Autosaves(void);
 void SP_light(gentity_t* self);
 extern void BG_InitPool(void);
 
-// Jedi Outcast's SP maps (level.is_outcast_map), 2026-11-18: also asked before the level is set up (NPC_stats.c)
-qboolean G_IsOutcastSPMap(const char* mapname)
-{
-	static const char* maps[] =
-	{
-		"kejim_post", "kejim_base", "artus_mine", "artus_detention", "artus_topside", "valley", "yavin_temple",
-		"yavin_trial", "ns_streets", "ns_hideout", "ns_starpad", "bespin_undercity", "bespin_streets", "bespin_platform",
-		"cairn_bay", "cairn_assembly", "cairn_reactor", "cairn_dock1", "doom_comm", "doom_detention", "doom_shields",
-		"yavin_swamp", "yavin_canyon", "yavin_courtyard", "yavin_final", "dtention", "fuelstat", "gromas", "jabship",
-		"narshada", "robotics", "secbase", "sewers", "talay", "testbase", "jodemo", "demo"
-	};
-	int i = 0;
-
-	for (i = 0; i < (int)ARRAY_LEN(maps); i++)
-	{
-		if (!Q_stricmp(mapname, maps[i]))
-		{
-			return qtrue;
-		}
-	}
-	return qfalse;
-}
-
 // The one Jedi Outcast map list (2026-12-12, Jace: "combine is_outcast_map and is_outcast_mp_map"): Jedi Outcast's SP
-// maps (G_IsOutcastSPMap, also the mission map test) and its MP maps. On every one of them the game is played as JKO
+// maps (BG_IsOutcastSPMap, also the mission map test) and its MP maps. On every one of them the game is played as JKO
 // (level.is_outcast_map, com_outcast 1: the JKO HUD, the JKO NPCs and their SP outcast settings), as SP does
 qboolean G_IsOutcastMap(const char* mapname)
 {
@@ -1372,7 +1349,7 @@ qboolean G_IsOutcastMap(const char* mapname)
 	{
 		return qfalse;
 	}
-	if (G_IsOutcastSPMap(mapname))
+	if (BG_IsOutcastSPMap(mapname))
 	{
 		return qtrue;
 	}
@@ -1803,7 +1780,7 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 
 		trap->Cvar_VariableStringBuffer("g_missionGametypeFix", tried, sizeof tried);
 		// (not one with ext_data/mp_ents/<map>.ent in FFA / TEAM: its entities are made for them, g_spawn.c)
-		if (level.gametype != GT_SINGLE_PLAYER && (level.sp_map || G_IsOutcastSPMap(sje_mapname) || academy)
+		if (level.gametype != GT_SINGLE_PLAYER && (level.sp_map || BG_IsOutcastSPMap(sje_mapname) || academy)
 			&& !G_MPEntsExist(sje_mapname))
 		{
 			if (Q_stricmp(tried, sje_mapname))
@@ -1830,6 +1807,8 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 	{
 		level.is_outcast_map = qtrue;
 	}
+	// Missions on Jedi Outcast's maps: every player has the light amp goggles (g_ICARUScb.c G_MissionGiveGoggles)
+	level.laGogglesMap = level.gametype == GT_SINGLE_PLAYER && BG_IsOutcastSPMap(sje_mapname) ? qtrue : qfalse;
 
 	if (Q_stricmp(sje_mapname, "mp/duel1") == 0 || Q_stricmp(sje_mapname, "mp/duel2") == 0 ||
 		Q_stricmp(sje_mapname, "mp/duel3") == 0 || Q_stricmp(sje_mapname, "mp/duel4") == 0 ||

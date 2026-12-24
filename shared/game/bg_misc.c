@@ -2977,6 +2977,30 @@ qboolean BG_IsItemSelectable(const int item)
 	return qtrue;
 }
 
+// Jedi Outcast's SP maps (level.is_outcast_map), 2026-11-18: also asked before the level is set up (NPC_stats.c), and by the
+// player's game (cgs.laGogglesMap, item 750)
+qboolean BG_IsOutcastSPMap(const char* mapname)
+{
+	static const char* maps[] =
+	{
+		"kejim_post", "kejim_base", "artus_mine", "artus_detention", "artus_topside", "valley", "yavin_temple",
+		"yavin_trial", "ns_streets", "ns_hideout", "ns_starpad", "bespin_undercity", "bespin_streets", "bespin_platform",
+		"cairn_bay", "cairn_assembly", "cairn_reactor", "cairn_dock1", "doom_comm", "doom_detention", "doom_shields",
+		"yavin_swamp", "yavin_canyon", "yavin_courtyard", "yavin_final", "dtention", "fuelstat", "gromas", "jabship",
+		"narshada", "robotics", "secbase", "sewers", "talay", "testbase", "jodemo", "demo"
+	};
+	int i = 0;
+
+	for (i = 0; i < (int)ARRAY_LEN(maps); i++)
+	{
+		if (!Q_stricmp(mapname, maps[i]))
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
 void BG_CycleInven(playerState_t* ps, const int direction)
 {
 	int dont_freeze = 0;

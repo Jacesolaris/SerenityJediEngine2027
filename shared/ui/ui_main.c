@@ -14689,7 +14689,7 @@ void UI_LoadMenus(const char* menuFile, const qboolean reset)
 #else
 	Com_Printf("---------- genuine SerenityJediEngine-(Solaris Edition)MP--------\n");
 #endif
-	Com_Printf("---------------------Build date 23/12/2026-----------------------\n"); // build date
+	Com_Printf("---------------------Build date 24/12/2026-----------------------\n"); // build date
 	Com_Printf("---------------------------Build 01------------------------------\n");
 	Com_Printf("-----------------------------------------------------------------\n");
 	Com_Printf("------------------------LightSaber-------------------------------\n");

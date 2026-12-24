@@ -2433,6 +2433,7 @@ typedef struct cgs_s {
 
 	char			mapname[MAX_QPATH];
 	char			rawmapname[MAX_QPATH];
+	qboolean		laGogglesMap; // a mission on a Jedi Outcast map: the binoculars item is the light amp goggles (item 750)
 	//	char			redTeam[MAX_QPATH];
 	//	char			blueTeam[MAX_QPATH];
 

@@ -1181,7 +1181,8 @@ clientkilled:
 
 static void CG_ToggleBinoculars(const centity_t* cent, const int force_zoom)
 {
-	if (cent->currentState.number != cg.snap->ps.clientNum)
+	if (cent->currentState.number != cg.snap->ps.clientNum
+		|| cgs.laGogglesMap) // (the light amp goggles: the server's "lagoggles" puts them on, with the sound)
 	{
 		return;
 	}

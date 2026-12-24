@@ -7320,6 +7320,7 @@ qboolean ClientSpawn(gentity_t* ent, SavedGameJustLoaded_e e_saved_game_just_loa
 			client->ps.inventory[INV_BARRIER] = 1;
 			client->ps.inventory[INV_CLOAK] = 1;
 			client->ps.inventory[INV_SEEKER] = 1;
+			client->ps.inventory[INV_LIGHTAMP_GOGGLES] = 1; // (every player on Jedi Outcast's maps, item 750)
 		}
 		else
 		{// all the other mods
@@ -8738,6 +8739,7 @@ extern void G_MissionApplyLoadout(gentity_t* ent);
 extern qboolean G_MissionLateStart(const gentity_t* ent);
 extern void G_MissionStoryGearSpawn(gentity_t* ent, const gentity_t* spot);
 extern void G_MissionGiveMindTrick(gentity_t* ent);
+extern void G_MissionGiveGoggles(gentity_t* ent);
 extern gentity_t* G_MissionSpawnPoint(const gentity_t* ent, vec3_t origin, vec3_t angles);
 extern void G_MissionPlayerSide(gentity_t* ent);
 extern void G_MissionStoryGearSave(const gentity_t* ent);
@@ -11638,6 +11640,8 @@ spawn_done:
 		G_MissionStoryGearSpawn(ent, spawnPoint);
 		// and the mind trick this map's scripts gave (g_ICARUScb.c), also after a death
 		G_MissionGiveMindTrick(ent);
+		// and on Jedi Outcast's maps the light amp goggles (item 750)
+		G_MissionGiveGoggles(ent);
 	}
 
 	// run a client frame to drop exactly to the floor,

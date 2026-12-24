@@ -8144,17 +8144,23 @@ static int cmdcmp(const void* a, const void* b)
 /*
 Missions, the light amplification goggles (2026-12-13): SP's key "la_zoom". In SP whoever plays Jedi Outcast has the
 goggles (code/game/g_client.cpp: com_outcast gives INV_LIGHTAMP_GOGGLES); here every player of a mission on a Jedi
-Outcast map (level.is_outcast_map). They are the key alone: MP has no inventory slot left for them - the item bits
-that reach the clients are 16, all in use. The picture is the player's game's (cg_draw.c CG_DrawLAGoggles).
+Outcast map (level.laGogglesMap). In the inventory they are MP's binoculars slot there (2026-12-23, item 750: given on every
+spawn, g_ICARUScb.c G_MissionGiveGoggles; used, g_items.c ItemUse_Binoculars) - the item bits that reach the clients are
+16, all in use. The picture is the player's game's (cg_draw.c CG_DrawLAGoggles).
 */
-static void Cmd_LAGoggles_f(gentity_t* ent)
+void G_MissionToggleGoggles(const gentity_t* ent)
 {
-	if (level.gametype != GT_SINGLE_PLAYER || !level.is_outcast_map || !ent->client
+	if (!level.laGogglesMap || !ent->client
 		|| ent->client->sess.sessionTeam == TEAM_SPECTATOR || ent->health <= 0)
 	{
 		return;
 	}
 	trap->SendServerCommand(ent - g_entities, "lagoggles");
+}
+
+static void Cmd_LAGoggles_f(gentity_t* ent)
+{
+	G_MissionToggleGoggles(ent);
 }
 
 command_t commands[] = {

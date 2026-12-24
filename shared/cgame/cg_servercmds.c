@@ -292,6 +292,7 @@ void CG_ParseServerinfo(void)
 
 	Com_sprintf(cgs.mapname, sizeof cgs.mapname, "maps/%s.bsp", mapname);
 	Com_sprintf(cgs.rawmapname, sizeof cgs.rawmapname, "maps/%s", mapname);
+	cgs.laGogglesMap = cgs.gametype == GT_SINGLE_PLAYER && BG_IsOutcastSPMap(mapname) ? qtrue : qfalse;
 
 	trap->Cvar_Set("ui_about_gametype", va("%i", cgs.gametype));
 	trap->Cvar_Set("ui_about_fraglimit", va("%i", cgs.fraglimit));

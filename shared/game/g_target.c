@@ -4137,7 +4137,7 @@ qboolean G_MissionCriticalNPC(const gentity_t* ent)
 	static const char* const critical[] = {
 		"rosh_penin_noforce", "chewie", "chewie2", "jan", "jan2", "lando",
 		"prisoner", "prisoner2", "prisoner3", "prisoner4", "prisoner5", "prisoner6", "prisoner7", "prisoner8",
-		"elder", "elder2", "elder3", "elder4", "elder5", "elder6", "elder7", "elder8"
+		"elder", "elder2", "elder3", "elder4", "elder5", "elder6", "elder7", "elder8", "LukeJK2"
 	};
 
 	if (!g_missionNPCRevive.integer || !ent || !ent->inuse || !ent->NPC || !ent->client || !ent->NPC_type
