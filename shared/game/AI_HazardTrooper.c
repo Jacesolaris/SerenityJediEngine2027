@@ -2642,6 +2642,10 @@ void NPC_LeaveTroop(const gentity_t* actor)
 {
 	assert(actor->NPC->troop);
 	const int wasInTroop = actor->NPC->troop;
+	if (!mTroops.is_used(wasInTroop))
+	{
+		return; // (his number is from a saved game, the squads were formed anew since)
+	}
 	mTroops[actor->NPC->troop].RemoveActor(actor);
 	if (mTroops[wasInTroop].Empty())
 	{

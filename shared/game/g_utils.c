@@ -265,7 +265,7 @@ int G_ModelIndex(const char* name)
 	if (start == CS_EFFECTS && name[0] == '*')
 	{
 		// a new global weather effect: clients get it as a configstring change and run it in order, keep the
-		// gameplay weather state (acid rain / lava weather damage) in step with them
+		// gameplay weather state (acid rain damage) in step with them
 		G_WeatherEffectCreated(name); // g_weather.c (as MD9)
 	}
 
@@ -1694,6 +1694,7 @@ void G_InitGentity(gentity_t* e)
 	e->s.number = e - g_entities;
 
 #ifdef SP_GAME
+	G_ForceCrushForget(e->s.number);
 	// remove any ghoul2 models here in case we're reusing
 	if (b_free_g2 && e->ghoul2.IsValid())
 	{
@@ -1797,6 +1798,7 @@ static gentity_t* find_remove_able_gent(void)
 	return NULL;
 }
 #else
+	G_ForceCrushForget(e->s.number);
 	e->r.ownerNum = ENTITYNUM_NONE;
 	e->s.modelGhoul2 = 0;
 
@@ -2403,6 +2405,7 @@ extern void G_ForgetAlertOwner(const gentity_t* owner);
 
 #ifdef SP_GAME
 extern void G_NPCForgetDown(int entNum); // g_combat.cpp (2026-12-17)
+extern void NPC_LeaveTroop(const gentity_t* actor); // AI_HazardTrooper.c
 
 void G_FreeEntity(gentity_t* ed)
 {
@@ -2449,6 +2452,12 @@ void G_FreeEntity(gentity_t* ed)
 	//free this stuff now, rather than waiting until the level ends.
 	if (ed->NPC)
 	{
+		// (2026-12-23) a living squad trooper who is taken away (a script's remove) leaves his squad first, as one who
+		// dies does (player_die): the squad's next order went to the freed NPC and crashed the game
+		if (ed->NPC->troop && ed->client)
+		{
+			NPC_LeaveTroop(ed);
+		}
 		gi.Free(ed->NPC);
 
 		if (ed->client->clientInfo.customBasicSoundDir && gi.bIsFromZone(
@@ -2703,9 +2712,11 @@ void G_FreeEntity(gentity_t* ed)
 	{
 		int i = 0;
 
-		while (i < MAX_CLIENTS)
+		// (2026-12-23) its owner as well: he can be an NPC, that is no player slot. He kept the number of a sound long gone,
+		// and his next sound on that channel freed whatever had taken the slot since - another NPC, a saber, an item
+		while (i <= MAX_CLIENTS)
 		{
-			const gentity_t* ent = &g_entities[i];
+			const gentity_t* ent = &g_entities[i < MAX_CLIENTS ? i : ed->s.trickedentindex];
 
 			if (ent && ent->inuse && ent->client)
 			{
@@ -3331,12 +3342,8 @@ void G_Sound(gentity_t* ent, const int channel, const int soundIndex)
 		if (g_entities[ent->client->ps.fd.killSoundEntIndex[channel - 50]].inuse &&
 			ent->client->ps.fd.killSoundEntIndex[channel - 50] > MAX_CLIENTS)
 		{
+			// (2026-12-23) this frees the old sound. Whatever is still in the slot after it is something else, not ours to free
 			G_MuteSound(ent->client->ps.fd.killSoundEntIndex[channel - 50], CHAN_VOICE);
-			if (ent->client->ps.fd.killSoundEntIndex[channel - 50] > MAX_CLIENTS && g_entities[ent->client->ps.fd.
-				killSoundEntIndex[channel - 50]].inuse)
-			{
-				G_FreeEntity(&g_entities[ent->client->ps.fd.killSoundEntIndex[channel - 50]]);
-			}
 			ent->client->ps.fd.killSoundEntIndex[channel - 50] = 0;
 		}
 

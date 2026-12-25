@@ -137,6 +137,13 @@ void main()
 	if (roughness == 0.0)
 		result = textureLod(u_CubeMap, normal, 0.0).rgb;
 
+#ifdef REND2_RENDMD
+	// one bad texel would spread over the whole probe
+	if (any(isnan(result)) || any(isinf(result)))
+		result = vec3(0.0);
+	result = min(result, vec3(500.0));
+
+#endif /* REND2_RENDMD */
 	// As long as we have no need for something more important,
 	// store the direct light luma in the alpha value for cubemap 
 	// light scaling purposes.

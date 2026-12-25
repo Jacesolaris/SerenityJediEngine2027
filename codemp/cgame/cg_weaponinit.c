@@ -940,6 +940,8 @@ void CG_RegisterWeapon(const int weapon_num)
 		// NOTENOTE temp stuff
 		trap->S_RegisterSound("sound/weapons/laser_trap/stick.wav");
 		trap->S_RegisterSound("sound/weapons/laser_trap/warning.wav");
+		trap->S_RegisterSound("sound/weapons/laser_trap/hum_loop.wav");
+		cgs.media.tripMineBeamSound = trap->S_RegisterSound("sound/weapons/laser_trap/trip_beam.wav");
 		break;
 
 	case WP_DET_PACK:

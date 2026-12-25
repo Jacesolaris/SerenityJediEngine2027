@@ -445,6 +445,43 @@ static void NPC_SceneSlowDown(void)
 	}
 }
 
+extern void G_UcmdMoveForDir(const gentity_t* self, usercmd_t* cmd, vec3_t dir); // NPC_move.c
+
+// (2026-12-23) as SP (STEER::DeActivate): he goes straight to his mark from the first step on and turns into his way
+// meanwhile. NPC_MoveToGoal lets him walk where he looks, so he went in a bow till he had turned; and only one who has a
+// move direction walks at his full speed (PM_NPCWalks): at 51 to 55 the friction held him at 30 to 40. In md_twj_jedi's
+// fourth scene Barriss stopped 26 units before SP's place when her script's time was up
+static void NPC_SceneStraightWay(void)
+{
+	gentity_t* npc = NPCS.NPC;
+	const int buttons = NPCS.ucmd.buttons;
+	navInfo_t way = { 0 };
+	vec3_t angles = { 0 }, dir = { 0 };
+
+	NAV_GetLastMove(&way);
+	if (way.flags & (NIF_MACRO_NAV | NIF_COLLISION))
+	{
+		// over the net or around somebody he turns first, as before, and for half a second more: at a waypoint his way can
+		// change there and back from one frame to the next, and at full speed he would run to and fro there
+		TIMER_Set(npc, "sceneNet", 500);
+		return;
+	}
+	if (!TIMER_Done(npc, "sceneNet"))
+	{
+		return;
+	}
+	if (NPCS.ucmd.forwardmove != 127 || NPCS.ucmd.rightmove || NPCS.ucmd.upmove || NPCS.NPCInfo->aiFlags & NPCAI_JUMP
+		|| npc->client->ps.groundEntityNum == ENTITYNUM_NONE || npc->client->ps.eFlags2 & EF2_FLYING
+		|| npc->client->NPC_class == CLASS_VEHICLE)
+	{
+		return; // (he faces something else and has his direction already, or he does not walk)
+	}
+	angles[YAW] = NPCS.NPCInfo->lastPathAngles[YAW];
+	AngleVectors(angles, dir, NULL, NULL);
+	G_UcmdMoveForDir(npc, &NPCS.ucmd, dir);
+	NPCS.ucmd.buttons = buttons; // (walk or run is his script's)
+}
+
 /*
 A cutscene's actor on his way to his mark (2026-12-21). SP lets whoever has a force jump leap to his mark once his way has
 been blocked for two seconds; that is how Qui-Gon comes down from the catwalk in md_dotf (Sith side, stage 4 to 5). Here he
@@ -467,6 +504,7 @@ static void NPC_CinematicMoveToGoal(void)
 	if (NPC_MoveToGoal(qtrue) || !info->goalEntity)
 	{
 		info->blockedDebounceTime = 0;
+		NPC_SceneStraightWay();
 		NPC_SceneSlowDown();
 		return;
 	}
@@ -477,7 +515,7 @@ static void NPC_CinematicMoveToGoal(void)
 	else if (level.time - info->blockedDebounceTime > SCENE_BLOCKED_JUMP
 		&& npc->client->ps.fd.forcePowerLevel[FP_LEVITATION] > FORCE_LEVEL_0)
 	{
-		// (SP gives SCF_NAV_CAN_JUMP to everybody with a force jump, MP to the howlers only: here for this one jump)
+		// (who has a force jump when he spawns has SCF_NAV_CAN_JUMP, as SP; one who got it from a script: for this one jump)
 		const int could = info->scriptFlags & SCF_NAV_CAN_JUMP;
 
 		info->scriptFlags |= SCF_NAV_CAN_JUMP;
@@ -489,6 +527,20 @@ static void NPC_CinematicMoveToGoal(void)
 		{
 			info->scriptFlags &= ~SCF_NAV_CAN_JUMP;
 		}
+	}
+}
+
+void G_ActorEyePoint(const gentity_t* ent, vec3_t point); // g_ICARUScb.c
+
+// the point an actor looks from or at: over the middle of his body, at the height of his eyes in the pose he plays (as SP)
+static void NPC_ActorEyes(const gentity_t* ent, vec3_t point)
+{
+	CalcEntitySpot(ent, SPOT_HEAD_LEAN, point);
+	if (ent->client && ent->client->NPC_class != CLASS_ATST)
+	{
+		vec3_t eyes = { 0 };
+		G_ActorEyePoint(ent, eyes);
+		point[2] = eyes[2];
 	}
 }
 
@@ -521,8 +573,8 @@ void NPC_BSCinematic(void)
 		//NOTE: this will override any angles set by NPC_MoveToGoal
 		vec3_t eyes = { 0 }, viewSpot = { 0 }, viewvec = { 0 }, viewangles = { 0 };
 
-		CalcEntitySpot(NPCS.NPC, SPOT_HEAD_LEAN, eyes);
-		CalcEntitySpot(NPCS.NPCInfo->watchTarget, SPOT_HEAD_LEAN, viewSpot);
+		NPC_ActorEyes(NPCS.NPC, eyes);
+		NPC_ActorEyes(NPCS.NPCInfo->watchTarget, viewSpot);
 
 		VectorSubtract(viewSpot, eyes, viewvec);
 

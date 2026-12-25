@@ -17790,9 +17790,16 @@ static float cg_draw_radar(float y)
 				color[0] = color[1] = color[2] = color[3] = 1.0f;
 
 				// generic enemy index specifies a shader to use for the radar entity.
-				if (cent->currentState.genericenemyindex)
+				if (cent->currentState.genericenemyindex > 0 && cent->currentState.genericenemyindex < MAX_ICONS)
 				{
 					shader = cgs.gameIcons[cent->currentState.genericenemyindex];
+				}
+				else if (cent->currentState.genericenemyindex)
+				{
+					// (2026-12-23) not an icon: a homing missile has its owner's number + MAX_GENTITIES here, and is a general
+					// entity from its hit on. Read as an icon that was far behind the list, in the players' saber data
+					// ("R_GetShaderByHandle: out of range hShader '1076677837'" = a blade radius of 2.7). It has no icon
+					shader = 0;
 				}
 				else
 				{
@@ -21143,6 +21150,86 @@ static void CG_DrawVoipSpeakers(void)
 	}
 }
 
+/*
+=================
+CG_DrawSceneSkip
+
+Missions (dennis 2026-12-24): a cutscene, an intro or a scripted event is being skipped (game g_ICARUScb.c
+G_CameraSkipFFStart, "sceneskip"). The screen is black until it is over, and in a game that is not SOLO everyone reads why:
+the scene may have been set off by a player somewhere else, and it may move them all. The words stay for a moment after a
+very short one. By the real clock: the game's runs on fast meanwhile.
+=================
+*/
+#define SCENE_SKIP_TELL	2000 // the words stay so long at least
+#define SCENE_SKIP_LOST	90000 // no skip lasts so long (the game's limit is 60 s): its end was missed
+
+extern void CGCam_SetFade(vec4_t dest); // cg_camera.c
+
+static int cg_sceneSkip; // 0 = none, 1 = black with the words, 2 = black
+static int cg_sceneSkipStart; // since this real time
+static int cg_sceneSkipTold; // the words since this real time, 0 = none
+
+void CG_SceneSkip_f(void)
+{
+	const int mode = atoi(CG_Argv(1));
+
+	if (mode && !cg_sceneSkip)
+	{
+		cg_sceneSkipStart = trap->Milliseconds();
+		cg_sceneSkipTold = 0;
+	}
+	if (mode == 1 && !cg_sceneSkipTold)
+	{
+		cg_sceneSkipTold = trap->Milliseconds();
+	}
+	cg_sceneSkip = mode;
+}
+
+void CG_SceneSkipStop(void)
+{
+	if (cg_sceneSkip)
+	{
+		vec4_t clear = { 0.0f, 0.0f, 0.0f, 0.0f };
+		CGCam_SetFade(clear);
+	}
+	cg_sceneSkip = 0;
+	cg_sceneSkipTold = 0;
+}
+
+// qtrue: the screen is black, nothing else is drawn on it
+static qboolean CG_DrawSceneSkip(void)
+{
+	const int now = trap->Milliseconds();
+
+	if (cg_sceneSkip && now - cg_sceneSkipStart > SCENE_SKIP_LOST)
+	{
+		CG_SceneSkipStop();
+	}
+	if (cg_sceneSkip)
+	{
+		vec4_t black = { 0.0f, 0.0f, 0.0f, 1.0f };
+		CG_FillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, black);
+		trap->R_SetColor(NULL);
+	}
+	if (cg_sceneSkipTold)
+	{
+		if (cg_sceneSkip || now - cg_sceneSkipTold < SCENE_SKIP_TELL)
+		{
+			const char* text = "Skipping cut scene";
+			const float scale = Q_max(cg_textprintscale.value, 0.0f);
+			const int w = CG_Text_Width(text, scale, FONT_MEDIUM);
+
+			CG_Text_Paint((SCREEN_WIDTH - w) / 2, SCREEN_HEIGHT / 2, scale, colorTable[CT_CYAN], text, 0, 0,
+				ITEM_TEXTSTYLE_SHADOWEDMORE, FONT_MEDIUM);
+		}
+		else
+		{
+			cg_sceneSkipTold = 0;
+		}
+	}
+	return cg_sceneSkip ? qtrue : qfalse;
+}
+
 extern qboolean CG_InServerCamera(void);
 extern void CG_DrawServerCameraBars(void);
 static void CG_Draw2D(void)
@@ -21269,6 +21356,14 @@ static void CG_Draw2D(void)
 			CG_DrawServerCameraBars();
 		}
 		CG_Credits_Frame();
+		return;
+	}
+
+	// a scene is being skipped: black, with the reason in a game that is not SOLO (2026-12-24)
+	if (CG_DrawSceneSkip())
+	{
+		CG_DrawVoipSpeakers();
+		CG_ChatBox_DrawStrings();
 		return;
 	}
 

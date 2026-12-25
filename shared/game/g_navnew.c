@@ -254,7 +254,7 @@ qboolean NAV_CheckNodeFailedForEnt(const gentity_t* ent, const int nodeNum)
 NPC_UnBlocked
 -------------------------
 */
-static void NPC_ClearBlocked(const gentity_t* self)
+void NPC_ClearBlocked(const gentity_t* self)
 {
 	if (self->NPC == NULL)
 		return;

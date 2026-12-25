@@ -59,7 +59,8 @@ void MC_ToolBody(const void* wearer, const void* skeleton, const void* fit, cons
 	const mcGroup_t* g = static_cast<const mcGroup_t*>(run->group);
 	if (g) for (const mcDef_t* d : g->defs) if (d && d->wornC) worn = true;
 	const mcInstance_t* in = static_cast<const mcInstance_t*>(run->instance);
-	g_toolBodies[wearer] = { skeleton, fit, worn, timeMs, worn && in ? in->toolRows : std::vector<float>() };
+	const bool under = g && g->cape && g->cape->robe;	// (a robe under a cape)
+	g_toolBodies[wearer] = { skeleton, fit, worn, timeMs, worn && in ? (under ? in->robeState.toolRows : in->toolRows) : std::vector<float>() };
 }
 
 const void* MC_ToolBodyFit(const void* wearer, const void* skeleton, const int timeMs, bool* worn) {

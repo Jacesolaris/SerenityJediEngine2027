@@ -2673,6 +2673,82 @@ static void G_CheckInsanity(gentity_t* self)
 	}
 }
 
+/*
+-------------------------
+G_FearSides / G_CheckFeared
+
+(2026-12-23) Force Fear makes an NPC a lone fighter against everybody for as long as it lasts (wp_saber.cpp ForceFear).
+Nothing kept the sides he had, and G_CheckCharmed only turns back who fights for the player's or the enemy's side: he
+stayed everybody's foe for good. The sides are kept now (in the saved game too) and he gets them back when the fear is
+over. Asked in NPC_Think for every NPC: the saber users and others with an AI of their own do not ask G_CheckCharmed.
+-------------------------
+*/
+void G_FearSides(gentity_t* self)
+{
+	if (!self || !self->client || !self->NPC || self->NPC->fearedPlayerTeam)
+	{
+		return; // (feared again: the sides from before the first time)
+	}
+	team_t playerTeam = self->client->playerTeam;
+	team_t enemyTeam = self->client->enemyTeam;
+	if (self->NPC->charmedTime && self->NPC->charmedTime < Q3_INFINITE
+		&& (playerTeam == TEAM_PLAYER || playerTeam == TEAM_ENEMY))
+	{
+		// charmed by a mind trick just now: his own sides are the other way round, and the fear ends the charm
+		playerTeam = self->client->enemyTeam;
+		enemyTeam = self->client->playerTeam;
+	}
+	self->NPC->fearedPlayerTeam = playerTeam + 1;
+	self->NPC->fearedEnemyTeam = enemyTeam + 1;
+}
+
+void G_CheckFeared(gentity_t* self)
+{
+	if (!self || !self->client || !self->NPC || !self->NPC->fearedPlayerTeam
+		|| self->NPC->charmedTime > level.time && self->health > 0)
+	{
+		return;
+	}
+	const team_t playerTeam = static_cast<team_t>(self->NPC->fearedPlayerTeam - 1);
+	const team_t enemyTeam = static_cast<team_t>(self->NPC->fearedEnemyTeam - 1);
+	self->NPC->fearedPlayerTeam = 0;
+	self->NPC->fearedEnemyTeam = 0;
+	self->NPC->charmedTime = 0;
+	// (a side that a script gave him in the meantime stays. Not asked about the enemy side: whom he fought while he was
+	// afraid changed it, NPC_CheckEnemy)
+	if (self->client->playerTeam == TEAM_SOLO || self->client->playerTeam == TEAM_FREE)
+	{
+		self->client->playerTeam = playerTeam;
+		self->client->enemyTeam = enemyTeam;
+	}
+	if (self->client->leader && self->client->leader->client
+		&& self->client->leader->client->playerTeam != self->client->playerTeam)
+	{
+		// somebody tricked his mind while he was afraid: he does not follow him any more
+		self->client->leader = nullptr;
+		if (self->NPC->tempBehavior == BS_FOLLOW_LEADER)
+		{
+			self->NPC->tempBehavior = BS_DEFAULT;
+		}
+	}
+	if (self->health <= 0)
+	{
+		return;
+	}
+	G_ClearEnemy(self);
+	// his comrades fought him: nobody drops an enemy because he is on his own side again
+	for (int i = 1; i < globals.num_entities; i++)
+	{
+		gentity_t* other = &g_entities[i];
+		if (other->inuse && other->NPC && other->client && other->enemy == self
+			&& other->client->playerTeam == self->client->playerTeam)
+		{
+			G_ClearEnemy(other);
+		}
+	}
+	G_AddVoiceEvent(self, Q_irand(EV_CONFUSE1, EV_CONFUSE3), 2000);
+}
+
 void G_GetBoltPosition(gentity_t* self, const int boltIndex, vec3_t pos, const int modelIndex = 0)
 {
 	if (!self || !self->ghoul2.size())

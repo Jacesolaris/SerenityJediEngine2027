@@ -66,6 +66,14 @@ extern vmCvar_t cg_saberLightClassic;
 #include "game/bg_sliceowned.h" // a saber cut's owners (BG_SliceOwnedModes)
 #endif
 
+#include "rd-rend2/rend_name.h"
+
+// the renderer is rend2 or the third one, which is made from it (cl_renderer: the name of its dll)
+static qboolean CG_IsRend2(const char* renderer)
+{
+	return strstr(renderer, "rend2") || strstr(renderer, REND_LOOK_NAME) ? qtrue : qfalse;
+}
+
 // saber-only light (DH 2026-10-27): cg_saberLightRadius / cg_saberLightIntensity scale only lightsaber light, on top of r_dlightRadius / r_dlightIntensity.
 // In rend2 with r_hdr 1 a light colour above 1 is cut back to 1, so cg_saberLightIntensity stops getting
 // brighter at about 1.5 there (the blade colour is already scaled to 0.66)
@@ -77,7 +85,7 @@ static void CG_AddSaberLight(const vec3_t org, const float radius, const vec3_t 
 	// (2.5 / 2 by default since 2026-10-26), so the blade light is as strong as in SJE2026 / MD Build 7 and does not
 	// flood the blade and the body; shots and explosions keep the boost. Vanilla renderer: those cvars do nothing anyway.
 #ifdef SP_GAME
-	if (cg_saberLightClassic.integer && strstr(cg_saberSliceRenderer.string, "rend2"))
+	if (cg_saberLightClassic.integer && CG_IsRend2(cg_saberSliceRenderer.string))
 	{
 		char buf[32] = {};
 		gi.Cvar_VariableStringBuffer("r_dlightIntensity", buf, sizeof buf);
@@ -89,7 +97,7 @@ static void CG_AddSaberLight(const vec3_t org, const float radius, const vec3_t 
 	{
 		char buf[64] = { 0 };
 		trap->Cvar_VariableStringBuffer("cl_renderer", buf, sizeof buf);
-		if (strstr(buf, "rend2"))
+		if (CG_IsRend2(buf))
 		{
 			float globalIntensity = 0, globalRadius = 0;
 			trap->Cvar_VariableStringBuffer("r_dlightIntensity", buf, sizeof buf);
@@ -110,6 +118,24 @@ static void CG_AddSaberLight(const vec3_t org, const float radius, const vec3_t 
 	}
 #endif
 	cgi_R_AddLightToScene(org, radius * radiusScale, rgb[0] * intensity, rgb[1] * intensity, rgb[2] * intensity);
+}
+
+// Jetpack flames (2026-12-25): a new puff at most 50 ms after the last one, about SP's rate (repeatDelay in the effect
+// files, used by the looping effect SP starts). They were started again on every drawn frame, so the faster the game ran
+// the more there were. The flame of a puff lives 50 to 60 ms: when the next frame comes too late, the puff starts now.
+#define JETPACK_FLAME_MSEC 50
+
+static qboolean CG_JetpackFlamesDue(const int entity_num)
+{
+	static int last_flames[MAX_GENTITIES];
+	const int since = cg.time - last_flames[entity_num]; // below 0: a new map set the time back
+
+	if (since >= 0 && since + cg.frametime <= JETPACK_FLAME_MSEC)
+	{
+		return qfalse;
+	}
+	last_flames[entity_num] = cg.time;
+	return qtrue;
 }
 
 #ifdef SP_GAME
@@ -2665,6 +2691,7 @@ static void CG_InitG2SaberData(const int saberNum, clientInfo_t* ci)
 }
 
 void WP_SetSaber(int entNum, saberInfo_t* sabers, int saberNum, const char* saber_name);
+void WP_RemoveSaber(saberInfo_t* sabers, int saberNum);
 
 static qboolean CG_NPCSetSaber(const int entNum, saberInfo_t* sabers, const int saberNum, const char* cs)
 {
@@ -2673,6 +2700,11 @@ static qboolean CG_NPCSetSaber(const int entNum, saberInfo_t* sabers, const int 
 	const int len = bar ? (int)(bar - cs) : (int)strlen(cs);
 
 	Q_strncpyz(name, cs, len + 1 < (int)sizeof name ? len + 1 : (int)sizeof name);
+	if (!Q_stricmp(name, "none"))
+	{
+		WP_RemoveSaber(sabers, saberNum); // (2026-12-23) a script took it from him (WP_SetSaber keeps the first one)
+		return qfalse;
+	}
 	WP_SetSaber(entNum, sabers, saberNum, name);
 	if (!bar)
 	{
@@ -2762,8 +2794,39 @@ static void CG_NPCSaberRefresh(centity_t* cent)
 			CG_InitG2SaberData(j, ci);
 		}
 	}
+	for (int j = 1; j <= MAX_SABERS && cent->ghoul2; j++)
+	{
+		// (2026-12-23) the old hilts out of his hands: the refresh puts in what he has, but takes nothing out
+		if (trap->G2API_HasGhoul2ModelOnIndex(&cent->ghoul2, j))
+		{
+			trap->G2API_RemoveGhoul2Model(&cent->ghoul2, j);
+		}
+	}
 	cent->weapon = 0;
 	cent->ghoul2weapon = NULL; //force a refresh
+}
+
+// (2026-12-23) An NPC whose first saber a script took away (SET_SABER1 none, as SP): drawn as one whose saber was knocked
+// out of his hand - no hilt, no blade - and with the second one, if he has it, in his left hand. MP's game knows no NPC
+// without a first saber, so only the client does this, from the saber's configstring
+static void CG_NPCFirstSaberGone(centity_t* cent)
+{
+	const saberInfo_t* saber = cent->npcClient->saber;
+
+	if (saber[0].model[0] || Q_stricmp(saber[0].name, "none"))
+	{
+		return;
+	}
+	cent->currentState.saberEntityNum = 0; // (nor one at his belt)
+	if (cent->currentState.weapon != WP_SABER)
+	{
+		return;
+	}
+	cent->currentState.saberInFlight = qtrue;
+	if (cent->currentState.saberHolstered == 1)
+	{
+		cent->currentState.saberHolstered = 2; // (the second one is off)
+	}
 }
 
 /*
@@ -4282,6 +4345,7 @@ static void CG_SetLerpFrameAnimation(centity_t* cent, clientInfo_t* ci, lerpFram
 		}
 
 		PM_SaberStartTransAnim(cent->currentState.number, cent->currentState.fireflag, cent->currentState.weapon, new_animation, &animSpeed, cent->currentState.userInt3);
+		animSpeed *= BG_LedgeAnimSpeed(cent->currentState.PlayerEffectFlags, new_animation); // quicker with Force Jump 2 or more
 
 		if (torso_only)
 		{
@@ -6172,7 +6236,8 @@ static void CG_JetpackFlames(const centity_t* cent, vec3_t angles, vec3_t origin
 	vec3_t body_up = {};
 	AngleVectors(angles, nullptr, nullptr, body_up);
 
-	for (int n = 0; n < 2; n++)
+	const qboolean flames_due = CG_JetpackFlamesDue(cent->currentState.number);
+	for (int n = 0; flames_due && n < 2; n++)
 	{
 		const int bolt = gi.G2API_AddBolt(&cent->gent->ghoul2[gent->playerModel], n ? "*jet2" : "*jet1");
 		if (bolt == -1)
@@ -7533,6 +7598,7 @@ static int CG_RagGoneEffectors(const centity_t* cent)
 	if (cent->torsoBolt & 1 << (G2_MODELPART_RARM - 10)) gone |= arm_r | RE_RHUMEROUS;
 	if (cent->torsoBolt & 1 << (G2_MODELPART_LARM - 10)) gone |= arm_l | RE_LHUMEROUS;
 	if (cent->torsoBolt & 1 << (G2_MODELPART_RHAND - 10)) gone |= RE_RHAND;
+	if (cent->torsoBolt & 1 << (G2_MODELPART_LHAND - 10)) gone |= RE_LHAND;
 	if (cent->torsoBolt & 1 << (G2_MODELPART_RLEG - 10)) gone |= leg_r | RE_RFEMURX | RE_RFEMURYZ;
 	if (cent->torsoBolt & 1 << (G2_MODELPART_LLEG - 10)) gone |= leg_l | RE_LFEMURX | RE_LFEMURYZ;
 	return gone;
@@ -9046,6 +9112,116 @@ qboolean CG_RagDoll(centity_t* cent, vec3_t forced_angles)
 	return qtrue;
 }
 
+#include "game/md_forcecrush.h"
+static const saberSliceSeg_t* CG_SaberSliceSeg(void* ghoul2, int slot);
+
+// Force Crush (2026-12-23, md_forcecrush.h): so many limbs of this droid gave way (0: none, it was let go). As the game
+// bends its own model (g_combat.c G_ForceCrushPose), once for each change
+typedef struct
+{
+	const void* ghoul2;
+	int snaps; // bent so far
+	int from; // and before that
+	int since; // when the last one gave way
+	int dead; // when it was first seen dead, 0: it lives
+} forceCrushDone_t;
+static forceCrushDone_t cg_forceCrushDone[MAX_GENTITIES];
+
+// its back gives way with its limbs: after BG_G2PlayerAngles, which sets these bones every frame
+static void CG_ForceCrushBack(const centity_t* cent)
+{
+	const forceCrushDone_t* done = &cg_forceCrushDone[cent->currentState.number];
+	vec3_t back = { 0 }, head = { 0 };
+	if (cent->currentState.eType != ET_NPC || !done->snaps || done->ghoul2 != cent->ghoul2)
+	{
+		return;
+	}
+	ForceCrush_Back(done->snaps, cg.time - done->since, back, head);
+	trap->G2API_SetBoneAngles(cent->ghoul2, 0, "lower_lumbar", back, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y, NEGATIVE_Z,
+		cgs.game_models, 0, cg.time);
+	trap->G2API_SetBoneAngles(cent->ghoul2, 0, "upper_lumbar", back, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y, NEGATIVE_Z,
+		cgs.game_models, 0, cg.time);
+	trap->G2API_SetBoneAngles(cent->ghoul2, 0, "cranium", head, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y, NEGATIVE_Z,
+		cgs.game_models, 0, cg.time);
+}
+
+// a droid without limbs, crushed by the Force: drawn dented, and as a wreck on its side
+static void CG_ForceCrushBox(const centity_t* cent, const vec3_t body, refEntity_t* ent)
+{
+	forceCrushDone_t* done = &cg_forceCrushDone[cent->currentState.number];
+	const float size = ent->modelScale[2] ? ent->modelScale[2] : 1.0f;
+	vec3_t lean = { 0 }, dent = { 0 };
+	float up;
+
+	if (cent->currentState.eType != ET_NPC || !done->since || done->ghoul2 != cent->ghoul2
+		|| !done->snaps && cg.time - done->since > FORCECRUSH_BLEND || !ForceCrush_BoxSide(cent->currentState.NPC_class))
+	{
+		return;
+	}
+	if (!(cent->currentState.eFlags & EF_DEAD))
+	{
+		done->dead = 0;
+	}
+	else if (!done->dead)
+	{
+		done->dead = cg.time;
+	}
+	up = ForceCrush_Box(cent->currentState.NPC_class, done->from, done->snaps, cg.time - done->since,
+		done->dead ? cg.time - done->dead : -1, lean, dent);
+	VectorAdd(lean, body, lean);
+	AnglesToAxis(lean, ent->axis);
+	ScaleModelAxis(ent);
+	for (int i = 0; i < 3; i++)
+	{
+		VectorScale(ent->axis[i], dent[i], ent->axis[i]);
+	}
+	ent->nonNormalizedAxes = qtrue;
+	ent->origin[0] += ForceCrush_BoxMiddle(cent->currentState.NPC_class) * ent->axis[2][0];
+	ent->origin[1] += ForceCrush_BoxMiddle(cent->currentState.NPC_class) * ent->axis[2][1];
+	ent->origin[2] += up * size;
+	VectorCopy(ent->origin, ent->oldorigin);
+}
+
+static void CG_ForceCrushPose(const centity_t* cent, const int snaps)
+{
+	forceCrushDone_t* const done = cg_forceCrushDone;
+	const int num = cent->currentState.number;
+
+	if (num < 0 || num >= MAX_GENTITIES || done[num].ghoul2 == cent->ghoul2 && done[num].snaps == snaps)
+	{
+		return;
+	}
+	const qboolean limbs = CG_SaberSliceSeg(cent->ghoul2, SABERSLICE_BONE_RTIBIA)
+		|| CG_SaberSliceSeg(cent->ghoul2, SABERSLICE_BONE_EXTRA1) ? qtrue : qfalse;
+	const qboolean box = ForceCrush_BoxSide(cent->currentState.NPC_class) ? qtrue : qfalse;
+	for (int i = 0; i < FORCECRUSH_JOINTS && cent->ghoul2; i++) // (none: CG_NPCOnePieceModel)
+	{
+		const saberSliceSeg_t* seg = CG_SaberSliceSeg(cent->ghoul2, forceCrushJoints[i].slot);
+		vec3_t bend = { 0 };
+		const qboolean bent = ForceCrush_Bend(i, snaps, bend);
+		if (!seg || (forceCrushJoints[i].when ? box : limbs) || !bent && snaps
+			|| snaps && done[num].ghoul2 == cent->ghoul2 && done[num].snaps < snaps && forceCrushJoints[i].when
+				&& forceCrushJoints[i].when <= done[num].snaps) // (bent already)
+		{
+			continue;
+		}
+		if (!bent)
+		{
+			VectorClear(bend);
+		}
+		trap->G2API_SetBoneAngles(cent->ghoul2, 0, seg->bone, bend, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y, NEGATIVE_Z,
+			cgs.game_models, FORCECRUSH_BLEND, cg.time);
+	}
+	if (done[num].ghoul2 != cent->ghoul2)
+	{
+		done[num].from = done[num].snaps = done[num].dead = 0;
+	}
+	done[num].from = done[num].snaps;
+	done[num].since = cg.time;
+	done[num].ghoul2 = cent->ghoul2;
+	done[num].snaps = snaps;
+}
+
 //set the bone angles of this client entity based on data from the server -rww
 void CG_G2ServerBoneAngles(const centity_t* cent)
 {
@@ -9063,7 +9239,11 @@ void CG_G2ServerBoneAngles(const centity_t* cent)
 			//if it's non-0 then it could have something in it.
 			const char* boneName = CG_ConfigString(CS_G2BONES + bone);
 
-			if (boneName && boneName[0])
+			if (boneName && !strcmp(boneName, FORCECRUSH_BONE))
+			{
+				CG_ForceCrushPose(cent, (int)bone_angles[0]);
+			}
+			else if (boneName && boneName[0])
 			{
 				//got the bone, now set the angles from the corresponding entitystate boneangles value.
 				const int flags = BONE_ANGLES_POSTMULT;
@@ -9976,6 +10156,19 @@ static void CG_G2PlayerAngles(centity_t* cent, vec3_t legs[3], vec3_t angles)
 			}
 
 			CG_G2ClientSpineAngles(cent, view_angles, angles, thoracic_angles, ul_angles, ll_angles);
+
+			// a droid crushed by the Force: its back gives way (2026-12-23)
+			extern qboolean G_ForceCrushBack(const gentity_t* droid, vec3_t back, vec3_t head);
+			vec3_t back = {}, head = {};
+			if (cent->gent->client && cent->gent->client->ps.eFlags & EF_FORCE_GRIPPED && G_ForceCrushBack(cent->gent, back, head))
+			{
+				BG_G2SetBoneAngles(cent, cent->gent->lowerLumbarBone, back, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y,
+					NEGATIVE_Z, cgs.model_draw);
+				BG_G2SetBoneAngles(cent, cent->gent->upperLumbarBone, back, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y,
+					NEGATIVE_Z, cgs.model_draw);
+				BG_G2SetBoneAngles(cent, cent->gent->craniumBone, head, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y,
+					NEGATIVE_Z, cgs.model_draw);
+			}
 		}
 
 		if (cent->gent->client && cent->gent->client->NPC_class == CLASS_ATST)
@@ -11357,6 +11550,7 @@ static void CG_G2PlayerAngles(centity_t* cent, matrix3_t legs, vec3_t legs_angle
 			cg.frametime, cent->turAngles, cent->modelScale, ci->legsAnim, ci->torsoAnim, &ci->corrTime,
 			look_angles, ci->lastHeadAngles, ci->lookTime, emplaced, &ci->superSmoothTime,
 			cent->currentState.ManualBlockingFlags, cent->localAnimIndex);
+		CG_ForceCrushBack(cent); // (a droid crushed by the Force, 2026-12-23)
 
 		if (cent->currentState.heldByClient && cent->currentState.heldByClient <= MAX_CLIENTS)
 		{
@@ -15523,10 +15717,10 @@ static qboolean CG_SaberSliceUseCaps(void)
 	}
 	// rend2 draws the inside of the body as molten metal by itself
 #ifdef SP_GAME
-	return static_cast<qboolean>(!strstr(cg_saberSliceRenderer.string, "rend2"));
+	return static_cast<qboolean>(!CG_IsRend2(cg_saberSliceRenderer.string));
 #else
 	trap->Cvar_VariableStringBuffer("cl_renderer", renderer, sizeof renderer);
-	return strstr(renderer, "rend2") ? qfalse : qtrue;
+	return CG_IsRend2(renderer) ? qfalse : qtrue;
 #endif
 }
 
@@ -31329,6 +31523,24 @@ was drawn of it here (which is why SJE's own "mouse" is a Reborn). It is drawn a
 its yaw. qtrue: this NPC is one of these.
 -------------------------
 */
+static void CG_DroidWreckFx(centity_t* cent, const refEntity_t* ent);
+
+// Force Crush (2026-12-23): how many times something gave way on it, as the game sent it
+int CG_ForceCrushSnaps(const centity_t* cent)
+{
+	const entityState_t* const s = &cent->currentState;
+	const int bones[4] = { s->boneIndex1, s->boneIndex2, s->boneIndex3, s->boneIndex4 };
+	const float snaps[4] = { s->boneAngles1[0], s->boneAngles2[0], s->boneAngles3[0], s->boneAngles4[0] };
+	for (int i = 0; i < 4; i++)
+	{
+		if (bones[i] && !strcmp(CG_ConfigString(CS_G2BONES + bones[i]), FORCECRUSH_BONE))
+		{
+			return (int)snaps[i];
+		}
+	}
+	return 0;
+}
+
 static qboolean CG_NPCOnePieceModel(centity_t* cent)
 {
 	const char* modelName = CG_ConfigString(CS_MODELS + cent->currentState.modelIndex);
@@ -31366,6 +31578,12 @@ static qboolean CG_NPCOnePieceModel(centity_t* cent)
 	}
 	angles[YAW] = cent->lerpAngles[YAW];
 	AnglesToAxis(angles, ent.axis);
+
+	// (2026-12-23) dented by the Force like the droids with a skeleton, and its wreck smokes like theirs
+	CG_ForceCrushPose(cent, CG_ForceCrushSnaps(cent));
+	CG_ForceCrushBox(cent, angles, &ent);
+	CG_DroidWreckFx(cent, &ent);
+
 	trap->R_AddRefEntityToScene(&ent);
 	return qtrue;
 }
@@ -31956,6 +32174,84 @@ void CG_CleanJetpackGhoul2(void)
 #define RARMBIT			(1 << (G2_MODELPART_RARM-10))
 #define RHANDBIT		(1 << (G2_MODELPART_RHAND-10))
 #define WAISTBIT		(1 << (G2_MODELPART_WAIST-10))
+#define LARMBIT			(1 << (G2_MODELPART_LARM-10))
+#define LHANDBIT		(1 << (G2_MODELPART_LHAND-10))
+
+// (2026-12-23) SET_DISMEMBER_LIMB: in single player a cutscene's script cuts the limb off its actor while he lives, and it stays
+// off (Q3_DismemberLimb -> G_DoDismembermentcin: the surfaces are his own there). Here a limb came off a dead body in its death
+// animation only and was put back on a living one, so the hand never fell. The server says in his state which limbs those are:
+// bits as torsoBolt has them.
+int CG_NPCLimbsCut(const centity_t* cent)
+{
+	return cent && cent->currentState.eType == ET_NPC
+		? (cent->currentState.userInt1 & NPC_LIMBS_CUT_MASK) >> NPC_LIMBS_CUT_SHIFT & 0xff : 0;
+}
+
+extern qboolean BG_GetRootSurfNameWithVariant(void* ghoul2, const char* rootSurfName, char* return_surf_name,
+	int return_size);
+
+// They are off his model each frame (it may have been loaded anew, and a client may come later than the cut). A limb that lies
+// there but is not made yet: CG_General cuts it off him itself, with what he held in that hand still on it.
+static void CG_NPCLimbsCutOff(centity_t* cent)
+{
+	static const struct
+	{
+		int part;
+		const char* limb;
+		const char* stub;
+	} parts[] =
+	{
+		{ G2_MODELPART_HEAD, "head", "torso" },{ G2_MODELPART_WAIST, "torso", "hips" },
+		{ G2_MODELPART_LARM, "l_arm", "torso" },{ G2_MODELPART_RARM, "r_arm", "torso" },
+		{ G2_MODELPART_RHAND, "r_hand", "r_arm" },{ G2_MODELPART_LHAND, "l_hand", "l_arm" },
+		{ G2_MODELPART_LLEG, "l_leg", "hips" },{ G2_MODELPART_RLEG, "r_leg", "hips" },
+	};
+	const int cut = CG_NPCLimbsCut(cent);
+
+	if (!cut || !cent->ghoul2)
+	{
+		return;
+	}
+	for (int i = 0; i < (int)ARRAY_LEN(parts); i++)
+	{
+		const int bit = 1 << (parts[i].part - G2_MODELPART_HEAD);
+		char limb[MAX_QPATH] = { 0 }, stub[MAX_QPATH] = { 0 };
+		qboolean waits = qfalse;
+
+		if (!(cut & bit))
+		{
+			continue;
+		}
+		for (int n = 0; !(cent->torsoBolt & bit) && cg.snap && n < cg.snap->numEntities && !waits; n++)
+		{
+			const entityState_t* es = &cg.snap->entities[n];
+
+			waits = es->eType == ET_GENERAL && es->weapon == G2_MODEL_PART && es->modelGhoul2 == parts[i].part
+				&& es->modelIndex == cent->currentState.number && !cg_entities[es->number].ghoul2 ? qtrue : qfalse;
+		}
+		if (waits)
+		{
+			continue;
+		}
+		if (parts[i].part == G2_MODELPART_HEAD || parts[i].part == G2_MODELPART_WAIST)
+		{
+			Q_strncpyz(limb, parts[i].limb, sizeof limb); // (as CG_General)
+			Q_strncpyz(stub, parts[i].stub, sizeof stub);
+		}
+		else
+		{
+			BG_GetRootSurfNameWithVariant(cent->ghoul2, parts[i].limb, limb, sizeof limb);
+			BG_GetRootSurfNameWithVariant(cent->ghoul2, parts[i].stub, stub, sizeof stub);
+		}
+		trap->G2API_SetSurfaceOnOff(cent->ghoul2, limb, 0x00000100); // G2SURFACEFLAG_NODESCENDANTS
+		trap->G2API_SetSurfaceOnOff(cent->ghoul2, va("%s_cap_%s", stub, parts[i].limb), 0);
+		cent->torsoBolt |= bit;
+	}
+	if (cent->torsoBolt & (LARMBIT | LHANDBIT) && trap->G2API_HasGhoul2ModelOnIndex(&cent->ghoul2, 2))
+	{
+		trap->G2API_RemoveGhoul2Model(&cent->ghoul2, 2); // (what the left hand held: SP G_RemoveWeaponsWithLimbs)
+	}
+}
 
 #if 0
 static void CG_VehicleHeatEffect(vec3_t org, centity_t* cent)
@@ -33965,6 +34261,12 @@ static void CG_VisualWeaponsUpdate(centity_t* cent, clientInfo_t* ci)
 		weap_inv = cent->weapons;
 		weap_inv &= ~(int)ci->holsterHide;
 	}
+	if (in_camera)
+	{
+		// (2026-12-23) no holstered guns in cutscenes, as SP (cg_holster.cpp): characters sit in chairs and so on
+		weap_inv &= 1 << WP_SABER;
+		weap_inv2 = 0;
+	}
 
 	if (cent->ghoul2 &&
 		(cent->currentState.eType != ET_NPC
@@ -34308,7 +34610,8 @@ static void CG_VisualWeaponsUpdate(centity_t* cent, clientInfo_t* ci)
 		{
 			if (!(cent->currentState.weapon == WP_SABER && cent->currentState.fireflag == SS_BLASTER
 				&& cent->currentState.saberHolstered != 2) // SS_BLASTER (Jace 2026-10-29): saber off = on the hip
-				&& cent->currentState.weapon != WP_BRYAR_PISTOL) // (2026-10-31) the bryar in his hand is this one, as SP
+				&& cent->currentState.weapon != WP_BRYAR_PISTOL // (2026-10-31) the bryar in his hand is this one, as SP
+				&& !in_camera) // (2026-12-23) as SP: no holstered guns in cutscenes
 			{
 				if (ci->holster_blaster2 != -1)
 				{
@@ -35013,7 +35316,8 @@ static void CG_ProbeCorpseTip(const centity_t* cent, vec3_t angles, matrix3_t ax
 		return;
 	}
 	if (cent->currentState.eType != ET_NPC || cent->currentState.NPC_class != CLASS_PROBE
-		|| !(cent->currentState.eFlags & EF_DEAD))
+		|| !(cent->currentState.eFlags & EF_DEAD)
+		|| cg_forceCrushDone[num].snaps && cg_forceCrushDone[num].ghoul2 == cent->ghoul2) // (crushed: CG_ForceCrushBox)
 	{
 		deadSince[num] = 0;
 		return;
@@ -36119,9 +36423,9 @@ static int CG_FootIKMode(const centity_t* cent, const cgFootIKFig_t* ps, const c
 	{
 		return 0;
 	}
-	if (gent->eFlags & EF_DEAD || cent->isRagging || gent->eFlags & EF_NODRAW)
+	if (in_camera || gent->eFlags & EF_DEAD || cent->isRagging || gent->eFlags & EF_NODRAW)
 	{
-		return 0; // the dead lie
+		return 0; // cutscenes pose their figures on purpose (as SP); the dead lie
 	}
 	if (ps->own && !cg.renderingThirdPerson)
 	{
@@ -37363,6 +37667,34 @@ extern void G_JoltRagDraw(gentity_t* ent, float* origin, const float* angles);
 extern qboolean G_RagGripSwingPlace(const gentity_t* ent, vec3_t place);
 extern qboolean PM_KickingAnim(int anim);
 
+#include "game/md_forcecrush.h"
+
+// a droid without limbs, crushed by the Force: drawn dented, and as a wreck on its side (2026-12-23, md_forcecrush.h).
+// 'body': the angles it is drawn with, 'model_scale': the scale its axes have already (0: none)
+static void CG_ForceCrushBox(const centity_t* cent, const vec3_t body, const vec3_t model_scale, refEntity_t* ent)
+{
+	extern qboolean G_ForceCrushBox(const gentity_t* droid, vec3_t angles, vec3_t scale, float* up);
+	vec3_t lean = {}, dent = {};
+	float up = 0.0f;
+
+	if (!cent->gent || !G_ForceCrushBox(cent->gent, lean, dent, &up))
+	{
+		return;
+	}
+	VectorAdd(lean, body, lean);
+	AnglesToAxis(lean, ent->axis);
+	for (int i = 0; i < 3; i++)
+	{
+		VectorScale(ent->axis[i], dent[i] * (model_scale[i] ? model_scale[i] : 1.0f), ent->axis[i]);
+	}
+	ent->nonNormalizedAxes = qtrue;
+	const float middle = ForceCrush_BoxMiddle(cent->gent->client->NPC_class);
+	ent->origin[0] += middle * ent->axis[2][0];
+	ent->origin[1] += middle * ent->axis[2][1];
+	ent->origin[2] += up * (model_scale[2] ? model_scale[2] : 1.0f);
+	VectorCopy(ent->origin, ent->oldorigin);
+}
+
 void CG_Player(centity_t* cent)
 {
 	clientInfo_t* ci = nullptr;
@@ -37867,6 +38199,7 @@ void CG_Player(centity_t* cent)
 			cent->gent->client->ps.legsYaw = tempAngles[YAW];
 		}
 		ScaleModelAxis(&ent);
+		CG_ForceCrushBox(cent, tempAngles, ent.modelScale, &ent);
 		// the feet of a standing figure onto the ground under them (cg_footIK)
 		CG_FootIK(cent, tempAngles[YAW]);
 
@@ -39543,6 +39876,7 @@ void CG_Player(centity_t* cent)
 				legs.origin[2] += 24 * (cent->currentState.modelScale[2] - 1);
 			}
 		}
+		CG_ForceCrushBox(cent, cent->lerpAngles, cent->currentState.modelScale, &legs); // (a mouse, a remote)
 
 		VectorCopy(legs.origin, legs.lightingOrigin);
 		legs.shadowPlane = shadowPlane;
@@ -40030,8 +40364,8 @@ static void CG_LedgeMantleSync(centity_t* cent)
 	const int num = cent->currentState.number;
 	const int legs_anim = cent->currentState.legsAnim;
 	const animation_t* anim;
-	float frame = 0.0f, want;
-	int step, first, last;
+	float frame = 0.0f, want, step;
+	int first, last;
 
 	if (num < 0 || num >= MAX_GENTITIES || !cg_mantleTime[num])
 	{
@@ -40047,10 +40381,10 @@ static void CG_LedgeMantleSync(centity_t* cent)
 		return;
 	}
 	anim = &CG_EntAnims(cent)[legs_anim];
-	step = abs(anim->frameLerp);
+	step = abs(anim->frameLerp) / BG_LedgeAnimSpeed(cent->currentState.PlayerEffectFlags, legs_anim);
 	first = anim->firstFrame;
 	last = anim->firstFrame + anim->numFrames;
-	if (anim->numFrames < 2 || step <= 0 || anim->frameLerp < 0)
+	if (anim->numFrames < 2 || step <= 0.0f || anim->frameLerp < 0)
 	{
 		cg_mantleTime[num] = 0;
 		return;
@@ -40069,7 +40403,7 @@ static void CG_LedgeMantleSync(centity_t* cent)
 	// both halves to that frame (the clip plays on the whole body), blending from the pose he came in
 	{
 		const int flags = BONE_ANIM_OVERRIDE_FREEZE | (cg_animBlend.integer ? BONE_ANIM_BLEND : 0);
-		const float speed = 50.0f / anim->frameLerp;
+		const float speed = 50.0f / step;
 
 		trap->G2API_SetBoneAnim(cent->ghoul2, 0, "model_root", first, last, flags, speed, cg.time, want, 100);
 		if (!cent->noLumbar && cent->currentState.torsoAnim == legs_anim)
@@ -40335,6 +40669,7 @@ void CG_Player(centity_t* cent)
 		assert(cent->npcClient);
 
 		CG_NPCSaberRefresh(cent); // breakable saber staffs: the broken pieces
+		CG_NPCFirstSaberGone(cent);
 
 		if (cent->npcClient->ghoul2Model != cent->ghoul2 && cent->ghoul2)
 		{
@@ -40477,6 +40812,10 @@ void CG_Player(centity_t* cent)
 
 	CG_VehicleEffects(cent);
 
+	const qboolean jet_flames_due = cent->currentState.eFlags & EF_JETPACK_ACTIVE
+		|| cent->currentState.eFlags2 & (EF2_FLYING | EF2_GENERIC_NPC_FLAG)
+		? CG_JetpackFlamesDue(cent->currentState.number) : qfalse;
+
 	// SJE: a class with the jets built into its model (the rockettrooper) has a working jetpack but no jetpack
 	// model: its flames come from the model's own *jet1/*jet2 below
 	if (cent->currentState.eFlags & EF_JETPACK && !(cent->currentState.eFlags & EF_DEAD) &&
@@ -40523,15 +40862,12 @@ void CG_Player(centity_t* cent)
 					|| cent->currentState.eFlags & EF3_JETPACK_HOVER)
 				{
 					//create effects
-					//Play the effect
-					trap->FX_PlayEffectID(cgs.effects.mBobaJet, flame_pos, flame_dir, -1, -1, qfalse);
-					trap->FX_PlayEffectID(cgs.effects.mBobaJet, flame_pos, flame_dir, -1, -1, qfalse);
-
-					//Keep the jet fire sound looping
-					trap->S_AddLoopingSound(cent->currentState.number, cent->lerpOrigin, vec3_origin,
-						trap->S_RegisterSound("sound/jetpack/thrust"));
+					if (jet_flames_due)
+					{
+						trap->FX_PlayEffectID(cgs.effects.mBobaJet, flame_pos, flame_dir, -1, -1, qfalse);
+					}
 				}
-				else
+				else if (jet_flames_due)
 				{
 					//just idling
 					trap->FX_PlayEffectID(cgs.effects.mBlueJet, flame_pos, flame_dir, -1, -1, qfalse);
@@ -40540,8 +40876,9 @@ void CG_Player(centity_t* cent)
 				n++;
 			}
 
+			// one jet loop, SP's (CG_JetpackFlames): the thrust loop once per nozzle and the idle loop on top were far too loud
 			trap->S_AddLoopingSound(cent->currentState.number, cent->lerpOrigin, vec3_origin,
-				trap->S_RegisterSound("sound/jetpack/idle.wav"));
+				trap->S_RegisterSound("sound/chars/boba/jethover"));
 		}
 	}
 	else if (trap->G2API_HasGhoul2ModelOnIndex(&cent->ghoul2, 3))
@@ -40608,7 +40945,11 @@ void CG_Player(centity_t* cent)
 		const int jet_axis = rt_jets ? POSITIVE_X : NEGATIVE_X;
 		const float jet_ofs = rt_jets ? 0.0f : -13.5f;
 
-		if (playerJets && !wj)
+		if (!jet_flames_due)
+		{
+			// the last flames still burn
+		}
+		else if (playerJets && !wj)
 		{
 			for (int n = 0; n < 2; n++)
 			{
@@ -40671,11 +41012,9 @@ void CG_Player(centity_t* cent)
 		if (playerJets)
 		{
 			trap->S_AddLoopingSound(cent->currentState.number, cent->lerpOrigin, vec3_origin,
-				trap->S_RegisterSound("sound/jetpack/thrust"));
-			trap->S_AddLoopingSound(cent->currentState.number, cent->lerpOrigin, vec3_origin,
-				trap->S_RegisterSound("sound/jetpack/idle.wav"));
+				trap->S_RegisterSound("sound/chars/boba/jethover"));
 		}
-		else
+		else if (!cent->currentState.loopSound) // the server's jet loop (RT_FlyStart) already plays
 		{
 			trap->S_AddLoopingSound(cent->currentState.number, cent->lerpOrigin, vec3_origin,
 				trap->S_RegisterSound(flame_effect == cgs.effects.mBlueJet
@@ -40693,11 +41032,12 @@ void CG_Player(centity_t* cent)
 		cent->weapon = 0;
 	}
 
-	if (cent->torsoBolt && !(cent->currentState.eFlags & EF_DEAD))
+	if (cent->torsoBolt & ~CG_NPCLimbsCut(cent) && !(cent->currentState.eFlags & EF_DEAD))
 	{
 		//he's alive and has a limb missing still, reattach it and reset the weapon
 		CG_ReattachLimb(cent);
 	}
+	CG_NPCLimbsCutOff(cent);
 
 	if (cent->isRagging && !(cent->currentState.eFlags & EF_DEAD) && !(cent->currentState.eFlags & EF_RAG))
 	{
@@ -40869,7 +41209,7 @@ void CG_Player(centity_t* cent)
 				cent->currentState.NPC_class != CLASS_REMOTE &&
 				cent->currentState.NPC_class != CLASS_SEEKER)) &&
 		!(cent->currentState.eFlags & EF_DEAD) &&
-		!cent->torsoBolt &&
+		!(cent->torsoBolt & (RARMBIT | RHANDBIT | WAISTBIT)) && // (alive with another limb off: CG_NPCLimbsCut)
 		cg.snap &&
 		(cent->currentState.number != cg.snap->ps.clientNum ||
 			(cg.snap->ps.pm_flags & PMF_FOLLOW)))
@@ -40897,7 +41237,8 @@ void CG_Player(centity_t* cent)
 			// If anything changed, update the ghoul2 weapon models
 			// ---------------------------------------------------------
 			if (cent->ghoul2weapon != desiredWeap ||
-				cent->ghoul2weapon2 != desiredWeap2)
+				cent->ghoul2weapon2 != desiredWeap2 ||
+				!desiredWeap && g2_has_weapon && cent->torsoBolt) // (none wanted, but his limb's cut had made us forget the one there)
 			{
 				// Attach/copy weapon models into the player ghoul2
 				CG_CopyG2WeaponInstance(cent, weapon, cent->ghoul2);
@@ -41451,6 +41792,7 @@ SkipTrueView:
 	}
 
 	ScaleModelAxis(&legs);
+	CG_ForceCrushBox(cent, root_angles, &legs);
 	CG_FootIK(cent, root_angles); // the feet on the ground under them (cg_footIK, SP CG_FootIK)
 	CG_JoltRagAfterFootIK(cent);
 	CG_SaberSliceApply(cent, &legs); // saber cuts (g_combat.c G_SaberSlice)

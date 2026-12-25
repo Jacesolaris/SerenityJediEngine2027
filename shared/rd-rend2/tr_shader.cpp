@@ -100,6 +100,91 @@ qboolean ShaderHashTableExists(void)
 	return qfalse;
 }
 
+// one of the map's crates drawn as a model: no lightmap, and a shader of its own beside the one other models with the same
+// texture have (R_LightCrateStages)
+static const int lightmapsCrate[MAXLIGHTMAPS] =
+{
+	LIGHTMAP_NONE,
+	LIGHTMAP_BY_VERTEX,
+	LIGHTMAP_BY_VERTEX,
+	LIGHTMAP_BY_VERTEX
+};
+
+// the lightmaps for the shaders of a model file
+const int* R_ModelLightmaps(const char* model)
+{
+	return model && !Q_stricmpn(model, "models/md_crates/", 17) ? lightmapsCrate : lightmapsNone;
+}
+
+/*
+=================
+R_LightCrateStages
+
+(2026-12-25) One of the map's crates that the game draws as a model (R_ModelLightmaps, tr_model.cpp: models/md_crates/)
+has the map's own textures. Many of those are shaders made for the world: their light is the stage "map $lightmap", or
+the colors of the map's vertexes. A model has neither. The lightmap became a plain white picture, so the crate was
+drawn at full light: some crates shone in a dark hall as soon as one pushed them (dennis). Here such a
+shader gets the light of the place the crate stands at instead (CGEN_LIGHTING_DIFFUSE), as a texture without a shader
+has it. Only for the crates: other models keep the shaders as they are.
+=================
+*/
+static void R_LightCrateStages(void)
+{
+	int lm = 0;
+
+	if (shader.lightmapIndex[0] != LIGHTMAP_NONE || shader.lightmapIndex[1] != LIGHTMAP_BY_VERTEX)
+	{
+		return; // (not lightmapsCrate)
+	}
+
+	for (int i = 0; i < MAX_SHADER_STAGES; i++)
+	{
+		if (stages[i].active && (stages[i].rgbGen == CGEN_VERTEX || stages[i].rgbGen == CGEN_EXACT_VERTEX || stages[i].rgbGen == CGEN_VERTEX_LIT
+			|| stages[i].rgbGen == CGEN_EXACT_VERTEX_LIT))
+		{
+			stages[i].rgbGen = CGEN_LIGHTING_DIFFUSE;
+		}
+	}
+
+	while (lm < MAX_SHADER_STAGES && !(stages[lm].active && stages[lm].bundle[0].isLightmap))
+	{
+		lm++;
+	}
+	if (lm >= MAX_SHADER_STAGES)
+	{
+		return;
+	}
+
+	// the usual two: the lightmap and the texture, one multiplied with the other. The texture alone, lit
+	if (lm < 2 && stages[0].active && stages[1].active)
+	{
+		const int blend = stages[1].stateBits & (GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS);
+		const int below = stages[0].stateBits & (GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS);
+		const shaderStage_t* texture = &stages[1 - lm];
+
+		if (!below && (blend == (GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO)
+			|| blend == (GLS_SRCBLEND_ZERO | GLS_DSTBLEND_SRC_COLOR))
+			&& (texture->rgbGen == CGEN_IDENTITY || texture->rgbGen == CGEN_IDENTITY_LIGHTING
+				|| texture->rgbGen == CGEN_LIGHTING_DIFFUSE))
+		{
+			const auto state = stages[0].stateBits;
+
+			memmove(&stages[lm], &stages[lm + 1], sizeof(shaderStage_t) * (MAX_SHADER_STAGES - lm - 1));
+			memset(&stages[MAX_SHADER_STAGES - 1], 0, sizeof(shaderStage_t));
+			stages[0].stateBits = state;
+			stages[0].rgbGen = CGEN_LIGHTING_DIFFUSE;
+			stages[0].alphaGen = AGEN_SKIP;
+			return;
+		}
+	}
+
+	// another order: the white picture stays where the lightmap was, and has the light
+	stages[lm].bundle[0].isLightmap = qfalse;
+	stages[lm].bundle[0].tcGen = TCGEN_TEXTURE;
+	stages[lm].rgbGen = CGEN_LIGHTING_DIFFUSE;
+	stages[lm].alphaGen = AGEN_SKIP;
+}
+
 static void ClearGlobalShader(void)
 {
 	int	i = 0;
@@ -1302,6 +1387,10 @@ static qboolean ParseStage(shaderStage_t* stage, const char** text)
 
 				Q_strncpyz(bufferBaseColorTextureName, token, sizeof(bufferBaseColorTextureName));
 				stage->bundle[0].image[0] = R_FindImageFile(bufferBaseColorTextureName, type, flags);
+#ifdef REND2_RENDMD
+				if (!stage->bundle[0].image[0] && R_AAA_Film() && R_AAA_ShaderKind(shader.name))
+					stage->bundle[0].image[0] = tr.whiteImage;	// the columns are drawn by the shader, not by their pictures
+#endif /* REND2_RENDMD */
 
 				if (!stage->bundle[0].image[0])
 				{
@@ -3153,6 +3242,11 @@ static void CollapseStagesToLightall(shaderStage_t* stage, shaderStage_t* lightm
 		stage->bundle[TB_DELUXEMAP] = lightmap->bundle[TB_DELUXEMAP];
 	}
 
+#ifdef REND2_RENDMD
+	if ((lightmap || useLightVector || useLightVertex) && stage->bundle[TB_DIFFUSEMAP].image[0])
+		R_AAA_Material(stage, stage->bundle[TB_DIFFUSEMAP].image[0]->imgName, stage->bundle[TB_DIFFUSEMAP].image[0]->flags, &defs);
+
+#endif /* REND2_RENDMD */
 	if (r_normalMapping->integer)
 	{
 		image_t* diffuseImg = nullptr;
@@ -4135,6 +4229,8 @@ static shader_t* FinishShader(void)
 	uint32_t shaderStateBits = 0;
 	qboolean hasLightmapStage = qfalse;
 
+	R_LightCrateStages();
+
 	//
 	// set sky stuff appropriate
 	//
@@ -4142,6 +4238,24 @@ static shader_t* FinishShader(void)
 		shader.sort = SS_ENVIRONMENT;
 	}
 
+#ifdef REND2_RENDMD
+	if (R_AAA())
+	{	// RendSJE: stages with painted reflections or fake gloss go, the light does that here
+		for (int i = MAX_SHADER_STAGES - 1; i > 0; i--)
+		{
+			if (!R_AAA_DropStage(&stages[i], shader.name))
+				continue;
+			memmove(&stages[i], &stages[i + 1], sizeof(shaderStage_t) * (MAX_SHADER_STAGES - i - 1));
+			memset(&stages[MAX_SHADER_STAGES - 1], 0, sizeof(shaderStage_t));
+		}
+	}
+	shader.aaaKind = R_AAA_ShaderKind(shader.name);
+	// the blades, glows, trails and flares of a saber. Not its marks on walls and floors or the cut surfaces, they stay in the scene.
+	// Movie Duels keeps the pictures of one style outside gfx/effects/
+	shader.aaaBlade = !shader.aaaKind && (!Q_stricmpn(shader.name, "SFX_Sabers/", 11)
+		|| (!Q_stricmpn(shader.name, "gfx/effects/", 12) && Q_stristr(shader.name, "saber")
+			&& !Q_stristr(shader.name, "saberDamage") && !Q_stristr(shader.name, "saberslice")));
+#endif /* REND2_RENDMD */
 	shader.noSsr = R_ShaderIsMatteGround(&shader); // r_ssr material mask (Jace 2026-11-04)
 
 	//
@@ -4413,6 +4527,9 @@ static shader_t* FinishShader(void)
 	// compute number of passes
 	//
 	shader.numUnfoggedPasses = stage;
+#ifdef REND2_RENDMD
+	shader.aaaLast = stage - 1;
+#endif /* REND2_RENDMD */
 
 	// fogonly shaders don't have any normal passes
 	if (stage == 0 && !shader.isSky)
@@ -4567,6 +4684,10 @@ static inline const int* R_FindLightmaps(const int* lightmapIndexes)
 	// do the lightmaps exist?
 	for (int i = 0; i < MAXLIGHTMAPS; i++)
 	{
+#ifdef REND2_RENDMD
+		if (lightmapIndexes[i] < 0)
+			continue;	// an unused style: the list has nothing in front of its first entry (whole maps fell back to vertex light)
+#endif /* REND2_RENDMD */
 		if (lightmapIndexes[i] >= tr.numLightmaps || tr.lightmaps[lightmapIndexes[i]] == NULL)
 			return lightmapsVertex;
 	}

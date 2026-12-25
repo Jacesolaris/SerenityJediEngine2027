@@ -3024,6 +3024,10 @@ image_t* R_FindImageFile(const char* name, imgType_t type, int flags)
 
 	if ((image = R_GetLoadedImage(name, flags)) != NULL)
 		return image;
+#ifdef REND2_RENDMD
+	if ((image = R_OUT_Picture(name, type, flags)) != NULL)
+		return image;
+#endif /* REND2_RENDMD */
 
 	//
 	// load the pic from disk
@@ -3483,6 +3487,12 @@ static void R_CreateBuiltinImages(void)
 		"*glow", NULL, width, height, IMGTYPE_COLORALPHA,
 		IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, hdrFormat);
 
+#ifdef REND2_RENDMD
+	tr.bladeImage = R_CreateImage(
+		"*blade", NULL, width, height, IMGTYPE_COLORALPHA,
+		IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, hdrFormat);
+#endif /* REND2_RENDMD */
+
 	// r_ssr material mask (Jace 2026-11-04): third output of the render FBO, written by opaque world surfaces
 	tr.ssrMaskImage = R_CreateImage(
 		"*ssrMask", NULL, width, height, IMGTYPE_COLORALPHA,
@@ -3519,8 +3529,15 @@ static void R_CreateBuiltinImages(void)
 		IMGTYPE_COLORALPHA, IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE,
 		GL_DEPTH_COMPONENT24);
 
+#ifdef REND2_RENDMD
+	R_AAA_InitImages(width, height, hdrFormat);
+#endif /* REND2_RENDMD */
 	bool needVelocityBuffer = (
+#ifndef REND2_RENDMD
 		r_smaa->integer == 2
+#else /* REND2_RENDMD */
+		r_smaa->integer == 2 || R_AAA()
+#endif /* REND2_RENDMD */
 		// || r_smaa->integer == 4
 		// || r_ssr->integer
 		// || r_motionBlur->integer
@@ -3606,6 +3623,15 @@ static void R_CreateBuiltinImages(void)
 			IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, GL_R32F);
 	}
 
+#ifdef REND2_RENDMD
+	if (!tr.hdrDepthImage && R_AAA())
+	{
+		tr.hdrDepthImage = R_CreateImage(
+			"*hdrDepth", NULL, width, height, IMGTYPE_COLORALPHA,
+			IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, GL_R32F);
+	}
+
+#endif /* REND2_RENDMD */
 	// always made, so cg_shadows 2/3 character shadows work after switching shadows on in game (DH 2026-10-26)
 	{
 		tr.pshadowArrayImage = R_Create2DImageArray(
@@ -3619,7 +3645,11 @@ static void R_CreateBuiltinImages(void)
 			GL_DEPTH_COMPONENT16);
 	}
 
+#ifndef REND2_RENDMD
 	if (r_sunlightMode->integer)
+#else /* REND2_RENDMD */
+	if (R_SunMode())
+#endif /* REND2_RENDMD */
 	{
 		tr.sunShadowArrayImage = R_Create2DImageArray(
 			va("*sunShadowmapArray"),

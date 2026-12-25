@@ -429,7 +429,15 @@ void FBO_Init(void)
 	if (multisample < 2)
 		multisample = 0;
 
+#ifndef REND2_RENDMD
 	if (multisample != r_ext_framebuffer_multisample->integer)
+#else /* REND2_RENDMD */
+	if (R_AAA() && !ri.Cvar_VariableIntegerValue("rmd_msaa"))
+	{
+		multisample = 0;	// temporal AA does this job; the saved GPU time pays for the new effects
+	}
+	else if (multisample != r_ext_framebuffer_multisample->integer)
+#endif /* REND2_RENDMD */
 	{
 		ri.Cvar_SetValue("r_ext_framebuffer_multisample", (float)multisample);
 	}
@@ -447,6 +455,10 @@ void FBO_Init(void)
 		FBO_CreateBuffer(tr.renderFbo, hdrFormat, 1, multisample);
 		if (tr.ssrMaskImage)
 			FBO_CreateBuffer(tr.renderFbo, hdrFormat, 2, multisample); // r_ssr material mask (Jace 2026-11-04)
+#ifdef REND2_RENDMD
+		if (tr.ssrMaskImage && tr.bladeImage)
+			FBO_CreateBuffer(tr.renderFbo, hdrFormat, 3, multisample);
+#endif /* REND2_RENDMD */
 		FBO_CreateBuffer(tr.renderFbo, GL_DEPTH24_STENCIL8, 0, multisample);
 		FBO_SetupDrawBuffers();
 
@@ -461,6 +473,10 @@ void FBO_Init(void)
 		FBO_AttachTextureImage(tr.glowImage, 1);
 		if (tr.ssrMaskImage)
 			FBO_AttachTextureImage(tr.ssrMaskImage, 2); // r_ssr material mask (Jace 2026-11-04)
+#ifdef REND2_RENDMD
+		if (tr.ssrMaskImage && tr.bladeImage)
+			FBO_AttachTextureImage(tr.bladeImage, 3);
+#endif /* REND2_RENDMD */
 		R_AttachFBOTexturePackedDepthStencil(tr.renderDepthImage->texnum);
 		FBO_SetupDrawBuffers();
 
@@ -477,6 +493,10 @@ void FBO_Init(void)
 		FBO_AttachTextureImage(tr.glowImage, 1);
 		if (tr.ssrMaskImage)
 			FBO_AttachTextureImage(tr.ssrMaskImage, 2); // r_ssr material mask (Jace 2026-11-04)
+#ifdef REND2_RENDMD
+		if (tr.ssrMaskImage && tr.bladeImage)
+			FBO_AttachTextureImage(tr.bladeImage, 3);
+#endif /* REND2_RENDMD */
 		R_AttachFBOTexturePackedDepthStencil(tr.renderDepthImage->texnum);
 		FBO_SetupDrawBuffers();
 
@@ -505,6 +525,10 @@ void FBO_Init(void)
 		}
 	}
 
+#ifdef REND2_RENDMD
+	R_AAA_InitFBOs();
+
+#endif /* REND2_RENDMD */
 	if (tr.velocityImage != nullptr)
 	{
 		if (multisample)
@@ -749,6 +773,17 @@ void FBO_Init(void)
 		FBO_SetupDrawBuffers();
 
 		R_CheckFBO(tr.screenSsaoFbo);
+#ifdef REND2_RENDMD
+	}
+
+	if (tr.hdrDepthImage && !tr.hdrDepthFbo)
+	{
+		tr.hdrDepthFbo = FBO_Create("_hdrDepth", tr.hdrDepthImage->width, tr.hdrDepthImage->height);
+		FBO_Bind(tr.hdrDepthFbo);
+		FBO_AttachTextureImage(tr.hdrDepthImage, 0);
+		FBO_SetupDrawBuffers();
+		R_CheckFBO(tr.hdrDepthFbo);
+#endif /* REND2_RENDMD */
 	}
 
 	if (tr.renderCubeImage != NULL)

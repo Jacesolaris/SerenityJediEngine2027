@@ -175,6 +175,16 @@ static uniformInfo_t uniformsInfo[] =
 	{ "u_SsrNoReflect",	GLSL_FLOAT, 1 },
 	{ "u_GodRaySun",		GLSL_VEC4, 1 },
 	{ "u_GodRayParams",	GLSL_VEC4, 1 },
+#ifdef REND2_RENDMD
+	{ "u_AAAHistoryMap",	GLSL_INT, 1 },
+	{ "u_AAADepthMap",	GLSL_INT, 1 },
+	{ "u_OutAlb",		GLSL_INT, 1 },
+	{ "u_OutNrm",		GLSL_INT, 1 },
+	{ "u_OutMacro",		GLSL_INT, 1 },
+	{ "u_OutSplat",		GLSL_INT, 1 },
+	{ "u_OutWash",		GLSL_INT, 1 },
+	{ "u_OutTown",		GLSL_INT, 1 },
+#endif /* REND2_RENDMD */
 };
 
 static void GLSL_PrintProgramInfoLog(GLuint object, qboolean developerOnly)
@@ -297,6 +307,9 @@ static size_t GLSL_GetShaderHeader(
 	dest[0] = '\0';
 
 	Q_strcat(dest, size, "#version 150 core\n");
+#ifdef REND2_RENDMD
+	Q_strcat(dest, size, "#define REND2_RENDMD\n");
+#endif /* REND2_RENDMD */
 
 	Q_strcat(dest, size,
 		"#ifndef M_PI\n"
@@ -365,10 +378,16 @@ static size_t GLSL_GetShaderHeader(
 		va("#ifndef colorGen_t\n"
 			"#define colorGen_t\n"
 			"#define CGEN_LIGHTING_DIFFUSE %i\n"
+#ifdef REND2_RENDMD
+			"#define CGEN_LIGHTING_DIFFUSE_ENTITY %i\n"
+#endif /* REND2_RENDMD */
 			"#define CGEN_DISINTEGRATION_1 %i\n"
 			"#define CGEN_DISINTEGRATION_2 %i\n"
 			"#endif\n",
 			CGEN_LIGHTING_DIFFUSE,
+#ifdef REND2_RENDMD
+			CGEN_LIGHTING_DIFFUSE_ENTITY,
+#endif /* REND2_RENDMD */
 			CGEN_DISINTEGRATION_1,
 			CGEN_DISINTEGRATION_2));
 
@@ -637,6 +656,9 @@ static void GLSL_BindShaderInterface(shaderProgram_t* program)
 		"out_Color",  // Color output
 		"out_Glow",  // Glow output
 		"out_SsrMask",  // r_ssr material mask (Jace 2026-11-04): 1 = no reflections on this pixel
+#ifdef REND2_RENDMD
+		"out_Blade",  // flat saber blades
+#endif /* REND2_RENDMD */
 	};
 
 	const uint32_t attribs = program->attribs;
@@ -1895,8 +1917,15 @@ static int GLSL_LoadGPUProgramLightAll(
 		LoadProgramSource("lightall", allocator, fallback_lightallProgram);
 	const bool useFastLight =
 		(!r_normalMapping->integer && !r_specularMapping->integer);
+#ifdef REND2_RENDMD
+	const bool rmdFew = ri.Cvar_VariableIntegerValue("rmd_few") != 0;	// tests of maps without characters: a tenth of the variants
+#endif /* REND2_RENDMD */
 	for (int i = 0; i < LIGHTDEF_COUNT; i++)
 	{
+#ifdef REND2_RENDMD
+		if (rmdFew && (i & (LIGHTDEF_USE_PARALLAXMAP | LIGHTDEF_USE_CLOTH_BRDF | LIGHTDEF_USE_SPEC_GLOSS | LIGHTDEF_USE_TCGEN_AND_TCMOD | LIGHTDEF_USE_GLOW_BUFFER)))
+			continue;
+#endif /* REND2_RENDMD */
 		int lightType = i & LIGHTDEF_LIGHTTYPE_MASK;
 
 		// skip impossible combos
@@ -1990,14 +2019,26 @@ static int GLSL_LoadGPUProgramLightAll(
 			}
 		}
 
+#ifndef REND2_RENDMD
 		if (r_sunlightMode->integer)
+#else /* REND2_RENDMD */
+		if (R_SunMode())
+#endif /* REND2_RENDMD */
 		{
 			Q_strcat(name, sizeof(name), "_SUN");
 			Q_strcat(extradefines, sizeof(extradefines), "#define USE_SHADOWMAP\n");
 
+#ifndef REND2_RENDMD
 			if (r_sunlightMode->integer == 1)
+#else /* REND2_RENDMD */
+			if (R_SunMode() == 1)
+#endif /* REND2_RENDMD */
 				Q_strcat(extradefines, sizeof(extradefines), "#define SHADOWMAP_MODULATE\n");
+#ifndef REND2_RENDMD
 			else if (r_sunlightMode->integer == 2)
+#else /* REND2_RENDMD */
+			else if (R_SunMode() == 2)
+#endif /* REND2_RENDMD */
 				Q_strcat(extradefines, sizeof(extradefines), "#define USE_PRIMARY_LIGHT\n");
 
 			if (r_shadowFilter->integer >= 1)
@@ -2011,7 +2052,11 @@ static int GLSL_LoadGPUProgramLightAll(
 				va("#define r_shadowMapSize %d\n", r_shadowMapSize->integer));
 			Q_strcat(
 				extradefines, sizeof(extradefines),
+#ifndef REND2_RENDMD
 				va("#define r_shadowCascadeZFar %f\n", r_shadowCascadeZFar->value));
+#else /* REND2_RENDMD */
+				va("#define r_shadowCascadeZFar %f\n", R_OUT_ShadowFar(r_shadowCascadeZFar->value)));
+#endif /* REND2_RENDMD */
 		}
 
 		if (i & LIGHTDEF_USE_TCGEN_AND_TCMOD)
@@ -2070,6 +2115,11 @@ static int GLSL_LoadGPUProgramLightAll(
 		GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_ENVBRDFMAP, TB_ENVBRDFMAP);
 		GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_SHADOWMAP2, TB_SHADOWMAPARRAY);
 		GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_SSAOMAP, TB_SSAOMAP);
+#ifdef REND2_RENDMD
+		GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_AAAHISTORYMAP, TB_AAAHISTORYMAP);
+		GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_AAADEPTHMAP, TB_AAADEPTHMAP);
+		for (int u = 0; u < 6; u++) GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_OUTALB + u, TB_OUTDOOR + u);
+#endif /* REND2_RENDMD */
 		GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_SLICECAPSMAP, TB_SLICECAPSMAP);
 		GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_SLICEBLOODMAP, TB_SLICEBLOODMAP);
 		GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_SLICEGLOWMAP, TB_SLICEGLOWMAP);
@@ -2651,6 +2701,13 @@ static int GLSL_LoadGPUProgramSurfaceSprites(
 			Q_strcat(extradefines, sizeof(extradefines),
 				"#define ADDITIVE_BLEND\n");
 
+#ifdef REND2_RENDMD
+		// without it the grass wrote its colour as its movement and the motion blur smeared it
+		if (i & SSDEF_VELOCITY)
+			Q_strcat(extradefines, sizeof(extradefines),
+				"#define VELOCITY_PASS\n");
+#endif /* REND2_RENDMD */
+
 		shaderProgram_t* program = tr.spriteShader + i;
 		if (!GLSL_LoadGPUShader(builder, program, "surface_sprites", attribs, NO_XFB_VARS,
 			extradefines, *programDesc))
@@ -3170,6 +3227,12 @@ shaderProgram_t* GLSL_GetGenericShaderProgram(int stage)
 
 	switch (pStage->rgbGen)
 	{
+#ifdef REND2_RENDMD
+	case CGEN_LIGHTING_DIFFUSE_ENTITY:
+		if (!R_IsHologram(backEnd.currentEntity))
+			break;
+		[[fallthrough]];
+#endif /* REND2_RENDMD */
 	case CGEN_LIGHTING_DIFFUSE:
 		shaderAttribs |= GENERICDEF_USE_RGBAGEN;
 		break;

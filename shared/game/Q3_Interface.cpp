@@ -6656,6 +6656,7 @@ Q3_SetSaberActive
   Argument		: qboolean shields
 ============
 */
+extern void WP_GripBladeForget(const gentity_t* ent); // wp_saber.cpp
 static void Q3_SetSaberActive(const int entID, const qboolean active)
 {
 	gentity_t* ent = &g_entities[entID];
@@ -6701,6 +6702,7 @@ static void Q3_SetSaberActive(const int entID, const qboolean active)
 		}
 	}
 
+	WP_GripBladeForget(ent); // (2026-12-23) the script has the say now, not the end of a grip
 	if (active)
 	{
 		ent->client->ps.SaberActivate();
@@ -6769,6 +6771,7 @@ static void Q3_SetSaberBladeActive(const int entID, const int iSaber, const int 
 	}
 
 	// Activate the Blade.
+	WP_GripBladeForget(ent); // (2026-12-23)
 	ent->client->ps.SaberBladeActivate(iSaber, iBlade, bActive);
 }
 
@@ -10667,8 +10670,15 @@ void CQuake3GameInterface::Set(const int taskID, const int entID, const char* ty
 		break;
 
 	case SET_PLAYERMODEL:
+	{
+		extern qboolean G_KeepsOwnCharacter(const gentity_t* ent, const char* new_model);
+		if (G_KeepsOwnCharacter(&g_entities[entID], data))
+		{
+			break; // (Kyle's clothes for this level: not for a character picked in the game, 2026-12-23)
+		}
 		G_ChangePlayerModel(&g_entities[entID], data);
 		break;
+	}
 
 		// NOTE: Preconditions for entering a vehicle still exist. This is not assured to work. -Areis
 	case SET_VEHICLE:
@@ -10787,9 +10797,15 @@ void CQuake3GameInterface::Set(const int taskID, const int entID, const char* ty
 			extern cvar_t* g_char_skin_torso;
 			extern cvar_t* g_char_skin_head;
 			extern cvar_t* g_char_model;
+			extern qboolean G_PlayerHasOwnCharacter();
+			extern qboolean G_HasWinterGear(const char* model);
 			char strSkin[MAX_QPATH] = {};
-			// Set the Winter Gear Skin if true, otherwise set back to normal configuration.
-			if (Q_stricmp("true", data) == 0)
+			if (G_PlayerHasOwnCharacter())
+			{
+				break; // (a character picked in the game has no winter clothes, and not the new game's skins)
+			}
+			// Set the Winter Gear Skin if true (and if he has one), otherwise set back to normal configuration.
+			if (Q_stricmp("true", data) == 0 && G_HasWinterGear(g_char_model->string))
 			{
 				Com_sprintf(strSkin, sizeof strSkin, "models/players/%s/|%s|%s|%s", g_char_model->string,
 					g_char_skin_head->string, "torso_g1", "lower_e1");

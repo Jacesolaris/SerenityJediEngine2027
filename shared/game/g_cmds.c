@@ -1253,7 +1253,7 @@ static void Cmd_Undying_f(gentity_t* ent)
 		trap->SendServerCommand(ent - g_entities, "print \"No such grenade.\n\"");
 		return;
 	}
-	if (v != 0 && !G_Shop_Owns(ent, v) && !trap->Cvar_VariableIntegerValue("sv_cheats"))
+	if (v != 0 && !G_Shop_Owns(ent, v) && !(ent->r.svFlags & SVF_ADMIN))
 	{
 		trap->SendServerCommand(ent - g_entities, "print \"You don't have that grenade: buy it in the shop.\n\"");
 		return;
@@ -2077,6 +2077,7 @@ void G_MissionSquadThink(void)
 	}
 }
 
+extern qboolean G_MissionJoinMenuChange(int clientNum); // g_ICARUScb.c
 void SetTeam(gentity_t* ent, const char* s)
 {
 	int team = 0;
@@ -2273,7 +2274,8 @@ void SetTeam(gentity_t* ent, const char* s)
 	// he starts at 'base'
 	client->pers.teamState.state = TEAM_BEGIN;
 
-	if (old_team != TEAM_SPECTATOR)
+	// (Missions: not for "Spectate" in the join menu after a SOLO game's intro, 2026-12-24)
+	if (old_team != TEAM_SPECTATOR && !(team == TEAM_SPECTATOR && G_MissionJoinMenuChange(ent - g_entities)))
 	{
 		// Kill him (makes sure he loses flags, etc)
 		ent->flags &= ~FL_GODMODE;
@@ -2785,6 +2787,11 @@ static void Cmd_ForceChanged_f(gentity_t* ent)
 		//No longer print it, as the UI calls this a lot.
 		WP_InitForcePowers(ent);
 		goto argCheck;
+	}
+
+	if (G_MissionJoinMenuChange(ent - g_entities))
+	{
+		goto argCheck; // (Missions: from the join menu after a SOLO game's intro, he gets them at once, 2026-12-24)
 	}
 
 	const char* buf = G_GetStringEdString("MP_SVGAME", "FORCEPOWERCHANGED");
@@ -3731,13 +3738,20 @@ static voteString_t validVoteStrings[] = {
 };
 static const int validVoteStringsSize = ARRAY_LEN(validVoteStrings);
 
+// the votes players may call, one bit each. 1 is the default and what the configs hold: it means all votes, not only the
+// first in the list
+static int G_AllowedVotes(void)
+{
+	return g_allowVote.integer == 1 ? (1 << validVoteStringsSize) - 1 : g_allowVote.integer;
+}
+
 void Svcmd_ToggleAllowVote_f(void)
 {
 	if (trap->Argc() == 1)
 	{
 		for (int i = 0; i < validVoteStringsSize; i++)
 		{
-			if (g_allowVote.integer & 1 << i) trap->Print("%2d [X] %s\n", i, validVoteStrings[i].string);
+			if (G_AllowedVotes() & 1 << i) trap->Print("%2d [X] %s\n", i, validVoteStrings[i].string);
 			else trap->Print("%2d [ ] %s\n", i, validVoteStrings[i].string);
 		}
 		return;
@@ -3753,11 +3767,17 @@ void Svcmd_ToggleAllowVote_f(void)
 		return;
 	}
 
-	trap->Cvar_Set("g_allowVote", va("%i", 1 << index ^ g_allowVote.integer & (1 << validVoteStringsSize) - 1));
+	int votes = 1 << index ^ G_AllowedVotes() & (1 << validVoteStringsSize) - 1;
+	if (votes == 1)
+	{
+		votes |= 1 << validVoteStringsSize; // only the first vote: a plain 1 means all votes
+	}
+
+	trap->Cvar_Set("g_allowVote", va("%i", votes));
 	trap->Cvar_Update(&g_allowVote);
 
 	Com_Printf("%s %s^7\n", validVoteStrings[index].string,
-		g_allowVote.integer & 1 << index ? "^2Enabled" : "^1Disabled");
+		G_AllowedVotes() & 1 << index ? "^2Enabled" : "^1Disabled");
 }
 
 static void CG_AdminMenu(gentity_t* ent)
@@ -4034,7 +4054,7 @@ void Admin_PrintHelp(const gentity_t* ent)
 		"^7Adminnoclip   Admingoto <player>   Adminbring <player>\n"
 		"^7Admingrant <player>   Adminrevoke <player> ^5- make him admin / take it back\n"
 		"^7Adminchangemap <gametype number> <map>\n"
-		"^7Adminnpc spawn <NPC> / kill ^5- with g_cheatoverride 1\n"
+		"^7Adminnpc spawn <NPC> / kill\n"
 		// (2026-12-10: these were printed to everybody by the ui at start-up, ui_main.c; now admins only)
 		"------Type (seta cl_noprint 0) to see text------\n"
 		"------Type (helpdebug) to open debug command list------\n"
@@ -4531,6 +4551,13 @@ static void Cmd_AdminGrant_f(gentity_t* ent)
 
 // "Adminrevoke <player>" (2026-12-12): an admin takes another admin's rights away, as his logout would. Not his own
 // (that is Adminlogout). A password admin can log in again.
+// cheats are for admins only (2026-12-24): the ones he turned on end with his admin status
+static void Admin_ClearCheats(gentity_t* ent)
+{
+	ent->flags &= ~(FL_GODMODE | FL_NOTARGET | FL_UNDYING);
+	ent->client->noclip = qfalse;
+}
+
 static void Cmd_AdminRevoke_f(gentity_t* ent)
 {
 	char arg[MAX_STRING_CHARS] = { 0 };
@@ -4562,6 +4589,7 @@ static void Cmd_AdminRevoke_f(gentity_t* ent)
 		g_adminlogout_saying.string, ent->client->pers.netname));
 	target->client->pers.iamanadmin = 0;
 	target->r.svFlags &= ~SVF_ADMIN;
+	Admin_ClearCheats(target);
 	target->client->pers.bitvalue = 0;
 }
 
@@ -4575,6 +4603,7 @@ static void Cmd_AdminLogout(gentity_t* ent)
 
 		ent->client->pers.iamanadmin = 0;
 		ent->r.svFlags &= ~SVF_ADMIN;
+		Admin_ClearCheats(ent);
 		ent->client->pers.bitvalue = 0;
 	}
 }
@@ -4624,7 +4653,7 @@ static void Cmd_CallVote_f(gentity_t* ent)
 	// check for invalid votes
 	for (i = 0; i < validVoteStringsSize; i++)
 	{
-		if (!(g_allowVote.integer & 1 << i))
+		if (!(G_AllowedVotes() & 1 << i))
 			continue;
 
 		if (!Q_stricmp(arg1, validVoteStrings[i].string))
@@ -4657,7 +4686,7 @@ static void Cmd_CallVote_f(gentity_t* ent)
 		trap->SendServerCommand(ent - g_entities, "print \"Allowed vote strings are: \"");
 		for (i = 0; i < validVoteStringsSize; i++)
 		{
-			if (!(g_allowVote.integer & 1 << i))
+			if (!(G_AllowedVotes() & 1 << i))
 				continue;
 
 			toggle = !toggle;
@@ -9143,8 +9172,8 @@ void ClientCommand(const int clientNum)
 	else if ((Q_stricmp(cmd, "weather") == 0) || (Q_stricmp(cmd, "r_weather") == 0))
 	{
 		// the server weather is everybody's (and hurts with acid rain / lava): only the listen server's host, a
-		// logged in admin, or anyone with cheats on may change it. A player's own look is the r_weather cvar.
-		if (ent->client->pers.localClient || ent->r.svFlags & SVF_ADMIN || sv_cheats.integer)
+		// logged in admin may change it. A player's own look is the r_weather cvar.
+		if (ent->client->pers.localClient || ent->r.svFlags & SVF_ADMIN)
 		{
 			G_WeatherCommand_f(ent);
 		}
@@ -9167,15 +9196,11 @@ void ClientCommand(const int clientNum)
 			G_GetStringEdString("MP_SVGAME", "CANNOT_TASK_INTERMISSION"), cmd));
 		return;
 	}
-	if (command->flags & CMD_CHEAT
-		&& !sv_cheats.integer)
+	// cheats are only for a logged in admin, on any map (2026-12-24, dennis): devmap (sv_cheats 1) and g_cheatoverride
+	// no longer open them to everybody, and an admin needs neither
+	if (command->flags & (CMD_CHEAT | CMD_CHEATOVERRIDE) && !(ent->r.svFlags & SVF_ADMIN))
 	{
-		trap->SendServerCommand(clientNum, va("print \"%s\n\"", G_GetStringEdString("MP_SVGAME", "NOCHEATS")));
-		return;
-	}
-	if (command->flags & CMD_CHEATOVERRIDE && !g_cheatoverride.integer)
-	{
-		trap->SendServerCommand(clientNum, va("print \"%s\n\"", G_GetStringEdString("MP_SVGAME", "NOCHEATS")));
+		trap->SendServerCommand(clientNum, "print \"Only admins can use cheats: adminlogin <password>\n\"");
 		return;
 	}
 	if (command->flags & CMD_ALIVE

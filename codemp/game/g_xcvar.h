@@ -138,7 +138,6 @@ XCVAR_DEF(g_inactivity, "0", NULL, CVAR_NONE, qtrue)
 XCVAR_DEF(g_jediVmerc, "0", NULL, CVAR_SERVERINFO | CVAR_LATCH | CVAR_ARCHIVE, qtrue)
 XCVAR_DEF(g_knockback, "1000", NULL, CVAR_NONE, qtrue)
 XCVAR_DEF(g_deathImpulse, "1", NULL, CVAR_ARCHIVE, qtrue) // impact-driven deaths: scale of the killing blow's throw, 0 = off (2026-11-04)
-XCVAR_DEF(g_lavaWeatherDamage, "1", NULL, CVAR_ARCHIVE, qtrue) // lava weather burns players / NPCs standing outside a little
 XCVAR_DEF(g_windAnim, "1", NULL, CVAR_ARCHIVE | CVAR_SYSTEMINFO, qtrue) // BOTH_WIND: a client standing outside in a strong gust braces against it (bg_pmove.c; 0 = off). Systeminfo: the clients predict it with the server's value (MD9 2026-12-07)
 XCVAR_DEF(g_spLocationDamage, "0", NULL, CVAR_ARCHIVE, qtrue) // 2026-11-10: 1 = SP hit location damage (head x2.8 ...) on top of g_locationBasedDamage
 XCVAR_DEF(g_locationBasedDamage, "1", NULL, CVAR_NONE, qtrue)

@@ -506,6 +506,7 @@ typedef struct
 	vec3_t origin;
 	vec3_t viewangles;
 	int viewheight;
+	int contents;
 	qboolean inuse;
 } playerPos_t;
 
@@ -547,6 +548,41 @@ void UpdatePlayerCameraPos(void)
 		// the actor right in front of the camera was not sent: not seen, not heard (md_mof2_sith, the tunnel of the last
 		// scene). His pmove sets the eye height anew with every command. (2026-12-22)
 		player->client->ps.viewheight = 0;
+
+		// He is only the eye there, not a body. In SP the player stays where he stands, and what the camera sees is all the
+		// scene's: here an actor who walks past the camera ran into the unseen player and stood still in front of it
+		// (md_roc_sith, the count on his way to the screen: 2 s late), a spot next to the camera counted as taken for a
+		// teleport or for SET_SOLID, and shots ended at it. What makes him solid meanwhile counts from the scene's end on.
+		// (2026-12-23)
+		if (player->r.contents)
+		{
+			playerCamPos[i].contents = player->r.contents;
+			player->r.contents = 0;
+		}
+	}
+}
+
+// a player held at the camera of a cutscene (he is no body there, see above)
+qboolean G_PlayerAtCamera(const gentity_t* ent)
+{
+	return in_camera && ent->client && ent->s.number < MAX_CLIENTS && playerCamPos[ent->s.number].inuse ? qtrue : qfalse;
+}
+
+// (2026-12-23) a player who leaves during a scene: the next one in his slot has a place of his own (UpdatePlayerCameraPos)
+void G_PlayerLeavesCamera(const int clientNum)
+{
+	if (clientNum >= 0 && clientNum < MAX_CLIENTS)
+	{
+		playerCamPos[clientNum].inuse = qfalse;
+	}
+}
+
+// what a held player is made of once the scene is over (SET_SOLID in its script)
+void UpdatePlayerCameraContents(const gentity_t* ent, const int contents)
+{
+	if (G_PlayerAtCamera(ent))
+	{
+		playerCamPos[ent->s.number].contents = contents;
 	}
 }
 
@@ -614,6 +650,7 @@ void EnablePlayerCameraPos(gentity_t* player)
 	VectorCopy(player->client->ps.origin, playerCamPos[player->s.number].origin);
 	VectorCopy(player->client->ps.viewangles, playerCamPos[player->s.number].viewangles);
 	playerCamPos[player->s.number].viewheight = player->client->ps.viewheight;
+	playerCamPos[player->s.number].contents = player->r.contents;
 	playerCamPos[player->s.number].inuse = qtrue;
 }
 
@@ -650,7 +687,9 @@ void DisablePlayerCameraPos(void)
 		player->client->ps.viewheight = playerCamPos[i].viewheight; // (UpdatePlayerCameraPos)
 
 		//check our respawn point
-		if (!SPSpawnpointCheck(playerCamPos[i].origin))
+		const qboolean spotFree = SPSpawnpointCheck(playerCamPos[i].origin);
+		player->r.contents = playerCamPos[i].contents; // (UpdatePlayerCameraPos; not before the check: he is no body in his own way)
+		if (!spotFree)
 		{
 			//couldn't spawn in our original area, kill them.
 			G_Damage(player, NULL, NULL, NULL, NULL, 100000, DAMAGE_NO_PROTECTION, MOD_TELEFRAG);

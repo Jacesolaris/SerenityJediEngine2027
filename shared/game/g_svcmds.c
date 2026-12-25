@@ -79,6 +79,7 @@ static void Svcmd_EntityList_f()
 	for (int e = 0; e < globals.num_entities; e++, check++)
 	{
 #else
+#include "game/g_things.h"	// (missionents put: a crate)
 #include "game/g_nav.h"	// (missionents npc: the waypoint net)
 
 /*
@@ -3886,6 +3887,10 @@ static void Svcmd_MissionEnts_f(void)
 		}
 		G_SetOrigin(ent, org);
 		trap->LinkEntity((sharedEntity_t*)ent);
+		if (!ent->client && G_ThingKind(ent) != THING_NONE)
+		{
+			G_ThingPut(ent, org); // (2026-12-23) a crate: as if somebody had carried it there
+		}
 		MissionEnts_Line(ent);
 		return;
 	}

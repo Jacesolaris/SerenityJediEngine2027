@@ -55,6 +55,7 @@ cvar_t* sv_fps; // time rate for running non-clients
 cvar_t* sv_snapsMin; // minimum snapshots/sec a client can request, also limited by sv_snapsMax
 cvar_t* sv_snapsMax; // maximum snapshots/sec a client can request, also limited by sv_fps
 cvar_t* sv_snapsPolicy; // 0-2
+cvar_t* sv_sceneSkip; // the game skips a mission's scene (SV_SceneSkipFrames)
 cvar_t* sv_fps = nullptr; // time rate for running non-clients
 #endif
 cvar_t* sv_timeout; // seconds without any message
@@ -1719,6 +1720,100 @@ happen before SV_Frame is called
 void G2_FastBonesReport(const char* why); // rd-dedicated/tr_ghoul2.cpp
 #endif
 
+/*
+==================
+SV_SoloMission
+
+A mission started as a SOLO game, the local player the only human: the game's G_MissionSolo (g_ICARUScb.c)
+==================
+*/
+bool SV_SoloMission()
+{
+	if (!com_sv_running->integer || com_dedicated->integer || sv_gametype->integer != GT_SINGLE_PLAYER
+		|| !Cvar_VariableIntegerValue("ui_singlePlayerActive"))
+	{
+		return false;
+	}
+	for (int i = 0; i < sv_maxclients->integer; i++)
+	{
+		const client_t* cl = &svs.clients[i];
+		if (cl->state > CS_ZOMBIE && cl->netchan.remoteAddress.type != NA_BOT && cl->netchan.remoteAddress.type != NA_LOOPBACK)
+		{
+			return false; // another human
+		}
+	}
+	return true;
+}
+
+/*
+==================
+SV_SceneSkipFrames
+
+Missions (2026-12-24): a skipped cutscene, intro or scripted event runs on as fast as SP's skip (timescale 100). The
+timescale itself is no use here: a server frame gets longer with it, so 10 was the most that kept the connections alive,
+in steps of 200 ms. Instead the game sets sv_sceneSkip, and further game frames of SP's length run before the regular
+one, until the game takes sv_sceneSkip back - it is looked at after each frame, so the game goes on right where the scene
+ended. The clients get a snapshot after every bunch of them, as always.
+==================
+*/
+constexpr auto SCENE_SKIP_SCALE = 100; // as SP's skip (G_StartCinematicSkip)
+constexpr auto SCENE_SKIP_STEP = 50; // ms of one game frame, as SP's (its sv_fps 20)
+constexpr auto SCENE_SKIP_MOST = 1000; // ms of game time in one go: the game lets a player's move lag no further behind
+constexpr auto SCENE_SKIP_REAL = 60; // real ms in one go, then the clients get their snapshot
+constexpr auto SCENE_SKIP_COMMANDS = MAX_RELIABLE_COMMANDS / 2; // a client this far behind with the commands: wait
+
+static bool SV_SceneSkipMustWait()
+{
+	for (int i = 0; i < sv_maxclients->integer; i++)
+	{
+		const client_t* cl = &svs.clients[i];
+
+		if (cl->state >= CS_PRIMED && cl->netchan.remoteAddress.type != NA_BOT
+			&& cl->reliableSequence - cl->reliableAcknowledge > SCENE_SKIP_COMMANDS)
+		{
+			return true; // (he would be dropped: "Server command overflow")
+		}
+	}
+	return false;
+}
+
+static void SV_SceneSkipFrames(const int msec)
+{
+	const int start = Sys_Milliseconds();
+	int left = Q_min(msec * SCENE_SKIP_SCALE, SCENE_SKIP_MOST);
+
+	while (left >= SCENE_SKIP_STEP && sv_sceneSkip->integer && !sv.restartTime && !SV_SceneSkipMustWait())
+	{
+		left -= SCENE_SKIP_STEP;
+		svs.time += SCENE_SKIP_STEP;
+		sv.time += SCENE_SKIP_STEP;
+		for (int i = 0; i < sv_maxclients->integer; i++)
+		{
+			// (no time has really passed for the connections: no timeouts, no false pings)
+			client_t* cl = &svs.clients[i];
+
+			if (cl->state == CS_FREE)
+			{
+				continue;
+			}
+			cl->lastPacketTime += SCENE_SKIP_STEP;
+			for (auto& frame : cl->frames)
+			{
+				frame.messageSent += SCENE_SKIP_STEP;
+				if (frame.messageAcked > 0)
+				{
+					frame.messageAcked += SCENE_SKIP_STEP;
+				}
+			}
+		}
+		GVM_RunFrame(sv.time);
+		if (Sys_Milliseconds() - start >= SCENE_SKIP_REAL)
+		{
+			break;
+		}
+	}
+}
+
 void SV_Frame(const int msec)
 {
 #endif
@@ -1886,6 +1981,13 @@ void SV_Frame(const int msec)
 #endif
 
 	//	SV_BotFrame( sv.time );
+
+#ifndef SP_GAME
+	if (sv_sceneSkip->integer)
+	{
+		SV_SceneSkipFrames(msec); // (Missions: a scene is being skipped)
+	}
+#endif
 
 	// run the game simulation in chunks
 	while (sv.timeResidual >= frameMsec)

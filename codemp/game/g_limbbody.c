@@ -628,6 +628,10 @@ static qboolean LB_BuildLimb(const lbSrc_t* src, const int part, const float sca
 		build->root_joints = 99;
 		LB_AddChain(src, build, 0, 2, 99, NULL, NULL, 0, scale);
 		break;
+	case G2_MODELPART_LHAND:
+		build->root_joints = 99;
+		LB_AddChain(src, build, 1, 2, 99, NULL, NULL, 0, scale);
+		break;
 	case G2_MODELPART_HEAD:
 		build->root_joints = 99;
 		LB_AddChain(src, build, 4, 0, 99, NULL, NULL, 0, scale);
@@ -733,6 +737,8 @@ static const char* LB_LimbAnchor(const gentity_t* body, const int part)
 		return "rradius";
 	case G2_MODELPART_RHAND:
 		return "rhand";
+	case G2_MODELPART_LHAND:
+		return "lhand";
 	case G2_MODELPART_LLEG:
 		return "ltibia";
 	default:

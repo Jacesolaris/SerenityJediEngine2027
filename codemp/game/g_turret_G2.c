@@ -23,6 +23,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "g_local.h"
 #include "ghoul2/G2.h"
 #include "qcommon/q_shared.h"
+#include "rd-common/tr_types.h" // md_forcecrush.h: the cut table's slots
+#include "game/md_forcecrush.h"
 
 void G_SetEnemy(gentity_t* self, gentity_t* enemy);
 void finish_spawning_turretG2(gentity_t* base);
@@ -355,6 +357,33 @@ void turretG2_die(gentity_t* self, gentity_t* inflictor, gentity_t* attacker, in
 	else
 	{
 		ObjectDie(self, attacker);
+	}
+}
+
+// Force Crush (2026-12-23, g_combat.c, as SP g_turret.cpp): may he crush this one? Not a turbolaser, not one of his own side.
+qboolean G_ForceCrushTurret(const gentity_t* self, const gentity_t* gun)
+{
+	return gun->die == turretG2_die && !(gun->spawnflags & SPF_TURRETG2_TURBO)
+		&& !(gun->teamnodmg && gun->teamnodmg == self->client->sess.sessionTeam)
+		&& (level.gametype != GT_SINGLE_PLAYER || gun->turretNPCTeam != G_MissionSideTeam() + 1) ? qtrue : qfalse;
+}
+
+// how it hangs there once the grip wrenched it 'snaps' times (0: as it aims)
+void G_ForceCrushTurretPose(gentity_t* gun, const int snaps)
+{
+	for (int i = 0; i < FORCECRUSH_GUN_BONES; i++)
+	{
+		vec3_t angles = { 0 };
+		if (forceCrushGuns[i].sentry)
+		{
+			continue;
+		}
+		ForceCrush_GunBend(i, snaps, angles);
+		if (!Q_stricmp("Bone_body", forceCrushGuns[i].bone))
+		{
+			angles[PITCH] += gun->spawnflags & 2 ? gun->speed : -gun->speed; // (turretG2_aim)
+		}
+		G2Tur_SetBoneAngles(gun, forceCrushGuns[i].bone, angles);
 	}
 }
 

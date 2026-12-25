@@ -161,7 +161,7 @@ set(SPRend2Files
 set(SPRend2IncludeDirectories ${SPRend2IncludeDirectories} ${SerenityJediEngine2027LibDir})
 
 function(add_sp_renderer_project ProjectName Label EngineName InstallDir Component)
-	add_library(${ProjectName} SHARED ${SPRend2Files})
+	add_library(${ProjectName} SHARED ${SPRend2Files} ${ARGN})
 	if(NOT MSVC)
 		# remove "lib" prefix for .so/.dylib files
 		set_target_properties(${ProjectName} PROPERTIES PREFIX "")
@@ -203,6 +203,13 @@ set(SPRend2Defines ${SharedDefines} "RENDERER" "REND2_SP" "REND2_SP_GORE" "SP_GA
 
 if(BuildSPRend2)
 	add_sp_renderer_project(${SPRend2} "SP Rend2 Renderer" ${SPEngine} ${JKAInstallDir} ${JKASPClientComponent})
+	# Cinematic renderer (rend_name.h): the same files with REND2_RENDMD and two more
+	set(SPRend2DefinesPlain ${SPRend2Defines})
+	set(SPRend2Defines ${SPRend2Defines} "REND2_RENDMD")
+	add_sp_renderer_project(${SPRendLook} "SP ${RendLookName} Renderer" ${SPEngine} ${JKAInstallDir} ${JKASPClientComponent}
+		"${SharedDir}/rd-rend2/tr_aaa.cpp" "${SharedDir}/rd-rend2/tr_aaa.h" "${SharedDir}/rd-rend2/rend_name.h" "${SharedDir}/rd-rend2/tr_aaa_saber.inl" "${SharedDir}/rd-rend2/tr_outdoor.cpp")
+	set(SPRend2Defines ${SPRend2DefinesPlain})
+	add_dependencies(${SPRendLook} ${SPRend2})	# both use the generated glsl_shaders.cpp: one makes it, then the other
 endif(BuildSPRend2)
 if(BuildJK2SPRdRend2)
 	set(SPRend2Defines ${SPRend2Defines} "JK2_MODE")

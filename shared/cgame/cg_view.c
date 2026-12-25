@@ -867,6 +867,7 @@ constexpr auto CAMERA_DAMP_INTERVAL = 50;
 
 constexpr auto CAMERA_CROUCH_NUDGE = 6;
 
+#include "game/md_camerawall.h"
 static vec3_t cameramins = { -CAMERA_SIZE, -CAMERA_SIZE, -CAMERA_SIZE };
 static vec3_t cameramaxs = { CAMERA_SIZE, CAMERA_SIZE, CAMERA_SIZE };
 vec3_t camerafwd, cameraup, camerahorizdir;
@@ -1024,6 +1025,7 @@ static float CG_ThirdPersonStepHold()
 #else
 #define CAMERA_DAMP_INTERVAL	50
 
+#include "game/md_camerawall.h"
 static vec3_t cameramins = { -CAMERA_SIZE, -CAMERA_SIZE, -CAMERA_SIZE };
 static vec3_t cameramaxs = { CAMERA_SIZE, CAMERA_SIZE, CAMERA_SIZE };
 vec3_t camerafwd, cameraup;
@@ -3095,30 +3097,20 @@ static void CG_OffsetThirdPersonView()
 		horz = cg_thirdPersonHorzOffset.value;
 	}
 
+	// (2026-12-23) the side shift is for the picture only: the damping of the next frame goes on from behind him. It started from
+	// the shifted place, shifted it again, and with cg_thirdPersonCameraDamp below 1 the camera ran round and round him.
+	vec3_t behindLoc = {};
+	VectorCopy(cameraCurLoc, behindLoc);
+
 	if (fabs(horz) > 0.0001f)
 	{
 		// build view axis from final view angles
 		AnglesToAxis(cg.refdefViewAngles, cg.refdef.viewaxis);
 
-		// desired camera location after applying horizontal offset
-		vec3_t desiredCamLoc = {};
-		VectorMA(cameraCurLoc, horz, cg.refdef.viewaxis[1], desiredCamLoc);
-
-		// trace from the camera target to the desired location so we don't end inside walls
-		trace_t trace;
-		CG_Trace(&trace, cameraCurTarget, cameramins, cameramaxs, desiredCamLoc,
+		// (2026-12-23) as far as the wall beside it, as in multiplayer: it was pulled up to the player's back there
+		CameraWall_SideStep(CG_Trace, cameraCurTarget, cameraCurLoc, cg.refdef.viewaxis[1], horz,
 			cg.predictedPlayerState.clientNum, MASK_CAMERACLIP);
 
-		if (trace.fraction < 1.0f)
-		{
-			// hit something — clamp camera to safe position
-			VectorCopy(trace.endpos, cameraCurLoc);
-		}
-		else
-		{
-			// clear path — use desired location
-			VectorCopy(desiredCamLoc, cameraCurLoc);
-		}
 	}
 
 	// Pull the third-person camera back from open BSP space sealed off as outside the level.
@@ -3147,6 +3139,10 @@ static void CG_OffsetThirdPersonView()
 
 	// Copy final camera position
 	VectorCopy(cameraCurLoc, cg.refdef.vieworg);
+	if (fabs(horz) > 0.0001f)
+	{
+		VectorCopy(behindLoc, cameraCurLoc);
+	}
 
 	// Water adjustment
 	if (camWaterAdjust)
@@ -3356,6 +3352,10 @@ static void CG_OffsetThirdPersonView(void)
 	vectoangles(diff, cg.refdef.viewangles);
 
 	// Temp: just move the camera to the side a bit
+	// (2026-12-23) the side shift is for the picture only: the damping of the next frame goes on from behind him. It started from
+	// the shifted place, shifted it again, and with cg_thirdPersonCameraDamp below 1 the camera ran round and round him.
+	vec3_t behindLoc = { 0 };
+	VectorCopy(cameraCurLoc, behindLoc);
 
 	if (CG_CameraBlending())
 	{
@@ -3365,24 +3365,21 @@ static void CG_OffsetThirdPersonView(void)
 		//camera preset (DH 2026-11-04)
 		horz = CG_GraspBlendValue(CG_SaberLockBlendValue(CG_AimBlendValue(horz,
 			CG_AimShoulderOffset(cg_aimCamHorzOffset.value)), SABERLOCK_CAMERA_HORZ), GRASP_CAMERA_HORZ);
-		AnglesToAxis(cg.refdef.viewangles, cg.refdef.viewaxis);
-		{
-			// the side shift came after the wall traces: trace it too, so the camera stops at a wall instead of in it
-			vec3_t desiredCamLoc = { 0 };
-			trace_t trace = { 0 };
-			VectorMA(cameraCurLoc, horz, cg.refdef.viewaxis[1], desiredCamLoc);
-			CG_Trace(&trace, cameraCurLoc, cameramins, cameramaxs, desiredCamLoc, cg.predictedPlayerState.clientNum, MASK_CAMERACLIP);
-			VectorCopy(trace.fraction < 1.0f ? trace.endpos : desiredCamLoc, cameraCurLoc);
-		}
 	}
-	else if (horz != 0.0f)
+	if (horz != 0.0f)
 	{
+		// (2026-12-23) the preset's side offset too stops at a wall: the Battlefront camera went up to 20 units into it
 		AnglesToAxis(cg.refdef.viewangles, cg.refdef.viewaxis);
-		VectorMA(cameraCurLoc, horz, cg.refdef.viewaxis[1], cameraCurLoc);
+		CameraWall_SideStep(CG_Trace, cameraCurTarget, cameraCurLoc, cg.refdef.viewaxis[1], horz,
+			cg.predictedPlayerState.clientNum, MASK_CAMERACLIP);
 	}
 
 	// ...and of course we should copy the new view location to the proper spot too.
 	VectorCopy(cameraCurLoc, cg.refdef.vieworg);
+	if (!cg.predictedPlayerState.m_iVehicleNum)
+	{
+		VectorCopy(behindLoc, cameraCurLoc); // (no damping in a vehicle, and its crosshair needs the place of the picture)
+	}
 
 	cameraLastFrame = cg.time;
 }
@@ -4922,6 +4919,20 @@ static void CG_WalkerViewOrigin(const int walker_num, const vec3_t walker_org, c
 }
 
 #ifdef SP_GAME
+// (2026-12-23) the last step, with the angles, the shakes and the field of view of this picture
+static void CG_KeepPictureOutOfWalls()
+{
+	char z_near[32] = {};
+
+	if (!cg.renderingThirdPerson)
+	{
+		return;
+	}
+	gi.Cvar_VariableStringBuffer("r_znear", z_near, sizeof z_near);
+	CameraWall_KeepPictureOut(CG_Trace, cg.refdef.vieworg, cg.refdef.viewaxis, cg.refdef.fov_x, cg.refdef.fov_y,
+		Com_Clamp(1.0f, 16.0f, atof(z_near)), cg.predictedPlayerState.clientNum, MASK_SOLID);
+}
+
 /*
 ===============
 CG_CalcViewValues
@@ -5138,7 +5149,9 @@ static qboolean CG_CalcViewValues()
 	}
 
 	// field of view
-	return CG_CalcFov();
+	const qboolean in_water = CG_CalcFov();
+	CG_KeepPictureOutOfWalls();
+	return in_water;
 }
 
 /*
@@ -5432,6 +5445,20 @@ static void CG_DownedLook(void)
 	cg.refdef.viewangles[YAW] = AngleNormalize360(cg.refdef.viewangles[YAW] + look[YAW]);
 }
 
+// (2026-12-23) the last step, with the angles, the shakes and the field of view of this picture
+static void CG_KeepPictureOutOfWalls(void)
+{
+	char z_near[32] = { 0 };
+
+	if (!cg.renderingThirdPerson)
+	{
+		return;
+	}
+	trap->Cvar_VariableStringBuffer("r_znear", z_near, sizeof z_near);
+	CameraWall_KeepPictureOut(CG_Trace, cg.refdef.vieworg, cg.refdef.viewaxis, cg.refdef.fov_x, cg.refdef.fov_y,
+		Com_Clamp(1.0f, 16.0f, atof(z_near)), cg.predictedPlayerState.clientNum, MASK_SOLID);
+}
+
 static int CG_CalcViewValues(void)
 {
 	memset(&cg.refdef, 0, sizeof cg.refdef);
@@ -5677,7 +5704,9 @@ static int CG_CalcViewValues(void)
 	}
 
 	// field of view
-	return CG_CalcFov();
+	const int in_water = CG_CalcFov();
+	CG_KeepPictureOutOfWalls();
+	return in_water;
 }
 
 /*
@@ -7234,6 +7263,8 @@ extern void CG_AutoLoadDeferredPlayers(void);
 static int cg_siegeClassIndex = -2;
 extern qboolean InCinematic;
 extern int CinematicNum;
+extern int CinematicStart;
+extern qboolean cg_joinMenu;
 extern qhandle_t CinematicCrawlShader;
 extern float CinematicCrawlTime;
 extern int CinematicCrawlLast;
@@ -7244,7 +7275,7 @@ The opening text crawl (2026-12-20, Jace). In SP the video "video/jk0101_sw.roq"
 picture, the stars, while the client draws the crawl over it and plays the theme (code/client/cl_cin.cpp: PlayCinematic,
 CIN_AddTextCrawl). MP played the video only: the logo, then stars, over after 17 seconds. Here it is SP's crawl with
 SP's numbers: it starts TC_DELAY after the video and all of it ends at TC_STOPTIME, fading over its last 2.5 seconds.
-Its clock is real time at the game's time scale, as the video's own (cl_cin.cpp). USE or ATTACK skips it as any video.
+Its clock is real time at the game's time scale, as the video's own (cl_cin.cpp). Any key skips it as any video.
 */
 #define TC_PLANE_WIDTH	250
 #define TC_PLANE_NEAR	90
@@ -7392,7 +7423,11 @@ void CG_DrawActiveFrame(const int serverTime, const stereoFrame_t stereoView, co
 
 	CG_ClearHeadBarEnts(); // the bars over the heads: CG_Player adds this frame's (cg_draw.c)
 
-	if (cg.snap && ui_myteam.integer != cg.snap->ps.persistant[PERS_TEAM])
+	if (cg_joinMenu && !(trap->Key_GetCatcher() & KEYCATCH_UI))
+	{
+		cg_joinMenu = qfalse;
+	}
+	if (cg.snap && !cg_joinMenu && ui_myteam.integer != cg.snap->ps.persistant[PERS_TEAM])
 	{
 		trap->Cvar_Set("ui_myteam", va("%i", cg.snap->ps.persistant[PERS_TEAM]));
 	}
@@ -7610,15 +7645,24 @@ void CG_DrawActiveFrame(const int serverTime, const stereoFrame_t stereoView, co
 	// this counter will be bumped for every valid scene we generate
 	cg.clientFrame++;
 
+	// (dennis 2026-12-24) a video ends on any key, as in SP, not only on use or attack. The engine takes the keys while
+	// cl_gameVideo is 1 and makes it 2 at a press (cl_keys.cpp). qtrue at first: a map left during a video turned it on.
+	static qboolean video_keys = qtrue;
 	if (InCinematic)
 	{
-		usercmd_t cmd = { 0 };
+		char video_key[8] = { 0 };
 
-		const int cmdNum = trap->GetCurrentCmdNumber();
-		trap->GetUserCmd(cmdNum, &cmd);
+		trap->Cvar_VariableStringBuffer("cl_gameVideo", video_key, sizeof video_key);
+		// not in its first 1.2 seconds, as in SP (SCR_StopCinematic)
+		const qboolean video_skip = atoi(video_key) == 2 && trap->Milliseconds() - CinematicStart >= 1200 ? qtrue : qfalse;
+		if (!video_skip && atoi(video_key) != 1)
+		{
+			trap->Cvar_Set("cl_gameVideo", "1");
+		}
+		video_keys = qtrue;
 
 		//button presses skip the cutscene.
-		if (cmd.buttons & BUTTON_USE || cmd.buttons & BUTTON_ATTACK)
+		if (video_skip)
 		{
 			//do nothing so we will skip the cutscene later
 		}
@@ -7661,6 +7705,11 @@ void CG_DrawActiveFrame(const int serverTime, const stereoFrame_t stereoView, co
 		InCinematic = qfalse;
 		CG_CinematicCrawlEnd();
 		trap->SendClientCommand("EndCinematic");
+	}
+	if (video_keys)
+	{
+		trap->Cvar_Set("cl_gameVideo", "0");
+		video_keys = qfalse;
 	}
 
 	// update cg.predictedPlayerState
@@ -7872,7 +7921,7 @@ void CG_DrawActiveFrame(const int serverTime, const stereoFrame_t stereoView, co
 			if (timescale.value < cg_timescaleFadeEnd.value)
 				timescale.value = cg_timescaleFadeEnd.value;
 		}
-		if (cg_timescaleFadeSpeed.value)
+		if (cg_timescaleFadeSpeed.value && atoi(Info_ValueForKey(CG_ConfigString(CS_SYSTEMINFO), "sv_cheats"))) // (2026-12-24) his own setting: no way round the cheats
 		{
 			trap->Cvar_Set("timescale", va("%f", timescale.value));
 		}

@@ -5714,6 +5714,7 @@ using emote_type_t = enum
 {
 #else
 	PEF_FLAMING,
+	PEF_LEDGEFAST, // Force Jump 2 or more: his ledge clips play faster (bg_pmove.c BG_LedgeAnimSpeed)
 } PlayerEffectFlags_e;
 
 enum {

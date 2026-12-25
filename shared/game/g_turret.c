@@ -27,6 +27,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "game/g_functions.h"
 #include "game/b_local.h"
 #include "cgame/cg_local.h"
+#include "game/md_forcecrush.h"
 
 extern cvar_t* g_spskill;
 #else
@@ -46,6 +47,7 @@ void ObjectDie(gentity_t* self, gentity_t* attacker);
 void turret_SetBoneAngles(gentity_t* ent, const char* bone, const vec3_t angles);
 
 extern gentity_t* player;
+extern qboolean G_ControlledByPlayer(const gentity_t* self);
 extern qboolean G_ClearViewEntity(gentity_t* ent);
 extern void G_SetViewEntity(gentity_t* self, gentity_t* viewEntity);
 extern gentity_t* CreateMissile(vec3_t org, vec3_t dir, float vel, int life, gentity_t* owner,
@@ -1353,6 +1355,47 @@ void turret_base_use(gentity_t* self, gentity_t* other, gentity_t* activator)
 	else
 	{
 		self->s.frame = 0; // glow
+	}
+}
+
+// Force Crush (2026-12-23, g_combat.cpp): the guns the force grip takes, a turret on its ceiling, wall or floor or a portable
+// sentry. Not a turbolaser, and not one of his own side. Players only.
+qboolean G_ForceCrushGun(const gentity_t* self, const gentity_t* gun)
+{
+	return gun->inuse && !gun->client && gun->health > 0 && gun->takedamage && gun->e_DieFunc == dieF_turret_die
+		&& gun->ghoul2.size() && !(gun->flags & FL_DMG_BY_HEAVY_WEAP_ONLY)
+		&& (!Q_stricmp("PAS", gun->classname) || !(gun->spawnflags & SPF_TURRETG2_TURBO))
+		&& gun->noDamageTeam != self->client->playerTeam
+		&& (!self->s.number || G_ControlledByPlayer(self)) ? qtrue : qfalse;
+}
+
+// how it hangs or stands there once the grip wrenched it 'snaps' times (0: as it aims)
+void G_ForceCrushGunPose(gentity_t* gun, const int snaps)
+{
+	const qboolean sentry = !Q_stricmp("PAS", gun->classname) ? qtrue : qfalse;
+	for (int i = 0; i < FORCECRUSH_GUN_BONES; i++)
+	{
+		vec3_t angles = {};
+		if (forceCrushGuns[i].sentry != sentry)
+		{
+			continue;
+		}
+		ForceCrush_GunBend(i, snaps, angles);
+		if (!Q_stricmp("Bone_body", forceCrushGuns[i].bone))
+		{
+			angles[PITCH] += gun->spawnflags & 2 ? gun->speed : -gun->speed; // (turret_aim)
+		}
+		else if (sentry && !Q_stricmp("Bone_barrel", forceCrushGuns[i].bone))
+		{
+			angles[PITCH] -= gun->random; // (pas_think)
+		}
+		else if (sentry && !Q_stricmp("bone_hinge", forceCrushGuns[i].bone))
+		{
+			angles[ROLL] += gun->speed - gun->s.angles[YAW];
+		}
+		gi.G2API_SetBoneAngles(&gun->ghoul2[0], forceCrushGuns[i].bone, angles, BONE_ANGLES_POSTMULT, POSITIVE_Y, POSITIVE_Z,
+			sentry && !Q_stricmp("Bone_barrel", forceCrushGuns[i].bone) ? NEGATIVE_X : POSITIVE_X, nullptr, FORCECRUSH_BLEND,
+			level.time);
 	}
 }
 

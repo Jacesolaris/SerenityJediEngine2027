@@ -61,6 +61,9 @@ namespace {
 	// (frame rate collapsed with heavy capes). Past 2 steps the cloth just runs a little slow.
 	const int	MC_STALE_MS = 250;
 	const float	MC_TELEPORT = 120.0f;
+	const float	MC_PUT_WAY = 40.0f;			// a shorter one: in one frame this far from where the character's own speed takes him ...
+	const float	MC_PUT_SPEED = 1500.0f;		// ... and by this much (units/s) faster or slower than he was (2026-12-22)
+	const int	MC_PUT_FRAME = 20;			// ... in a picture of up to this many ms; in a longer one the way is longer too (force speed at 20 pictures/s)
 	const int	MC_FORGET_MS = 10000;
 	const float	MC_MARGIN = 0.6f;
 	const float	MC_SWING_FREE = 240.0f;	// deg/s of attachment tilt the cloth lags by itself; faster is carried
@@ -125,6 +128,7 @@ namespace {
 		float			freeC = 0.0f;	// SJE 'free F': over 0 = a free cape (r_meshClothFree; see MC_CAPE_UMAX)
 		bool			sheetC = false;	// 2026-12-22 'free 1' or 'free 2': the physical cape may take it (r_meshClothFree 6); 'free 2' counts for nothing else
 		bool			wornC = false;	// 2026-12-22 'free 3': as 'free 2', for cloth that goes round the body too (a kama, a poncho)
+		float			start = 0.0f;	// 2026-12-22 'start A': the physical cape: over A units/s^2 of its wearer's starts and stops go to the cloth too (0 = none)
 		float			backstop = -1.0f;	// SJE 'backstop D': 0 or more = a point does not go further than D units behind its animated place (r_meshClothBackstop)
 		float			bell = 0.0f;		// 'bell B': 0..1 the free cloth's animated spot is its bind shape carried by the hip bone alone (a rigid bell), blended in by B x freedom
 		float			spring = 0.0f, springFade = 0.0f;	// 'spring S A': pull per 16 ms toward the animated spot, S x exp(-A x metres along the cloth from the attached edge)
@@ -172,6 +176,7 @@ namespace {
 	const float MC_LIFT_CLOSE = 2.0f;	// SJE: when the air stops the opening closes by this much per second (no snap on landing)
 
 	struct mcCapeMesh_t;	// 2026-12-22 the physical cape (tr_meshcloth_cape.inl)
+	struct mcCapeState_t { float phase = 0.0f; double clock = 0.0; vec3_t body = {}; std::vector<float> side, toolOver, toolRows; };
 	struct mcGroup_t {
 		std::vector<const mdxmSurface_t*>	surfs;
 		std::vector<const mcDef_t*>		defs;
@@ -319,6 +324,12 @@ namespace {
 		float				twistRun = 0.0f;	// SJE: how far the attached edge has turned fast in one direction in one go (radians, signed)
 		int					pinTime = 0;
 		int					originTime = 0;
+		vec3_t				seenOrigin = {};		// where he was in the last frame, his speed and the time then: was he put elsewhere?
+		vec3_t				seenVel = {};
+		vec3_t				capeEdge = {};		// 'start': the speed of the physical cape's attached edge in its last step
+		vec3_t				robeCarry = {};		// ... and what the air about the robe has of such starts and stops, fading
+		bool				capeEdgeOn = false;
+		int					seenTime = 0, seenReal = 0;	// ... and the real time: at few pictures a second a step is longer
 		std::vector<float>	p, prev, target, targetPrev;	// 3 per particle, world
 		std::vector<float>	simTarget;		// animated pose at the simulation's own clock (it trails the frame by 'accum')
 		std::vector<float>	outLocal, nrmLocal;				// 3 per particle, model space
@@ -384,6 +395,7 @@ namespace {
 		std::vector<float>	freeP;					// ... per point: how free in this step (0 where the air presses it onto its wearer)
 		// 2026-12-22 the physical cape (r_meshClothFree 6): the wearer's size, the phase of the vortices he sheds, the eddies'
 		// clock, and which side of each body shape each triangle was on (4 floats: key, normal)
+		mcCapeState_t		robeState;	// 2026-12-23 the same of the robe under a cape (CapeStateSwap)
 		float				figScale = 1.0f, capePhase = 0.0f;
 		vec3_t				capeBody = {};		// ... his speed a moment ago (the air of his wake)
 		double				capeClock = 0.0;
@@ -3887,6 +3899,8 @@ namespace {
 		in->lastOrigin[0] = in->lastOrigin[1] = in->lastOrigin[2] = 0.0f;
 		in->originVel[0] = in->originVel[1] = in->originVel[2] = 0.0f;
 		in->originTime = time;
+		in->capeEdgeOn = false;
+		in->robeCarry[0] = in->robeCarry[1] = in->robeCarry[2] = 0.0f;
 		in->pinPrev.clear();
 		in->side[0] = 1.0f; in->side[1] = in->side[2] = 0.0f;
 		in->pinTime = time;
@@ -4580,6 +4594,7 @@ namespace {
 		const mcCapeMesh_t* m = CapeOn(g, prm);
 		if (!m) { StepRules(g, in, tgtFrom, tgtTo, caps, ncaps, prm, capsFrom); return; }
 		if (ncaps > MC_NEAR_CAPS) ncaps = MC_NEAR_CAPS;
+		const std::vector<int>& own = m->robe ? m->ptsAll : m->pts;
 		thread_local static std::vector<float> was;
 		if (m->otherFree) {
 			was.assign(in->p.begin(), in->p.end());
@@ -4588,19 +4603,24 @@ namespace {
 			std::vector<float> push;
 			push.swap(in->impulse);
 			if (push.size() == in->p.size()) in->impulse = push;
-			in->skipP = m->mask.data();
+			in->skipP = m->robe ? m->maskAll.data() : m->mask.data();
 			StepRules(g, in, tgtFrom, tgtTo, caps, ncaps, prm, capsFrom);
 			in->skipP = nullptr;
 			push.swap(in->impulse);
-			for (int p : m->pts) {
+			for (int p : own) {
 				mcCopy(&in->capeHoldP[(size_t)p * 3], &in->p[(size_t)p * 3]);
 				mcCopy(&in->capeHoldV[(size_t)p * 3], &in->prev[(size_t)p * 3]);
 			}
 		}
 		else {
-			was.clear();
+			if (m->robe) was.assign(in->p.begin(), in->p.end()); else was.clear();
 			in->target.assign(tgtTo.begin(), tgtTo.end());
 			in->linkScale = in->figScale;
+		}
+		if (m->robe) {	// the robe first, then the cape over it
+			CapeStateSwap(in);
+			StepCape(g, in, *m->robe, tgtFrom, tgtTo, caps, ncaps, prm, capsFrom, was);
+			CapeStateSwap(in);
 		}
 		StepCape(g, in, *m, tgtFrom, tgtTo, caps, ncaps, prm, capsFrom, was);
 		in->impulse.clear();
@@ -6501,13 +6521,32 @@ namespace {
 			in->bellOk = true;
 			};
 
+		// the character put elsewhere by less than MC_TELEPORT (a script, a short teleport): not by how fast he goes - a rider is
+		// faster - but by a step that has nothing to do with the last one. The cape was torn along and flew over his head
+		// for half a second. (cloth that is settling goes with him anyway)
+		bool put = false;
+		{
+			const int pdt = timeMs - in->seenTime, real = MC_WallMs(), realDt = real - in->seenReal;
+			if (in->active && pdt > 0 && pdt <= 100) {
+				vec3_t way, off;
+				mcSub(origin, in->seenOrigin, way);
+				mcMA(way, -0.001f * pdt, in->seenVel, off);
+				const float l = mcLen(off);
+				put = in->settleLeft <= 0 && l > MC_PUT_WAY * (realDt > MC_PUT_FRAME ? (float)realDt / MC_PUT_FRAME : 1.0f) && l * 1000.0f > MC_PUT_SPEED * pdt;
+				mcScale(way, put ? 0.0f : 1000.0f / pdt, in->seenVel);
+			}
+			else if (pdt != 0) in->seenVel[0] = in->seenVel[1] = in->seenVel[2] = 0.0f;
+			if (pdt != 0) mcCopy(origin, in->seenOrigin);
+			if (pdt != 0) in->seenReal = real;
+			in->seenTime = timeMs;
+		}
 		if (in->active) {
 			const int dt = timeMs - in->lastTime;
 			vec3_t d;
 			mcSub(&target[0], &in->targetPrev[0], d);
 			if (prm->resumeMs > 0 && dt > MC_STALE_MS && dt <= prm->resumeMs && Resume(g, in, target, timeMs, origin, axis)) {
 			}
-			else if (dt < 0 || dt > MC_STALE_MS || mcLen(d) > MC_TELEPORT) in->active = false;
+			else if (dt < 0 || dt > MC_STALE_MS || mcLen(d) > MC_TELEPORT || put) in->active = false;
 		}
 		// the capsule lists live in the instance (16 KB on the stack was too much: C6262)
 		in->scratchCaps.resize((size_t)MC_NEAR_CAPS * 4 + MC_MAX_CAPS);
@@ -6874,7 +6913,7 @@ namespace {
 				}
 				const mcCapeMesh_t* capePhys = CapeOn(g, prm);
 				for (int p = 0; p < g->numParticles; p++) {
-					if (capePhys && capePhys->mask[p]) continue;	// 2026-12-22 the physical cape: his travel reaches it through its attached edge and the air
+					if (capePhys && (capePhys->robe ? capePhys->maskAll : capePhys->mask)[p]) continue;	// 2026-12-22 the physical cape: his travel reaches it through its attached edge and the air
 					vec3_t shift;
 					const float carry = 1.0f - Clamp01(g->inertia[p] >= 0.0f ? g->inertia[p] : prm->inertia);
 					mcScale(dO, carry, shift);
@@ -6936,7 +6975,7 @@ namespace {
 				in->capeHoldP.assign(in->p.begin(), in->p.end());
 				in->capeHoldV.assign(in->prev.begin(), in->prev.end());
 				SpinLimit(g, in, target, timeMs, MC_DEFAULT_SPIN, prm);
-				for (int p : cm->pts) {
+				for (int p : cm->robe ? cm->ptsAll : cm->pts) {
 					mcCopy(&in->capeHoldP[static_cast<size_t>(p) * 3], &in->p[static_cast<size_t>(p) * 3]);
 					mcCopy(&in->capeHoldV[static_cast<size_t>(p) * 3], &in->prev[static_cast<size_t>(p) * 3]);
 				}
@@ -7031,6 +7070,26 @@ namespace {
 			//    would otherwise teleport the whole cape to the new pose.
 			vec3_t oNow;
 			for (int k = 0; k < 3; k++) oNow[k] = origin[k] - (in->oPrevStep[k] + (in->oCurStep[k] - in->oPrevStep[k]) * a);
+			// 2026-12-23 'start': the jump clips pull the body down by up to 780 units/s before it lands while his travel says
+			// nothing of it: for some pictures a robe was drawn 12 to 25 units above its belt. It moves on with its attached edge.
+			const mcCapeMesh_t* robe = ok ? CapeOn(g, prm) : nullptr;
+			if (robe && robe->robe) robe = robe->robe.get();
+			vec3_t eNow = { 0.0f, 0.0f, 0.0f };
+			if (robe && robe->start > 0.0f) {
+				int n = 0;
+				for (int p = 0; p < g->numParticles; p++) if (g->freedom[p] <= 0.0f && robe->mask[p]) {
+					for (int k = 0; k < 3; k++) {
+						const size_t i = static_cast<size_t>(p) * 3 + k;
+						eNow[k] += target[i] - (in->pPrevStep[i] + (in->pCurStep[i] - in->pPrevStep[i]) * a);
+					}
+					n++;
+				}
+				if (n) mcScale(eNow, 1.0f / n, eNow);
+				vec3_t clip;
+				mcSub(eNow, oNow, clip);
+				if (!n || mcLen(clip) > 48.0f) robe = nullptr;	// (put into another pose: as before)
+			}
+			else robe = nullptr;
 			for (int p = 0; p < g->numParticles; p++) {
 				float w = g->freedom[p] <= 0.0f ? 0.0f : (g->freedom[p] >= 1.0f ? 1.0f : g->freedom[p]);
 				if (!g->hangs[p] || MCDBG_OFF("OFFDRAW")) w = 0.0f;	// sleeves and hoods follow their limb exactly
@@ -7038,7 +7097,7 @@ namespace {
 					const size_t i = static_cast<size_t>(p) * 3 + k;
 					if (!ok) { off[i] = in->p[i] - target[i]; continue; }
 					const float offA = in->offPrev[i] + (in->offCur[i] - in->offPrev[i]) * a;
-					const float world = in->pPrevStep[i] + (in->pCurStep[i] - in->pPrevStep[i]) * a + oNow[k];
+					const float world = in->pPrevStep[i] + (in->pCurStep[i] - in->pPrevStep[i]) * a + (robe && robe->mask[p] ? eNow[k] : oNow[k]);
 					off[i] = (1.0f - w) * offA + w * (world - target[i]);
 				}
 				if (g->freedom[p] <= 0.0f) off[static_cast<size_t>(p) * 3] = off[static_cast<size_t>(p) * 3 + 1] = off[static_cast<size_t>(p) * 3 + 2] = 0.0f;
@@ -7460,6 +7519,7 @@ int MC_LoadConfig(const char* text) {
 				d.wornC = f > 2.5f;
 				d.freeC = f > 1.5f ? 0.0f : Clamp01(f);
 			}
+			else if (!Q_stricmp(tok, "start")) { d.start = (float)atof(COM_ParseExt(&p, qfalse)); if (d.start < 0.0f) d.start = 0.0f; }
 			else if (!Q_stricmp(tok, "backstop")) { d.backstop = (float)atof(COM_ParseExt(&p, qfalse)); if (d.backstop < 0.0f) d.backstop = 0.0f; if (d.backstop > 20.0f) d.backstop = 20.0f; }	// SJE r_meshClothBackstop
 			else if (!Q_stricmp(tok, "spring")) {
 				d.spring = (float)atof(COM_ParseExt(&p, qfalse)); d.springFade = (float)atof(COM_ParseExt(&p, qfalse));

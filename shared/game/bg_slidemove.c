@@ -1258,6 +1258,19 @@ void PM_StepSlideMove(qboolean gravity)
 		return;
 	}
 
+#ifndef SP_GAME
+#ifdef _GAME
+	if (pm->ps->clientNum >= MAX_CLIENTS && pEnt && pEnt->s.eType == ET_NPC && pEnt->s.NPC_class != CLASS_VEHICLE
+		&& pm->ps->pm_type != PM_DEAD && !pm->ps->velocity[0] && !pm->ps->velocity[1])
+	{
+		// (2026-12-23) as SP: a move that was stopped dead is over. The step up went on with it and lifted who only stood:
+		// a rancor went up 56 units on the spot and fell down again. Not for bodies (their ragdoll leads them) and not for
+		// vehicles, a client moves those itself as well
+		return;
+	}
+#endif //_GAME
+
+#endif
 #ifdef SP_GAME
 	if (!pm->ps->velocity[0] && !pm->ps->velocity[1])
 	{
@@ -1307,7 +1320,7 @@ void PM_StepSlideMove(qboolean gravity)
 	else
 	{
 #ifdef _GAME
-		if (g_entities[pm->ps->clientNum].r.svFlags & SVF_BOT || pm_entSelf->s.eType == ET_NPC)
+		if (g_entities[pm->ps->clientNum].r.svFlags & SVF_BOT || pEnt && pEnt->s.eType == ET_NPC)
 		{
 			// BOTs get off easy - for the sake of lower CPU usage (routing) and looking better in general...
 			up[2] += STEPSIZE * 2;
@@ -1340,7 +1353,7 @@ void PM_StepSlideMove(qboolean gravity)
 	}
 #else
 #ifdef _GAME
-	if (trace.startsolid && pm->ps->clientNum >= MAX_CLIENTS && pm_entSelf->s.eType == ET_NPC
+	if (trace.startsolid && pm->ps->clientNum >= MAX_CLIENTS && pEnt && pEnt->s.eType == ET_NPC
 		&& g_entities[pm->ps->clientNum].spawnflags & SFB_STARTINSOLID)
 	{
 		// (2026-12-22) as SP: one the map puts into a solid on purpose stays in it. The step up lifted him out of it:

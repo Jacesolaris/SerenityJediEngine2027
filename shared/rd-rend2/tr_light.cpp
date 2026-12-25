@@ -603,7 +603,11 @@ void R_SetupEntityLighting(const trRefdef_t* refdef, trRefEntity_t* ent)
 	else
 	{
 		// only do min lighting when there is no hdr light data
+#ifndef REND2_RENDMD
 		if (tr.hdrLighting != qtrue)
+#else /* REND2_RENDMD */
+		if (tr.hdrLighting != qtrue || R_AAA_Linear())
+#endif /* REND2_RENDMD */
 		{
 			if (ent->e.renderfx & RF_MINLIGHT)
 			{
@@ -639,6 +643,22 @@ void R_SetupEntityLighting(const trRefdef_t* refdef, trRefEntity_t* ent)
 		}
 	}
 
+#ifdef REND2_RENDMD
+	const bool holo = R_IsHologram(ent);
+	if (holo)
+	{	// only his own lamp
+		const float power = VectorLength(ent->e.lightingOrigin), least = ent->e.renderfx & RF_MINLIGHT ? 0.33f : 0.04f;
+		const bool skin = !ent->e.customShader;
+		VectorNormalize2(ent->e.lightingOrigin, ent->lightDir);
+		for (i = 0; i < 3; i++)
+		{
+			ent->ambientLight[i] = 255.0f * (skin ? R_AAA_ToLinear(least) : least);
+			ent->directedLight[i] = 255.0f * (skin ? R_AAA_ToLinear(power * ent->e.shaderRGBA[i] / 255.0f) : power);
+		}
+		ent->ambientCube[0][3] = 0.0f;
+	}
+
+#endif /* REND2_RENDMD */
 	d = VectorLength(ent->directedLight);
 	VectorScale(ent->lightDir, d, lightDir);
 
@@ -657,7 +677,52 @@ void R_SetupEntityLighting(const trRefdef_t* refdef, trRefEntity_t* ent)
 	}
 
 	R_FinishEntityAmbientCube(ent);
+#ifdef REND2_RENDMD
+	vec3_t chest;
+	VectorSet(chest, lightOrigin[0], lightOrigin[1], lightOrigin[2] + 12.0f);
+	if (holo)
+		;
+	else if (!(refdef->rdflags & RDF_NOWORLDMODEL) && R_AAA_BakeEntity(chest, ent))
+		VectorCopy(ent->lightDir, lightDir);
+	else if (R_AAA_Linear() && !(refdef->rdflags & RDF_NOWORLDMODEL))
+	{
+		const qboolean crate = R_CrateLightModel(ent, nullptr);
+		for (i = 0; i < 3; i++)
+		{	// the map was made with the light from all around and the light from one side added up on the screen. Each
+			// made linear on its own loses most of the first: black backs outdoors, harsh colours on faces. So the sum is
+			// made linear, and both keep their share of it
+			const float sum = ent->ambientLight[i] + ent->directedLight[i];
+			// and what goes over white was never seen: there the screen cut it off (the red cockpit of kejim_post: 410 254 254)
+			const float seen = sum <= 200.0f ? sum : 200.0f + 100.0f * (1.0f - expf((200.0f - sum) / 100.0f));
+			float k = sum > 0.01f ? 255.0f * R_AAA_ToLinear(seen / 255.0f) / sum : 0.0f;
+			// very little light: the film curve would swallow it whole (people on the landing pad of kejim_post)
+			const float dim = 1.0f - Q_min(1.0f, sum / 110.0f);
+			k *= 1.0f + 6.0f * dim * dim;
+			float around = k, side = k;
+			if (crate)
+			{	// (2026-12-25) one of the map's crates stands next to others that are still part of the map, and a lightmap is
+				// made linear as it is (R_ColorShiftLightingFloats). With its share of the sum the sides away from the light
+				// were up to twice as bright as theirs. So half way to the lightmap's rule - all the way, crates in a dark hall
+				// would go black (calculated) - and the light from one side gets the rest: a side that faces it stays as it was
+				const float most = k * ent->ambientLight[i];
+				const float ambient = 0.5f * (most + Q_min(most, 255.0f * R_AAA_ToLinear(ent->ambientLight[i] / 255.0f)));
+				if (ent->ambientLight[i] > 0.01f && ent->directedLight[i] > 0.01f)
+				{
+					around = ambient / ent->ambientLight[i];
+					side = (k * sum - ambient) / ent->directedLight[i];
+				}
+			}
+			ent->ambientLight[i] *= around;
+			ent->directedLight[i] *= side;
+			for (int f = 0; f < 6; f++)
+				ent->ambientCube[f][i] *= around;
+		}
+	}
+#endif /* REND2_RENDMD */
 
+#ifdef REND2_RENDMD
+	R_AAA_LitBody(ent);
+#endif /* REND2_RENDMD */
 	// save out the byte packet version
 	((byte*)&ent->ambientLightInt)[0] = Q_ftol(ent->ambientLight[0]);
 	((byte*)&ent->ambientLightInt)[1] = Q_ftol(ent->ambientLight[1]);
@@ -687,7 +752,12 @@ int R_LightForPoint(vec3_t point, vec3_t ambientLight, vec3_t directedLight, vec
 
 	Com_Memset(&ent, 0, sizeof(ent));
 	VectorCopy(point, ent.e.origin);
+#ifndef REND2_RENDMD
 	R_SetupEntityLightingGrid(&ent, tr.world);
+#else /* REND2_RENDMD */
+	if (!R_AAA_BakeEntity(point, &ent))
+		R_SetupEntityLightingGrid(&ent, tr.world);
+#endif /* REND2_RENDMD */
 	VectorCopy(ent.ambientLight, ambientLight);
 	VectorCopy(ent.directedLight, directedLight);
 	VectorCopy(ent.lightDir, lightDir);

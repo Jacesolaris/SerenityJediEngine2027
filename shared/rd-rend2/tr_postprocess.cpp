@@ -22,7 +22,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "tr_local.h"
 
+#ifndef REND2_RENDMD
 void RB_ToneMap(FBO_t* hdrFbo, vec4i_t hdrBox, FBO_t* ldrFbo, vec4i_t ldrBox, int autoExposure)
+#else /* REND2_RENDMD */
+// auto exposure: the scene brightness levels (1x1, tr.calcLevelsImage)
+bool r_levelsSnap = false;	// r_aaa: take the brightness of this frame at once (first frames of a map)
+
+void RB_UpdateLevels(FBO_t* hdrFbo, vec4i_t hdrBox, int autoExposure)
+#endif /* REND2_RENDMD */
 {
 	vec4i_t srcBox{}, dstBox{};
 	vec4_t color{};
@@ -30,7 +37,11 @@ void RB_ToneMap(FBO_t* hdrFbo, vec4i_t hdrBox, FBO_t* ldrFbo, vec4i_t ldrBox, in
 
 	if (autoExposure)
 	{
+#ifndef REND2_RENDMD
 		if (lastFrameCount == 0 || tr.frameCount < lastFrameCount || tr.frameCount - lastFrameCount > 5)
+#else /* REND2_RENDMD */
+		if (r_levelsSnap || lastFrameCount == 0 || tr.frameCount < lastFrameCount || tr.frameCount - lastFrameCount > 5)
+#endif /* REND2_RENDMD */
 		{
 			// determine average log luminance
 			FBO_t* srcFbo = nullptr, * dstFbo = nullptr, * tmp = nullptr;
@@ -70,10 +81,24 @@ void RB_ToneMap(FBO_t* hdrFbo, vec4i_t hdrBox, FBO_t* ldrFbo, vec4i_t ldrBox, in
 			color[1] =
 			color[2] = 1.0f;
 
+#ifndef REND2_RENDMD
 		color[3] = Com_Clamp(0.0f, 1.0f, 0.001f * backEnd.refdef.frameTime);
+#else /* REND2_RENDMD */
+		color[3] = r_levelsSnap ? 1.0f : Com_Clamp(0.0f, 1.0f, 0.001f * backEnd.refdef.frameTime);
+#endif /* REND2_RENDMD */
 		FBO_Blit(tr.targetLevelsFbo, srcBox, NULL, tr.calcLevelsFbo, NULL, NULL, color, GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
 	}
 
+#ifdef REND2_RENDMD
+}
+
+void RB_ToneMap(FBO_t* hdrFbo, vec4i_t hdrBox, FBO_t* ldrFbo, vec4i_t ldrBox, int autoExposure)
+{
+	vec4_t color{};
+
+	RB_UpdateLevels(hdrFbo, hdrBox, autoExposure);
+
+#endif /* REND2_RENDMD */
 	// tonemap
 	color[0] =
 		color[1] =
@@ -335,6 +360,9 @@ void RB_SunRays(FBO_t* srcFbo, vec4i_t srcBox, FBO_t* dstFbo, vec4i_t dstBox)
 	matrix_t mvp;
 	vec4_t pos, hpos;
 
+#ifdef REND2_RENDMD
+	if (R_OUT()) return;	// an open world has its own sky and air
+#endif /* REND2_RENDMD */
 	dot = DotProduct(tr.sunDirection, backEnd.viewParms.ori.axis[0]);
 	if (dot < cutoff)
 		return;

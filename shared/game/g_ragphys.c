@@ -496,7 +496,7 @@ void G_JoltRagLimbCut(const gentity_t* ent, const int limb_type)
 {
 	const int n = ent ? ent->s.number : -1;
 	const int spawn = ent && ent->client ? ent->client->ps.persistant[PERS_SPAWN_COUNT] : 0;
-	if (n < 0 || n >= MAX_GENTITIES || limb_type < G2_MODELPART_HEAD || limb_type > G2_MODELPART_RLEG)
+	if (n < 0 || n >= MAX_GENTITIES || limb_type < G2_MODELPART_HEAD || limb_type > G2_MODELPART_LHAND)
 	{
 		return;
 	}
@@ -598,6 +598,7 @@ static int JoltRag_CutMarks(const gentity_t* ent)
 	if (limbs & 1 << (G2_MODELPART_RARM - G2_MODELPART_HEAD)) gone |= arm_r | JC_RHUMERUS;
 	if (limbs & 1 << (G2_MODELPART_LARM - G2_MODELPART_HEAD)) gone |= arm_l | JC_LHUMERUS;
 	if (limbs & 1 << (G2_MODELPART_RHAND - G2_MODELPART_HEAD)) gone |= JC_RHAND;
+	if (limbs & 1 << (G2_MODELPART_LHAND - G2_MODELPART_HEAD)) gone |= JC_LHAND;
 	if (limbs & 1 << (G2_MODELPART_RLEG - G2_MODELPART_HEAD)) gone |= leg_r | JC_RFEMUR;
 	if (limbs & 1 << (G2_MODELPART_LLEG - G2_MODELPART_HEAD)) gone |= leg_l | JC_LFEMUR;
 	return gone;
@@ -1002,6 +1003,15 @@ static qboolean JoltRag_DeathDone(gentity_t* ent)
 		&speed, nullptr))
 	{
 #else
+	// (2026-12-23) his model takes the death animation a frame after his death (G_UpdateClientAnims). Till then it plays what he
+	// did before, and the ready pose of a saber, one frame that does not loop, looked like a death that has ended: his body
+	// folded up on the spot where he stood, without his death animation, and stayed crouched
+	const int legs = ent->localAnimIndex > 0 ? BG_ResolveOwnSkelAnim(G_EntAnims(ent), ent->client->ps.legsAnim, qtrue)
+		: ent->client->ps.legsAnim;
+	if (ent->client->legsAnimExecute != legs)
+	{
+		return qfalse;
+	}
 	if (!trap->G2API_GetBoneAnim(ent->ghoul2, "model_root", level.time, &frame, &first, &last, &flags, &speed, NULL, 0))
 	{
 #endif

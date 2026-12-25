@@ -128,6 +128,7 @@ typedef struct
 #define MS_PEND_NPCSHY		4	// ... when no player sees it (NPC_ShySpawn)
 #define MS_PEND_VEHICLE		5	// a vehicle spawner spawns (G_VehicleSpawn)
 #define MS_PEND_BBRUSH		6	// a breakable brush breaks (funcBBrushDieGo: its "delay")
+#define MS_PEND_WALL		7	// a func_wall comes when no player stands in it any more (func_wall_comes)
 
 // an NPC alive at the checkpoint (version 2, its "n" line)
 typedef struct
@@ -143,6 +144,8 @@ typedef struct
 	int lp;			// its leader was a player
 	int scf;		// NPC->scriptFlags
 	int fl;			// flags (MS_NPC_FLAGS)
+	int down;		// a mission NPC that lay there (g_target.c), its "nd" line
+	int revives;	// ... how often it was revived
 } msNpc_t;
 
 // the flags a script gives an NPC
@@ -407,6 +410,10 @@ static void MS_Record(const gentity_t* ent, msRec_t* r)
 	{
 		r->pk = MS_PEND_BBRUSH;
 	}
+	else if (ent->think == func_wall_comes && ent->nextthink > level.time)
+	{
+		r->pk = MS_PEND_WALL;
+	}
 	if (r->pk)
 	{
 		r->pr = ent->nextthink - level.time;
@@ -628,6 +635,13 @@ static int MS_Write(const char* campaign)
 			ent->NPC->behaviorState, ent->NPC->defaultBehavior,
 			leader && leader->inuse && leader->s.number < MAX_CLIENTS ? 1 : 0, ent->NPC->scriptFlags,
 			ent->flags & MS_NPC_FLAGS));
+		// down or revived before (2026-12-23): its own line, programs from before skip it. Without it who lay there came
+		// back on his feet with his 1 health and FL_NOTARGET
+		const int down = G_MissionIsDowned(i) ? 1 : 0, revives = G_MissionDownRevives(i);
+		if (begun && (down || revives))
+		{
+			MS_Out(f, va("nd %i %i %i\n", npcs, down, revives));
+		}
 		npcs++;
 	}
 
@@ -900,7 +914,17 @@ static const char* MS_Read(const char* campaign, const int id)
 				npc->lp = MS_Int(&p);
 				npc->scf = MS_Int(&p);
 				npc->fl = MS_Int(&p);
+				npc->down = npc->revives = 0;
 				ms_npcsOf[sp]++;
+			}
+		}
+		else if (!Q_stricmp(token, "nd"))
+		{
+			const int k = MS_Int(&p);
+			if (k >= 0 && k < ms_numNpcs)
+			{
+				ms_npcs[k].down = MS_Int(&p);
+				ms_npcs[k].revives = MS_Int(&p);
 			}
 		}
 		else if (!Q_stricmp(token, "v"))
@@ -1212,6 +1236,12 @@ static qboolean MS_ApplyEntity(gentity_t* ent, const msRec_t* r, const qboolean 
 	else if (r->pk == MS_PEND_BBRUSH && !settle && ms_fileVersion >= 2)
 	{
 		G_MissionBBrushResume(ent, pr);
+		changed = qtrue;
+	}
+	else if (r->pk == MS_PEND_WALL && MS_ClassIs(ent, "func_wall") && ent->count && !ent->r.contents)
+	{
+		ent->think = func_wall_comes; // (both times: the second one takes away again what came after the first)
+		ent->nextthink = level.time + pr;
 		changed = qtrue;
 	}
 	return changed;
@@ -1587,6 +1617,10 @@ static void MS_FixNPC(gentity_t* ent, const msNpc_t* n)
 		ent->s.teamowner = n->pteam;
 	}
 	ent->flags = (ent->flags & ~MS_NPC_FLAGS) | (n->fl & MS_NPC_FLAGS);
+	if (n->down || n->revives)
+	{
+		G_MissionDownRestore(ent, n->down ? qtrue : qfalse, n->revives);
+	}
 	ent->NPC->scriptFlags = n->scf;
 	if (n->scf & SCF_MORELIGHT)
 	{// (what the client sees of it)

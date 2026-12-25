@@ -1363,6 +1363,9 @@ A tournament restart will clear everything, but doesn't
 require a reload of all the media
 ===============
 */
+extern void CG_SceneSkip_f(void); // cg_draw.c (a mission's scene is being skipped, 2026-12-24)
+extern void CG_SceneSkipStop(void);
+
 static void CG_MapRestart(void)
 {
 	if (cg_showMiss.integer)
@@ -1372,6 +1375,7 @@ static void CG_MapRestart(void)
 
 	trap->R_ClearDecals();
 
+	CG_SceneSkipStop(); // (Missions: ... and none of its scenes is being skipped)
 	CG_Credits_Stop(); // (Missions: the map starts again, its closing credits are off)
 	memset(cg_scriptFace, 0, sizeof cg_scriptFace); // (a script's faces: new figures)
 	CG_SubtitleStop();
@@ -1695,6 +1699,7 @@ static void CG_SiegeClassSelect_f(void)
 qboolean InBriefing = qfalse; //flag to let the client know that we're showing a briefing
 qboolean InCinematic = qfalse; //flag to indicate we're watching a ROQ.
 int CinematicNum;
+int CinematicStart; // since this real time
 // (2026-12-20) the opening video "video/jk0101_sw.roq" has the text crawl over it, as in SP (CG_CinematicTextCrawl,
 // cg_view.c): the crawl's picture (0: this video has none), its clock in ms, the real time of its last frame, and
 // the theme while it has still to start
@@ -1777,6 +1782,7 @@ static void CG_inGameCinematic_f(void)
 	trap->CIN_SetExtents(CinematicNum, 0, 0, 640, 480);
 	trap->CIN_DrawCinematic(CinematicNum);
 	InCinematic = qtrue;
+	CinematicStart = trap->Milliseconds();
 	if (crawl)
 	{
 		CinematicCrawlShader = crawl;
@@ -1808,6 +1814,7 @@ static void CG_SiegeProfileMenu_f(void)
 	}
 }
 
+qboolean cg_joinMenu = qfalse; // the join menu after a SOLO mission's intro is open (cg_view.c)
 static void CG_NewForceRank_f(void)
 {
 	if (trap->Cmd_Argc() < 3)
@@ -1827,7 +1834,16 @@ static void CG_NewForceRank_f(void)
 	trap->Cvar_Set("ui_myteam", va("%i", setTeam));
 
 	if (!(trap->Key_GetCatcher() & KEYCATCH_UI) && doMenu && !cg.demoPlayback)
+	{
+		if (doMenu == 2)
+		{
+			// (Missions: he is in the game already - with the buttons of one who joins, and the game waits, 2026-12-24)
+			cg_joinMenu = qtrue;
+			trap->Cvar_Set("ui_myteam", va("%i", TEAM_SPECTATOR));
+			trap->Cvar_Set("cl_paused", "1");
+		}
 		trap->OpenUIMenu(UIMENU_PLAYERCONFIG);
+	}
 }
 
 static void CG_KillGhoul2_f(void)
@@ -2503,6 +2519,7 @@ static constexpr size_t num_commands = std::size(commands);
 	{ "mdrevive",        CG_MissionRevive_f }, // Missions: the revive bar (cg_draw.c, 2026-12-12)
 	{ "mddowned",        CG_MissionDowned_f }, // Missions: who is down, for the symbols over them (cg_draw.c, 2026-12-17)
 	{ "cutsceneskip",    CG_CutsceneSkipMute_f }, // a skipped cutscene: its lines still playing stop (2026-12-19)
+	{ "sceneskip",       CG_SceneSkip_f }, // Missions: a scene is being skipped, black screen (cg_draw.c, 2026-12-24)
 	{ "cp",              CG_CenterPrint_f },
 	{ "cps",             CG_CenterPrintSE_f },
 	{ "cs",              CG_ConfigStringModified },

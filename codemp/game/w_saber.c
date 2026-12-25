@@ -107,6 +107,8 @@ qboolean G_HeavyMelee(const gentity_t* attacker);
 qboolean PM_RunningAnim(int anim);
 extern void Boba_FlyStart(gentity_t* self);
 extern qboolean in_camera;
+extern qboolean G_IsMission(void); // g_ICARUScb.c
+qboolean WP_NPCCinematicNoBlock(const gentity_t* ent);
 extern qboolean PM_InGetUp(const playerState_t* ps);
 extern qboolean PM_InRoll(const playerState_t* ps);
 extern qboolean jedi_dodge_evasion(gentity_t* self, const gentity_t* shooter, trace_t* tr, int hit_loc);
@@ -3349,6 +3351,79 @@ static qboolean WP_SaberAINoParryShown(const gentity_t* self, const gentity_t* a
 	return qtrue;
 }
 
+// (2026-12-23) Does the blade that strikes meet a blade of the one it strikes? SP's rule for an NPC's parry
+// (WP_SaberDamageForTrace with WP_SabersIntersect and WP_SabersDistance): the two cross on their way since the last frame,
+// or they are close. MP's server never sets blade[].length: lengthMax, and the check whether the blade is on.
+#define SABER_EXTRAPOLATE_DIST 16.0f // (as SP)
+#define SABER_SP_FRAME_MS 50
+extern qboolean tri_tri_intersect(vec3_t V0, vec3_t V1, vec3_t V2, vec3_t U0, vec3_t U1, vec3_t U2);
+extern float ShortestLineSegBewteen2LineSegs(vec3_t start1, vec3_t end1, vec3_t start2, vec3_t end2, vec3_t close_pnt1, vec3_t close_pnt2);
+
+static void WP_SaberBladeSweep(const bladeInfo_t* blade, vec3_t base, vec3_t tip, vec3_t base_next, vec3_t tip_next)
+{
+	// the way it went in one frame of SP (sv_fps 20): MP's frames are shorter (40)
+	const int frame_ms = level.time - level.previousTime;
+	const float frames = frame_ms > 0 && frame_ms < SABER_SP_FRAME_MS ? (float)SABER_SP_FRAME_MS / frame_ms : 1.0f;
+	vec3_t dir = { 0 }, dir_old = { 0 };
+
+	VectorSubtract(blade->muzzlePointOld, blade->muzzlePoint, dir);
+	VectorMA(blade->muzzlePoint, frames, dir, base);
+	VectorNegate(dir, dir);
+	VectorNormalize(dir);
+	VectorMA(blade->muzzlePoint, SABER_EXTRAPOLATE_DIST, dir, base_next);
+
+	VectorSubtract(blade->muzzleDirOld, blade->muzzleDir, dir);
+	VectorMA(blade->muzzleDir, frames, dir, dir_old);
+	VectorNormalize(dir_old);
+	VectorMA(base, blade->lengthMax, dir_old, tip);
+	VectorMA(base_next, blade->lengthMax, blade->muzzleDir, tip_next);
+	VectorSubtract(tip_next, tip, dir);
+	VectorNormalize(dir);
+	VectorMA(tip_next, SABER_EXTRAPOLATE_DIST, dir, tip_next);
+}
+
+static qboolean WP_SaberBladesMeet(const gentity_t* atk, const int rSaberNum, const int rBladeNum, const gentity_t* def)
+{
+	const bladeInfo_t* a = &atk->client->saber[0].blade[0];
+	const bladeInfo_t* d = &def->client->saber[0].blade[0];
+	const float close_dist = g_saberRealisticCombat.integer ? 6.0f : 12.0f + g_npcspskill.integer * 4.0f;
+	vec3_t base1, tip1, base_next1, tip_next1, base2, tip2, base_next2, tip_next2, point1, point2;
+
+	VectorCopy(a->muzzlePoint, base1);
+	VectorMA(base1, a->lengthMax, a->muzzleDir, tip1);
+	VectorCopy(d->muzzlePoint, base2);
+	VectorMA(base2, d->lengthMax, d->muzzleDir, tip2);
+	if (ShortestLineSegBewteen2LineSegs(base1, tip1, base2, tip2, point1, point2) <= close_dist)
+	{
+		return qtrue;
+	}
+
+	WP_SaberBladeSweep(&atk->client->saber[rSaberNum].blade[rBladeNum], base1, tip1, base_next1, tip_next1);
+	for (int i = 0; i < MAX_SABERS; i++)
+	{
+		if (!def->client->saber[i].model[0] || WP_SaberIsOff(def, i))
+		{
+			continue;
+		}
+		for (int j = 0; j < def->client->saber[i].numBlades; j++)
+		{
+			if (WP_BladeIsOff(def, i, j))
+			{
+				continue;
+			}
+			WP_SaberBladeSweep(&def->client->saber[i].blade[j], base2, tip2, base_next2, tip_next2);
+			if (tri_tri_intersect(base1, tip1, base_next1, base2, tip2, base_next2)
+				|| tri_tri_intersect(base1, tip1, base_next1, base2, tip2, tip_next2)
+				|| tri_tri_intersect(base1, tip1, tip_next1, base2, tip2, base_next2)
+				|| tri_tri_intersect(base1, tip1, tip_next1, base2, tip2, tip_next2))
+			{
+				return qtrue;
+			}
+		}
+	}
+	return qfalse;
+}
+
 int wp_saber_must_block(gentity_t* self, const gentity_t* atk, const qboolean check_b_box_block, vec3_t point, const int rSaberNum, const int rBladeNum)
 {
 	if (!self || !self->client || !atk)
@@ -3408,6 +3483,22 @@ int wp_saber_must_block(gentity_t* self, const gentity_t* atk, const qboolean ch
 				|| PM_SaberInBrokenParry(self->client->ps.saberMove)
 				|| PM_KickMove(self->client->ps.saberMove)
 				|| BG_FullBodyTauntAnim(self->client->ps.torsoAnim))
+			{
+				return 0;
+			}
+			// (2026-12-23) only a blow (SP: ent_attacking, and the players' check below): a blade that rests on him or swings
+			// into the next blow cost him block points and made both of them bounce
+			if (atk->client && atk->client->ps.weapon == WP_SABER && !atk->client->ps.saberInFlight
+				&& !in_camera && !(atk->NPC && atk->NPC->behaviorState == BS_CINEMATIC) // (a scene's own sparks: scene_wanted)
+				&& !PM_SaberInNonIdleDamageMove(&atk->client->ps, atk->localAnimIndex))
+			{
+				return 0;
+			}
+			// (2026-12-23) and only where the blades meet, as SP: a blow that reaches him elsewhere goes on to his body. MP
+			// let him parry whatever touched his collision box, wherever his own blade was
+			if (rSaberNum >= 0 && rBladeNum >= 0 && atk->client && atk->client->ps.weapon == WP_SABER
+				&& !atk->client->ps.saberInFlight && self->client->ps.saberHolstered < 2 && !in_camera
+				&& !WP_SaberBladesMeet(atk, rSaberNum, rBladeNum, self))
 			{
 				return 0;
 			}
@@ -4372,7 +4463,10 @@ int g_real_trace(
 		}
 
 		// Update closest trace
-		if (!VectorCompare(start, current_start))
+		// (2026-12-23) the box was hit, but not the model in it (G_G2TraceCollide: "nothing", fraction 1): that is no hit,
+		// for the second body on the way as for the first. It got the fraction of its box and so was a hit on nothing: a
+		// bolt ended in the air over two bodies lying together, and nothing behind them could be hit.
+		if (tr->entityNum != ENTITYNUM_NONE && !VectorCompare(start, current_start))
 		{
 			tr->fraction = calc_trace_fraction(start, end, tr->endpos);
 		}
@@ -6837,6 +6931,88 @@ static qboolean WP_HeldByVictim(const gentity_t* self, const gentity_t* victim)
 static qboolean WP_ThrownSaberHitsDroidShield(const gentity_t* ent); // (2026-12-23)
 static void WP_ThrownSaberOffDroidShield(gentity_t* saberent, gentity_t* saber_owner, const gentity_t* droid, vec3_t pos,
 	vec3_t normal);
+/*
+Missions: a player's thrown saber does to an NPC without a saber what one throw does in SP (2026-12-23). There the blade stays
+in the body and cuts every 50 ms, a hundred each time: two or three cuts before a man reels out of it, ten to thirteen on a
+hazard trooper or a rancor (measured). MP's saber drops at the first touch, so that one does them all, whether the blade finds
+him first (CheckSaberDamage, it was 50) or the saber itself (WP_CheckThrownSaberDamaged, 30). Saber users parry it in both
+games. How it flies stays MP's.
+*/
+#define SABER_THROWN_CUT_DAMAGE		100
+
+static int WP_ThrownSaberCuts(const gentity_t* saber_owner, const gentity_t* victim)
+{
+	if (!G_IsMission() || saber_owner->s.number >= MAX_CLIENTS || saber_owner->r.svFlags & SVF_BOT
+		|| !victim->client || victim->s.eType != ET_NPC || victim->s.weapon == WP_SABER || victim->health <= 0)
+	{
+		return 0;
+	}
+	switch (victim->client->NPC_class)
+	{
+	case CLASS_VEHICLE:
+		return 0;
+	case CLASS_HAZARD_TROOPER:
+	case CLASS_RANCOR:
+	case CLASS_WAMPA:
+		return 10;
+	default:
+		return 2;
+	}
+}
+
+static void WP_ThrownSaberCutBody(gentity_t* saber_owner, gentity_t* victim, vec3_t dir, vec3_t point, const int cuts, int dflags)
+{
+	if (!(dflags & (DAMAGE_SABER_KNOCKBACK1 | DAMAGE_SABER_KNOCKBACK1_B2)))
+	{
+		dflags |= DAMAGE_NO_KNOCKBACK; // (as SP's)
+	}
+	for (int cut = 0; cut < cuts && victim->inuse && victim->client && victim->health > 0; cut++)
+	{
+		if (cut || cuts > 2)
+		{
+			// only the first cut can meet an arm or a hand, the others go through the body (and SP knows no places on the
+			// big ones): no less damage for the place
+			victim->client->g2LastSurfaceTime = 0;
+		}
+		G_Damage(victim, saber_owner, saber_owner, dir, point, SABER_THROWN_CUT_DAMAGE, dflags, MOD_SABER);
+	}
+	saber_owner->client->ps.saberAttackWound = level.time + 500; // (this throw is done with him)
+}
+
+// where on the model it hits: along its way, and if that passes beside the body, towards its middle at the saber's height.
+// (The box trace to his origin found the hip or a leg, whatever was hit.) qfalse: the box it is
+static qboolean WP_ThrownSaberModelPoint(const gentity_t* saberent, const gentity_t* victim, trace_t* tr)
+{
+	vec3_t blade_mins = { -8.0f, -8.0f, -8.0f };
+	vec3_t blade_maxs = { 8.0f, 8.0f, 8.0f };
+	vec3_t way = { 0 }, from = { 0 }, to = { 0 };
+	trace_t model = *tr;
+
+	VectorCopy(saberent->s.pos.trDelta, way);
+	if (VectorNormalize(way) > 0.0f)
+	{
+		VectorMA(saberent->r.currentOrigin, -32.0f, way, from);
+		VectorMA(saberent->r.currentOrigin, 96.0f, way, to);
+		model.entityNum = victim->s.number;
+		if (G_G2TraceCollide(&model, from, to, blade_mins, blade_maxs))
+		{
+			*tr = model;
+			return qtrue;
+		}
+	}
+	VectorCopy(saberent->r.currentOrigin, from);
+	VectorCopy(victim->client->ps.origin, to);
+	to[2] = Com_Clamp(victim->r.absmin[2] + 8.0f, victim->r.absmax[2] - 8.0f, from[2]);
+	model = *tr;
+	model.entityNum = victim->s.number;
+	if (G_G2TraceCollide(&model, from, to, blade_mins, blade_maxs))
+	{
+		*tr = model;
+		return qtrue;
+	}
+	return qfalse;
+}
+
 static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, const int rBladeNum, vec3_t saber_start, vec3_t saber_end, const int trMask)
 {
 	trace_t tr = { 0 };
@@ -7238,6 +7414,26 @@ static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, c
 		dmg *= 2;
 	}
 
+	// The blade of a cutscene's actor who is not striking touches another one and nothing happens, as SP (WP_SaberDamageTrace:
+	// contact counts only in WEAPON_FIRING). Two actors who hold their blades crossed were thrown out of the script's
+	// animation into a broken parry, with a clash flare over the whole picture (2026-12-22). The same for the blade of a
+	// player whom the scene keeps out of the picture: he stands where an actor stands, and touches him a moment before the
+	// camera is on. Sparks, sound and flare, but still no parry, when the script asks for them (SP G_InCinematicSaberAnim:
+	// SET_SABERCOLLISIONS, BOTH_CIN_16 / 17)
+	const gentity_t* touched = tr.entityNum >= 0 && tr.entityNum < ENTITYNUM_WORLD ? &g_entities[tr.entityNum] : NULL;
+	if (touched && !touched->client && touched->r.contents & CONTENTS_LIGHTSABER && touched->r.ownerNum >= 0
+		&& touched->r.ownerNum < ENTITYNUM_WORLD)
+	{
+		touched = &g_entities[touched->r.ownerNum]; // (the blade's own entity)
+	}
+	// An actor who is struck does not parry either (SP: G_NPCCinematicNoBlock in the parries), but the blow sparks.
+	const qboolean scene_touch = idle_damage && (in_camera || WP_NPCCinematicNoBlock(self))
+		|| WP_NPCCinematicNoBlock(touched) ? qtrue : qfalse;
+	const qboolean scene_wanted = scene_touch && self->NPC && self->NPC->behaviorState == BS_CINEMATIC
+		&& (self->client->saberCollisions || self->client->ps.torsoAnim == BOTH_CIN_16
+			|| self->client->ps.torsoAnim == BOTH_CIN_17) ? qtrue : qfalse;
+	const qboolean scene_sparks = scene_wanted || !idle_damage ? qtrue : qfalse;
+
 	// ------------------------------------------------------------
 	// Direction vector for knockback and damage application
 	// ------------------------------------------------------------
@@ -7323,7 +7519,7 @@ static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, c
 		}
 
 		// Check if the defender must block this attack
-		if (wp_saber_must_block(blocker, self, qfalse, tr.endpos, -1, -1))
+		if (wp_saber_must_block(blocker, self, qfalse, tr.endpos, rSaberNum, rBladeNum))
 		{
 			// Debug print (unchanged behaviour)
 			if ((d_blockinfo.integer || g_DebugSaberCombat.integer) &&
@@ -7335,11 +7531,18 @@ static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, c
 			// Defender blocks → attacker is parried
 			did_hit = qfalse;
 
-			// Blocker performs parry behaviour
-			sab_beh_block_vs_attack(blocker, self, rSaberNum, rBladeNum, tr.endpos);
+			if (!scene_touch)
+			{
+				// Blocker performs parry behaviour
+				sab_beh_block_vs_attack(blocker, self, rSaberNum, rBladeNum, tr.endpos);
 
-			// Attacker bounces off the block
-			sab_beh_attack_vs_block(self, blocker, rSaberNum, rBladeNum, tr.endpos);
+				// Attacker bounces off the block
+				sab_beh_attack_vs_block(self, blocker, rSaberNum, rBladeNum, tr.endpos);
+			}
+			else if (!scene_sparks)
+			{
+				blocker = NULL;
+			}
 		}
 		else
 		{
@@ -7387,7 +7590,8 @@ static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, c
 		else if (real_trace_result == REALTRACE_SABERBLOCKHIT || real_trace_result == REALTRACE_HIT)
 		{
 			// Fake saber hit used for bounding-box saber blocking
-			if (wp_saber_must_block(blocker, self, qfalse, tr.endpos, -1, -1))
+			// (the script's sparks come whenever the blades cross, as SP: "cinematic saber anims always intersect")
+			if (scene_wanted || wp_saber_must_block(blocker, self, qfalse, tr.endpos, -1, -1))
 			{
 				if ((d_blockinfo.integer || g_DebugSaberCombat.integer) &&
 					!(blocker->r.svFlags & SVF_BOT))
@@ -7397,11 +7601,18 @@ static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, c
 
 				did_hit = qfalse;
 
-				// Blocker parries
-				sab_beh_block_vs_attack(blocker, self, rSaberNum, rBladeNum, tr.endpos);
+				if (!scene_touch)
+				{
+					// Blocker parries
+					sab_beh_block_vs_attack(blocker, self, rSaberNum, rBladeNum, tr.endpos);
 
-				// Attacker bounces
-				sab_beh_attack_vs_block(self, blocker, rSaberNum, rBladeNum, tr.endpos);
+					// Attacker bounces
+					sab_beh_attack_vs_block(self, blocker, rSaberNum, rBladeNum, tr.endpos);
+				}
+				else if (!scene_sparks)
+				{
+					blocker = NULL;
+				}
 			}
 			else
 			{
@@ -7578,14 +7789,16 @@ static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, c
 		// --------------------------------------------------------
 		// DISMEMBERMENT FLAGS
 		// --------------------------------------------------------
+		// a blunt weapon (saber file "noDismemberment") cuts a dead NPC no further. The test was the wrong way round: only
+		// those weapons did, and no normal blade could, as it can in SP (2026-12-23)
 		if (!WP_SaberBladeUseSecondBladeStyle(&self->client->saber[rSaberNum], rBladeNum) &&
-			!(self->client->saber[rSaberNum].saberFlags2 & SFL2_NO_DISMEMBERMENT))
+			self->client->saber[rSaberNum].saberFlags2 & SFL2_NO_DISMEMBERMENT)
 		{
 			dflags |= DAMAGE_NO_DISMEMBER;
 		}
 
 		if (WP_SaberBladeUseSecondBladeStyle(&self->client->saber[rSaberNum], rBladeNum) &&
-			!(self->client->saber[rSaberNum].saberFlags2 & SFL2_NO_DISMEMBERMENT2))
+			self->client->saber[rSaberNum].saberFlags2 & SFL2_NO_DISMEMBERMENT2)
 		{
 			dflags |= DAMAGE_NO_DISMEMBER;
 		}
@@ -7674,7 +7887,17 @@ static QINLINE qboolean CheckSaberDamage(gentity_t* self, const int rSaberNum, c
 		{
 			dmg = 1731;
 		}
-		G_Damage(victim, self, self, dir, tr.endpos, dmg, dflags, MOD_SABER);
+		const int cuts = self->client->ps.saberInFlight && rSaberNum == 0 && !(dflags & DAMAGE_NO_DAMAGE)
+			&& self->client->ps.saberAttackWound < level.time ? WP_ThrownSaberCuts(self, victim) : 0; // (missions)
+		if (cuts)
+		{
+			dmg = SABER_THROWN_CUT_DAMAGE;
+			WP_ThrownSaberCutBody(self, victim, dir, tr.endpos, cuts, dflags);
+		}
+		else
+		{
+			G_Damage(victim, self, self, dir, tr.endpos, dmg, dflags, MOD_SABER);
+		}
 
 		if (vic_was_alive && rSaberNum == 0 && self->client->ps.saberInFlight && self->client->ps.saberEntityNum
 			&& (victim->health <= 0 || (victim->health < vic_health_before && WP_SaberThrowerIsYoda(self))))
@@ -7951,7 +8174,10 @@ static void wp_saber_start_missile_block_check_npc(gentity_t* self)
 		{
 			continue;
 		}
-		if (missile->s.eType != ET_MISSILE && !(missile->s.eFlags & EF_MISSILE_STICK) && !thrown_saber)
+		// (2026-12-23) a saber knocked out of a hand is a missile too (WP_saberKnockDown), also while it lies on the floor:
+		// the duelists around it parried it like a shot, three times a second. SP reacts to a saber in flight only
+		if ((missile->s.eType != ET_MISSILE && !(missile->s.eFlags & EF_MISSILE_STICK) || missile->s.weapon == WP_SABER)
+			&& !thrown_saber)
 		{
 			continue;
 		}
@@ -8312,7 +8538,8 @@ void wp_saber_start_missile_block_check(gentity_t* self, usercmd_t* ucmd)
 			continue;
 		if (!ent->inuse)
 			continue;
-		if (ent->s.eType != ET_MISSILE && !(ent->s.eFlags & EF_MISSILE_STICK))
+		if (ent->s.eType != ET_MISSILE && !(ent->s.eFlags & EF_MISSILE_STICK)
+			|| ent->s.weapon == WP_SABER) // (2026-12-23: one knocked out of a hand is a missile, but not flying at him)
 		{
 			//not a normal projectile
 			gentity_t* p_owner = NULL;
@@ -8836,6 +9063,12 @@ static QINLINE qboolean WP_CheckThrownSaberDamaged(gentity_t* saberent,
 					// Good hit
 					vec3_t dir = { 0 };
 					int    dflags = 0;
+					const int cuts = returning ? 0 : WP_ThrownSaberCuts(saber_owner, ent); // (missions)
+
+					if (cuts)
+					{
+						WP_ThrownSaberModelPoint(saberent, ent, &tr);
+					}
 
 					VectorSubtract(tr.endpos, saberent->r.currentOrigin, dir);
 					VectorNormalize(dir);
@@ -8849,7 +9082,8 @@ static QINLINE qboolean WP_CheckThrownSaberDamaged(gentity_t* saberent,
 					if (saber_owner->client->saber[0].knockbackScale > 0.0f)
 						dflags |= DAMAGE_SABER_KNOCKBACK1;
 
-					const int dmg = (saber_owner->client->ps.isJediMaster)
+					const int dmg = cuts ? SABER_THROWN_CUT_DAMAGE
+						: (saber_owner->client->ps.isJediMaster)
 						? saberent->damage * 2
 						: saberent->damage;
 
@@ -8859,7 +9093,14 @@ static QINLINE qboolean WP_CheckThrownSaberDamaged(gentity_t* saberent,
 					{// the throw sticks in the body if this hit kills: a normal death, no saber cut or ragdoll (DH 2026-11-01)
 						WP_SaberBodyNoCutThisHit(ent);
 					}
-					G_Damage(ent, saber_owner, saber_owner, dir, tr.endpos, dmg, dflags, MOD_SABER);
+					if (cuts)
+					{
+						WP_ThrownSaberCutBody(saber_owner, ent, dir, tr.endpos, cuts, dflags);
+					}
+					else
+					{
+						G_Damage(ent, saber_owner, saber_owner, dir, tr.endpos, dmg, dflags, MOD_SABER);
+					}
 					// the throw killed (or Yoda's throw did damage): the saber sticks in the body (and doesn't go back to the owner below)
 					const qboolean stuck_in_body = vic_was_alive && !returning
 						&& (ent->health <= 0 || (ent->health < vic_health_before && WP_SaberThrowerIsYoda(saber_owner)))
@@ -9625,11 +9866,30 @@ void WP_SaberAddG2Model(gentity_t* saberent, const char* saber_model, const qhan
 	trap->G2API_InitGhoul2Model(&saberent->ghoul2, saber_model, saberent->s.modelIndex, saber_skin, 0, 0, 0);
 }
 
+// (2026-12-23) SP's grace time (its WP_SaberDisarmed): whoever is worn out keeps his saber the first time, that only starts
+// the clock (10 s on g_npcspskill 0, else 8 s). Worn out again after it ran out, and before the same time has gone by once
+// more, he loses it. qtrue: he keeps it now. (MP started a clock that had run out again: nobody ever lost it.)
+qboolean WP_SaberDisarmProtected(gentity_t* self)
+{
+	playerState_t* ps = &self->client->ps;
+	const int protect_ms = g_npcspskill.integer <= 0 ? 10000 : 8000;
+
+	if (!ps->saberDisarmProtectTime || level.time - ps->saberDisarmProtectTime > protect_ms
+		|| ps->saberDisarmProtectTime - level.time > protect_ms) // (from before a restart of the map)
+	{
+		ps->saberDisarmProtectTime = level.time + protect_ms;
+	}
+	if (ps->saberDisarmProtectTime > level.time)
+	{
+		self->client->pers.cmd.buttons &= ~BUTTON_ATTACK; // no strike at once
+		return qtrue;
+	}
+	ps->saberDisarmProtectTime = 0; // the next time starts it anew
+	return qfalse;
+}
+
 qboolean WP_SaberDisarmed(gentity_t* saberent, gentity_t* saber_owner, vec3_t velocity)
 {
-	// ------------------------------------------------------------
-	// VALIDATION
-	// ------------------------------------------------------------
 	if (!saberent || !saber_owner ||
 		!saberent->inuse || !saber_owner->inuse ||
 		!saber_owner->client)
@@ -9667,119 +9927,19 @@ qboolean WP_SaberDisarmed(gentity_t* saberent, gentity_t* saber_owner, vec3_t ve
 		return qfalse;
 	}
 
-	// ------------------------------------------------------------
-	// DIFFICULTY‑BASED DISARM PROTECTION TIMER (MATCH SP EXACTLY)
-	// ------------------------------------------------------------
-	int protect_ms = 3000; // Hard default (SP Hard = 3000)
-
-	if (saber_owner->client->ps.fd.forcePowerLevel[FP_SABER_DEFENSE] == FORCE_LEVEL_1)
-	{
-		protect_ms = 10000; // Easy (SP Easy = 10000)
-	}
-	else if (saber_owner->client->ps.fd.forcePowerLevel[FP_SABER_DEFENSE] == FORCE_LEVEL_2)
-	{
-		protect_ms = 8000; // Normal (SP Normal = 8000)
-	}
-
-	// ------------------------------------------------------------
-	// 1. TIMER EXPIRED → START NEW TIMER
-	// ------------------------------------------------------------
-	if (saber_owner->client->ps.saberDisarmProtectTime < level.time)
-	{
-		saber_owner->client->ps.saberDisarmProtectTime = level.time + protect_ms;
-
-#if _DEBUG
-		//Com_Printf(S_COLOR_GREEN "[SABER DISARM] Timer started: expires at %i (now %i)\n",saber_owner->client->ps.saberDisarmProtectTime, level.time);
-#endif
-	}
-
-	// ------------------------------------------------------------
-	// 2. TIMER ACTIVE → PREVENT DISARM (KEEP SABER IN HAND)
-	// ------------------------------------------------------------
-	if (saber_owner->client->ps.saberDisarmProtectTime > level.time)
-	{
-#if _DEBUG
-		//Com_Printf(S_COLOR_YELLOW "[SABER DISARM] Timer active (%i > %i) — disarm prevented, saber kept in hand\n",saber_owner->client->ps.saberDisarmProtectTime, level.time);
-#endif
-
-		// Prevent immediate re‑attack
+	if (!G_IsMission() && saber_owner->s.eType != ET_NPC)
+	{// outside Missions players and bots keep the saber here, as before
 		saber_owner->client->pers.cmd.buttons &= ~BUTTON_ATTACK;
 
-		// DO NOT FALL THROUGH — KEEP SABER IN HAND
 		return qtrue;
 	}
 
-	// ------------------------------------------------------------
-	// 3. TIMER EXPIRED → NORMAL MP DISARM LOGIC
-	// ------------------------------------------------------------
-#if _DEBUG
-	//Com_Printf(S_COLOR_CYAN "[SABER DISARM] Timer expired — disarm allowed\n");
-#endif
-
-	// Reset timer so next disarm starts a new window
-	saber_owner->client->ps.saberDisarmProtectTime = 0;
-
-	// Mark saber as in flight
-	saber_owner->client->ps.saberInFlight = qtrue;
-	saber_owner->client->ps.saberEntityState = 1;
-
-	// Mark saber entity as in flight
-	saberent->s.saberInFlight = qtrue;
-
-	saberent->s.pos.trType = TR_LINEAR;
-	saberent->s.eType = ET_GENERAL;
-	saberent->s.eFlags = 0;
-
-	WP_SaberAddG2Model(
-		saberent,
-		saber_owner->client->saber[0].model,
-		saber_owner->client->saber[0].skin);
-
-	saberent->s.modelGhoul2 = 127;
-
-	saberent->parent = saber_owner;
-
-	saberent->damage = SABER_THROWN_HIT_DAMAGE;
-	saberent->methodOfDeath = MOD_SABER;
-	saberent->splashMethodOfDeath = MOD_SABER;
-	saberent->s.solid = 2;
-	saberent->r.contents = CONTENTS_LIGHTSABER;
-
-	VectorSet(saberent->r.mins, -24.0f, -24.0f, -8.0f);
-	VectorSet(saberent->r.maxs, 24.0f, 24.0f, 8.0f);
-
-	saberent->s.genericenemyindex = saber_owner->s.number + 1024;
-	saberent->s.weapon = WP_SABER;
-
-	// Use stored saber base instead of hand bolt
-	G_SetOrigin(saberent, saber_owner->client->lastSaberBase_Always);
-
-	// Knock saber out of hand (MP equivalent of SP knockdown)
-	WP_saberKnockDown(saberent, saber_owner, saber_owner);
-	saber_owner->client->ps.ManualBlockingFlags &= ~(1 << MBF_HOLDINGBLOCK);
-	saber_owner->client->ps.ManualBlockingFlags &= ~(1 << MBF_HOLDINGBLOCKANDATTACK);
-	saber_owner->client->ps.ManualBlockingFlags &= ~(1 << MBF_PERFECTBLOCKING);
-	saber_owner->client->ps.ManualBlockingFlags &= ~(1 << MBF_BLOCKWALKING);
-	saber_owner->client->ps.userInt3 &= ~(1 << FLAG_BLOCKING);
-	saber_owner->client->ps.ManualBlockingTime = 0; //Blocking time 1 on
-	saber_owner->client->ps.ManualMBlockingTime = 0;
-
-#if _DEBUG
-	//Com_Printf(S_COLOR_CYAN "[SABER DISARM] Saber knocked out of hand\n");
-#endif
-
-	// Override the velocity on the knocked‑away saber
-	VectorCopy(velocity, saberent->s.pos.trDelta);
-
-	//don't pull it back on the next frame
-	if (saber_owner->client && level.time - saber_owner->client->saberKnockedTime <= MAX_LEAVE_TIME)
+	if (WP_SaberDisarmProtected(saber_owner))
 	{
 		saber_owner->client->pers.cmd.buttons &= ~BUTTON_ATTACK;
 	}
 
-	WP_BlockPointsRegenerate(saber_owner, BLOCKPOINTS_FATIGUE); //BP Reward blocker
-
-	return qtrue;
+	return WP_saberKnockOutOfHand(saberent, saber_owner, velocity);
 }
 
 //Make the saber go flying directly out of the owner's hand in the specified direction
@@ -9859,7 +10019,7 @@ qboolean WP_saberKnockOutOfHand(gentity_t* saberent, gentity_t* saber_owner, vec
 	//don't pull it back on the next frame
 	if (saber_owner->client && level.time - saber_owner->client->saberKnockedTime <= MAX_LEAVE_TIME)
 	{
-		saber_owner->client->pers.cmd.buttons &= ~BUTTON_ATTACK;
+		return qtrue;
 	}
 
 	WP_BlockPointsRegenerate(saber_owner, BLOCKPOINTS_FATIGUE); //BP Reward blocker
@@ -11209,6 +11369,12 @@ static gentity_t* G_KickTrace(gentity_t* ent, vec3_t kick_dir, const float kick_
 		//this makes the trace flat
 		VectorSet(trace_org, ent->r.currentOrigin[0], ent->r.currentOrigin[1], kick_end[2]);
 		VectorCopy(kick_end, trace_end);
+		// (2026-12-23) a sweep goes along the floor: its box began in the floor and hit nothing else (SP too)
+		const float lowest = ent->r.currentOrigin[2] + ent->r.mins[2] - kick_mins[2] + 1.0f;
+		if (trace_end[2] < lowest)
+		{
+			trace_org[2] = trace_end[2] = lowest;
+		}
 	}
 	else
 	{
@@ -11286,7 +11452,10 @@ static gentity_t* G_KickTrace(gentity_t* ent, vec3_t kick_dir, const float kick_
 								hitEnt->client->otherKillerWeaponType = WP_NONE;
 								hitEnt->client->ps.saberMove = LS_READY;
 							}
-							G_Kick_Throw(hitEnt, kick_dir, 70);
+							// a hilt bash only shoves him, as SP (2026-10-29: 20, a kick throws harder), where an NPC gives or takes it.
+							// Between two players it throws as it always did here (2026-12-23)
+							G_Kick_Throw(hitEnt, kick_dir, ent->client->ps.torsoAnim == BOTH_A7_HILT
+								&& (ent->s.eType == ET_NPC || hitEnt->s.eType == ET_NPC) ? 20 : 70);
 							// Each kick counts once, as SP (g_active.cpp G_KickTrace, 2026-12-22): this path never set kickedDebounce.
 							// The kicker's own memory (jediKickIndex) is lost as soon as his trace hits something else in between,
 							// then the same kick hit again and each hit added to the throw.

@@ -194,6 +194,44 @@ set_target_properties(${MPRend2} PROPERTIES PROJECT_LABEL "MP Rend2 Renderer")
 target_link_libraries(${MPRend2} ${MPRend2Libraries})
 target_include_directories(${MPRend2} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 
+# Cinematic renderer (rend_name.h): the same files with REND2_RENDMD and two more
+add_library(${MPRendLook} SHARED ${MPRend2Files}
+	"${SharedDir}/rd-rend2/tr_aaa.cpp" "${SharedDir}/rd-rend2/tr_aaa.h" "${SharedDir}/rd-rend2/rend_name.h" "${SharedDir}/rd-rend2/tr_aaa_saber.inl" "${SharedDir}/rd-rend2/tr_outdoor.cpp")
+
+if(NOT MSVC)
+	# remove "lib" prefix for .so/.dylib files
+	set_target_properties(${MPRendLook} PROPERTIES PREFIX "")
+endif()
+
+if(WIN32)
+	install(TARGETS ${MPRendLook}
+		RUNTIME
+		DESTINATION ${JKAInstallDir}
+		COMPONENT ${JKAMPClientComponent})
+else(WIN32)
+	if(MakeApplicationBundles AND BuildMPEngine)
+		install(TARGETS ${MPRendLook}
+			LIBRARY
+			DESTINATION "${JKAInstallDir}/${MPEngine}.app/Contents/MacOS/"
+			COMPONENT ${JKAMPClientComponent})
+	else()
+		install(TARGETS ${MPRendLook}
+			LIBRARY
+			DESTINATION ${JKAInstallDir}
+			COMPONENT ${JKAMPClientComponent})
+	endif()
+endif()
+
+set_target_properties(${MPRendLook} PROPERTIES COMPILE_DEFINITIONS "${SharedDefines};REND2_RENDMD")
+
+# Hide symbols not explicitly marked public.
+set_property(TARGET ${MPRendLook} APPEND PROPERTY COMPILE_OPTIONS ${SERENITYJEDIENGINE2027_VISIBILITY_FLAGS})
+set_target_properties(${MPRendLook} PROPERTIES INCLUDE_DIRECTORIES "${MPRend2IncludeDirectories}")
+set_target_properties(${MPRendLook} PROPERTIES PROJECT_LABEL "MP ${RendLookName} Renderer")
+target_link_libraries(${MPRendLook} ${MPRend2Libraries})
+target_include_directories(${MPRendLook} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_dependencies(${MPRendLook} ${MPRend2})	# both use the generated glsl_shaders.cpp: one makes it, then the other
+
 set_source_files_properties(../win32/SerenityJediEngine2027-glsl-MP.rc PROPERTIES LANGUAGE RC)
 # GLSL shader file generator
 add_executable(SerenityJediEngine2027-glsl-MP

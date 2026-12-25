@@ -19,6 +19,9 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "tr_weather.h"
+#ifdef REND2_RENDMD
+#include "tr_aaa.h"	// R_AAA
+#endif /* REND2_RENDMD */
 #ifndef REND2_SP
 #include "qcommon/q_windgust.h"
 #endif
@@ -1499,6 +1502,12 @@ void RB_SurfaceWeather(srfWeather_t* surf)
 		// top (GL_ONE, GL_ONE) it never changed that buffer: not writing it is the same picture for half the time. Sand
 		// blends with its alpha and dims the glow behind it: it still writes.
 		item.renderState.noGlowWrite = weatherType != WEATHER_SAND;
+#ifdef REND2_RENDMD
+		// RendSJE: its edge smoothing (fsTaa) mixes only 7 % of a new frame in, and rain and snow have no motion vectors, so
+		// a drop that is in a pixel for one frame all but vanished. They mark their pixels in the green channel of the
+		// mask; every other writer puts the same value in red and green, so green above red means weather.
+		item.renderState.ssrMaskBlend = R_AAA() && (weatherType == WEATHER_RAIN || weatherType == WEATHER_SNOW);
+#endif /* REND2_RENDMD */
 		item.renderState.cullType = CT_TWO_SIDED;
 		item.renderState.depthRange = { 0.0f, 1.0f };
 		item.program = &tr.weatherShader;

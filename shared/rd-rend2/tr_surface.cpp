@@ -741,6 +741,43 @@ static void RB_SurfaceSaberGlow()
 
 	e = &backEnd.currentEntity->e;
 
+#ifdef REND2_RENDMD
+	if (R_AAA_FlatSabers() && !R_AAA_BladeLayer())
+	{	// in linear light the row of round pictures below shows as a string of beads: here it is one strip with round ends
+		vec3_t along, side, tip, back;
+		const float* fwd = backEnd.viewParms.ori.axis[0];
+		VectorMA(e->axis[0], -DotProduct(e->axis[0], fwd), fwd, along);
+		if (VectorNormalize(along) < 0.001f)
+			VectorCopy(backEnd.viewParms.ori.axis[2], along);
+		CrossProduct(fwd, along, side);
+		const float radius = e->radius + 0.0085f * e->saberLength / Q_max(0.1f, e->radius * 0.65f);
+		VectorMA(e->origin, e->saberLength, e->axis[0], tip);
+		VectorCopy(e->origin, back);
+		vec3_t row[4]; const float t[4] = { 0.0f, 0.5f, 0.5f, 1.0f };
+		VectorMA(back, -radius, along, row[0]); VectorCopy(back, row[1]);
+		VectorCopy(tip, row[2]); VectorMA(tip, radius, along, row[3]);
+		RB_CHECKOVERFLOW(8, 18);
+		const int first = tess.numVertexes;
+		for (int i = 0; i < 4; i++)
+			for (int s = 0; s < 2; s++)
+			{
+				const int v = tess.numVertexes++;
+				VectorMA(row[i], s ? radius : -radius, side, tess.xyz[v]);
+				tess.texCoords[v][0][0] = static_cast<float>(s);
+				tess.texCoords[v][0][1] = t[i];
+				// the pictures of the row lay on top of each other
+				VectorScale4(e->shaderRGBA, 1.35f / 255.0f, tess.vertexColors[v]);
+			}
+		for (int i = 0; i < 3; i++)
+		{
+			const int v = first + i * 2;
+			const int q[6] = { v, v + 1, v + 2, v + 2, v + 1, v + 3 };
+			for (const int k : q) tess.indexes[tess.numIndexes++] = k;
+		}
+		DoSprite(e->origin, 5.5f + Q_flrand(0.0f, 1.0f) * 0.25f, 0.0f);
+		return;
+	}
+#endif /* REND2_RENDMD */
 	// Render the glow part of the blade
 	for (float i = e->saberLength; i > 0; i -= e->radius * 0.65f)
 	{

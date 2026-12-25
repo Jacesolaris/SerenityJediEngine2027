@@ -2253,6 +2253,7 @@ void RE_HunkClearCrap(void);
 extern	const int	lightmapsNone[MAXLIGHTMAPS];
 extern	const int	lightmaps2d[MAXLIGHTMAPS];
 extern	const int	lightmapsVertex[MAXLIGHTMAPS];
+const int* R_ModelLightmaps(const char* model); // (the light of the shaders of a model file: tr_shader.cpp)
 extern	const int	lightmapsFullBright[MAXLIGHTMAPS];
 extern	const byte	stylesDefault[MAXLIGHTMAPS];
 

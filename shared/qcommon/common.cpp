@@ -2287,7 +2287,13 @@ static int Com_ModifyMsec(int msec)
 		// we're skipping ahead so let it go a bit faster
 		clampTime = 500;
 #else
-		msec *= com_timescale->value;
+		// what is left of a millisecond counts for the next frame (SP: realtimeFraction). Without that a quarter of the time
+		// was a fifth at 200 frames a second
+		static float rest = 0.0f;
+		const float scaled = msec * com_timescale->value + rest;
+
+		msec = static_cast<int>(scaled);
+		rest = com_timescale->value < 1.0f && msec > 0 ? scaled - msec : 0.0f;
 	}
 	else if (com_cameraMode->integer)
 	{

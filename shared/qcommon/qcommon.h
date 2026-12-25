@@ -727,6 +727,12 @@ int Cvar_VariableIntegerValue(const char* var_name);
 
 char* Cvar_VariableString(const char* var_name);
 void Cvar_VariableStringBuffer(const char* var_name, char* buffer, int bufsize);
+
+// what the menus use: a renderer option with CVAR_LATCH waits for the renderer's next start, and they read what waits
+void Cvar_UI_Set(const char* var_name, const char* value);
+void Cvar_UI_SetValue(const char* var_name, float value);
+float Cvar_UI_VariableValue(const char* var_name);
+void Cvar_UI_VariableStringBuffer(const char* var_name, char* buffer, int bufsize);
 // returns an empty string if not defined
 
 #ifdef SP_GAME
@@ -742,7 +748,11 @@ void Cvar_CommandCompletion(callbackFunc_t callback);
 void Cvar_Reset(const char* var_name);
 void Cvar_ForceReset(const char* var_name);
 
+#ifdef SP_GAME
 void Cvar_SetCheatState();
+#else
+void Cvar_SetCheatState(const cvar_t* keep = nullptr); // keep: this one is left as it is
+#endif
 // reset all testing vars to a safe value
 
 qboolean Cvar_Command();
@@ -999,6 +1009,7 @@ const char* FS_LoadedPakPureChecksums();
 // Servers with sv_pure set will get this string and pass it to clients.
 
 const char* FS_ReferencedPakNames();
+const char* FS_NextPakName(const char* list, char* name, int size);
 const char* FS_ReferencedPakChecksums();
 const char* FS_ReferencedPakPureChecksums();
 // Returns a space separated string containing the checksums of all loaded
@@ -1455,6 +1466,7 @@ void SV_Frame(int msec, float fractionMsec);
 void SV_Init(void);
 void SV_Shutdown(char* finalmsg);
 void SV_Frame(int msec);
+bool SV_SoloMission(); // sv_main.cpp
 #endif
 void SV_PacketEvent(netadr_t from, msg_t* msg);
 #ifdef SP_GAME

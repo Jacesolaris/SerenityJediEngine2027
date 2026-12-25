@@ -1274,6 +1274,7 @@ void SV_Init(void)
 		"Determines which policy of enforcement is used for client's \"snaps\" cvar");
 	Cvar_CheckRange(sv_snapsPolicy, 0, 2, qtrue);
 	sv_fps = Cvar_Get("sv_fps", "50", CVAR_SERVERINFO, "Server frames per second");
+	sv_sceneSkip = Cvar_Get("sv_sceneSkip", "0", CVAR_ROM, "Set by the game while a mission's scene is skipped");
 	sv_timeout = Cvar_Get("sv_timeout", "200", CVAR_TEMP);
 #endif
 	sv_zombietime = Cvar_Get("sv_zombietime", "2", CVAR_TEMP);

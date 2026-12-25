@@ -53,6 +53,16 @@ void CG_DrawCombatPoint(vec3_t origin, int type);
 
 #define	WAYPOINT_NONE	-1
 
+// Missions: a jump link of the map ("targetJump", g_nav.c), a way both ways for those who can jump
+#define MAX_NAV_JUMP_LINKS	128	// (kor2 has the most: 62)
+typedef struct navJumpLink_s
+{
+	int node[2]; // a node of the net, or -2 - n = navgoal n, which the net does not have
+	vec3_t pos[2];
+} navJumpLink_t;
+
+int NAV_GetJumpLinks(const navJumpLink_t** links);
+
 #define MAX_STORED_WAYPOINTS	1024 // (512 left out the waypoints past it: md_twj_jedi has 522, with its linked navgoals 539)
 #define MAX_WAYPOINT_REACHED_DIST_SQUARED	1024	//32 squared
 #define	MAX_COLL_AVOID_DIST					128

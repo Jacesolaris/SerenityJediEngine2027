@@ -404,6 +404,7 @@ extern qboolean G_MissionAutoSkip(void);
 extern qboolean G_MissionFastSkip(void);
 extern void G_MissionCutsceneSkip(void);
 extern qboolean G_IsMission(void);
+extern qboolean G_MissionSolo(void); // g_ICARUScb.c
 extern qboolean G_MissionInCutscene(void);
 extern void G_MissionGatherThink(void);
 extern qboolean IsSurrendering(const gentity_t* self);
@@ -1349,7 +1350,7 @@ static void P_WorldEffects(gentity_t* ent)
 		}
 	}
 
-	// Acid rain / lava weather damage is handled in G_RunFrame for NPCs; poison, stun, bleeding and space apply to them
+	// Acid rain damage is handled in G_RunFrame for NPCs; poison, stun, bleeding and space apply to them
 	// here as well, matching SP's NPC world effects.
 	if (ent->s.eType != ET_NPC)
 	{
@@ -3607,7 +3608,7 @@ Returns qfalse if the client is dropped
 */
 static qboolean ClientInactivityTimer(gclient_t* client)
 {
-	if (!g_inactivity.integer)
+	if (!g_inactivity.integer || G_MissionFastSkip()) // (Missions: he can't move while a scene is skipped)
 	{
 		// give everyone some time, so if the operator sets g_inactivity during
 		// gameplay, everyone isn't kicked
@@ -3753,10 +3754,10 @@ static void ClientTimerActions(gentity_t* ent, const int msec)
 			}
 		}
 		/* ---------------------------------------------------------
-		   SABER FATIGUE REGEN (bots)
+		   SABER FATIGUE REGEN (bots, and NPCs as SP: they never recovered and staggered at every parry, 2026-12-23)
 		--------------------------------------------------------- */
 		else if (ent->client->ps.saberFatigueChainCount > MISHAPLEVEL_NONE &&
-			(ent->r.svFlags & SVF_BOT) &&
+			((ent->r.svFlags & SVF_BOT) || ent->NPC) &&
 			!BG_InSlowBounce(&ent->client->ps) &&
 			!PM_SaberInBrokenParry(ent->client->ps.saberMove) &&
 			!PM_SaberInAttackPure(ent->client->ps.saberMove) &&
@@ -4944,6 +4945,12 @@ static gentity_t* G_KickTrace(gentity_t* ent, vec3_t kick_dir, const float kick_
 		//this makes the trace flat
 		VectorSet(trace_org, ent->currentOrigin[0], ent->currentOrigin[1], kick_end[2]);
 		VectorCopy(kick_end, trace_end);
+		// (2026-12-23) a sweep goes along the floor: its box began in the floor and hit nothing else (MP too)
+		const float lowest = ent->currentOrigin[2] + ent->mins[2] - kick_mins[2] + 1.0f;
+		if (trace_end[2] < lowest)
+		{
+			trace_org[2] = trace_end[2] = lowest;
+		}
 	}
 	else
 	{
@@ -14410,12 +14417,14 @@ static void ClientThink_real(gentity_t* ent)
 			G_MissionCutsceneSkip();
 		}
 		// a cutscene is skipped by any newly pressed key (BUTTON_ANY: every key, also the weapon / force keys and
-		// the mouse buttons), not only use; not in its first half second (2026-11-16, DH)
+		// the mouse buttons), not only use; not in its first half second (2026-11-16, DH). In a SOLO mission only by a new
+		// press of use, as in SP (ClientCinematicThink; dennis 2026-12-24)
 		qboolean cine_pressed = qfalse;
 		{
 			static int cine_prev_buttons[MAX_CLIENTS];
 			const int now = ucmd->buttons & ~BUTTON_TALK;
-			cine_pressed = now & ~cine_prev_buttons[client->ps.clientNum] && level.time - g_cameraStartTime >= 500
+			const int skip_buttons = G_MissionSolo() ? BUTTON_USE : ~0;
+			cine_pressed = now & ~cine_prev_buttons[client->ps.clientNum] & skip_buttons && level.time - g_cameraStartTime >= 500
 				? qtrue : qfalse;
 			cine_prev_buttons[client->ps.clientNum] = now;
 		}
@@ -14826,6 +14835,16 @@ static void ClientThink_real(gentity_t* ent)
 		G_ScriptVaderBreath(ent, qtrue);
 	}
 
+	// (2026-12-23) an NPC that is frozen or dead thinks with an empty command. Its time, 0, was always behind his own
+	// clock, so he was given 100 ms for every 50 that passed. His clock then stayed ahead of every later command too: once
+	// a script had frozen him he walked, struck and fell twice as fast from then on. Now an empty command gets the time
+	// the others have (NPC_Think), and a clock that is ahead is set back, as in SP. Vehicles go by their rider's clock.
+	const qboolean npc_own_clock = ent->s.eType == ET_NPC && client->NPC_class != CLASS_VEHICLE ? qtrue : qfalse;
+	if (npc_own_clock && !ucmd->serverTime)
+	{
+		ucmd->serverTime = level.time - 50;
+	}
+
 	// sanity check the command time to prevent speedup cheating
 	if (ucmd->serverTime > level.time + 200)
 	{
@@ -14838,7 +14857,14 @@ static void ClientThink_real(gentity_t* ent)
 
 	if (controlled_by_player && ucmd->serverTime - client->ps.commandTime < 1)
 	{
-		ucmd->serverTime = client->ps.commandTime + 100;
+		if (npc_own_clock)
+		{
+			client->ps.commandTime = ucmd->serverTime - 1;
+		}
+		else
+		{
+			ucmd->serverTime = client->ps.commandTime + 100;
+		}
 	}
 
 	msec = ucmd->serverTime - client->ps.commandTime;
@@ -15222,7 +15248,10 @@ static void ClientThink_real(gentity_t* ent)
 
 					client->ps.speed = ent->NPC->currentSpeed;
 
-					if (1)
+					// (2026-12-23) not a cutscene's actor who goes straight to his mark (NPC_SceneStraightWay): SP has this rule
+					// only for an NPC in a vehicle. He stood till he had turned to within 45 degrees, and walked slower after
+					if (!(level.gametype == GT_SINGLE_PLAYER && ent->NPC->behaviorState == BS_CINEMATIC
+						&& !VectorCompare(client->ps.moveDir, vec3_origin)))
 					{
 						//Slow down on turns - don't orbit!!!
 						float turndelta = 0;
@@ -18644,7 +18673,8 @@ Checks whether a client has exceded any timeouts and act accordingly
 void G_CheckClientTimeouts(gentity_t* ent)
 {
 	// Only timeout supported right now is the timeout to spectator mode
-	if (!g_timeouttospec.integer)
+	if (!g_timeouttospec.integer
+		|| G_MissionFastSkip()) // (Missions: the game's clock runs on fast in a skipped scene, his moves come as always)
 	{
 		return;
 	}

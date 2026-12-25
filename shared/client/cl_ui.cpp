@@ -316,10 +316,10 @@ void CL_InitUI()
 	uii.Printf = Com_Printf;
 	uii.Error = Com_Error;
 
-	uii.Cvar_Set = Cvar_Set;
-	uii.Cvar_VariableValue = Cvar_VariableValue;
-	uii.Cvar_VariableStringBuffer = Cvar_VariableStringBuffer;
-	uii.Cvar_SetValue = Cvar_SetValue;
+	uii.Cvar_Set = Cvar_UI_Set;
+	uii.Cvar_VariableValue = Cvar_UI_VariableValue;
+	uii.Cvar_VariableStringBuffer = Cvar_UI_VariableStringBuffer;
+	uii.Cvar_SetValue = Cvar_UI_SetValue;
 	uii.Cvar_Reset = Cvar_Reset;
 	uii.Cvar_Create = UI_Cvar_Create;
 	uii.Cvar_InfoStringBuffer = Cvar_InfoStringBuffer;
@@ -526,11 +526,11 @@ intptr_t CL_UISystemCalls(const intptr_t* args)
 		return 0;
 
 	case UI_CVAR_SET:
-		Cvar_Set(static_cast<const char*>(VMA(1)), static_cast<const char*>(VMA(2)));
+		Cvar_UI_Set(static_cast<const char*>(VMA(1)), static_cast<const char*>(VMA(2)));
 		return 0;
 
 	case UI_CVAR_SETVALUE:
-		Cvar_SetValue(static_cast<const char*>(VMA(1)), VMF(2));
+		Cvar_UI_SetValue(static_cast<const char*>(VMA(1)), VMF(2));
 		return 0;
 
 	case UI_CVAR_UPDATE:
@@ -552,7 +552,7 @@ intptr_t CL_UISystemCalls(const intptr_t* args)
 		return 0;
 
 	case UI_CVAR_VARIABLEVALUE:
-		return FloatAsInt(Cvar_VariableValue(static_cast<const char*>(VMA(1))));
+		return FloatAsInt(Cvar_UI_VariableValue(static_cast<const char*>(VMA(1))));
 
 	case UI_FS_GETFILELIST:
 		return FS_GetFileList(static_cast<const char*>(VMA(1)), static_cast<const char*>(VMA(2)),
@@ -575,7 +575,7 @@ intptr_t CL_UISystemCalls(const intptr_t* args)
 		return 0;
 
 	case UI_CVAR_VARIABLESTRINGBUFFER:
-		Cvar_VariableStringBuffer(static_cast<const char*>(VMA(1)), static_cast<char*>(VMA(2)), args[3]);
+		Cvar_UI_VariableStringBuffer(static_cast<const char*>(VMA(1)), static_cast<char*>(VMA(2)), args[3]);
 		return 0;
 
 	case UI_R_MODELBOUNDS:

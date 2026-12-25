@@ -4093,6 +4093,21 @@ static qboolean Script_Defer(itemDef_t* item, char** args)
 	if (DC->deferScript(args))
 	{
 		// Need the item the script was being run on
+		// Esc and the accept key run their script on an item that is gone when the key press is over: keep a copy of that one,
+		// or "rundeferred" (Discard in the video settings warning) reads freed stack memory and crashes
+		static itemDef_t deferredItem;
+		const menuDef_t* parent = item->parent;
+		int i = 0;
+
+		while (parent && i < parent->itemCount && parent->items[i] != item)
+		{
+			i++;
+		}
+		if (parent && i == parent->itemCount)
+		{
+			deferredItem = *item;
+			item = &deferredItem;
+		}
 		ui_deferredScriptItem = item;
 
 		// Save the rest of the script
@@ -11094,6 +11109,19 @@ static void Item_Model_Paint(itemDef_t* item)
 
 	// a moves datapad anim is playing
 #ifdef UI_BUILD
+#ifndef SP_GAME
+	// the timer belongs to the moves page: when that page is left before the move ends, another page's model must not use it
+	// (the saber page has no character to change: the game closed with "Could not find item (character)")
+	if (uiInfo.moveAnimTime)
+	{
+		const menuDef_t* parent = item->parent;
+
+		if (!parent || !parent->window.name || Q_stricmp(parent->window.name, "rulesMenu_moves") && Q_stricmp(parent->window.name, "datapadMovesMenu"))
+		{
+			uiInfo.moveAnimTime = 0;
+		}
+	}
+#endif
 	if (uiInfo.moveAnimTime && uiInfo.moveAnimTime < uiInfo.uiDC.realTime)
 	{
 		if (modelPtr)
@@ -12378,7 +12406,11 @@ static void Item_Paint(itemDef_t* item)
 
 	if (item->window.flags & WINDOW_MOUSEOVER)
 	{
-		if (item->descText && !Display_KeyBindPending())
+		// no help line from the page under an open question box: it would show at the edge of the box
+		const menuDef_t* const topMenu = Menu_GetFocused();
+		const qboolean underBox = topMenu && topMenu != (const menuDef_t*)item->parent && (topMenu->window.flags & WINDOW_POPUP) ? qtrue : qfalse;
+
+		if (item->descText && !underBox && !Display_KeyBindPending())
 		{
 #ifdef SP_GAME
 			// Make DOUBLY sure that this item should have desctext.
@@ -16565,6 +16597,9 @@ void Menu_HandleKey(menuDef_t* menu, int key, qboolean down)
 					Item_Action(item);
 #endif
 					item->cursorPos = 0;
+#ifndef SP_GAME
+					item->typeData.edit->paintOffset = 0; // from the start of the text again, with the cursor
+#endif
 					g_editingField = qtrue;
 					g_editItem = item;
 					//DC->setOverstrikeMode(qtrue);
@@ -16648,6 +16683,9 @@ void Menu_HandleKey(menuDef_t* menu, int key, qboolean down)
 			if (item->type == ITEM_TYPE_EDITFIELD || item->type == ITEM_TYPE_NUMERICFIELD)
 			{
 				item->cursorPos = 0;
+#ifndef SP_GAME
+				item->typeData.edit->paintOffset = 0; // from the start of the text again, with the cursor
+#endif
 				g_editingField = qtrue;
 				g_editItem = item;
 				//DC->setOverstrikeMode(qtrue);
@@ -18036,6 +18074,34 @@ static qboolean ItemParse_style(itemDef_t* item, const int tempStr)
 	return qtrue;
 }
 
+// which member of typeData an item of this type has (0: none)
+static int Item_TypeDataKind(const int type)
+{
+	switch (type)
+	{
+	case ITEM_TYPE_LISTBOX:
+		return 1;
+	case ITEM_TYPE_TEXT:
+	case ITEM_TYPE_EDITFIELD:
+	case ITEM_TYPE_NUMERICFIELD:
+	case ITEM_TYPE_YESNO:
+	case ITEM_TYPE_BIND:
+	case ITEM_TYPE_SLIDER:
+	case ITEM_TYPE_INTSLIDER:
+	case ITEM_TYPE_SLIDER_ROTATE:
+		return 2;
+	case ITEM_TYPE_MULTI:
+		return 3;
+	case ITEM_TYPE_MODEL:
+	case ITEM_TYPE_MODEL_ITEM:
+		return 4;
+	case ITEM_TYPE_TEXTSCROLL:
+		return 5;
+	default:
+		return 0;
+	}
+}
+
 /*
 ===============
 ItemParse_type
@@ -18044,9 +18110,18 @@ ItemParse_type
 */
 static qboolean ItemParse_type(itemDef_t* item, const int handle)
 {
+	const int before = item->type;
+
 	if (!PC_Int_Parse(handle, &item->type))
 	{
 		return qfalse;
+	}
+	// (2026-12-23) "font" or "cvar" above "type" had made the few bytes of a text already, and a list box kept them: its
+	// doubleClick lay in the item after it. A double click on the colours, heads, torsos or legs of the JKA character
+	// menu ran a colour as a script (crash).
+	if (item->typeData.data != NULL && Item_TypeDataKind(item->type) != Item_TypeDataKind(before))
+	{
+		item->typeData.data = NULL;
 	}
 	Item_ValidateTypeData(item);
 	return qtrue;

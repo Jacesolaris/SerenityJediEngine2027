@@ -833,6 +833,10 @@ public:
 	char dismemberProbArms; // probability of the arms being dismembered (located in NPC.cfg, 0 = never, 100 = always)
 	char dismemberProbHands; // probability of the hands being dismembered (located in NPC.cfg, 0 = never, 100 = always)
 	char dismemberProbWaist; // probability of the waist being dismembered (located in NPC.cfg, 0 = never, 100 = always)
+	// (2026-12-23) a mission NPC that is down (g_combat.cpp G_NPCDownSave), for the saved game only: the seconds he has left
+	// (0: he is up) and how often he was revived. These two bytes were padding there: saves made before load as they did
+	char downSeconds;
+	char downRevives;
 
 	int standheight;
 	int crouchheight;
@@ -1011,7 +1015,8 @@ public:
 		saved_game.write<int8_t>(dismemberProbArms);
 		saved_game.write<int8_t>(dismemberProbHands);
 		saved_game.write<int8_t>(dismemberProbWaist);
-		saved_game.skip(2);
+		saved_game.write<int8_t>(downSeconds);
+		saved_game.write<int8_t>(downRevives);
 		saved_game.write<int32_t>(standheight);
 		saved_game.write<int32_t>(crouchheight);
 		saved_game.write<int32_t>(poisonDamage);
@@ -1128,7 +1133,8 @@ public:
 		saved_game.read<int8_t>(dismemberProbArms);
 		saved_game.read<int8_t>(dismemberProbHands);
 		saved_game.read<int8_t>(dismemberProbWaist);
-		saved_game.skip(2);
+		saved_game.read<int8_t>(downSeconds);
+		saved_game.read<int8_t>(downRevives);
 		saved_game.read<int32_t>(standheight);
 		saved_game.read<int32_t>(crouchheight);
 		saved_game.read<int32_t>(poisonDamage);

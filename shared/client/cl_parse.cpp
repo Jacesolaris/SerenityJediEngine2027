@@ -723,7 +723,9 @@ static void CL_ParseGamestate(msg_t* msg)
 
 	if (cl_connectedToCheatServer == 0)
 	{
-		Cvar_SetCheatState();
+		// (2026-12-24, dennis) slow motion runs in a SOLO mission, as in SP, and in no other game. The timescale is system info
+		// in MP, so without cheats this reset would end it at once. A map load still resets it (cl_cgame.cpp).
+		Cvar_SetCheatState(cls.state == CA_ACTIVE && SV_SoloMission() ? com_timescale : nullptr);
 	}
 
 	// ----------------------------------------------------------------------

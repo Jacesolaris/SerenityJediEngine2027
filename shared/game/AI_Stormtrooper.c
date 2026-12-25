@@ -3984,6 +3984,16 @@ FIXME: work in pairs?
 
 -------------------------
 */
+// (2026-12-23) Does this enemy hold a lit saber? MP's server never sets blade[].length, only the client does, for the
+// drawing: a trooper never kept away from a lit saber, as SP's do.
+static qboolean ST_SaberLit(const gentity_t* enemy)
+{
+	playerState_t* ps = &enemy->client->ps;
+
+	return ps->weapon == WP_SABER && SHR_SaberActive(ps)
+		&& !(ps->saberInFlight && !ps->saberEntityNum) ? qtrue : qfalse; // (knocked out of his hand)
+}
+
 
 static void ST_Commander(void)
 {
@@ -4365,7 +4375,7 @@ static void ST_Commander(void)
 								if (DistanceSquared(group->enemy->SHR_currentOrigin, NPCS.NPC->SHR_currentOrigin) < 65536.0f)
 								{
 #else
-							if (group->enemy->client->saber[0].blade[0].length > 0.0f)
+							if (ST_SaberLit(group->enemy))
 							{
 								if (DistanceSquared(group->enemy->r.currentOrigin, NPCS.NPC->r.currentOrigin) < 65536.0f)
 								{
@@ -4788,8 +4798,8 @@ static void ST_Commander(void)
 				group->enemy->client->ps.SaberLength() > 0.0f)
 			{
 #else
-			if (group->enemy->client->ps.weapon == WP_SABER &&
-				group->enemy->client->saber[0].blade[0].length > 0.0f)
+			if (group->enemy->client->ps.weapon == WP_SABER
+				&& ST_SaberLit(group->enemy)) // (MP never sets blade[].length)
 			{
 #endif
 				cp_flags |= CP_AVOID_ENEMY;
@@ -6723,7 +6733,7 @@ void NPC_BSST_Attack(void)
 				if (TIMER_Done(NPCS.NPC, "attackDelay"))
 				{
 					//animate me
-					const int swing_anim = Q_irand(BOTH_A7_KICK_F, BOTH_A7_KICK_F2);
+					const int swing_anim = Q_irand(0, 1) ? BOTH_A7_KICK_F : BOTH_A7_KICK_F2;
 #ifdef SP_GAME
 					SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/weapons/melee/kick2.mp3"));
 #else
@@ -6759,7 +6769,7 @@ void NPC_BSST_Attack(void)
 				if (TIMER_Done(NPCS.NPC, "attackDelay"))
 				{
 					//animate me
-					const int swing_anim = Q_irand(BOTH_A7_KICK_B2, BOTH_A7_KICK_B);
+					const int swing_anim = Q_irand(0, 1) ? BOTH_A7_KICK_B2 : BOTH_A7_KICK_B;
 #ifdef SP_GAME
 					SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/weapons/melee/kick1.mp3"));
 #else
@@ -6880,7 +6890,7 @@ void NPC_BSST_Attack(void)
 					int swing_anim = 0;
 					if (NPCS.NPC->health > 50)
 					{
-						swing_anim = Q_irand(BOTH_MELEEUP, BOTH_MELEE3); //kick
+						swing_anim = Q_irand(0, 1) ? BOTH_MELEEUP : BOTH_MELEE3; //kick
 					}
 					else
 					{
@@ -7007,7 +7017,7 @@ void NPC_BSST_Attack(void)
 				if (TIMER_Done(NPCS.NPC, "attackDelay"))
 				{
 					//animate me
-					const int swing_anim = Q_irand(BOTH_A7_KICK_F, BOTH_A7_KICK_F2);
+					const int swing_anim = Q_irand(0, 1) ? BOTH_A7_KICK_F : BOTH_A7_KICK_F2;
 #ifdef SP_GAME
 					SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/weapons/melee/kick3.mp3"));
 #else
@@ -7043,7 +7053,7 @@ void NPC_BSST_Attack(void)
 				if (TIMER_Done(NPCS.NPC, "attackDelay"))
 				{
 					//animate me
-					const int swing_anim = Q_irand(BOTH_A7_KICK_B2, BOTH_A7_KICK_B);
+					const int swing_anim = Q_irand(0, 1) ? BOTH_A7_KICK_B2 : BOTH_A7_KICK_B;
 #ifdef SP_GAME
 					SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/weapons/melee/kick1.mp3"));
 #else
@@ -7144,7 +7154,7 @@ void NPC_BSST_Attack(void)
 				if (TIMER_Done(NPCS.NPC, "attackDelay"))
 				{
 					//animate me
-					const int swing_anim = Q_irand(BOTH_A7_KICK_F, BOTH_A7_KICK_F2);
+					const int swing_anim = Q_irand(0, 1) ? BOTH_A7_KICK_F : BOTH_A7_KICK_F2;
 #ifdef SP_GAME
 					SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/weapons/melee/kick3.mp3"));
 #else
@@ -7180,7 +7190,7 @@ void NPC_BSST_Attack(void)
 				if (TIMER_Done(NPCS.NPC, "attackDelay"))
 				{
 					//animate me
-					const int swing_anim = Q_irand(BOTH_A7_KICK_B2, BOTH_A7_KICK_B);
+					const int swing_anim = Q_irand(0, 1) ? BOTH_A7_KICK_B2 : BOTH_A7_KICK_B;
 #ifdef SP_GAME
 					SHR_Sound(NPCS.NPC->enemy, G_SoundIndex("sound/weapons/melee/kick1.mp3"));
 #else

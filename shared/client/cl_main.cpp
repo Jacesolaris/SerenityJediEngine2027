@@ -2045,7 +2045,7 @@ static void CL_BeginDownload(const char* localName, const char* remoteName)
 	clc.downloadBlock = 0; // Starting new file
 	clc.downloadCount = 0;
 
-	CL_AddReliableCommand(va("download %s", remoteName), qfalse);
+	CL_AddReliableCommand(va("download \"%s\"", remoteName), qfalse); // (in quotes: the name may have spaces)
 }
 
 /*
@@ -3301,6 +3301,9 @@ CL_InitRenderer
 static void CL_InitRenderer(void)
 {
 	PROFILE_ZONE("Load: renderer init");
+	// a client of another server has no "mapname": the RendSJE renderer reads the map from here (R_AAA_Register)
+	Cvar_Get("cl_levelMap", "", CVAR_ROM, "Map the client is loading or playing");
+	Cvar_Set("cl_levelMap", cls.state > CA_CONNECTED && cls.state != CA_CINEMATIC ? Info_ValueForKey(cl.gameState.stringData + cl.gameState.stringOffsets[CS_SERVERINFO], "mapname") : "");
 	// this sets up the renderer and calls R_Init
 	re->BeginRegistration(&cls.glconfig);
 

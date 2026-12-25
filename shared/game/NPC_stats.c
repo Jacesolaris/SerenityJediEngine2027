@@ -2630,6 +2630,8 @@ extern void G_InitPlayerFromCvars(gentity_t* ent);
 extern qboolean G_InitPlayerLookFromPlayer(gentity_t* ent);
 extern qboolean G_IsForceProjection(const gentity_t* ent);
 extern void g_set_g2_player_model(gentity_t* ent, const char* modelName, const char* customSkin, const char* surf_off, const char* surf_on);
+extern qboolean G_IsPlayerStandIn(const gentity_t* ent, const char* type);
+extern qboolean G_PlayerHasOwnCharacter();
 #else
 }
 
@@ -6417,9 +6419,10 @@ qboolean NPC_ParseParms(const char* npc_name, gentity_t* npc)
 		npc->weaponModel[0] = -1;
 		if (Q_stricmp("player", player_model) == 0)
 		{
-			// a Force Projection copy is the player exactly as he looks now (he may have changed character in
-			// game); otherwise set the model from the console cvars
-			if (!G_IsForceProjection(npc) || !G_InitPlayerLookFromPlayer(npc))
+			// a Force Projection copy and a scene's figure for the player are the player exactly as he looks now (he
+			// may have changed character in game); otherwise set the model from the console cvars
+			if (!G_IsForceProjection(npc) && !(G_IsPlayerStandIn(npc, npc_name) && G_PlayerHasOwnCharacter())
+				|| !G_InitPlayerLookFromPlayer(npc))
 			{
 				G_InitPlayerFromCvars(npc);
 			}
@@ -6479,6 +6482,11 @@ qboolean NPC_ParseParms(const char* npc_name, gentity_t* npc)
 			}
 
 			g_set_g2_player_model(npc, player_model, customSkin, surf_off, surf_on);
+			if (G_IsPlayerStandIn(npc, npc_name) && G_PlayerHasOwnCharacter())
+			{
+				// (Jedi Outcast's scenes: "kyle" / "kylejk2" is the player there, g_client.cpp)
+				G_InitPlayerLookFromPlayer(npc);
+			}
 		}
 	}
 	if (NPCsPrecached)

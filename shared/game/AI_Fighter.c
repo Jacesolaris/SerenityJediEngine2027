@@ -2160,9 +2160,9 @@ qboolean G_FighterRoute_ClientCommand(gentity_t* ent, const char* cmd)
 #ifndef SP_GAME
 	const int client_num = ent - g_entities;
 	trap->Cvar_Update(&bot_wp_edit);
-	if (!bot_wp_edit.integer && !trap->Cvar_VariableIntegerValue("sv_cheats"))
+	if (!bot_wp_edit.integer && !(ent->r.svFlags & SVF_ADMIN)) // cheats: admins only (2026-12-24)
 	{
-		Route_Print(client_num, "Ship routes are edited with bot_wp_edit 1 (or cheats on)\n");
+		Route_Print(client_num, "Ship routes are edited with bot_wp_edit 1 (or by an admin)\n");
 		return qtrue;
 	}
 #endif

@@ -1651,6 +1651,13 @@ static void CL_KeyDownEvent(int key, const unsigned time)
 		SCR_StopCinematic(qtrue);
 		return;
 #else
+	// a video in the game ends on any key, as in SP, and the key does nothing else. The cgame plays the video: it sets
+	// cl_gameVideo to 1 while one is up and ends it on 2 (cg_view.c CG_DrawActiveFrame; dennis 2026-12-24)
+	if (cls.state == CA_ACTIVE && !Key_GetCatcher() && Cvar_VariableIntegerValue("cl_gameVideo"))
+	{
+		Cvar_Set("cl_gameVideo", "2");
+		return;
+	}
 	if (cls.state == CA_CINEMATIC && !Key_GetCatcher())
 	{
 		if (!com_cameraMode->integer)

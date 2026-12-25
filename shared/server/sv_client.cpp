@@ -1059,15 +1059,13 @@ void SV_WriteDownloadToClient(client_t* cl, msg_t* msg)
 			if (!Q_stricmp(pakptr + 1, "pk3"))
 			{
 				const char* referencedPaks = FS_ReferencedPakNames();
+				char pakname[MAX_OSPATH];
 
 				// Check whether the file appears in the list of referenced
 				// paks to prevent downloading of arbitrary files.
-				Cmd_TokenizeStringIgnoreQuotes(referencedPaks);
-				const int numRefPaks = Cmd_Argc();
-
-				for (curindex = 0; curindex < numRefPaks; curindex++)
+				while ((referencedPaks = FS_NextPakName(referencedPaks, pakname, sizeof pakname)) != nullptr)
 				{
-					if (!FS_FilenameCompare(Cmd_Argv(curindex), pakbuf))
+					if (!FS_FilenameCompare(pakname, pakbuf))
 					{
 						unreferenced = 0;
 
@@ -1088,7 +1086,8 @@ void SV_WriteDownloadToClient(client_t* cl, msg_t* msg)
 		// We open the file here
 		if (!sv_allowDownload->integer ||
 			idPack || unreferenced ||
-			(cl->downloadSize = FS_SV_FOpenFileRead(cl->downloadName, &cl->download)) < 0)
+			(cl->downloadSize = FS_SV_FOpenFileRead(cl->downloadName, &cl->download)) < 0 ||
+			!cl->download) // (2026-12-23: it returns 0, not -1, for a file that is not there; the client got "0 of 0 bytes")
 		{
 			char errorMessage[1024];
 			// cannot auto-download file

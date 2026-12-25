@@ -49,10 +49,13 @@ NPC_Remote_Pain
 */
 void NPC_Remote_Pain(SHR_PAIN_PARAMS)
 {
-	SaveNPCGlobals();
-	SetNPCGlobals(self);
-	Remote_Strafe();
-	RestoreNPCGlobals();
+	if (!G_ForceCrushing(self)) // (2026-12-23) the Force holds it: it does not get out of the way
+	{
+		SaveNPCGlobals();
+		SetNPCGlobals(self);
+		Remote_Strafe();
+		RestoreNPCGlobals();
+	}
 
 	NPC_Pain(SHR_PAIN_PASS);
 }

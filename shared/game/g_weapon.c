@@ -76,6 +76,7 @@ extern qboolean PM_WalkingAnim(int anim);
 static vec3_t forward, vright, up;
 static vec3_t muzzle;
 static vec3_t muzzle2;
+static vec3_t forward2; // where the second pistol (the droideka's left arm) points: as the first, but for an NPC (2026-12-23)
 #endif
 extern qboolean PM_InKnockDown(const playerState_t* ps);
 #ifdef SP_GAME
@@ -493,7 +494,9 @@ SP's numbers are its code defaults (code/game/weapons.h, g_weaponLoad.cpp) with 
 #define SPW_DEMP2_ALT_DAMAGE		15		// the blast's damage to everyone it reaches, whatever the charge (wp_demp2.cpp)
 #define SPW_FLECHETTE_SHOTS			6
 #define SPW_FLECHETTE_DAMAGE		15
+#define SPW_FLECHETTE_NPC_CUT		0.75f	// an NPC's pellet: this much of it (wp_flechette.cpp)
 #define SPW_FLECHETTE_VEL			3500
+#define SPW_FLECHETTE_NPC_VEL		1750	// an NPC's (wp_flechette.cpp: half of it at any difficulty)
 #define SPW_FLECHETTE_SPREAD		3.0f
 #define SPW_FLECHETTE_ALT_DAMAGE	20		// and its splash; the radius is the same (128)
 #define SPW_ROCKET_DAMAGE			100
@@ -512,6 +515,9 @@ static qboolean WP_MissionPlayerShot(const gentity_t* ent)
 
 // MP's number, in a mission SP's for a player's shot
 #define WP_SPW(ent, mp, sp)	(WP_MissionPlayerShot(ent) ? (sp) : (mp))
+
+// the same for an NPC's shot too, where SP makes no difference between the two (2026-12-23)
+#define WP_SPA(ent, mp, sp)	(WP_MissionPlayerShot(ent) || WP_MissionNPCShot(ent) ? (sp) : (mp))
 
 // SP's blaster family (wp_blaster_rifle.cpp, wp_clone.cpp): an NPC nobody steers shoots the NPC damage of the
 // difficulty, a mandalorian (SP NPC_IsMando) or a steered one the weapon's own SP damage. Outside missions: as before.
@@ -540,6 +546,87 @@ static int WP_MissionBlasterDamage(const gentity_t* ent, const int damage, const
 		return spOwn;
 	default:
 		return WP_SPSkillDamage(easy, normal, hard);
+	}
+}
+
+// SP's blaster family again: the bolt of an NPC nobody steers flies slower than a player's, so there is a chance to evade
+// it (SP's *_NPC_VEL_CUT: 0.5 of it, on hard 0.7); a mandalorian's or a steered one's does not (2026-12-23)
+#define SPW_NPC_VEL_CUT				0.5f
+#define SPW_NPC_HARD_VEL_CUT		0.7f
+
+// SP NPC_IsMando (MP's class names)
+static qboolean WP_WristShooterIsMando(const gentity_t* ent)
+{
+	switch (ent->client->NPC_class)
+	{
+	case CLASS_ROCKETTROOPER:
+	case CLASS_BOBAFETT:
+	case CLASS_JANGO:
+	case CLASS_JANGODUAL:
+	case CLASS_MANDO:
+		return qtrue;
+	default:
+		return qfalse;
+	}
+}
+
+static int WP_MissionBoltSpeed(const gentity_t* ent, const int velocity, const int spOwn, const float cut, const float hardCut)
+{
+	if (WP_MissionPlayerShot(ent))
+	{
+		return spOwn;
+	}
+	if (!WP_MissionNPCShot(ent))
+	{
+		return velocity;
+	}
+	if (!ent->client || G_ControlledByPlayer(ent) || WP_WristShooterIsMando(ent))
+	{
+		return spOwn;
+	}
+	return (int)(spOwn * (g_npcspskill.integer < 2 ? cut : hardCut));
+}
+
+// SP's spread of an NPC's shot, in degrees to either side (code/game/weapons.h, 2026-12-23): MP's own numbers left most
+// of their bolts dead on, blasters 0.125, pistols none at all
+#define SPW_NPC_SPREAD				0.9f	// pistols, the blaster family, bowcaster (SP: half of BLASTER_NPC_SPREAD)
+#define SPW_NPC_ALT_SPREAD			1.0f	// BLASTER_ALT_SPREAD
+#define SPW_NPC_RAPID_SPREAD		1.2f	// repeater, Z6
+#define SPW_NPC_STICK_SPREAD		1.8f	// noghri stick, plus what his aim lacks
+#define SPW_NPC_CONC_SPREAD			1.0f	// concussion rifle, plus what his aim lacks
+
+extern qboolean NPC_IsNotHavingEnoughForceSight(const gentity_t* self);
+
+// Missions: puts SP's spread on the angles of an NPC's shot (none in a vehicle or with force sight 2 and up). qfalse: not
+// such a shot - a player, a bot, an NPC a player steers, another game type - and MP's own spread is due.
+static qboolean WP_MissionNPCSpread(const gentity_t* ent, vec3_t angs, const float spread)
+{
+	if (!WP_MissionNPCShot(ent) || !ent->client || !ent->NPC || G_ControlledByPlayer(ent))
+	{
+		return qfalse;
+	}
+	if (ent->client->NPC_class != CLASS_VEHICLE && NPC_IsNotHavingEnoughForceSight(ent))
+	{
+		angs[PITCH] += Q_flrand(-1.0f, 1.0f) * spread;
+		angs[YAW] += Q_flrand(-1.0f, 1.0f) * spread;
+	}
+	return qtrue;
+}
+
+// the way a pistol's bolt goes: straight ahead, but for the NPCs above. SP's jawa pistol (here the jawa's bryar) has none.
+static void WP_PistolDir(const gentity_t* ent, const qboolean alt_fire, const vec3_t ahead, vec3_t dir)
+{
+	vec3_t angs = { 0 };
+
+	vectoangles(ahead, angs);
+	if (ent->client && ent->client->NPC_class != CLASS_JAWA
+		&& WP_MissionNPCSpread(ent, angs, alt_fire ? SPW_NPC_ALT_SPREAD : SPW_NPC_SPREAD))
+	{
+		AngleVectors(angs, dir, NULL, NULL);
+	}
+	else
+	{
+		VectorCopy(ahead, dir);
 	}
 }
 
@@ -1398,14 +1485,18 @@ BRYAR PISTOL
 static void WP_FireBryarPistol(gentity_t* ent, const qboolean alt_fire)
 //---------------------------------------------------------
 {
-	int damage = WP_SPW(ent, BRYAR_PISTOL_DAMAGE, SPW_PISTOL_DAMAGE);
+	int damage = WP_SPA(ent, BRYAR_PISTOL_DAMAGE, SPW_PISTOL_DAMAGE);
 
-	const int velocity = WP_SPW(ent, BRYAR_PISTOL_VEL, SPW_PISTOL_VEL);
-	gentity_t* missile = CreateMissile(muzzle, forward, velocity, 10000, ent, alt_fire);
+	const int velocity = WP_SPA(ent, BRYAR_PISTOL_VEL, SPW_PISTOL_VEL);
+	vec3_t dir = { 0 };
+
+	WP_PistolDir(ent, alt_fire, forward, dir);
+	gentity_t* missile = CreateMissile(muzzle, dir, velocity, 10000, ent, alt_fire);
 	// the second pistol's bolt only with two pistols (2026-12-13, as Jango's: it was made with every shot - with one
 	// pistol an empty missile, no weapon, no clipmask, flew on unseen for 10 s and held an entity)
+	WP_PistolDir(ent, alt_fire, forward2, dir);
 	gentity_t* missile2 = ent->client->ps.eFlags & EF3_DUAL_WEAPONS
-		? CreateMissile(muzzle2, forward, velocity, 10000, ent, alt_fire) : NULL;
+		? CreateMissile(muzzle2, dir, velocity, 10000, ent, alt_fire) : NULL;
 
 	missile->classname = "bryar_proj";
 	missile->s.weapon = WP_BRYAR_PISTOL;
@@ -1510,9 +1601,12 @@ static void WP_FireBryarPistol(gentity_t* ent, const qboolean alt_fire)
 static void WP_FireBryarPistolold(gentity_t* ent, const qboolean alt_fire)
 //---------------------------------------------------------
 {
-	int damage = WP_SPW(ent, SBD_PISTOL_DAMAGE, SPW_PISTOL_DAMAGE);
+	int damage = WP_SPA(ent, SBD_PISTOL_DAMAGE, SPW_PISTOL_DAMAGE);
 
-	gentity_t* missile = CreateMissile(muzzle, forward, WP_SPW(ent, BRYAR_PISTOL_VEL, SPW_PISTOL_VEL), 10000, ent, alt_fire);
+	vec3_t dir = { 0 };
+
+	WP_PistolDir(ent, alt_fire, forward, dir);
+	gentity_t* missile = CreateMissile(muzzle, dir, WP_SPA(ent, BRYAR_PISTOL_VEL, SPW_PISTOL_VEL), 10000, ent, alt_fire);
 
 	missile->classname = "bryar_proj";
 	missile->s.weapon = WP_BRYAR_OLD;
@@ -1530,7 +1624,7 @@ static void WP_FireBryarPistolold(gentity_t* ent, const qboolean alt_fire)
 			count = 5;
 		}
 
-		if (WP_MissionPlayerShot(ent))
+		if (WP_MissionPlayerShot(ent) || WP_MissionNPCShot(ent))
 		{
 			damage *= count; // (SP: the damage times the charge)
 		}
@@ -1897,7 +1991,7 @@ BLASTER
 void WP_FireBlasterMissile(gentity_t* ent, vec3_t start, vec3_t dir, const qboolean alt_fire)
 //---------------------------------------------------------
 {
-	const int velocity = BLASTER_VELOCITY;
+	const int velocity = WP_MissionBoltSpeed(ent, BLASTER_VELOCITY, BLASTER_VELOCITY, SPW_NPC_VEL_CUT, SPW_NPC_HARD_VEL_CUT);
 	const int damage = BLASTER_DAMAGE;
 
 	gentity_t* missile = CreateMissile(start, dir, velocity, 10000, ent, alt_fire);
@@ -2099,7 +2193,11 @@ static void WP_FireBlaster(gentity_t* ent, const qboolean alt_fire)
 	float pitchSpread = 0.0f;
 	float yawSpread = 0.0f;
 
-	if (!(ent->client && ent->client->NPC_class == CLASS_VEHICLE)) // if not a vehicle, apply spread
+	if (WP_MissionNPCSpread(ent, angs, alt_fire ? SPW_NPC_ALT_SPREAD : SPW_NPC_SPREAD))
+	{
+		// Missions: SP's
+	}
+	else if (!(ent->client && ent->client->NPC_class == CLASS_VEHICLE)) // if not a vehicle, apply spread
 	{
 		if (NPC_IsNotHavingEnoughForceSight(ent)) // if the NPC is not having enough force sight, apply spread
 		{
@@ -2800,7 +2898,7 @@ static void WP_BowcasterAltFire(gentity_t* ent)
 		? WP_SPSkillDamage(BOWCASTER_NPC_DAMAGE_EASY, BOWCASTER_NPC_DAMAGE_NORMAL, BOWCASTER_NPC_DAMAGE_HARD)
 		: WP_SPW(ent, BOWCASTER_DAMAGE, SPW_BOWCASTER_DAMAGE);
 
-	gentity_t* missile = CreateMissile(muzzle, forward, WP_SPW(ent, BOWCASTER_VELOCITY, SPW_BOWCASTER_VEL), 10000, ent, qfalse);
+	gentity_t* missile = CreateMissile(muzzle, forward, WP_SPA(ent, BOWCASTER_VELOCITY, SPW_BOWCASTER_VEL), 10000, ent, qfalse);
 
 	missile->classname = "bowcaster_proj";
 	missile->s.weapon = WP_BOWCASTER;
@@ -2892,12 +2990,16 @@ static void WP_BowcasterMainFire(gentity_t* ent)
 		vec3_t dir = { 0 };
 
 		// create a range of different velocities
-		const float vel = WP_SPW(ent, BOWCASTER_VELOCITY, SPW_BOWCASTER_VEL) *
+		const float vel = WP_SPA(ent, BOWCASTER_VELOCITY, SPW_BOWCASTER_VEL) *
 			(Q_flrand(-1.0f, 1.0f) * BOWCASTER_VEL_RANGE + 1.0f);
 
 		vectoangles(forward, angs);
 
-		if (ent->client && ent->client->NPC_class == CLASS_VEHICLE)
+		if (WP_MissionNPCSpread(ent, angs, SPW_NPC_SPREAD))
+		{
+			// Missions: SP's
+		}
+		else if (ent->client && ent->client->NPC_class == CLASS_VEHICLE)
 		{
 			// no inherent aim screw up
 		}
@@ -2994,7 +3096,7 @@ static void WP_RepeaterMainFire(gentity_t* ent, vec3_t dir)
 		? WP_SPSkillDamage(REPEATER_NPC_DAMAGE_EASY, REPEATER_NPC_DAMAGE_NORMAL, REPEATER_NPC_DAMAGE_HARD)
 		: WP_SPW(ent, REPEATER_DAMAGE, SPW_REPEATER_DAMAGE);
 
-	gentity_t* missile = CreateMissile(muzzle, dir, WP_SPW(ent, REPEATER_VELOCITY, SPW_REPEATER_VEL), 10000, ent, qfalse);
+	gentity_t* missile = CreateMissile(muzzle, dir, WP_SPA(ent, REPEATER_VELOCITY, SPW_REPEATER_VEL), 10000, ent, qfalse);
 
 	missile->classname = "repeater_proj";
 	missile->s.weapon = WP_REPEATER;
@@ -3075,7 +3177,7 @@ static void WP_FireZ6RotaryCannon(gentity_t* ent, const qboolean alt_fire)
 	vec3_t dir = { 0 }, angs = { 0 };
 
 	vectoangles(forward, angs);
-	if (alt_fire)
+	if (!WP_MissionNPCSpread(ent, angs, alt_fire ? SPW_NPC_ALT_SPREAD : SPW_NPC_SPREAD) && alt_fire)
 	{
 		angs[PITCH] += Q_flrand(-1.0f, 1.0f) * Z6_ROTARY_CANNON_SPREAD;
 		angs[YAW] += Q_flrand(-1.0f, 1.0f) * Z6_ROTARY_CANNON_SPREAD;
@@ -3101,7 +3203,11 @@ static void WP_FireNoghriStick(gentity_t* ent)
 
 	vectoangles(forward, angs);
 
-	if (ent->s.eType == ET_NPC && ent->NPC && NPC_IsNotHavingEnoughForceSight(ent))
+	if (ent->NPC && WP_MissionNPCSpread(ent, angs, SPW_NPC_STICK_SPREAD + (6 - ent->NPC->currentAim) * 0.25f))
+	{
+		// Missions: SP's
+	}
+	else if (ent->s.eType == ET_NPC && ent->NPC && NPC_IsNotHavingEnoughForceSight(ent))
 	{
 		// as SP: add some slop to the NPCs' aim (force sight 2+ gives perfect aim)
 		angs[PITCH] += Q_flrand(-1.0f, 1.0f) * (BLASTER_NPC_SPREAD + (6 - ent->NPC->currentAim) * 0.25f);
@@ -3360,7 +3466,7 @@ static void WP_FireRepeater(gentity_t* ent, const qboolean alt_fire)
 
 	vectoangles(forward, angs);
 
-	if (alt_fire)
+	if (!WP_MissionNPCSpread(ent, angs, SPW_NPC_RAPID_SPREAD) && alt_fire)
 	{
 		WP_RepeaterAltFire(ent);
 	}
@@ -3368,7 +3474,11 @@ static void WP_FireRepeater(gentity_t* ent, const qboolean alt_fire)
 	{
 		vec3_t dir = { 0 };
 
-		if (ent->client && ent->client->NPC_class == CLASS_VEHICLE)
+		if (WP_MissionNPCSpread(ent, angs, SPW_NPC_RAPID_SPREAD))
+		{
+			// Missions: SP's
+		}
+		else if (ent->client && ent->client->NPC_class == CLASS_VEHICLE)
 		{
 			// no inherent aim screw up
 		}
@@ -3435,7 +3545,7 @@ static void WP_DEMP2_MainFire(gentity_t* ent)
 		? WP_SPSkillDamage(DEMP2_NPC_DAMAGE_EASY, DEMP2_NPC_DAMAGE_NORMAL, DEMP2_NPC_DAMAGE_HARD)
 		: WP_SPW(ent, DEMP2_DAMAGE, SPW_DEMP2_DAMAGE);
 
-	gentity_t* missile = CreateMissile(muzzle, forward, WP_SPW(ent, DEMP2_VELOCITY, SPW_DEMP2_VEL), 10000, ent, qfalse);
+	gentity_t* missile = CreateMissile(muzzle, forward, WP_SPA(ent, DEMP2_VELOCITY, SPW_DEMP2_VEL), 10000, ent, qfalse);
 
 	missile->classname = "demp2_proj";
 	missile->s.weapon = WP_DEMP2;
@@ -3742,15 +3852,25 @@ static void WP_FlechetteMainFire(gentity_t* ent)
 		return;
 	}
 
-	const int shots = WP_SPW(ent, FLECHETTE_SHOTS, SPW_FLECHETTE_SHOTS);
+	const qboolean npc_shot = WP_MissionNPCShot(ent);
+	const int shots = WP_SPA(ent, FLECHETTE_SHOTS, SPW_FLECHETTE_SHOTS);
 
 	for (int i = 0; i < shots; i++)
 	{
 		vec3_t fwd = { 0 };
 		vectoangles(forward, angs);
 
+		if (npc_shot)
+		{
+			// Missions, as SP: every pellet of an NPC scatters, the first one too (2026-12-23)
+			if (ent->client->NPC_class != CLASS_VEHICLE && NPC_IsNotHavingEnoughForceSight(ent))
+			{
+				angs[PITCH] += Q_flrand(-1.0f, 1.0f) * SPW_FLECHETTE_SPREAD;
+				angs[YAW] += Q_flrand(-1.0f, 1.0f) * SPW_FLECHETTE_SPREAD;
+			}
+		}
 		// add some slop to the alt-fire direction
-		if (i != 0)
+		else if (i != 0)
 		{
 			// do nothing on the first shot, it will hit the crosshairs
 			angs[PITCH] += Q_flrand(-1.0f, 1.0f) * WP_SPW(ent, FLECHETTE_SPREAD, SPW_FLECHETTE_SPREAD);
@@ -3808,7 +3928,8 @@ static void WP_FlechetteMainFire(gentity_t* ent)
 
 		AngleVectors(angs, fwd, NULL, NULL);
 
-		gentity_t* missile = CreateMissile(muzzle, fwd, WP_SPW(ent, FLECHETTE_VEL, SPW_FLECHETTE_VEL), 10000, ent, qfalse);
+		gentity_t* missile = CreateMissile(muzzle, fwd,
+			npc_shot ? SPW_FLECHETTE_NPC_VEL : WP_SPW(ent, FLECHETTE_VEL, SPW_FLECHETTE_VEL), 10000, ent, qfalse);
 
 		missile->classname = "flech_proj";
 		missile->s.weapon = WP_FLECHETTE;
@@ -3816,13 +3937,14 @@ static void WP_FlechetteMainFire(gentity_t* ent)
 		VectorSet(missile->r.maxs, FLECHETTE_SIZE, FLECHETTE_SIZE, FLECHETTE_SIZE);
 		VectorScale(missile->r.maxs, -1, missile->r.mins);
 
-		missile->damage = WP_SPW(ent, FLECHETTE_DAMAGE, SPW_FLECHETTE_DAMAGE);
+		missile->damage = npc_shot ? (int)(SPW_FLECHETTE_DAMAGE * SPW_FLECHETTE_NPC_CUT)
+			: WP_SPW(ent, FLECHETTE_DAMAGE, SPW_FLECHETTE_DAMAGE);
 		missile->dflags = DAMAGE_DEATH_KNOCKBACK | DAMAGE_EXTRA_KNOCKBACK;
 		missile->methodOfDeath = MOD_FLECHETTE;
 		missile->clipmask = MASK_SHOT;
 
 		// we don't want it to bounce forever
-		missile->bounceCount = Q_irand(5, 8);
+		missile->bounceCount = npc_shot ? Q_irand(1, 2) : Q_irand(5, 8); // (SP: 1 or 2)
 
 		missile->flags |= FL_BOUNCE_SHRAPNEL;
 	}
@@ -3961,7 +4083,8 @@ void wp_stasis_missile_blow(gentity_t* ent)
 static void WP_CreateFlechetteBouncyThing(vec3_t start, vec3_t fwd, gentity_t* self)
 //------------------------------------------------------------------------------
 {
-	gentity_t* missile = CreateMissile(start, fwd, 700 + Q_flrand(0.0f, 1.0f) * 700,
+	// (Missions: an NPC's as fast as in SP, 2026-12-23)
+	gentity_t* missile = CreateMissile(start, fwd, (WP_MissionNPCShot(self) ? 950 : 700) + Q_flrand(0.0f, 1.0f) * 700,
 		1500 + Q_flrand(0.0f, 1.0f) * 2000,
 		self, qtrue);
 
@@ -3988,9 +4111,9 @@ static void WP_CreateFlechetteBouncyThing(vec3_t start, vec3_t fwd, gentity_t* s
 
 	missile->bounceCount = 50;
 
-	missile->damage = WP_SPW(self, FLECHETTE_ALT_DAMAGE, SPW_FLECHETTE_ALT_DAMAGE);
+	missile->damage = WP_SPA(self, FLECHETTE_ALT_DAMAGE, SPW_FLECHETTE_ALT_DAMAGE);
 	missile->dflags = DAMAGE_DEATH_KNOCKBACK | DAMAGE_EXTRA_KNOCKBACK;
-	missile->splashDamage = WP_SPW(self, FLECHETTE_ALT_SPLASH_DAM, SPW_FLECHETTE_ALT_DAMAGE);
+	missile->splashDamage = WP_SPA(self, FLECHETTE_ALT_SPLASH_DAM, SPW_FLECHETTE_ALT_DAMAGE);
 	missile->splashRadius = FLECHETTE_ALT_SPLASH_RAD;
 
 	missile->r.svFlags = SVF_USE_CURRENT_ORIGIN;
@@ -4058,7 +4181,11 @@ void rocketThink(gentity_t* ent)
 //---------------------------------------------------------
 {
 	const vec3_t rup = { 0, 0, 1 };
-	float vel = ent->spawnflags & 1 ? ent->speed : ROCKET_VELOCITY;
+	// missions (2026-12-23): an NPC's homing rocket keeps the speed it was fired with and turns as SP's (it was a third
+	// faster and turned harder)
+	const qboolean as_sp = WP_MissionNPCShot(&g_entities[ent->r.ownerNum]);
+	const float hard_turn = as_sp ? 0.3f : 0.4f;
+	float vel = ent->spawnflags & 1 ? ent->speed : as_sp ? SPW_ROCKET_VEL : ROCKET_VELOCITY;
 
 	if (ent->genericValue1 && ent->genericValue1 < level.time)
 	{
@@ -4143,19 +4270,22 @@ void rocketThink(gentity_t* ent)
 			if (dot2 > 0)
 			{
 				// Turn 45 degrees right.
-				VectorMA(ent->movedir, 0.4f * new_dir_mult, right, newdir);
+				VectorMA(ent->movedir, hard_turn * new_dir_mult, right, newdir);
 			}
 			else
 			{
 				// Turn 45 degrees left.
-				VectorMA(ent->movedir, -0.4f * new_dir_mult, right, newdir);
+				VectorMA(ent->movedir, -hard_turn * new_dir_mult, right, newdir);
 			}
 
 			// Yeah we've adjusted horizontally, but let's split the difference vertically, so we kinda try to move towards it.
 			newdir[2] = (targetdir[2] * new_dir_mult + ent->movedir[2] * old_dir_mult) * 0.5;
 
-			// let's also slow down a lot
-			vel *= 0.5f;
+			// let's also slow down a lot (SP does not)
+			if (!as_sp)
+			{
+				vel *= 0.5f;
+			}
 		}
 		else if (dot < 0.70f)
 		{
@@ -4221,7 +4351,7 @@ static void WP_FireRocket(gentity_t* ent, const qboolean alt_fire)
 //---------------------------------------------------------
 {
 	const int damage = WP_SPW(ent, ROCKET_DAMAGE, SPW_ROCKET_DAMAGE);
-	int vel = WP_SPW(ent, ROCKET_VELOCITY, SPW_ROCKET_VEL);
+	int vel = WP_SPA(ent, ROCKET_VELOCITY, SPW_ROCKET_VEL);
 
 	if (alt_fire)
 	{
@@ -5720,6 +5850,7 @@ static void laserTrapThink(gentity_t* ent)
 	{
 		//arm me
 		G_Sound(ent, CHAN_WEAPON, G_SoundIndex("sound/weapons/laser_trap/warning.wav"));
+		ent->s.loopSound = G_SoundIndex("sound/weapons/laser_trap/hum_loop.wav"); // as SP's laserTrapThink
 		ent->s.eFlags |= EF_FIRING;
 	}
 	ent->think = laserTrapThink;
@@ -6564,6 +6695,18 @@ static void WP_DropDetPack(gentity_t* ent, const qboolean alt_fire)
 	}
 }
 
+// Missions, as SP: an NPC's shot goes where his aim leaves it, and the shove of the alt fire against it (2026-12-23)
+static void WP_ConcussionNPCAim(const gentity_t* ent)
+{
+	vec3_t angs = { 0 };
+
+	vectoangles(forward, angs);
+	if (ent->NPC && WP_MissionNPCSpread(ent, angs, SPW_NPC_CONC_SPREAD + (6 - ent->NPC->currentAim) * 0.25f))
+	{
+		AngleVectors(angs, forward, vright, up);
+	}
+}
+
 static void WP_FireConcussionAlt(gentity_t* ent)
 {
 	//a rail-gun-like beam
@@ -6574,6 +6717,8 @@ static void WP_FireConcussionAlt(gentity_t* ent)
 	trace_t tr = { 0 };
 	qboolean hit_dodged = qfalse;
 	vec3_t shot_mins = { 0 }, shot_maxs = { 0 };
+
+	WP_ConcussionNPCAim(ent);
 
 	//Shove us backwards for half a second
 	VectorMA(ent->client->ps.velocity, -200, forward, ent->client->ps.velocity);
@@ -6828,7 +6973,9 @@ static void WP_FireConcussion(gentity_t* ent)
 	const int damage = WP_MissionNPCShot(ent) // (Missions: SP's NPC damage, wp_concussion.cpp)
 		? WP_SPSkillDamage(CONC_NPC_DAMAGE_EASY, CONC_NPC_DAMAGE_NORMAL, CONC_NPC_DAMAGE_HARD)
 		: CONC_DAMAGE;
-	const float vel = WP_SPW(ent, CONC_VELOCITY, SPW_CONC_VEL);
+	const float vel = WP_SPA(ent, CONC_VELOCITY, SPW_CONC_VEL);
+
+	WP_ConcussionNPCAim(ent);
 
 	VectorCopy(muzzle, start);
 	WP_TraceSetStart(ent, start, vec3_origin, vec3_origin);
@@ -6923,7 +7070,7 @@ void WP_FireStunBaton(gentity_t* ent, const qboolean alt_fire)
 			G_PlayEffect(EFFECT_STUNHIT, tr.endpos, tr.plane.normal);
 
 			G_Sound(tr_ent, CHAN_WEAPON, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
-			G_Damage(tr_ent, ent, ent, forward, tr.endpos, WP_SPW(ent, STUN_BATON_DAMAGE, SPW_STUN_BATON_DAMAGE), DAMAGE_NO_KNOCKBACK | DAMAGE_HALF_ABSORB,
+			G_Damage(tr_ent, ent, ent, forward, tr.endpos, WP_SPA(ent, STUN_BATON_DAMAGE, SPW_STUN_BATON_DAMAGE), DAMAGE_NO_KNOCKBACK | DAMAGE_HALF_ABSORB,
 				MOD_STUN_BATON);
 
 			if (tr_ent->client)
@@ -7737,6 +7884,16 @@ static qboolean G_WeaponMuzzle(const gentity_t* ent, const qboolean left, vec3_t
 #define AIM_CONVERGE_RANGE		8192.0f
 #define AIM_CONVERGE_MIN_AHEAD	48.0f	// a target nearer than this ahead of the muzzle: the view direction as before
 #define AIM_CONVERGE_MIN_DOT	0.819f	// the muzzle's line to the target more than 35 degrees off the view: as before
+
+#define CAMERAWALL_NO_PICTURE
+#include "game/md_camerawall.h"
+
+static void G_CameraTrace(trace_t* result, const vec3_t start, const vec3_t mins, const vec3_t maxs, const vec3_t end,
+	const int skip_number, const int mask)
+{
+	trap->Trace(result, start, mins, maxs, end, skip_number, mask, qfalse, 0, 0);
+}
+
 #define AIM_CAMERA_CLIP			(MASK_SOLID | CONTENTS_PLAYERCLIP)	// cg_view.c MASK_CAMERACLIP
 #define AIM_CAMERA_BOX			4.0f	// cg_view.c CAMERA_SIZE
 
@@ -7898,15 +8055,13 @@ qboolean G_PlayerAimRay(const gentity_t* ent, vec3_t start, vec3_t dir)
 	{
 		VectorCopy(tr.endpos, loc);
 	}
-	// moved sideways (the view's left is -right): the aiming camera's shift stops at a wall, as in cg_view.c
-	VectorMA(loc, -horz, cam_right, cam_org);
-	if (blend > 0.0f)
+	// moved sideways (the view's left is -right): the shift stops at a wall, as in cg_view.c (2026-12-23: the preset's too)
+	VectorCopy(loc, cam_org);
+	if (horz != 0.0f)
 	{
-		trap->Trace(&tr, loc, box_mins, box_maxs, cam_org, ent->s.number, AIM_CAMERA_CLIP, qfalse, 0, 0);
-		if (tr.fraction < 1.0f && !tr.startsolid)
-		{
-			VectorCopy(tr.endpos, cam_org);
-		}
+		vec3_t cam_left = { 0 };
+		VectorNegate(cam_right, cam_left);
+		CameraWall_SideStep(G_CameraTrace, target, cam_org, cam_left, horz, ent->s.number, AIM_CAMERA_CLIP);
 	}
 
 	if (BG_AimRayFromCamera(eye, view_dir, cam_org, cam_fwd, start, dir) == 2)
@@ -8592,7 +8747,8 @@ static void G_EstimateCamPos(vec3_t view_angles, vec3_t camera_focus_loc, const 
 	{
 		matrix3_t viewaxis = { 0 };
 		AnglesToAxis(cam_angles, viewaxis);
-		VectorMA(camera_cur_loc, third_person_horz_offset, viewaxis[1], camera_cur_loc);
+		CameraWall_SideStep(G_CameraTrace, camera_cur_target, camera_cur_loc, viewaxis[1], third_person_horz_offset,
+			ignore_ent_num, MASK_CAMERACLIP); // (2026-12-23) as cg_view.c
 	}
 
 	VectorCopy(camera_cur_loc, cam_pos);
@@ -9708,11 +9864,12 @@ static void WP_FireDroideka(gentity_t* ent, const qboolean alt_fire)
 	vec3_t angs = { 0 }, dir = { 0 }, start = { 0 };
 	int damage = BLASTER_DAMAGE;
 
-	vectoangles(forward, angs);
+	droideka_left_arm[ent->s.number] = droideka_left_arm[ent->s.number] ? qfalse : qtrue;
+	vectoangles(droideka_left_arm[ent->s.number] ? forward2 : forward, angs);
 
 	if (ent->s.eType == ET_NPC || ent->r.svFlags & SVF_BOT)
-	{// a little spread, and the NPC blaster damage
-		const float spread = alt_fire ? BLASTER_ALT_SPREAD : BLASTER_MAIN_SPREAD;
+	{// a little spread, and the NPC blaster damage (Missions: SP's droideka hits where it aims, 2026-12-23)
+		const float spread = WP_MissionNPCShot(ent) ? 0.0f : alt_fire ? BLASTER_ALT_SPREAD : BLASTER_MAIN_SPREAD;
 
 		angs[PITCH] += Q_flrand(-1.0f, 1.0f) * spread;
 		angs[YAW] += Q_flrand(-1.0f, 1.0f) * spread;
@@ -9733,11 +9890,11 @@ static void WP_FireDroideka(gentity_t* ent, const qboolean alt_fire)
 
 	AngleVectors(angs, dir, NULL, NULL);
 
-	droideka_left_arm[ent->s.number] = droideka_left_arm[ent->s.number] ? qfalse : qtrue;
 	VectorCopy(droideka_left_arm[ent->s.number] ? muzzle2 : muzzle, start);
 	WP_TraceSetStart(ent, start, vec3_origin, vec3_origin);
 
-	gentity_t* missile = CreateMissile(start, dir, BLASTER_VELOCITY, 10000, ent, alt_fire);
+	const int velocity = WP_MissionBoltSpeed(ent, BLASTER_VELOCITY, BLASTER_VELOCITY, SPW_NPC_VEL_CUT, SPW_NPC_HARD_VEL_CUT);
+	gentity_t* missile = CreateMissile(start, dir, velocity, 10000, ent, alt_fire);
 
 	missile->classname = "blaster_proj";
 	missile->s.weapon = WP_DROIDEKA;
@@ -10627,6 +10784,23 @@ void FireWeapon(gentity_t* ent, const qboolean alt_fire)
 		G_AimAtCrosshair(ent, muzzle); // from the old muzzle point too, as SP (2026-12-21)
 	}
 	G_NPCAimAtEnemy(ent, muzzle);
+	VectorCopy(forward, forward2);
+	if (ent->NPC && WP_MissionNPCShot(ent)
+		&& (ent->client->ps.eFlags & EF3_DUAL_WEAPONS || ent->s.weapon == WP_DROIDEKA))
+	{
+		// missions: an NPC's second pistol (the droideka's left arm) aims at his enemy from its own muzzle (2026-12-23): its
+		// bolt flew beside the first one's, so past him - every second bolt
+		vec3_t first[3] = { { 0 } };
+
+		VectorCopy(forward, first[0]);
+		VectorCopy(vright, first[1]);
+		VectorCopy(up, first[2]);
+		G_NPCAimAtEnemy(ent, muzzle2);
+		VectorCopy(forward, forward2);
+		VectorCopy(first[0], forward);
+		VectorCopy(first[1], vright);
+		VectorCopy(first[2], up);
+	}
 #endif
 
 			if (!doesnot_drain_mishap(ent) && ent->client->ps.BlasterAttackChainCount <= BLASTERMISHAPLEVEL_FULL)

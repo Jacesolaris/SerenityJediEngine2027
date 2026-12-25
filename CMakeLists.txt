@@ -167,6 +167,12 @@ set(MPUI "SerenityJediEngine2027-ui${Architecture}")
 
 set(MPRend2 "SerenityJediEngine2027-rdmp-rend2_${Architecture}")
 set(SPRend2 "SerenityJediEngine2027-rdsp-rend2_${Architecture}")
+# the same files built with REND2_RENDMD: the "Cinematic" renderer. Its name must stay in the dll's name (the renderer, the launcher and the cgame look for it)
+file(STRINGS "${CMAKE_SOURCE_DIR}/shared/rd-rend2/rend_name.h" RendLookName REGEX "^#define REND_LOOK_NAME")
+string(REGEX REPLACE ".*\"([A-Za-z0-9]+)\".*" "\\1" RendLookName "${RendLookName}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/shared/rd-rend2/rend_name.h")
+set(MPRendLook "SerenityJediEngine2027-rdmp-${RendLookName}_${Architecture}")
+set(SPRendLook "SerenityJediEngine2027-rdsp-${RendLookName}_${Architecture}")
 
 set(JK2SPEngine "SerenityJediEngineJO2027-SP.${Architecture}")
 set(JK2SPGame "SerenityJediEngineJO2027-game${Architecture}")

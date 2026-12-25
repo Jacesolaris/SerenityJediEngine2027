@@ -1268,7 +1268,7 @@ static qboolean R_LoadMD3(model_t* mod, int lod, void* buffer, const char* modNa
 		{
 			shader_t* sh = nullptr;
 
-			sh = R_FindShader(md3Shader->name, lightmapsNone, stylesDefault, qtrue);
+			sh = R_FindShader(md3Shader->name, R_ModelLightmaps(modName), stylesDefault, qtrue);
 			if (sh->defaultShader)
 			{
 				*shaderIndex = 0;

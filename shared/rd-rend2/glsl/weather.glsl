@@ -114,5 +114,10 @@ void main()
 
 	out_Glow.rgb = vec3(0.0);
 	out_Glow.a = out_Color.a;
+#ifndef REND2_RENDMD
 	out_SsrMask = vec4(0.0);
+#else /* REND2_RENDMD */
+	// green only: weather for the edge smoothing of RendSJE, r_ssr reads red (additive, written for rain and snow only)
+	out_SsrMask = vec4(0.0, clamp(max(out_Color.r, max(out_Color.g, out_Color.b)) * 8.0, 0.0, 1.0), 0.0, 0.0);
+#endif /* REND2_RENDMD */
 }

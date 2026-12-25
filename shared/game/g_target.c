@@ -195,8 +195,11 @@ void Use_Target_Score(gentity_t* ent, gentity_t* other, const gentity_t* activat
 
 The activator is given this many points.
 */
-void Use_Target_Score(const gentity_t* ent, gentity_t* other, const gentity_t* activator)
+void Use_Target_Score(gentity_t* ent, gentity_t* other, const gentity_t* activator)
 {
+	// (2026-12-23) as SP: its script (md_am_sith: "ani1_door1" opens the door once the first droids are dead)
+	G_ActivateBehavior(ent, BSET_USE);
+
 #endif
 
 	AddScore(activator, ent->count);
@@ -3150,8 +3153,12 @@ qboolean G_MissionFull(const int clientNum)
 }
 
 // Missions: the loadout a player brought from the last map, given back on his first spawn on this one, then cleared
+extern qboolean G_MissionJoinMenuSpot(vec3_t origin, vec3_t angles); // g_ICARUScb.c
 void G_MissionApplyLoadout(gentity_t* ent)
 {
+	// (what he was given on this map start: the join menu after a SOLO game's intro gives it to him again, 2026-12-24)
+	static char given[MAX_CVAR_VALUE_STRING];
+	static int givenLevel = -1, givenClient;
 	char buf[MAX_CVAR_VALUE_STRING] = { 0 };
 	int v[8] = { 0 };
 	playerState_t* ps = &ent->client->ps;
@@ -3161,7 +3168,18 @@ void G_MissionApplyLoadout(gentity_t* ent)
 	{
 		return;
 	}
-	const qboolean found = G_MissionLoadoutFor(ent->s.number, buf, sizeof buf);
+	qboolean found = G_MissionLoadoutFor(ent->s.number, buf, sizeof buf);
+	if (G_MissionJoinMenuSpot(NULL, NULL))
+	{
+		found = givenLevel == level.startTime && givenClient == ent->s.number ? qtrue : qfalse;
+		Q_strncpyz(buf, found ? given : "", sizeof buf);
+	}
+	else if (found && !(ent->r.svFlags & SVF_BOT))
+	{
+		Q_strncpyz(given, buf, sizeof given);
+		givenLevel = level.startTime;
+		givenClient = ent->s.number;
+	}
 	if (buf[0])
 	{
 		trap->Cvar_Set(va(MISSION_LOADOUT_CVAR, ent->s.number), ""); // once (a stale one from another map goes too)
@@ -3254,6 +3272,8 @@ static qboolean G_MissionLevelChange(const gentity_t* self, const qboolean newCa
 	return qtrue;
 }
 
+extern qboolean G_MissionSolo(void); // g_ICARUScb.c
+
 void target_level_change_use(gentity_t* self, gentity_t* other, gentity_t* activator)
 {
 	vmCvar_t mapname = { 0 };
@@ -3271,6 +3291,14 @@ void target_level_change_use(gentity_t* self, gentity_t* other, gentity_t* activ
 		// (devmap, setforceall 0) - so here too: nothing goes along, as a new campaign (2026-12-15)
 		if (!G_MissionLevelChange(self, self->message && !Q_stricmp(self->message, "+creditsingame") ? qtrue : qfalse))
 		{
+			if (G_MissionSolo())
+			{
+				// (2026-12-23) the last mission of its series, played alone: SP opens its end menu here, so back to the
+				// main menu. With no next map set, the map cycle started the same mission again. A server goes on.
+				Com_Printf("Missions: the last mission of this series, back to the main menu\n");
+				trap->SendConsoleCommand(EXEC_APPEND, "disconnect\n");
+				return;
+			}
 			ExitLevel();
 		}
 		return;
@@ -4105,6 +4133,36 @@ void G_MissionClearDown(const int clientNum)
 	memset(&missionDown[clientNum], 0, sizeof missionDown[clientNum]);
 }
 
+// a mission NPC for the checkpoint state (g_missionstate.c, 2026-12-23): how often he was revived in this life
+int G_MissionDownRevives(const int entNum)
+{
+	return entNum >= MAX_CLIENTS && entNum < MAX_GENTITIES && missionDownLevel == level.startTime
+		? missionDown[entNum].revives : 0;
+}
+
+// ... and back as he was at the checkpoint. Down again with the whole time: with the rest of it every return could be his
+// death before anybody is with him
+void G_MissionDownRestore(gentity_t* ent, const qboolean down, const int revives)
+{
+	if (level.gametype != GT_SINGLE_PLAYER || !ent || !ent->client || !ent->NPC || ent->s.number < MAX_CLIENTS)
+	{
+		return;
+	}
+	G_MissionDownInit();
+	missionDown_t* d = &missionDown[ent->s.number];
+	d->revives = revives > 0 ? revives : 0;
+	if (!down)
+	{
+		return;
+	}
+	d->downTime = level.time;
+	d->nextNote = 0;
+	ent->health = 1;
+	ent->client->ps.stats[STAT_HEALTH] = 1;
+	ent->flags |= FL_NOTARGET;
+	ent->enemy = NULL;
+}
+
 // a player in the game who is up (alive and not down)
 static qboolean G_MissionPlayerUp(const gentity_t* ent)
 {
@@ -4135,7 +4193,7 @@ over him on every screen (cgame "mddowned", cg_draw.c).
 qboolean G_MissionCriticalNPC(const gentity_t* ent)
 {
 	static const char* const critical[] = {
-		"rosh_penin_noforce", "chewie", "chewie2", "jan", "jan2", "lando",
+		"rosh_penin_noforce", "chewie", "chewie2", "jan", "jan2", "JanJK2", "lando",
 		"prisoner", "prisoner2", "prisoner3", "prisoner4", "prisoner5", "prisoner6", "prisoner7", "prisoner8",
 		"elder", "elder2", "elder3", "elder4", "elder5", "elder6", "elder7", "elder8", "LukeJK2"
 	};

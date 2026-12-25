@@ -3920,6 +3920,16 @@ static int G_ComputeHitLocation(const gentity_t* target, const vec3_t impact_poi
 #define NOGHRI_GAS_DAMAGE_TIME	2500
 #define NOGHRI_GAS_LIFE			3000
 
+extern qboolean G_IsMission(void);
+
+// how often the gas bites: every second time, in missions by the difficulty as SP (one time in 4 / 3 / 2 / always; 2026-12-23)
+static qboolean NoghriGasBites(void)
+{
+	const int skill = g_npcspskill.integer < 0 ? 0 : g_npcspskill.integer > 3 ? 3 : g_npcspskill.integer;
+
+	return Q_irand(0, G_IsMission() ? 3 - skill : 1) ? qfalse : qtrue;
+}
+
 static void NoghriGasCloudThink(gentity_t* self)
 {
 	gentity_t* attacker = self->parent && self->parent->inuse ? self->parent : &g_entities[ENTITYNUM_WORLD];
@@ -3939,7 +3949,7 @@ static void NoghriGasCloudThink(gentity_t* self)
 		self->fx_time = level.time + 250;
 	}
 
-	if (level.time - self->s.time <= NOGHRI_GAS_DAMAGE_TIME && !Q_irand(0, 1))
+	if (level.time - self->s.time <= NOGHRI_GAS_DAMAGE_TIME && NoghriGasBites())
 	{
 		g_radius_damage(self->r.currentOrigin, attacker, Q_irand(1, 4), self->splashRadius, NULL, self, MOD_GAS);
 	}
@@ -4917,6 +4927,13 @@ void g_run_missile(gentity_t* ent)
 
 	// trace a line from the previous position to the current position
 	g_real_trace(ent, &tr, ent->r.currentOrigin, ent->r.mins, ent->r.maxs, origin, passent, ent->clipmask, -1, -1);
+
+	if (tr.entityNum == ENTITYNUM_NONE && tr.fraction == 1.0f)
+	{
+		// (2026-12-23) nothing hit, but the trace ends at the box of a body whose model it missed: the bolt is past it. It
+		// stayed there for the rest of its flight, so a push or a block looked for it in the wrong place.
+		VectorCopy(origin, tr.endpos);
+	}
 
 	if (tr.startsolid || tr.allsolid)
 	{

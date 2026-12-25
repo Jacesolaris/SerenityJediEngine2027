@@ -204,16 +204,39 @@ void SabBeh_SaberShouldBeDisarmedBlocker(gentity_t* blocker, const int saberNum)
 #else
 //////////Defines////////////////
 
-static void sab_beh_saber_should_be_disarmed_attacker(gentity_t* attacker, const gentity_t* blocker)
+// (2026-12-23) An NPC his own AI moves, or a bot: where SP asks for an NPC. (MP asked for bots only, so an NPC got the
+// reactions of a player.)
+static qboolean sab_beh_ai_controlled(const gentity_t* ent)
+{
+	return (ent->NPC && !G_ControlledByPlayer(ent)) || (ent->r.svFlags & SVF_BOT) ? qtrue : qfalse;
+}
+
+extern qboolean G_IsMission(void); // g_ICARUScb.c
+extern qboolean WP_SaberDisarmProtected(gentity_t* self); // w_saber.c
+
+// (2026-12-23) Missions, as SP (g_spskill): on the easier skills whoever is worn out, player or NPC, keeps his saber the
+// first time. From g_npcspskill 2 on, and outside Missions on every skill, it flies at once.
+static qboolean sab_beh_disarm_protected(gentity_t* ent)
+{
+	return G_IsMission() && g_npcspskill.integer < 2 && WP_SaberDisarmProtected(ent) ? qtrue : qfalse;
+}
+
+// qfalse: he keeps it for now (sab_beh_disarm_protected)
+static qboolean sab_beh_saber_should_be_disarmed_attacker(gentity_t* attacker, const gentity_t* blocker)
 {
 	static trace_t tr;
 
 	if (!(attacker->client->saber[0].saberFlags & SFL_NOT_DISARMABLE))
 	{
+		if (sab_beh_disarm_protected(attacker))
+		{
+			return qfalse;
+		}
 		G_Stagger(attacker);
 
 		WP_ButterFingers(&g_entities[attacker->client->ps.saberEntityNum], attacker, blocker, &tr);
 	}
+	return qtrue;
 }
 
 static void SabBeh_SaberShouldBeDisarmedBlocker(gentity_t* blocker, const gentity_t* attacker)
@@ -222,6 +245,10 @@ static void SabBeh_SaberShouldBeDisarmedBlocker(gentity_t* blocker, const gentit
 
 	if (!(blocker->client->saber[0].saberFlags & SFL_NOT_DISARMABLE))
 	{
+		if (sab_beh_disarm_protected(blocker))
+		{
+			return;
+		}
 		G_Stagger(blocker);
 
 		WP_ButterFingers(&g_entities[blocker->client->ps.saberEntityNum], blocker, attacker, &tr);
@@ -433,7 +460,7 @@ static void sab_beh_add_mishap_attacker(gentity_t* attacker, const gentity_t* bl
 			if (blocker->NPC && !G_ControlledByPlayer(blocker)) //NPC only
 			{
 #else
-			if (blocker->r.svFlags & SVF_BOT) //NPC only
+			if (sab_beh_ai_controlled(blocker)) //NPC only
 			{
 #endif
 				if (!Q_irand(0, 4))
@@ -541,7 +568,7 @@ static void sab_beh_add_mishap_Fake_attacker(gentity_t* attacker, const gentity_
 					{
 						gi.Printf(S_COLOR_RED"NPC Attacker lost his saber\n");
 #else
-			if (blocker->r.svFlags & SVF_BOT) //NPC only
+			if (sab_beh_ai_controlled(blocker)) //NPC only
 			{
 				if (!Q_irand(0, 4))
 				{
@@ -645,7 +672,7 @@ static void sab_beh_add_mishap_blocker(gentity_t* blocker, const gentity_t* sabe
 				Com_Printf(S_COLOR_RED "blocker staggering\n");
 			break;
 		case 1:
-			if (blocker->r.svFlags & SVF_BOT)
+			if (sab_beh_ai_controlled(blocker))
 			{
 #endif
 				// 75% chance to disarm, 25% chance to stagger
@@ -719,7 +746,7 @@ static void sab_beh_animate_small_bounce(gentity_t* attacker)
 	if (attacker->NPC && !G_ControlledByPlayer(attacker)) //NPC only
 	{
 #else
-	if (attacker->r.svFlags & SVF_BOT) //NPC only
+	if (sab_beh_ai_controlled(attacker)) // NPC / bot, as SP (an NPC took the player's branch: 2026-12-23)
 	{
 #endif
 		attacker->client->ps.userInt3 |= 1 << FLAG_SLOWBOUNCE;
@@ -786,7 +813,7 @@ static qboolean sab_beh_attack_blocked(gentity_t* attacker, gentity_t* blocker, 
 				//20% chance
 				sab_beh_add_mishap_attacker(attacker, blocker, saberNum);
 #else
-		if (attacker->r.svFlags & SVF_BOT) //NPC only
+		if (sab_beh_ai_controlled(attacker)) //NPC only
 		{
 			if (!Q_irand(0, 4))
 			{
@@ -832,7 +859,7 @@ static qboolean sab_beh_attack_blocked(gentity_t* attacker, gentity_t* blocker, 
 		if (attacker->s.number < MAX_CLIENTS || G_ControlledByPlayer(attacker))
 		{
 #else
-		if (!(attacker->r.svFlags & SVF_BOT))
+		if (!sab_beh_ai_controlled(attacker))
 		{
 #endif
 			sab_beh_animate_heavy_slow_bounce_attacker(attacker);
@@ -846,7 +873,7 @@ static qboolean sab_beh_attack_blocked(gentity_t* attacker, gentity_t* blocker, 
 		if (attacker->NPC && !G_ControlledByPlayer(attacker)) //NPC only
 		{
 #else
-		if (attacker->r.svFlags & SVF_BOT) //NPC only
+		if (sab_beh_ai_controlled(attacker)) //NPC only
 		{
 #endif
 			attacker->client->ps.saberFatigueChainCount = MISHAPLEVEL_LIGHT;
@@ -2342,13 +2369,12 @@ static qboolean sab_beh_attack_vs_block_body(gentity_t* attacker, gentity_t* blo
 			if (!(attacker->client->ps.saber[0].saberFlags & SFL_NOT_DISARMABLE) && !attacker->client->ps.saberInFlight)
 			{
 				sab_beh_saber_should_be_disarmed_attacker(attacker, 0); // stagger + saber knocked out of his hand
-#else
-			if (!(attacker->client->saber[0].saberFlags & SFL_NOT_DISARMABLE) && !attacker->client->ps.saberInFlight)
-			{
-				sab_beh_saber_should_be_disarmed_attacker(attacker, blocker); // stagger + saber knocked out of his hand
-#endif
 			}
 			else
+#else
+			if ((attacker->client->saber[0].saberFlags & SFL_NOT_DISARMABLE) || attacker->client->ps.saberInFlight
+				|| !sab_beh_saber_should_be_disarmed_attacker(attacker, blocker)) // stagger + saber knocked out of his hand
+#endif
 			{
 				WP_SaberStaggerOnce(attacker);
 			}
@@ -2891,7 +2917,7 @@ qboolean sab_beh_block_vs_attack(gentity_t* blocker, gentity_t* attacker, const 
 				{
 					SabBeh_SaberShouldBeDisarmedBlocker(blocker, saberNum);
 #else
-				if (blocker->r.svFlags & SVF_BOT)
+				if (sab_beh_ai_controlled(blocker)) // NPC / bot, as SP (an NPC lost his saber every time: 2026-12-23)
 				{
 					sab_beh_add_mishap_blocker(blocker, attacker);
 				}
@@ -3041,7 +3067,7 @@ qboolean sab_beh_block_vs_attack(gentity_t* blocker, gentity_t* attacker, const 
 
 					blocker->client->ps.userInt3 |= (1 << FLAG_PERFECTBLOCK);
 
-					if (blocker->r.svFlags & SVF_BOT)
+					if (sab_beh_ai_controlled(blocker))
 					{
 						g_do_m_block_response(blocker);
 					}
@@ -3134,7 +3160,7 @@ qboolean sab_beh_block_vs_attack(gentity_t* blocker, gentity_t* attacker, const 
 						WP_SaberBlockNonRandom(blocker, hit_loc, qfalse);
 					}
 
-					if (attacker->r.svFlags & SVF_BOT)
+					if (sab_beh_ai_controlled(attacker))
 					{ // SS_BLASTER (2026-10-14)
 #endif
 						sab_beh_add_balance(attacker, MPCOST_MBLOCKED); //SAC Punish attacker
@@ -3219,7 +3245,7 @@ qboolean sab_beh_block_vs_attack(gentity_t* blocker, gentity_t* attacker, const 
 					CGCam_BlockShakeMP(blocker->s.origin, blocker, 0.45f, 100);
 				}
 
-				if (!(blocker->r.svFlags & SVF_BOT))
+				if (!sab_beh_ai_controlled(blocker))
 				{
 #endif
 					WP_SaberBlockerBlockPoints(blocker, WP_ClassBlockPointCost(blocker, BLOCKPOINTS_FIVE, qfalse));
@@ -3378,7 +3404,7 @@ qboolean sab_beh_block_vs_attack(gentity_t* blocker, gentity_t* attacker, const 
 				{
 					WP_SaberMBlockDirection(blocker, hit_loc, qfalse);
 
-					if (blocker->r.svFlags & SVF_BOT)
+					if (sab_beh_ai_controlled(blocker))
 					{
 						g_do_m_block_response(blocker);
 					}
@@ -3389,7 +3415,7 @@ qboolean sab_beh_block_vs_attack(gentity_t* blocker, gentity_t* attacker, const 
 						Com_Printf(S_COLOR_CYAN "NPC good Parry\n");
 					} // SS_BLASTER (2026-10-14)
 
-					if (blocker->r.svFlags & SVF_BOT)
+					if (sab_beh_ai_controlled(blocker))
 					{
 						if (blocker->client->ps.fd.blockPoints <= BLOCKPOINTS_FULL)
 						{
@@ -3452,7 +3478,7 @@ qboolean sab_beh_block_vs_attack(gentity_t* blocker, gentity_t* attacker, const 
 #else
 				sab_beh_add_mishap_blocker(blocker, attacker);
 
-				if (!(blocker->r.svFlags & SVF_BOT))
+				if (!sab_beh_ai_controlled(blocker))
 				{
 #endif
 					WP_SaberBlockerBlockPoints(blocker, WP_ClassBlockPointCost(blocker, BLOCKPOINTS_TEN, qfalse));

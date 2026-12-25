@@ -1870,6 +1870,9 @@ static void R_Register(void)
 	r_cameraExposure = ri_Cvar_Get_NoComm("r_cameraExposure", "0.2", CVAR_CHEAT, "");
 
 	r_depthPrepass = ri_Cvar_Get_NoComm("r_depthPrepass", "1", CVAR_ARCHIVE, "");
+#ifdef REND2_RENDMD
+	ri.Cvar_Get("r_holograms", "2", CVAR_ROM);	// tells the hologram add-on that see-through characters work here (R_IsHologram)
+#endif /* REND2_RENDMD */
 	r_ssao = ri_Cvar_Get_NoComm("r_ssao", "1", CVAR_LATCH | CVAR_ARCHIVE, "");
 	r_ambientCube = ri_Cvar_Get_NoComm("r_ambientCube", "1", CVAR_ARCHIVE, "directional ambient + floor bounce on models from the light grid (strength 0..2, 0 = off)");
 	r_aoHorizon = ri_Cvar_Get_NoComm("r_aoHorizon", "1", CVAR_ARCHIVE, "1 = horizon-based ambient occlusion (needs r_ssao 1), 0 = stock rend2 SSAO");
@@ -1889,6 +1892,9 @@ static void R_Register(void)
 	r_baseParallax = ri_Cvar_Get_NoComm("r_baseParallax", "0.05", CVAR_ARCHIVE | CVAR_LATCH, "");
 	r_baseSpecular = ri_Cvar_Get_NoComm("r_baseSpecular", "0.04", CVAR_ARCHIVE | CVAR_LATCH, "");
 	r_dlightMode = ri_Cvar_Get_NoComm("r_dlightMode", "1", CVAR_ARCHIVE | CVAR_LATCH, "");
+#ifdef REND2_RENDMD
+	r_dlightMode = R_AAA_DlightMode(r_dlightMode);
+#endif /* REND2_RENDMD */
 	// rend2 look (DH 2026-10-26): brighter, further-reaching dynamic lights and optional shinier surfaces
 	r_dlightIntensity = ri_Cvar_Get_NoComm("r_dlightIntensity", "2.5", CVAR_ARCHIVE, "Brightness of dynamic lights (sabers, shots, explosions); 1 = as before");
 	r_dlightRadius = ri_Cvar_Get_NoComm("r_dlightRadius", "2", CVAR_ARCHIVE, "Reach of dynamic lights; 1 = as before");
@@ -2176,9 +2182,14 @@ static void R_Register(void)
 	r_forceAutoExposureMin = ri.Cvar_Get("r_forceAutoExposureMin", "-2.0", CVAR_CHEAT, "");
 	r_forceAutoExposureMax = ri.Cvar_Get("r_forceAutoExposureMax", "2.0", CVAR_CHEAT, "");
 
-	r_cameraExposure = ri.Cvar_Get("r_cameraExposure", "0.2", CVAR_CHEAT, "");
+	// r_cameraExposure and r_forceSun are in the video menu and only change the picture on the player's own screen, so they
+	// are normal settings and not cheats (cheats are for admins only and are off on every map)
+	r_cameraExposure = ri.Cvar_Get("r_cameraExposure", "0.2", CVAR_ARCHIVE, "");
 
 	r_depthPrepass = ri.Cvar_Get("r_depthPrepass", "1", CVAR_ARCHIVE, "");
+#ifdef REND2_RENDMD
+	ri.Cvar_Get("r_holograms", "2", CVAR_ROM, REND_LOOK_NAME ": see-through characters work here");
+#endif /* REND2_RENDMD */
 	r_ssao = ri.Cvar_Get("r_ssao", "1", CVAR_LATCH | CVAR_ARCHIVE, "");
 	r_ambientCube = ri.Cvar_Get("r_ambientCube", "1", CVAR_ARCHIVE, "directional ambient + floor bounce on models from the light grid (strength 0..2, 0 = off)");
 	r_aoHorizon = ri.Cvar_Get("r_aoHorizon", "1", CVAR_ARCHIVE, "1 = horizon-based ambient occlusion (needs r_ssao 1), 0 = stock rend2 SSAO");
@@ -2198,6 +2209,9 @@ static void R_Register(void)
 	r_baseParallax = ri.Cvar_Get("r_baseParallax", "0.05", CVAR_ARCHIVE | CVAR_LATCH, "");
 	r_baseSpecular = ri.Cvar_Get("r_baseSpecular", "0.04", CVAR_ARCHIVE | CVAR_LATCH, "");
 	r_dlightMode = ri.Cvar_Get("r_dlightMode", "1", CVAR_ARCHIVE | CVAR_LATCH, "");
+#ifdef REND2_RENDMD
+	r_dlightMode = R_AAA_DlightMode(r_dlightMode);
+#endif /* REND2_RENDMD */
 	// rend2 look (DH 2026-10-26): brighter, further-reaching dynamic lights and optional shinier surfaces
 	r_dlightIntensity = ri.Cvar_Get("r_dlightIntensity", "2.5", CVAR_ARCHIVE, "Brightness of dynamic lights (sabers, shots, explosions); 1 = as before");
 	r_dlightRadius = ri.Cvar_Get("r_dlightRadius", "2", CVAR_ARCHIVE, "Reach of dynamic lights; 1 = as before");
@@ -2208,7 +2222,7 @@ static void R_Register(void)
 	r_imageUpsampleType = ri.Cvar_Get("r_imageUpsampleType", "1", CVAR_ARCHIVE | CVAR_LATCH, "");
 	r_genNormalMaps = ri.Cvar_Get("r_genNormalMaps", "1", CVAR_ARCHIVE | CVAR_LATCH, "Disable/enable generating normal maps from diffuse maps");
 
-	r_forceSun = ri.Cvar_Get("r_forceSun", "1", CVAR_CHEAT, "");
+	r_forceSun = ri.Cvar_Get("r_forceSun", "1", CVAR_ARCHIVE, "");
 	r_forceSunMapLightScale = ri.Cvar_Get("r_forceSunMapLightScale", "1.0", CVAR_CHEAT, "");
 	r_forceSunLightScale = ri.Cvar_Get("r_forceSunLightScale", "1.0", CVAR_CHEAT, "");
 	r_forceSunAmbientScale = ri.Cvar_Get("r_forceSunAmbientScale", "0.5", CVAR_CHEAT, "");
@@ -2479,7 +2493,11 @@ static void R_InitBackEndFrameData()
 
 	// For temporal data we need ubo buffers between frames for
 	// reading last frame data without fear of writing next frames data into them
+#ifndef REND2_RENDMD
 	bool reserveTemporalUbo = (r_smaa->integer == 2
+#else /* REND2_RENDMD */
+	bool reserveTemporalUbo = (r_smaa->integer == 2 || R_AAA()
+#endif /* REND2_RENDMD */
 		// || r_smaa->integer == 4
 		// || r_taa->integer
 		// || r_ssr->integer
@@ -2808,6 +2826,9 @@ void R_Init(void)
 	R_ImageLoader_Init();
 	R_NoiseInit();
 	R_Register();
+#ifdef REND2_RENDMD
+	R_AAA_Register();
+#endif /* REND2_RENDMD */
 	R_MeshClothLoadConfig();
 
 	max_polys = Q_max(r_maxpolys->integer, DEFAULT_MAX_POLYS); // default is the minimum; the cvar can only raise it
@@ -2871,9 +2892,26 @@ void R_Init(void)
 		r_cacheGPUShaders = false;
 	}
 
+#ifndef SP_GAME
+	// The same goes for the SMAA settings: they are latched, but a map change makes them active too, not only a vid_restart.
+	// The SMAA programs are only built when it is on; used without that, the log fills with warnings every frame.
+	static int cachedSmaa = 0;
+	static int cachedSmaaQuality = 0;
+
+	if (r_cacheGPUShaders && (r_smaa->integer != cachedSmaa || r_smaa_quality->integer != cachedSmaaQuality))
+	{
+		GLSL_ShutdownGPUShaders();
+		r_cacheGPUShaders = false;
+	}
+#endif
+
 	if (!r_cacheGPUShaders)
 	{
 		GLSL_LoadGPUShaders();
+#ifndef SP_GAME
+		cachedSmaa = r_smaa->integer;
+		cachedSmaaQuality = r_smaa_quality->integer;
+#endif
 		r_cachedGPUShadersCubeMapping = r_cubeMapping->integer;
 	}
 	r_cacheGPUShaders = false;
@@ -2934,6 +2972,10 @@ void RE_Shutdown(qboolean destroyWindow, qboolean restarting)
 #endif
 
 	ri.Printf(PRINT_ALL, "RE_Shutdown( %i )\n", destroyWindow);
+#ifdef REND2_RENDMD
+	R_OUT_FreeActors();	// before the ghoul2 list is kept for the next renderer
+	R_AAA_Shutdown(destroyWindow == qtrue);
+#endif /* REND2_RENDMD */
 
 	for (size_t i = 0; i < numCommands; i++)
 		ri.Cmd_RemoveCommand(commands[i].cmd);
@@ -3075,11 +3117,17 @@ static void RE_SetRefractionProperties(float distortionAlpha, float distortionSt
 #ifdef SP_GAME
 static void C_LevelLoadBegin(const char* psMapName, ForceReload_e eForceReload, qboolean bAllowScreenDissolve)
 {
+#ifdef REND2_RENDMD
+	R_AAA_LevelLoadBegin(psMapName);
+#endif /* REND2_RENDMD */
 	// this map's JPGs/PNGs decoded ahead on the job workers from the start of the load (the game's entities load many)
 	R_ImagePrefetch_Begin(psMapName, "r2_sp", qtrue);
 #else
 static void C_LevelLoadBegin(const char* psMapName, ForceReload_e eForceReload)
 {
+#ifdef REND2_RENDMD
+	R_AAA_LevelLoadBegin(psMapName);
+#endif /* REND2_RENDMD */
 	// this map's JPGs/PNGs decoded ahead on the job workers from the start of the load (the game's entities load many)
 	R_ImagePrefetch_Begin(psMapName, "r2_mp", qtrue);
 #endif

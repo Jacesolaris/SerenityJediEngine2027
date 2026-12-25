@@ -168,6 +168,7 @@ using thinkFunc_t = enum
 	thinkF_G_MPPickupThink,
 	thinkF_G_MPHolocronThink,
 	thinkF_G_MPShieldThink,
+	thinkF_func_wall_comes, // a func_wall waits for the player to leave it (at the end: saved games hold the number)
 };
 
 // THINK functions...
@@ -314,6 +315,7 @@ extern void CG_MPShieldWallThink(const centity_t* cent);
 extern void G_MPPickupThink(gentity_t* ent);
 extern void G_MPHolocronThink(gentity_t* ent);
 extern void G_MPShieldThink(gentity_t* self);
+extern void func_wall_comes(gentity_t* self);
 extern void G_MPPickupTouch(gentity_t* ent, gentity_t* other, trace_t* trace);
 extern void G_MPHolocronTouch(gentity_t* ent, gentity_t* other, trace_t* trace);
 extern void G_MPShieldTouch(gentity_t* self, gentity_t* other, trace_t* trace);

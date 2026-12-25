@@ -1,3 +1,6 @@
+#ifdef REND2_RENDMD
+#include <string>
+#endif /* REND2_RENDMD */
 #include "client/client.h"	//FIXME!! EVIL - just include the definitions needed
 #include "q_profile.h"
 #include "tr_local.h"
@@ -18,6 +21,9 @@
 #include "qcommon/disablewarnings.h"
 #endif // !REND2_SP
 #include "tr_cache.h"
+#ifdef REND2_RENDMD
+#include "tr_aaa.h"
+#endif /* REND2_RENDMD */
 #include "tr_weather.h"	// mesh cloth: weather wind (MC_WeatherWind)
 
 #include "rd-vanilla/tr_meshcloth.h"
@@ -424,6 +430,38 @@ static struct
 	std::atomic<uint64_t> surfDiffs{};		// ... of which differed (must stay 0)
 } g2Fast;
 
+#ifdef REND2_RENDMD
+
+// Face rigs (bones named FACIAL_* / eyeball_*) sit tightly inside the head: smoothing each of their
+// matrices on its own (a component-wise lerp, then re-normalised about the bone's own pivot) pulls
+// them apart from the head during fast moves - the jaw pokes out and the head warps on strikes. Keep
+// them rigid with their parent instead: smoothed = smoothed(parent) * final(parent)^-1 * final(bone).
+static bool G2_IsRigidFaceBone(const char* name)
+{
+	return !Q_stricmpn(name, "FACIAL_", 7) || !Q_stricmpn(name, "eyeball_", 8);
+}
+
+static void G2_Invert3x4(const mdxaBone_t& m, mdxaBone_t& out)
+{
+	const float a = m.matrix[0][0], b = m.matrix[0][1], c = m.matrix[0][2];
+	const float d = m.matrix[1][0], e = m.matrix[1][1], f = m.matrix[1][2];
+	const float g = m.matrix[2][0], h = m.matrix[2][1], i = m.matrix[2][2];
+	const float A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+	float det = a * A + b * B + c * C;
+	if (fabsf(det) < 1e-12f) det = 1e-12f;
+	const float id = 1.0f / det;
+	const float r[3][3] = {
+		{ A * id, -(b * i - c * h) * id, (b * f - c * e) * id },
+		{ B * id, (a * i - c * g) * id, -(a * f - c * d) * id },
+		{ C * id, -(a * h - b * g) * id, (a * e - b * d) * id } };
+	for (int y = 0; y < 3; y++)
+	{
+		for (int x = 0; x < 3; x++) out.matrix[y][x] = r[y][x];
+		out.matrix[y][3] = -(r[y][0] * m.matrix[0][3] + r[y][1] * m.matrix[1][3] + r[y][2] * m.matrix[2][3]);
+	}
+}
+
+#endif /* REND2_RENDMD */
 class CBoneCache;
 // kjk Q-0080: mixing two bone matrices value by value shrinks a bone turned far between them (to nothing at
 // half a turn), so the hand tag and the blade swing wide of where the bone really points. Mix the turn as a
@@ -1238,6 +1276,22 @@ public:
 
 	void SmoothLow(int index)
 	{
+#ifdef REND2_RENDMD
+		{
+			const mdxaSkelOffsets_t* offs = (mdxaSkelOffsets_t*)((byte*)header + sizeof(mdxaHeader_t));
+			const mdxaSkel_t* sk = (mdxaSkel_t*)((byte*)offs + offs->offsets[index]);
+			const int parent = mFinalBones[index].parent;
+			if (parent >= 0 && G2_IsRigidFaceBone(sk->name))
+			{
+				if (mSmoothBones[parent].touch != mCurrentTouch) SmoothLow(parent);
+				mdxaBone_t inv;
+				G2_Invert3x4(mFinalBones[parent].boneMatrix, inv);
+				mSmoothBones[index].boneMatrix = mSmoothBones[parent].boneMatrix * (inv * mFinalBones[index].boneMatrix);
+				mSmoothBones[index].touch = mCurrentTouch;
+				return;
+			}
+		}
+#endif /* REND2_RENDMD */
 		if (mSmoothBones[index].touch == mLastTouch)
 		{
 			const mdxaBone_t& newM = mFinalBones[index].boneMatrix;
@@ -4506,6 +4560,49 @@ R_AddGHOULSurfaces
 ==============
 */
 
+#ifdef REND2_RENDMD
+// RendSJE: where a character's head, trunk, knees and feet are, for its soft shadow (tr_aaa.cpp)
+static void AAA_AddBody(CGhoul2Info& g2, const trRefEntity_t* ent)
+{
+	static const struct { const char* name; float r; } part[8] = { { "cranium", 6.0f }, { "thoracic", 10.0f }, { "pelvis", 9.5f }, { "ltibia", 5.5f }, { "rtibia", 5.5f }, { "ltalus", 5.0f }, { "rtalus", 5.0f }, { "lower_lumbar", 9.5f } };
+	static const mdxaHeader_t* known = nullptr;
+	static int bone[8];
+	const mdxaHeader_t* h = g2.aHeader;
+	if (!g2.mBoneCache || !h)
+		return;
+	const mdxaSkelOffsets_t* off = (const mdxaSkelOffsets_t*)((const byte*)h + sizeof(mdxaHeader_t));
+	auto skel = [&](int i) { return (const mdxaSkel_t*)((const byte*)h + sizeof(mdxaHeader_t) + off->offsets[i]); };
+	if (h != known)
+	{
+		known = h;
+		for (int k = 0; k < 8; k++)
+		{
+			bone[k] = -1;
+			for (int i = 0; i < h->numBones; i++)
+				if (!Q_stricmp(skel(i)->name, part[k].name)) { bone[k] = i; break; }
+		}
+	}
+	if (bone[2] < 0)
+		return;	// not a figure
+	vec4_t sp[8];
+	int n = 0;
+	const float sc = ent->e.modelScale[2] > 0.0f ? ent->e.modelScale[2] : 1.0f;
+	for (int k = 0; k < 8; k++)
+	{
+		if (bone[k] < 0) continue;
+		const mdxaBone_t& m = g2.mBoneCache->EvalRender(bone[k]);
+		const mdxaBone_t& b = skel(bone[k])->BasePoseMat;
+		vec3_t p;
+		for (int i = 0; i < 3; i++)
+			p[i] = m.matrix[i][0] * b.matrix[0][3] + m.matrix[i][1] * b.matrix[1][3] + m.matrix[i][2] * b.matrix[2][3] + m.matrix[i][3];
+		for (int i = 0; i < 3; i++)
+			sp[n][i] = ent->e.origin[i] + p[0] * ent->e.axis[0][i] + p[1] * ent->e.axis[1][i] + p[2] * ent->e.axis[2][i];
+		sp[n++][3] = part[k].r * sc;
+	}
+	R_AAA_Body(sp[n > 2 ? 2 : 0], sp, n);
+}
+
+#endif /* REND2_RENDMD */
 void R_AddGhoulSurfaces(trRefEntity_t* ent, int entityNum)
 {
 #ifdef G2_PERFORMANCE_ANALYSIS
@@ -4541,6 +4638,11 @@ void R_AddGhoulSurfaces(trRefEntity_t* ent, int entityNum)
 		return;
 	}
 
+#ifdef REND2_RENDMD
+	if ((tr.viewParms.flags & VPF_DEPTHSHADOW) && ent->e.shaderRGBA[3] < 255 && R_IsHologram(ent))
+		return;	// light throws no shadow
+
+#endif /* REND2_RENDMD */
 	HackadelicOnClient = true;
 
 	// don't add third_person objects if not in a portal
@@ -4672,6 +4774,10 @@ void R_AddGhoulSurfaces(trRefEntity_t* ent, int entityNum)
 		}
 
 		RenderSurfaces(RS, ent, entityNum);
+#ifdef REND2_RENDMD
+		if (!j && R_AAA() && !(tr.viewParms.flags & VPF_DEPTHSHADOW))
+			AAA_AddBody(g2Info, ent);
+#endif /* REND2_RENDMD */
 	}
 
 	HackadelicOnClient = false;
@@ -5042,6 +5148,7 @@ exactly where the simulation did and every rend2 shader keeps working.
 void R_MeshClothLoadConfig()
 {
 	s_mcModelCloth.clear();
+#ifndef REND2_RENDMD
 	char* buf = nullptr;
 	const long len = ri.FS_ReadFile("ext_data/meshcloth.dat", reinterpret_cast<void**>(&buf));
 	if (len > 0 && buf)
@@ -5054,6 +5161,31 @@ void R_MeshClothLoadConfig()
 	{
 		MC_LoadConfig("");
 	}
+#else /* REND2_RENDMD */
+	// ext_data/meshcloth.dat (the game's list), then every ext_data/meshcloth/*.dat (add-on packs such as
+	// the Battlefront II models' capes, so a pack adds its lines without replacing the game's list)
+	std::string text;
+	auto add = [&text](const char* path) {
+		char* buf = nullptr;
+		const long len = ri.FS_ReadFile(path, reinterpret_cast<void**>(&buf));
+		if (len > 0 && buf)
+		{
+			text.append(buf, static_cast<size_t>(len));
+			text += "\n";
+			ri.FS_FreeFile(buf);
+		}
+	};
+	add("ext_data/meshcloth.dat");
+	int numFiles = 0;
+	char** files = ri.FS_ListFiles("ext_data/meshcloth", ".dat", &numFiles);
+	for (int i = 0; files && i < numFiles; i++)
+	{
+		add(va("ext_data/meshcloth/%s", files[i]));
+	}
+	if (files) ri.FS_FreeFileList(files);
+	const int n = MC_LoadConfig(text.c_str());
+	if (n > 0) ri.Printf(PRINT_ALL, "Mesh cloth: %d surface(s) from ext_data/meshcloth.dat + %d add-on file(s)\n", n, numFiles);
+#endif /* REND2_RENDMD */
 }
 
 static void MC_FreeRend2Buffers();
@@ -5877,7 +6009,11 @@ static void MC_WeatherWind(const trRefEntity_t* ent, const void* key, const int 
 	vec3_t pos;
 	VectorCopy(ent->e.origin, pos);
 	pos[2] += 32.0f;	// the body, not the floor it stands on
+#ifndef REND2_RENDMD
 	const bool outside = R_IsOutside(pos);
+#else /* REND2_RENDMD */
+	const bool outside = R_OUT_Map() ? !R_OUT_Inside(pos) : R_IsOutside(pos);
+#endif /* REND2_RENDMD */
 
 	float wetTarget = 0.0f;
 	float waterZ = 0.0f;
@@ -5896,6 +6032,14 @@ static void MC_WeatherWind(const trRefEntity_t* ent, const void* key, const int 
 	MC_WeatherState(key, timeMs, outside, wetTarget, &outsideF, &wet);
 	prm.wet = ra->value > 0.0f ? wet * ra->value : 0.0f;
 
+#ifdef REND2_RENDMD
+	vec3_t air; float unsteady = 0.0f;
+	if (cv->value > 0.0f && R_OUT_Wind(ent->e.origin, timeMs, air, &unsteady))
+	{	// RendSJE, an open world: its own wind (outdoor.cfg)
+		VectorMA(prm.wind, cv->value * outsideF, air, prm.wind);
+		prm.gust = unsteady;
+	}
+#endif /* REND2_RENDMD */
 	// SJE r_meshClothLevelWind: this map's own cloth wind (ext_data/meshcloth_wind.dat); "only" there = no weather wind
 	if (MC_LevelWind(ent, key, timeMs, prm) || cv->value <= 0.0f)
 	{

@@ -14,7 +14,7 @@ are blended.
 #include "cg_local.h"
 #include "ghoul2/G2.h"
 #include "../game/bg_joltpose.h"
-#include "../../shared/game/md_ragbody.h"
+#include "game/md_ragbody.h"
 
 typedef struct cgJoltRag_s
 {

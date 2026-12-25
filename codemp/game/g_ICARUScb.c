@@ -71,6 +71,7 @@ qboolean G_MissionCutsceneKeepsSpot(const gentity_t* ent, const vec3_t origin, c
 qboolean G_MissionCutsceneMutesVoice(const gentity_t* ent, const char* sound); // (co-op, below)
 qboolean G_MissionSceneFastOn(void);
 static qboolean G_CameraSkipMutes(void); // (a skipped cutscene, below)
+static qboolean G_SceneSkipOn(void); // (a scene runs on fast, below)
 static void G_MissionSkipGhost(gentity_t* ent); // (a skip script's movers, below)
 
 void ToggleNPCWinterGear(gentity_t* ent);
@@ -1660,6 +1661,11 @@ int Q3_PlaySound(const int taskID, const int entID, const char* name, const char
 		voice_chan = CHAN_VOICE_GLOBAL;
 		type_voice = qtrue;
 		bBroadcast = qtrue;
+	}
+
+	if (G_SceneSkipOn())
+	{
+		return qtrue; // (Missions: the scene is being skipped - no sound of its scripts, and they don't wait for one, as SP)
 	}
 
 	if ((type_voice || bBroadcast) && !G_MissionCutsceneMutesVoice(ent, finalName))
@@ -3447,6 +3453,17 @@ Q3_SetOrigin
 Sets the origin of an entity directly
 =============
 */
+// (2026-12-23) a script's order counts from the next frame on, as in SP: there an NPC thinks in every frame of 50 ms, here every
+// 100 ms, and in between he goes on with his last step. An actor who was set down on his mark ran up to 16 units past it.
+static void Q3_ActorThinksAnew(const gentity_t* ent)
+{
+	if (ent->NPC && ent->health > 0 && ent->NPC->nextBStateThink > level.time
+		&& ent->NPC->nextBStateThink <= level.time + FRAMETIME)
+	{
+		ent->NPC->nextBStateThink = level.time;
+	}
+}
+
 static void Q3_SetOrigin(const int entID, vec3_t origin)
 {
 	gentity_t* ent = &g_entities[entID];
@@ -3478,6 +3495,7 @@ static void Q3_SetOrigin(const int entID, vec3_t origin)
 
 		ent->client->ps.eFlags ^= EF_TELEPORT_BIT;
 		G_MissionPlayerMoved(ent, before, origin);
+		Q3_ActorThinksAnew(ent);
 	}
 	else
 	{
@@ -3915,6 +3933,7 @@ static qboolean Q3_SetNavGoal(const int entID, const char* name)
 			ent->script_targetname);
 		return qfalse;
 	}
+	Q3_ActorThinksAnew(ent);
 	if (Q_stricmp("null", name) == 0
 		|| Q_stricmp("NULL", name) == 0)
 	{
@@ -3977,6 +3996,7 @@ typedef struct
 {
 	int anim[2]; // the held legs [0] / torso [1] anim + 1, 0 = none
 	int bState; // the behaviour state when it was held
+	int forcedTorso; // SP's forced torso anim (SET_ANIM_UPPER / BOTH_FORCED) holds until this level.time
 	int freeTime; // (the entity slot's freetime: reset when the slot is reused)
 	qboolean told; // (developer print done)
 } scriptHeldAnim_t;
@@ -3992,6 +4012,25 @@ static scriptHeldAnim_t* G_ScriptHeldAnim(const gentity_t* ent)
 		h->freeTime = ent->freetime;
 	}
 	return h;
+}
+
+// (2026-12-23) a script's forced torso anim is on: as in SP (PmoveSingle, forceUpperAnimTimer) nothing plays over it, a
+// force power's arm pose neither (bg_pmove.c, PM_Weapon)
+qboolean G_ScriptForcesTorsoAnim(const int entNum)
+{
+	const gentity_t* ent = &g_entities[entNum];
+
+	return ent->client && ent->NPC && G_ScriptHeldAnim(ent)->forcedTorso > level.time ? qtrue : qfalse;
+}
+
+static void G_ScriptForceTorsoAnim(const int entID, const int holdTime)
+{
+	const gentity_t* ent = &g_entities[entID];
+
+	if (ent->client && ent->NPC)
+	{
+		G_ScriptHeldAnim(ent)->forcedTorso = holdTime == -1 ? INT_MAX : level.time + holdTime;
+	}
 }
 
 // a script sets an anim / a hold time on an NPC: part 0 legs, 1 torso
@@ -4010,6 +4049,9 @@ static void G_ScriptHeldAnimSet(const gentity_t* ent, const int part, const qboo
 }
 
 extern void BG_SetTorsoAnimTimer(playerState_t* ps, int time);
+extern qboolean PM_HeldStanceGivesWay(int anim); // bg_pmove.c
+extern qboolean PM_WalkingAnim(int anim);
+extern qboolean PM_RunningAnim(int anim);
 
 // after the NPC's think: the held anims put back, or the hold ended
 void G_ScriptHeldAnimThink(gentity_t* ent)
@@ -4043,6 +4085,10 @@ void G_ScriptHeldAnimThink(gentity_t* ent)
 			BG_SetTorsoAnimTimer(ps, 0);
 		}
 		h->anim[0] = h->anim[1] = 0; // (the NPC reacts now, as in SP)
+		if (h->forcedTorso == INT_MAX)
+		{
+			h->forcedTorso = 0; // (2026-12-23) an endless forced one ends with it: his force powers have their arm poses again
+		}
 		return;
 	}
 	if (ps->groundEntityNum == ENTITYNUM_NONE)
@@ -4062,6 +4108,11 @@ void G_ScriptHeldAnimThink(gentity_t* ent)
 		{
 			continue;
 		}
+		if (!part && cur != held && PM_HeldStanceGivesWay(held) && (PM_WalkingAnim(cur) || PM_RunningAnim(cur)))
+		{// (2026-12-23) he walks out of the stance, as in SP: the hold of the legs is over
+			h->anim[part] = 0;
+			continue;
+		}
 		if (cur != held && timer > 0)
 		{// (2026-12-17) an anim with a hold time of its own (an action, set with SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD)
 			// ends the script's hold, as in SP, where only such sets get past a -1 hold: it plays out and the NPC goes on
@@ -4073,6 +4124,10 @@ void G_ScriptHeldAnimThink(gentity_t* ent)
 					part ? "torso" : "legs", GetStringForID(animTable, held), GetStringForID(animTable, cur), timer);
 			}
 			h->anim[part] = 0;
+			if (part && h->forcedTorso == INT_MAX)
+			{
+				h->forcedTorso = 0;
+			}
 			continue;
 		}
 		if (developer.integer && !h->told)
@@ -5019,6 +5074,19 @@ static void Q3_SetWidth(const int entID, const int data)
 	ent->r.mins[0] = ent->r.mins[1] = -data;
 }
 
+qboolean G_MissionSolo(void);
+static qboolean script_slowMotion; // a script has changed the timescale
+
+// g_combat.c G_RunMatrixEffect, each frame: another human has come in, the script's slow motion is over
+void G_MissionSlowMotionThink(void)
+{
+	if (script_slowMotion && !G_MissionSolo())
+	{
+		script_slowMotion = qfalse;
+		trap->Cvar_Set("timescale", "1");
+	}
+}
+
 /*
 ============
 Q3_SetTimeScale
@@ -5030,6 +5098,17 @@ Q3_SetTimeScale
 */
 static void Q3_SetTimeScale(int entID, const char* data)
 {
+	// (2026-12-24, dennis) slow motion only in a SOLO mission: in any other game the event plays at normal speed
+	if (!G_MissionSolo())
+	{
+		G_MissionSlowMotionThink();
+		return;
+	}
+	if (G_SceneSkipOn())
+	{
+		data = "1"; // (no slow motion of a scene that is being skipped)
+	}
+	script_slowMotion = atof(data) != 1.0 ? qtrue : qfalse;
 	trap->Cvar_Set("timescale", data);
 }
 
@@ -5129,6 +5208,34 @@ static void Q3_SetGreetAllies(const int entID, const qboolean greet)
 	}
 }
 
+// (2026-12-23) Where a figure's eyes are in the pose it plays, as SP (the client knows it there from drawing the head).
+// renderInfo.eyePoint is the body's origin and the standing height, wrong for one who sits, lies or kneels.
+extern void G_GetBoltPosition(gentity_t* self, int boltIndex, vec3_t pos, int modelIndex); // NPC_utils.c
+void G_PosedEyePoint(const gentity_t* ent, vec3_t point)
+{
+	const renderInfo_t* ri = &ent->client->renderInfo;
+
+	VectorCopy(ri->eyePoint, point);
+	if (ent->ghoul2 && ent->ghoul2 == ri->lastG2 && ri->headBolt >= 0)
+	{
+		G_GetBoltPosition((gentity_t*)ent, ri->headBolt, point, 0);
+	}
+}
+
+// (2026-12-23) The same for the actors of a cutscene, a small or big one too: his model is drawn lower or higher, its
+// feet stay on the ground (cg_players.c). Duelists judge the height of a blow without it (AI_Jedi.c,
+// jedi_saber_block_go): they are asked more often than in SP, and with it small ones duck far more than there.
+void G_ActorEyePoint(const gentity_t* ent, vec3_t point)
+{
+	const renderInfo_t* ri = &ent->client->renderInfo;
+
+	G_PosedEyePoint(ent, point);
+	if (ent->ghoul2 && ent->ghoul2 == ri->lastG2 && ri->headBolt >= 0 && ent->modelScale[2] > 0.0f)
+	{
+		point[2] += 24.0f * (ent->modelScale[2] - 1.0f);
+	}
+}
+
 /*
 ============
 Q3_SetViewTarget
@@ -5180,7 +5287,7 @@ static void Q3_SetViewTarget(const int entID, const char* name)
 
 	if (viewtarget->client && !skippingCutscene)
 	{
-		VectorCopy(viewtarget->client->renderInfo.eyePoint, viewspot);
+		G_ActorEyePoint(viewtarget, viewspot);
 	}
 	else
 	{
@@ -8019,6 +8126,9 @@ Q3_SetSolid
 ?
 ============
 */
+extern qboolean G_PlayerAtCamera(const gentity_t* ent); // g_camera.c
+extern void UpdatePlayerCameraContents(const gentity_t* ent, int contents);
+
 static qboolean Q3_SetSolid(const int entID, const qboolean solid)
 {
 	gentity_t* ent = &g_entities[entID];
@@ -8026,6 +8136,13 @@ static qboolean Q3_SetSolid(const int entID, const qboolean solid)
 	if (!ent || !ent->inuse)
 	{
 		G_DebugPrint(WL_WARNING, "Q3_SetSolid: invalid entID %d\n", entID);
+		return qtrue;
+	}
+
+	if (G_PlayerAtCamera(ent))
+	{
+		// a player held at the camera of a cutscene is no body there: from its end on (2026-12-23)
+		UpdatePlayerCameraContents(ent, solid ? CONTENTS_BODY : CONTENTS_CORPSE);
 		return qtrue;
 	}
 
@@ -9147,6 +9264,23 @@ static void Q3_SetSaberActive(const int entID, const qboolean active)
 	}
 }
 
+// (2026-12-23) SET_SABER1 none: SP takes the first saber out of his hand (WP_RemoveSaber), MP's game can't be without one
+// and kept it - the dead Barriss at the end of md_twj_jedi lay there with a lit one. The cgame alone knows (from the
+// saber's configstring) and draws no first saber then
+#define NPC_SABER_NONE "@none"
+
+static qboolean Q3_NPCFirstSaberGone(const gentity_t* ent)
+{
+	char s[MAX_STRING_CHARS] = { 0 };
+
+	if (ent->s.number < MAX_CLIENTS || ent->s.eType != ET_NPC || !ent->s.npcSaber1)
+	{
+		return qfalse;
+	}
+	trap->GetConfigstring(CS_MODELS + ent->s.npcSaber1, s, sizeof s);
+	return !strcmp(s, NPC_SABER_NONE) ? qtrue : qfalse;
+}
+
 // SP's SET_SABER1BLADEON / OFF and SET_SABER2BLADEON / OFF (not in MP's set list, 2026-11-19: the JA scripts turn NPC
 // sabers on and off with them, yavin1, taspir2, t2_rogue, kor2). MP has no per-blade state, only ps.saberHolstered (0
 // all on, 1 the second blade or the second saber off, 2 all off): the first blade of the first saber is the whole saber,
@@ -9170,6 +9304,15 @@ static void Q3_SetSaberBladeActive(const int entID, const int saberNum, const in
 	cl = ent->client;
 
 	second = saberNum == 1 || bladeNum > 0 ? qtrue : qfalse;
+	if (Q3_NPCFirstSaberGone(ent))
+	{
+		// the second saber is all he has: it alone goes on and off
+		if (saberNum == 1 && cl->saber[1].model[0] && cl->ps.weapon == WP_SABER)
+		{
+			Q3_SetSaberActive(entID, active);
+		}
+		return;
+	}
 	if (!second)
 	{
 		Q3_SetSaberActive(entID, active);
@@ -9905,7 +10048,11 @@ static void Q3_SetNPCSaber(gentity_t* ent, const int saberNum, const char* saber
 		return; // (a player's sabers are his own in Missions: G_MissionKeepsPlayer)
 	}
 	WP_SetSaber(ent->s.number, client->saber, saberNum, saberName);
-	if (client->saber[0].model[0])
+	if (saberNum == 0 && (!Q_stricmp("none", saberName) || !Q_stricmp("remove", saberName)))
+	{
+		ent->s.npcSaber1 = G_model_index(NPC_SABER_NONE);
+	}
+	else if (client->saber[0].model[0] && (saberNum == 0 || !Q3_NPCFirstSaberGone(ent)))
 	{
 		ent->s.npcSaber1 = NPC_SaberConfigIndex(ent, 0);
 	}
@@ -9936,6 +10083,10 @@ static void Q3_SetNPCSaberColor(gentity_t* ent, const int saberNum, const int se
 	{
 		return;
 	}
+	if (!saberNum && Q3_NPCFirstSaberGone(ent))
+	{
+		return;
+	}
 	const saber_colors_t color = TranslateSaberColor(colorName);
 	for (int i = second ? 1 : 0; i < (second ? 2 : MAX_BLADES); i++)
 	{
@@ -9954,7 +10105,10 @@ static void Q3_SetNPCSaberColor(gentity_t* ent, const int saberNum, const int se
 	}
 }
 
-// SET_DISMEMBER_LIMB (as SP's Q3_DismemberLimb): SP's hit location names to MP's model parts, the cut at the limb's height
+extern void G_GetDismemberBolt(gentity_t* self, vec3_t bolt_point, int limbType); // g_combat.c
+
+// SET_DISMEMBER_LIMB (as SP's Q3_DismemberLimb): SP's hit location names to MP's model parts, the cut at the limb's joint
+// (one whose skeleton is not a man's: at the limb's height)
 static void Q3_DismemberLimbMP(gentity_t* ent, const char* hitLocName)
 {
 	static const struct
@@ -9967,7 +10121,7 @@ static void Q3_DismemberLimbMP(gentity_t* ent, const char* hitLocName)
 		{ "HL_HEAD", G2_MODELPART_HEAD, 0.9f },
 		{ "HL_WAIST", G2_MODELPART_WAIST, 0.5f },{ "HL_BACK", G2_MODELPART_WAIST, 0.5f },{ "HL_CHEST", G2_MODELPART_WAIST, 0.5f },
 		{ "HL_ARM_LT", G2_MODELPART_LARM, 0.7f },{ "HL_CHEST_LT", G2_MODELPART_LARM, 0.7f },{ "HL_BACK_RT", G2_MODELPART_LARM, 0.7f },
-		{ "HL_HAND_LT", G2_MODELPART_LARM, 0.55f }, // (MP has no left hand part)
+		{ "HL_HAND_LT", G2_MODELPART_LHAND, 0.55f },
 		{ "HL_ARM_RT", G2_MODELPART_RARM, 0.7f },{ "HL_CHEST_RT", G2_MODELPART_RARM, 0.7f },{ "HL_BACK_LT", G2_MODELPART_RARM, 0.7f },
 		{ "HL_HAND_RT", G2_MODELPART_RHAND, 0.55f },
 		{ "HL_LEG_LT", G2_MODELPART_LLEG, 0.25f },{ "HL_FOOT_LT", G2_MODELPART_LLEG, 0.1f },
@@ -9986,6 +10140,23 @@ static void Q3_DismemberLimbMP(gentity_t* ent, const char* hitLocName)
 		{
 			VectorCopy(ent->r.currentOrigin, point);
 			point[2] += ent->r.mins[2] + (ent->r.maxs[2] - ent->r.mins[2]) * limbs[i].height;
+			if (ent->s.eType == ET_NPC && (BG_AnimSetIsHumanoidLike(ent->localAnimIndex)
+				|| ent->client->NPC_class == CLASS_PROTOCOL || ent->client->NPC_class == CLASS_WAMPA)) // (those G_Dismember cuts)
+			{
+				// (2026-12-23) off for good, he may live on: the clients put a living one's limb back otherwise
+				// (cg_players.c CG_NPCLimbsCut)
+				const int bit = 1 << (limbs[i].part - G2_MODELPART_HEAD + NPC_LIMBS_CUT_SHIFT);
+
+				if (ent->s.userInt1 & bit)
+				{
+					return; // (SP G_Dismember: already lost this limb)
+				}
+				ent->s.userInt1 |= bit;
+				if (BG_AnimSetIsHumanoidLike(ent->localAnimIndex))
+				{
+					G_GetDismemberBolt(ent, point, limbs[i].part); // (it flew up out of the middle of his body)
+				}
+			}
 			G_Dismember(ent, ent, point, limbs[i].part);
 			return;
 		}
@@ -11715,10 +11886,12 @@ qboolean Q3_Set(const int taskID, const int entID, const char* type_name, const 
 		break;
 	case SET_ANIM_HOLDTIME_UPPER_FORCED:
 		Q3_SetAnimHoldTime(entID, atoi(data), qfalse);
+		G_ScriptForceTorsoAnim(entID, atoi(data));
 		break;
 	case SET_ANIM_HOLDTIME_BOTH_FORCED:
 		Q3_SetAnimHoldTime(entID, atoi(data), qfalse);
 		Q3_SetAnimHoldTime(entID, atoi(data), qtrue);
+		G_ScriptForceTorsoAnim(entID, atoi(data));
 		break;
 	case SET_ANIM_SPEED_LOWER_FORCED:
 	case SET_ANIM_SPEED_UPPER_FORCED:
@@ -11887,6 +12060,13 @@ qboolean Q3_Set(const int taskID, const int entID, const char* type_name, const 
 		}
 		break;
 
+	case SET_SABERCOLLISIONS: // the blades of a cutscene's actors spark on each other (2026-12-22: did nothing), as SP
+		if (ent->client)
+		{
+			ent->client->saberCollisions = Q_stricmp("true", data) ? qfalse : qtrue;
+		}
+		break;
+
 	case SET_CONSOLE_COMMAND:
 		Q3_ConsoleCommandMP(data);
 		break;
@@ -11933,7 +12113,6 @@ qboolean Q3_Set(const int taskID, const int entID, const char* type_name, const 
 		// cutscene duel clash instead of cutting): MP blades that cross clash anyway - measured in the md_afif2 intro
 		// duel, a clash about every 1.7 s in MP and every 1.6 s in SP. SET_AUTOBLOCKING_OFF (SP: an NPC in a cutscene takes
 		// no block stance, parries and dodges nothing): that is the NPC's AI in MP, which does not run in BS_CINEMATIC
-	case SET_SABERCOLLISIONS:
 	case SET_AUTOBLOCKING_OFF:
 		break;
 
@@ -11975,6 +12154,7 @@ static int mission_cutscene_start;
 static qboolean mission_cutscene; // a mission's cutscene camera is on (unseen)
 static qboolean mission_cutscene_ran; // ... and it was set to run on fast (G_MissionCutsceneSkip)
 static qboolean camera_skip_ff; // a skipped cutscene runs on fast (G_CameraSkipFFStart)
+static qboolean mission_hold_ff; // ... a scene without a camera (G_MissionHoldSkipThink)
 static qboolean camera_skipped; // a shown cutscene was skipped, its script goes on unseen
 static qboolean mission_solo; // the solo player watches the cutscenes (G_MissionSoloThink)
 static qboolean mission_camera_intro; // (DH 2026-12-10) the camera on is the map's intro (G_MissionCameraClassify)
@@ -12100,33 +12280,6 @@ qboolean G_MissionSkipsCutscenes(void)
 	return !G_MissionSolo() || mission_cutscene ? qtrue : qfalse;
 }
 
-/*
--------------------------
-Missions: the world holds still while a SOLO game's intro is shown (DH 2026-12-10)
-
-The intro is a picture of the map's start: the NPCs that are not in it stood around it and fought meanwhile, and when it
-ended some were dead already. While the intro is on the screen (SOLO game, the player wants it: g_missionSkipIntro 0)
-an NPC holds still - no thinking, no moves, no attacks (NPC_Think's frozen path, as d_npcfreeze) - unless it plays in
-the intro: its script runs (the intro's actors are moved by their scripts) or it is in its cinematic behaviour.
--------------------------
-*/
-qboolean G_MissionIntroHoldsEnt(const gentity_t* ent)
-{
-	if (!in_camera || !mission_camera_intro || !G_MissionSolo() || G_MissionSkipsCutscenes())
-	{
-		return qfalse; // no intro on the screen
-	}
-	if (!ent || !ent->inuse || !ent->client || !ent->NPC || ent->health <= 0)
-	{
-		return qfalse;
-	}
-	if (ent->NPC->behaviorState == BS_CINEMATIC || trap->ICARUS_IsRunning(ent->s.number))
-	{
-		return qfalse; // an actor of the intro
-	}
-	return qtrue;
-}
-
 // a mission's cutscene is running (unseen)
 qboolean G_MissionInCutscene(void)
 {
@@ -12153,11 +12306,14 @@ static gentity_t* G_MissionCutscenePlayer(void)
 // once), or its entity runs its scripts (G_MissionMaintainScripts)
 static int mission_skip_ent = -1, mission_skip_level = -1, mission_skip_start;
 static qboolean mission_skip_starting, mission_skip_updating;
+static qboolean mission_skip_noCamera; // it was run in place of an intro or a first cutscene, no camera is on
+#define MISSION_SKIP_MAX_TIME 60000 // ms of its own time it is waited for
 
 // run a skip script on ent: its name as scripts give it ("t3_stamp/intro_skip"), with the script folder in front as
 // target_scriptrunner does (ICARUS_RunScript takes the file's path as it is)
 static void G_MissionRunScript(gentity_t* ent, const char* name)
 {
+	mission_skip_noCamera = !in_camera && !mission_cutscene ? qtrue : qfalse;
 	mission_skip_starting = qtrue;
 	trap->ICARUS_RunScript((sharedEntity_t*)ent, G_ScriptFileName(name));
 	mission_skip_starting = qfalse;
@@ -12167,14 +12323,14 @@ static void G_MissionRunScript(gentity_t* ent, const char* name)
 }
 
 // a skip script still waits on the entity it was run on (an intro's skip run from the map start in co-op, or a replayed
-// map's, has no camera: t3_stamp's intro_skip holds the players' own block 25 s) - at most MISSION_CUTSCENE_MAX_TIME
+// map's, has no camera: t3_stamp's intro_skip holds the players' own block 25 s) - at most MISSION_SKIP_MAX_TIME
 qboolean G_MissionSkipRunning(void)
 {
 	if (mission_skip_ent < 0)
 	{
 		return qfalse;
 	}
-	if (mission_skip_level != level.startTime || level.time - mission_skip_start > MISSION_CUTSCENE_MAX_TIME
+	if (mission_skip_level != level.startTime || level.time - mission_skip_start > MISSION_SKIP_MAX_TIME
 		|| level.time < mission_skip_start || !trap->ICARUS_IsRunning(mission_skip_ent))
 	{
 		mission_skip_ent = -1;
@@ -12349,7 +12505,7 @@ static qboolean G_MissionSceneFastStep(const int msec)
 // the unseen cutscene goes through its pauses fast (now, or as soon as nothing is under way)
 qboolean G_MissionSceneFastOn(void)
 {
-	return g_missionSceneFast.integer > 1 && mission_script_camera_level == level.startTime && !in_camera
+	return g_missionSceneFast.integer > 1 && mission_script_camera_level == level.startTime && !in_camera && !camera_skip_ff
 		&& level.time - scene_unseen_start >= SCENE_FAST_AFTER
 		&& (level.time < scene_seen_time || level.time - scene_seen_time >= SCENE_SEEN_HOLD)
 		&& !G_MissionSolo() && !G_MissionCreditsOn() ? qtrue : qfalse;
@@ -12393,6 +12549,10 @@ void G_MissionSceneFast(const int msec)
 		scene_clock_add = 0;
 		scene_seen_time = -SCENE_SEEN_HOLD;
 		trap->Cvar_Set("g_scriptClockAdd", "0");
+	}
+	if (camera_skip_ff)
+	{
+		return; // (2026-12-24: the whole game runs on fast meanwhile. This is for one that took too long for that)
 	}
 	if (g_missionSceneFast.integer <= 1 || msec <= 0 || mission_script_camera_level != level.startTime || in_camera
 		|| level.time - scene_unseen_start < SCENE_FAST_AFTER || G_MissionSolo())
@@ -12610,7 +12770,7 @@ and not a SOLO match then the scripts should run in the background but without s
 camera activation. The script actors should not spawn as replacement players also."
 
 Solo is md_soloGame (g_main.c G_CheckAnimationStyle): no human but the host's own player, and not a dedicated server
-(bots do not count). The solo player watches the cutscenes as in SP (the MP camera, any key skips; mission_solo). With
+(bots do not count). The solo player watches the cutscenes as in SP (the MP camera, use skips; mission_solo). With
 more humans they play out unseen (G_MissionSkipsCutscenes): no camera for anyone, the players go on and a script's
 moves of a player wait for the cutscene's end (G_MissionCutsceneKeepsSpot), no actor's line is heard
 (G_MissionCutsceneMutesVoice), and a stand-in for the player is there for its scripts only (G_MissionStandInsThink).
@@ -12869,6 +13029,19 @@ static const struct
 	{ "artus_topside", "cinematics/cinematic9", "end_level" },
 };
 
+// the scene's line (mission_cutscenes.dat) to everyone. A centre print lasts by the game's clock, which runs on fast during
+// the skip: it is shown once more when the screen comes back (G_CameraSkipFFEnd)
+static char mission_scene_line[MAX_STRING_CHARS];
+static int mission_scene_lineTime;
+
+static void G_MissionTellScene(const char* text)
+{
+	Q_strncpyz(mission_scene_line, text, sizeof mission_scene_line);
+	mission_scene_lineTime = level.time;
+	trap->SendServerCommand(-1, va("cp \"" S_COLOR_CYAN "%s\n\"", text));
+	trap->SendServerCommand(-1, va("print \"" S_COLOR_CYAN "%s\n\"", text));
+}
+
 static void G_MissionCoopEndCheck(char names[][MAX_QPATH], const int numNames)
 {
 	char mapname[MAX_QPATH] = { 0 };
@@ -12977,8 +13150,7 @@ void G_MissionCutsceneMessage(const int entID)
 	}
 	if (text[0])
 	{
-		trap->SendServerCommand(-1, va("cp \"" S_COLOR_CYAN "%s\n\"", text));
-		trap->SendServerCommand(-1, va("print \"" S_COLOR_CYAN "%s\n\"", text));
+		G_MissionTellScene(text);
 	}
 }
 
@@ -13166,8 +13338,7 @@ static void G_MissionCutsceneTellScript(const char* key)
 		token = COM_ParseExt(&p, qfalse); // (the text)
 		if ((!Q_stricmp(map, "*") || !Q_stricmp(map, mapname)) && !Q_stricmp(script, key) && token[0])
 		{
-			trap->SendServerCommand(-1, va("cp \"" S_COLOR_CYAN "%s\n\"", token));
-			trap->SendServerCommand(-1, va("print \"" S_COLOR_CYAN "%s\n\"", token));
+			G_MissionTellScene(token);
 			return;
 		}
 	}
@@ -13514,7 +13685,7 @@ const char* G_MissionCutsceneSeen(void)
 -------------------------
 Skipping a shown cutscene (2026-11-16, DH)
 
-Any player's newly pressed key (g_active.c) skips the cutscene for everyone: its skip script runs (with the scripts/
+Any player's newly pressed key (SOLO: only use, as in SP; g_active.c) skips the cutscene for everyone: its skip script runs (with the scripts/
 folder in front, G_MissionRunScript; the old skip ran it without, so it never did anything), and a camera the skip
 script has not turned off within CAMERA_SKIP_GRACE (or one without a skip script) is turned off here. The cutscene's
 script then goes on unseen in its own time, as in a mission with g_missionCutscenes 0: its camera commands are not sent
@@ -13530,22 +13701,30 @@ the cutscene runs on fast behind a black screen - its skip script and what is le
 its camera goes off, so its events are over when the game starts and its lines are not heard (Q3_PlaySound drops a
 voice line above timescale 1). SP skips at timescale 100; a listen server's frame time is clamped to 200 ms
 (Com_ModifyMsec), and a server frame is 1000 / sv_fps * timescale ms, so at timescale 100 a server frame came only every
-2.5 s ("Connection Interrupted", the co-op test of 2026-12-12). So the timescale makes a server frame of 200 ms at the
-most, as SP's frames are at the most (sv_fps / 5: 8 at sv_fps 40). At the most CAMERA_SKIP_FF_REAL real ms (or once
-another human is in the game): then the camera goes off unseen and its script goes on at normal speed, unheard.
+2.5 s ("Connection Interrupted", the co-op test of 2026-12-12). So (2026-12-24) the timescale stays 1 and the server runs
+further game frames of 50 ms, up to SP's 100 times as fast, as long as sv_sceneSkip is set (sv_main.cpp SV_SceneSkipFrames;
+it was timescale sv_fps / 5, 10 times as fast at the most). At the most CAMERA_SKIP_FF_REAL real ms or
+CAMERA_SKIP_FF_SCENE ms of the scene (or once another human is in the game): then the camera goes off unseen and its
+script goes on at normal speed, unheard.
 (2026-12-21: 25 s, as long as a scene of 200 s takes. It was 8 s = 64 s of the scene: of the longer ones the rest went on
 unseen for a minute and more, the player standing where nothing happened. SP's skip has no such end at all.)
 Co-op never shows a cutscene (G_MissionShowsCutscenes): its skip script runs at once and the rest runs on fast in the
 same way, the players held where they stand (G_MissionCutsceneSkip; Jace 2026-12-22).
 */
-#define CAMERA_SKIP_FF_REAL 60000 // (Jace 2026-12-22: 480 s of a scene at sv_fps 40; it was 25000)
-#define CAMERA_SKIP_FF_TELL 3000 // so long a black screen: they are told what it is
+#define CAMERA_SKIP_FF_REAL 60000 // (Jace 2026-12-22; it was 25000)
+#define CAMERA_SKIP_FF_SCENE 600000 // ... and so much of the scene
+#define CAMERA_SKIP_FF_TELL 3000 // SOLO: so long a black screen: he is told what it is (not solo: at once)
 static int camera_skip_ff_real; // since this real time (trap->Milliseconds)
 static int camera_skip_ff_level; // ... and this level.time
-static int camera_skip_ff_scale; // ... at this timescale
+static int camera_skip_ff_scene; // (the scene running now since this level.time)
 static qboolean camera_skip_ff_told;
 
 extern void G_MissionDownShift(int msec); // g_target.c
+
+static qboolean G_SceneSkipOn(void)
+{
+	return camera_skip_ff;
+}
 
 // the fast-forward is over (the cutscene's camera went off): normal speed, the screen fades back in
 static void G_CameraSkipFFEnd(void)
@@ -13555,30 +13734,40 @@ static void G_CameraSkipFFEnd(void)
 		return;
 	}
 	camera_skip_ff = qfalse;
+	mission_hold_ff = qfalse;
+	trap->Cvar_Set("sv_sceneSkip", "0");
 	trap->Cvar_Set("timescale", "1");
 	trap->SetConfigstring(CS_CAMERA, "fade 0 0 0 1 0 0 0 0 500");
+	trap->SendServerCommand(-1, "sceneskip 0"); // (cg_draw.c CG_DrawSceneSkip)
+	if (mission_scene_line[0] && mission_scene_lineTime >= camera_skip_ff_level - 1000 && mission_scene_lineTime <= level.time)
+	{
+		trap->SendServerCommand(-1, va("cp \"" S_COLOR_CYAN "%s\n\"", mission_scene_line)); // (what they have missed)
+	}
+	mission_scene_line[0] = 0;
 	G_MissionDownShift(level.time - camera_skip_ff_level); // (a downed player has not bled meanwhile, g_target.c)
+	if (developer.integer)
+	{
+		Com_Printf("Missions: skipped %.1f s in %.1f s\n", (level.time - camera_skip_ff_level) * 0.001f,
+			(trap->Milliseconds() - camera_skip_ff_real) * 0.001f);
+	}
 }
 
 static void G_CameraSkipFFStart(void)
 {
-	int scale = trap->Cvar_VariableIntegerValue("sv_fps") / 5;
-
-	if (scale < 2)
+	camera_skip_ff_scene = level.time;
+	if (camera_skip_ff)
 	{
-		scale = 2;
-	}
-	if (scale > 10)
-	{
-		scale = 10;
+		return; // (the next scene, before the last one's skip was over: it goes on)
 	}
 	trap->SetConfigstring(CS_CAMERA, "fade 0 0 0 1 0 0 0 1 1"); // (black at once)
 	camera_skip_ff = qtrue;
 	camera_skip_ff_real = trap->Milliseconds();
 	camera_skip_ff_level = level.time;
-	camera_skip_ff_scale = scale;
-	camera_skip_ff_told = qfalse;
-	trap->Cvar_Set("timescale", va("%i", scale));
+	// not a SOLO game: everyone is told at once why his screen is black (dennis 2026-12-24)
+	camera_skip_ff_told = G_MissionSolo() ? qfalse : qtrue;
+	trap->SendServerCommand(-1, camera_skip_ff_told ? "sceneskip 1" : "sceneskip 2");
+	trap->Cvar_Set("timescale", "1"); // (a slow motion ends here)
+	trap->Cvar_Set("sv_sceneSkip", "1");
 }
 
 // it has run on fast for as long as it may (run every player think meanwhile)
@@ -13586,19 +13775,220 @@ static qboolean G_CameraSkipFFOver(void)
 {
 	const int real = trap->Milliseconds() - camera_skip_ff_real;
 
-	if (trap->Cvar_VariableIntegerValue("timescale") != camera_skip_ff_scale)
-	{
-		trap->Cvar_Set("timescale", va("%i", camera_skip_ff_scale)); // (a slow motion's end had set it back)
-	}
 	if (!camera_skip_ff_told && real > CAMERA_SKIP_FF_TELL)
 	{
 		camera_skip_ff_told = qtrue;
-		trap->SendServerCommand(-1, "cp \"" S_COLOR_CYAN "Skipping the cutscene...\n\"");
+		trap->SendServerCommand(-1, "sceneskip 1");
 	}
-	return real > CAMERA_SKIP_FF_REAL || real < 0 ? qtrue : qfalse;
+	return real > CAMERA_SKIP_FF_REAL || real < 0 || level.time - camera_skip_ff_scene > CAMERA_SKIP_FF_SCENE
+		? qtrue : qfalse;
 }
 
-// a cutscene runs on fast, not in a SOLO game: the players stand where they are, held (g_active.c), and nothing hurts
+/*
+Missions: the scenes without a camera (dennis 2026-12-24: "no matter what all intros, cut scenes, scripted events should be
+auto skipped as if the player had pressed the skip button")
+
+Not a SOLO game: a scripted event that locks the players (SET_PLAYER_LOCKED) runs on fast, as a cutscene does, until it
+lets them go. One that leaves them free to move is part of the game - a fight, a door - and starts as always. In any mission game: a
+skip script that was run in place of an intro or of a replayed map's first cutscene, which had its waits at normal speed.
+*/
+static qboolean G_MissionHoldSkips(void)
+{
+	return !in_camera && !mission_cutscene && !level.intermissiontime && !G_MissionCreditsOn()
+		&& ((player_locked && !G_MissionSolo()) || (mission_skip_noCamera && G_MissionSkipRunning()))
+		&& G_MissionCutscenePlayer() ? qtrue : qfalse;
+}
+
+// every frame (g_main.c)
+void G_MissionHoldSkipThink(void)
+{
+	static qboolean gaveUp; // this one took too long: at normal speed until it is over
+
+	if (!G_MissionHoldSkips())
+	{
+		gaveUp = qfalse;
+		if (mission_hold_ff)
+		{
+			mission_hold_ff = qfalse;
+			if (!mission_cutscene && !in_camera) // (a cutscene has begun: its own skip goes on, G_MissionCutsceneSkip)
+			{
+				G_CameraSkipFFEnd();
+			}
+		}
+		else if (camera_skip_ff && !G_MissionCutscenePlayer())
+		{
+			G_CameraSkipFFEnd(); // (nobody is left in the game: what looks after a skip runs with the players' moves)
+			mission_cutscene_ran = qfalse;
+		}
+		return;
+	}
+	if (gaveUp)
+	{
+		return;
+	}
+	if (!mission_hold_ff)
+	{
+		mission_hold_ff = qtrue;
+		G_CameraSkipFFStart();
+	}
+	if (G_CameraSkipFFOver())
+	{
+		gaveUp = qtrue;
+		Com_Printf("Missions: a very long scripted event goes on at normal speed\n");
+		G_CameraSkipFFEnd();
+	}
+}
+
+/*
+-------------------------
+Missions: a SOLO game's join menu comes after the map's intro (dennis 2026-12-24)
+
+The join menu came up before the intro: the player was a spectator until he had joined, and only then the map started
+again with its video and cutscene. In a SOLO game that shows its intros (g_missionSkipIntro 0) he is in the game at once
+with the profile he has saved (g_client.c ClientBegin). The menu opens by itself at the first moment he has control, once
+a session as before (sess.setForce), and the game stands still until it is closed (cg_servercmds.c CG_NewForceRank_f).
+What he picks there is given to him where he stands: no death, no map restart, nothing of the map runs again.
+-------------------------
+*/
+#define JOIN_MENU_START		1500 // ms after the map start at the earliest (its scripts have begun by then)
+#define JOIN_MENU_QUIET		1200 // ms without a camera, a video or a lock before it opens (a cutscene's black bars are gone after 1000)
+#define JOIN_MENU_INTRO		5000 // ms a known intro has to begin
+#define JOIN_MENU_ANSWER	15000 // ms of play after it opened in which his changes count as made in it (its character page closes
+									 // everything on Apply: he may open the menu again for his sabers or force powers)
+#define JOIN_MENU_APPLY		100	 // ms after the last change before it is given to him (they come one by one)
+
+static int join_menu_level = -1; // the map start the menu was opened on
+static int join_menu_client, join_menu_time;
+static int join_menu_changed; // level.time of his last change that waits, 0 = none
+static qboolean join_menu_applying;
+static vec3_t join_menu_origin, join_menu_angles;
+
+// w_force.c, g_client.c: qtrue if this player goes into the game now and gets his join menu later
+qboolean G_MissionJoinMenuLater(const gentity_t* ent)
+{
+	if (join_menu_applying)
+	{
+		return qtrue;
+	}
+	return G_IsMission() && ent->client && !(ent->r.svFlags & SVF_BOT) && !ent->client->sess.setForce
+		&& !g_teamAutoJoin.integer && !g_missionSkipIntro.integer && G_MissionSolo() ? qtrue : qfalse;
+}
+
+// g_client.c, g_cmds.c: the player changed his character, sabers or force powers. qtrue: in the join menu, he gets it
+// where he stands (else he is killed for it, or it waits for his next spawn)
+qboolean G_MissionJoinMenuChange(const int clientNum)
+{
+	const gentity_t* ent = &g_entities[clientNum];
+
+	if (join_menu_applying)
+	{
+		return qtrue;
+	}
+	if (join_menu_level != level.startTime || clientNum != join_menu_client || level.time - join_menu_time > JOIN_MENU_ANSWER
+		|| ent->client->pers.connected != CON_CONNECTED || ent->client->sess.sessionTeam == TEAM_SPECTATOR || ent->health <= 0)
+	{
+		return qfalse;
+	}
+	join_menu_changed = level.time;
+	ent->client->ps.fd.forceDoInit = 1;
+	return qtrue;
+}
+
+// ClientSpawn: qtrue if he gets his changes where he stands; origin / angles (or NULL): that place
+qboolean G_MissionJoinMenuSpot(vec3_t origin, vec3_t angles)
+{
+	if (join_menu_applying && origin)
+	{
+		VectorCopy(join_menu_origin, origin);
+		VectorCopy(join_menu_angles, angles);
+	}
+	return join_menu_applying;
+}
+
+// a known intro of this map has still to begin, or its camera has still to come on
+static qboolean G_MissionJoinMenuIntroToCome(void)
+{
+	if (!mission_intro_count || mission_replay_start || mission_first_level == level.startTime)
+	{
+		return qfalse;
+	}
+	if (mission_intro_ran >= 0)
+	{
+		return level.time - mission_intro_ranTime < JOIN_MENU_INTRO ? qtrue : qfalse;
+	}
+	return !mission_intro_firstPlayer || level.time - mission_intro_firstPlayer < JOIN_MENU_INTRO ? qtrue : qfalse;
+}
+
+// every frame (g_main.c)
+void G_MissionJoinMenuThink(void)
+{
+	extern void ClientSpawn(gentity_t * ent);
+	static int last, busy; // level.time of the last frame, and of the last one in which something was going on
+	gentity_t* ent = NULL;
+
+	if (level.time < last || level.time - last > JOIN_MENU_QUIET)
+	{
+		busy = level.time; // (a map start, or a video: no frames run in one)
+	}
+	last = level.time;
+
+	if (join_menu_changed)
+	{
+		ent = &g_entities[join_menu_client];
+		if (join_menu_level != level.startTime || !ent->inuse || !ent->client
+			|| ent->client->sess.sessionTeam == TEAM_SPECTATOR || ent->health <= 0)
+		{
+			join_menu_changed = 0; // (he gets it when he spawns)
+		}
+		else if (level.time - join_menu_changed >= JOIN_MENU_APPLY && !ent->client->ps.m_iVehicleNum) // (else once he is off it)
+		{
+			join_menu_changed = 0;
+			VectorCopy(ent->client->ps.origin, join_menu_origin);
+			VectorCopy(ent->client->ps.viewangles, join_menu_angles);
+			join_menu_applying = qtrue;
+			ClientSpawn(ent);
+			join_menu_applying = qfalse;
+		}
+		return;
+	}
+
+	for (int i = 0; i < level.maxclients; i++)
+	{
+		const gclient_t* cl = &level.clients[i];
+		if (cl->pers.connected == CON_CONNECTED && !(g_entities[i].r.svFlags & SVF_BOT) && !cl->sess.setForce
+			&& cl->sess.sessionTeam != TEAM_SPECTATOR)
+		{
+			ent = &g_entities[i];
+			break;
+		}
+	}
+	if (!ent)
+	{
+		return;
+	}
+	if (in_camera || mission_cutscene || camera_skip_ff || player_locked || level.intermissiontime || ent->health <= 0
+		|| G_MissionJoinMenuIntroToCome())
+	{
+		busy = level.time;
+		return;
+	}
+	if (level.time - level.startTime < JOIN_MENU_START || level.time - busy < JOIN_MENU_QUIET)
+	{
+		return;
+	}
+	ent->client->sess.setForce = qtrue;
+	if (!G_MissionSolo())
+	{
+		return; // (another human has come in: the game can't wait for the menu)
+	}
+	join_menu_level = level.startTime;
+	join_menu_client = ent->s.number;
+	join_menu_time = level.time;
+	Com_Printf("Missions: the join menu opens %.1f s after the map start\n", (level.time - level.startTime) / 1000.0f);
+	trap->SendServerCommand(ent->s.number, va("nfr %i %i %i", g_maxForceRank.integer, 2, ent->client->sess.sessionTeam));
+}
+
+// a cutscene (or a scene without a camera) runs on fast: the players stand where they are, held (g_active.c), and nothing hurts
 // them (g_combat.c G_Damage) - they see a black screen
 qboolean G_MissionFastSkip(void)
 {
@@ -13608,11 +13998,14 @@ qboolean G_MissionFastSkip(void)
 // g_main.c G_ShutdownGame: never leave the game fast (a map change or a quit in a skip)
 void G_CameraSkipShutdown(void)
 {
-	if (camera_skip_ff || skippingCutscene)
+	if (camera_skip_ff || skippingCutscene || script_slowMotion)
 	{
 		trap->Cvar_Set("timescale", "1");
 	}
+	script_slowMotion = qfalse;
+	trap->Cvar_Set("sv_sceneSkip", "0");
 	camera_skip_ff = qfalse;
+	mission_hold_ff = qfalse;
 	skippingCutscene = qfalse;
 }
 
@@ -13696,6 +14089,10 @@ void ICam_Enable(void)
 		G_MissionSceneFastStart();
 	}
 	mission_script_camera_level = level.startTime;
+	if (mission_hold_ff && !G_MissionSkipsCutscenes())
+	{
+		G_CameraSkipFFEnd(); // (SOLO: a skip script ran on fast, now comes a cutscene to watch)
+	}
 	if (G_MissionSkipsCutscenes())
 	{
 		// a mission: unseen, in_camera stays off (above)
@@ -14392,9 +14789,16 @@ void ICam_Disable(void)
 		mission_cutscene = qfalse;
 		G_MissionCutsceneSpotsEnd(); // (where its scripts put the players; the others come along if it moved the lead)
 	}
-	G_CameraSkipFFEnd(); // (a solo skip's fast-forward is over)
-
 	in_camera = qfalse;
+	if (camera_skip_ff && G_MissionHoldSkips())
+	{
+		mission_hold_ff = qtrue; // (its script still holds the players: the skip goes on, G_MissionHoldSkipThink)
+		camera_skip_ff_scene = level.time;
+	}
+	else
+	{
+		G_CameraSkipFFEnd(); // (the skip's fast-forward is over)
+	}
 
 	if (skippingCutscene)
 	{

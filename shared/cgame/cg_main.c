@@ -1879,8 +1879,8 @@ its Weather/<mapname>.cfg file and the "weather" command (game g_weather.c). Wha
 - r_weather 1 - 9 (the menu's weather selector): that preset instead of the server's weather.
 - r_weather 0: the server's weather, so the map's default.
 The renderer gets it from here only (it no longer reads r_weather itself), and it is rebuilt when a cvar changes and
-on every CG_Init (map load, vid_restart). The saber rain fizz follows what is shown (bg_weather.c); the acid rain and
-lava weather damage are the server's and follow its weather whatever is shown.
+on every CG_Init (map load, vid_restart). The saber rain fizz follows what is shown (bg_weather.c); the acid rain
+damage is the server's and follows its weather whatever is shown.
 
 =============================================================================
 */
@@ -4176,6 +4176,13 @@ static void CG_RegisterGraphics(void)
 			break;
 		}
 		cgs.skins[i] = cgi_R_RegisterSkin(modelName);
+		if (!cgs.skins[i] && strchr(modelName, '|'))
+		{
+			// a skin of several parts that lacks one is turned down at the first call and comes with the parts it has at
+			// the next. At the map start the game has asked before us; after a video restart (and in a saved game) nobody
+			// has, and a figure that lived on the second answer stood there without a skin
+			cgs.skins[i] = cgi_R_RegisterSkin(modelName);
+		}
 	}
 
 	/*

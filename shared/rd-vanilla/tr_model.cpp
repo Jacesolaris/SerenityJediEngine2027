@@ -308,7 +308,7 @@ void* RE_RegisterModels_Malloc(const int iSize, void* pvDiskBufferIfJustLoaded, 
 			const char* const psShaderName = &static_cast<char*>(ModelBin.pModelDiskImage)[iShaderNameOffset];
 			const auto piShaderPokePtr = reinterpret_cast<int*>(&static_cast<char*>(ModelBin.pModelDiskImage)[iShaderPokeOffset]);
 
-			const shader_t* sh = R_FindShader(psShaderName, lightmapsNone, stylesDefault, qtrue);
+			const shader_t* sh = R_FindShader(psShaderName, R_ModelLightmaps(psModelFileName), stylesDefault, qtrue);
 
 			if (sh->defaultShader)
 			{
@@ -341,7 +341,7 @@ void* RE_RegisterModels_Malloc(const int iSize, void* pvDiskBufferIfJustLoaded, 
 			const char* psShaderName = &static_cast<char*>(ModelBin.pModelDiskImage)[iShaderNameOffset];
 			const auto piShaderPokePtr = (int*)&static_cast<char*>(ModelBin.pModelDiskImage)[iShaderPokeOffset];
 
-			const shader_t* sh = R_FindShader(psShaderName, lightmapsNone, stylesDefault, qtrue);
+			const shader_t* sh = R_FindShader(psShaderName, R_ModelLightmaps(psModelFileName), stylesDefault, qtrue);
 
 			if (sh->defaultShader)
 			{
@@ -429,7 +429,7 @@ void* RE_RegisterServerModels_Malloc(const int iSize, void* pvDiskBufferIfJustLo
 			char *psShaderName		=		  &((char*)ModelBin.pModelDiskImage)[iShaderNameOffset];
 			int  *piShaderPokePtr	= (int *) &((char*)ModelBin.pModelDiskImage)[iShaderPokeOffset];
 
-			shader_t *sh = R_FindShader( psShaderName, lightmapsNone, stylesDefault, qtrue );
+			shader_t *sh = R_FindShader( psShaderName, R_ModelLightmaps(psModelFileName), stylesDefault, qtrue );
 
 			if ( sh->defaultShader )
 			{
@@ -2442,7 +2442,7 @@ static qboolean R_LoadMD3(model_t* mod, int lod, void* buffer, const char* name,
 		// register the shaders
 		shader = reinterpret_cast<md3Shader_t*>(reinterpret_cast<byte*>(surf) + surf->ofsShaders);
 		for (j = 0; j < surf->numShaders; j++, shader++) {
-			const shader_t* sh = R_FindShader(shader->name, lightmapsNone, stylesDefault, qtrue);
+			const shader_t* sh = R_FindShader(shader->name, R_ModelLightmaps(name), stylesDefault, qtrue);
 			if (sh->defaultShader) {
 				shader->shaderIndex = 0;
 			}
@@ -2525,7 +2525,7 @@ void R_ModelInit(void)
 #ifndef DEDICATED
 		auto shader = (md3Shader_t*)((byte*)surf + surf->ofsShaders);
 		for (j = 0; j < surf->numShaders; j++, shader++) {
-			const shader_t* sh = R_FindShader(shader->name, lightmapsNone, stylesDefault, qtrue);
+			const shader_t* sh = R_FindShader(shader->name, R_ModelLightmaps(name), stylesDefault, qtrue);
 			if (sh->defaultShader) {
 				shader->shaderIndex = 0;
 			}

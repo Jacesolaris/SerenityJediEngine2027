@@ -160,6 +160,7 @@ void GEntity_ThinkFunc(gentity_t* self)
 			THINKCASE(G_MPPickupThink)
 			THINKCASE(G_MPHolocronThink)
 			THINKCASE(G_MPShieldThink)
+			THINKCASE(func_wall_comes)
 
 	default:
 		Com_Error(ERR_DROP, "GEntity_ThinkFunc: case %d not handled!\n", self->e_ThinkFunc);

@@ -1434,6 +1434,10 @@ static void Text_PaintWithCursor(float x, float y, float scale, vec4_t color, co
 
 		// copy text into temp buffer for pixel measure...
 		//
+		if (iCopyCount < 0)
+		{
+			iCopyCount = 0; // the cursor is before the part of the text that is shown: the copy ran over the end and crashed
+		}
 		strncpy(sTemp, text, iCopyCount);
 		sTemp[iCopyCount] = '\0';
 
@@ -8111,15 +8115,9 @@ static void UI_RunMenuScript(char** args)
 
 			trap->Cvar_Set("cg_cameraOrbit", "0");
 
-			// if a solo game is started, automatically turn dedicated off here (don't want to do it in the menu, might get annoying)
-			if (trap->Cvar_VariableValue("ui_singlePlayerActive"))
-			{
-				trap->Cvar_Set("dedicated", "0");
-			}
-			else
-			{
-				trap->Cvar_SetValue("dedicated", Com_Clamp(0, 2, ui_dedicated.integer));
-			}
+			// always off: this exe can't be a dedicated server (the DED exe is), but the renderer reads "dedicated" and then loads
+			// models without the part it needs to draw them, which crashed the game as soon as a player or saber was drawn
+			trap->Cvar_Set("dedicated", "0");
 			trap->Cvar_SetValue("g_gametype", Com_Clamp(0, GT_MAX_GAME_TYPE, uiInfo.gameTypes[ui_netGametype.integer].gtEnum));
 			if (uiInfo.gameTypes[ui_netGametype.integer].gtEnum == GT_SINGLE_PLAYER && trap->Cvar_VariableValue("sv_maxClients") < 8)
 			{
@@ -14689,7 +14687,7 @@ void UI_LoadMenus(const char* menuFile, const qboolean reset)
 #else
 	Com_Printf("---------- genuine SerenityJediEngine-(Solaris Edition)MP--------\n");
 #endif
-	Com_Printf("---------------------Build date 24/12/2026-----------------------\n"); // build date
+	Com_Printf("---------------------Build date 25/12/2026-----------------------\n"); // build date
 	Com_Printf("---------------------------Build 01------------------------------\n");
 	Com_Printf("-----------------------------------------------------------------\n");
 	Com_Printf("------------------------LightSaber-------------------------------\n");

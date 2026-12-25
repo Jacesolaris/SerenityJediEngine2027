@@ -386,6 +386,8 @@ extern void G_CivilianReset(void);
 void G_RunFrame(const int levelTime);
 #ifdef SP_GAME
 extern void WP_SaberHolsterCheckGuns(gentity_t* ent);
+extern void G_RefreshPlayerStandIns(); // g_client.c: a scene's figure for the player has his look
+extern void G_ForgetPlayerStandIns();
 void ClearNPCGlobals();
 extern void AI_UpdateGroups();
 
@@ -1170,6 +1172,11 @@ static void init_game(const char* mapname, const char* spawntarget, const int ch
 
 	giMapChecksum = check_sum;
 	g_eSavedGameJustLoaded = e_saved_game_just_loaded;
+	G_ForgetPlayerStandIns();
+	for (int i = 0; i < MAX_GENTITIES; i++)
+	{
+		G_ForceCrushForget(i); // (g_combat.cpp: the last level's)
+	}
 	g_qbLoadTransition = qb_load_transition;
 #else
 					e->targetname = e2->targetname;
@@ -1788,8 +1795,8 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 				trap->Print(S_COLOR_YELLOW "%s is a mission map: gametype set to Missions, loading it again\n", sje_mapname);
 				trap->Cvar_Set("g_missionGametypeFix", sje_mapname);
 				trap->Cvar_Set("g_gametype", va("%i", GT_SINGLE_PLAYER));
-				trap->SendConsoleCommand(EXEC_APPEND, va("%s %s\n",
-					trap->Cvar_VariableIntegerValue("sv_cheats") ? "devmap" : "map", sje_mapname));
+				// always "map" (2026-12-24): sv_cheats is still the main menu's 1 here, so "devmap" turned the cheats on
+				trap->SendConsoleCommand(EXEC_APPEND, va("map %s\n", sje_mapname));
 			}
 			else
 			{
@@ -1911,7 +1918,7 @@ void G_InitGame(int levelTime, int randomSeed, int restart)
 	G_SpawnEntitiesFromString(qfalse);
 	Rail_Initialize();
 
-	// gameplay weather state (acid rain / lava weather damage) from the weather configstrings: the map's
+	// gameplay weather state (acid rain damage) from the weather configstrings: the map's
 	// fx_rain etc. have just set them, and on a map_restart they are still there from before
 	G_WeatherInit();
 
@@ -8234,6 +8241,7 @@ extern void G_ThingsPhysicsFrame();
 void G_RunFrame(const int levelTime)
 {
 	PROFILE_ZONE("G_RunFrame");
+	G_RefreshPlayerStandIns();
 	gentity_t* ent = nullptr;
 	int ents_inuse = 0; // someone's gonna be pissed I put this here...
 #if	AI_TIMERS
@@ -8267,6 +8275,8 @@ extern void UpdatePlayerCameraPos(void);
 extern qboolean G_IsMission(void);
 extern void G_MissionSceneFast(int msec);
 extern void G_MissionSoloThink(void); // (Missions: a solo player watches the cutscenes, g_ICARUScb.c)
+extern void G_MissionHoldSkipThink(void); // (Missions: a scene without a camera is skipped, g_ICARUScb.c)
+extern void G_MissionJoinMenuThink(void); // (Missions: a SOLO game's join menu after the intro, g_ICARUScb.c)
 extern void G_MissionSkipThink(void); // (Missions: a skip script's movers go through the players, g_ICARUScb.c)
 extern void G_MissionMaintainScripts(const gentity_t* ent); // (Missions: a player's scripts, which may be a skip's)
 extern void G_MissionStandInsThink(void);
@@ -8350,6 +8360,8 @@ void G_RunFrame(const int levelTime)
 	if (G_IsMission())
 	{
 		G_MissionSoloThink(); // (after md_soloGame is counted, before any script runs)
+		G_MissionJoinMenuThink(); // (SOLO: the join menu once the intro is over, and what was picked in it)
+		G_MissionHoldSkipThink(); // (a scripted event that locks the players, a skip script without a camera)
 		G_MissionSceneFast(level.time - level.previousTime); // (co-op: a long cutscene nobody sees)
 		G_MissionSkipThink(); // (a skip script's movers solid again once they stand and nobody is inside them)
 	}
@@ -9403,7 +9415,7 @@ qboolean is_outcast_map()
 		}
 	}
 
-	// acid rain / lava weather damage for clients and NPCs standing outside (returns at once without such weather)
+	// acid rain damage for clients and NPCs standing outside (returns at once without such weather)
 	G_RunWeatherDamage();
 #ifdef _G_FRAME_PERFANAL
 	iTimer_ClientEndframe = trap->PrecisionTimer_End(timer_ClientEndframe);

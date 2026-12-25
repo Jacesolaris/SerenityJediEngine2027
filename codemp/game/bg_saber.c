@@ -2663,6 +2663,11 @@ saberMoveName_t PM_SaberLungeAttackMove(const qboolean noSpecials)
 	const saberInfo_t* saber1 = BG_MySaber(pm->ps->clientNum, 0);
 	const saberInfo_t* saber2 = BG_MySaber(pm->ps->clientNum, 1);
 
+	if (in_camera)
+	{
+		return LS_NONE; // don't do this in camera mode (as SP)
+	}
+
 	WP_ForcePowerDrain(pm->ps, FP_SABER_OFFENSE, SABER_ALT_ATTACK_POWER_FB);
 
 	//see if we have an overridden (or cancelled) lunge move
@@ -4425,6 +4430,7 @@ qboolean PM_Can_Do_Kill_Move(void)
 		&& pm->cmd.buttons & BUTTON_ATTACK //pressing attack
 		&& pm->cmd.forwardmove >= 0 //not moving back (used to be !pm->cmd.forwardmove)
 		&& !pm->cmd.rightmove //not moving r/l
+		&& !in_camera //not in camera mode (as SP)
 		&& BG_EnoughForcePowerForMove(SABER_ALT_ATTACK_POWER_FB, isPlayer)) // have enough power
 	{
 		return qtrue;
@@ -5138,7 +5144,11 @@ static qboolean PM_SaberBlocking(void)
 				//an actual bounce?  Other bounces before this are actually transitions?
 				pm->ps->saberBlocked = BLOCKED_NONE;
 			}
-			else if (pm->ps->userInt3 & 1 << FLAG_SLOWBOUNCE
+			else if (
+#ifdef _GAME
+				pm_entSelf->s.eType != ET_NPC && // (2026-12-23) as SP: his small bounce starts with the bounce clip too
+#endif
+				pm->ps->userInt3 & 1 << FLAG_SLOWBOUNCE
 				&& !(pm->ps->userInt3 & 1 << FLAG_OLDSLOWBOUNCE)
 				|| !PM_SaberInAttack(pm->ps->saberMove) && !PM_SaberInStart(pm->ps->saberMove))
 			{

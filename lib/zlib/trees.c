@@ -590,7 +590,7 @@ local void gen_bitlen(deflate_state* s, tree_desc* desc)
 			s->bl_count[bits]--;
 
 		if (bits + 1 >= 0 && bits + 1 <= MAX_BITS)
-			s->bl_count[bits + 1]++;
+			s->bl_count[bits + 1] += 2; /* (2026-12-25) one leaf and the overflow item as its brother, it was ++: damaged PNG files */
 
 		if (max_length >= 0 && max_length <= MAX_BITS)
 			s->bl_count[max_length]--;
@@ -620,10 +620,7 @@ local void gen_bitlen(deflate_state* s, tree_desc* desc)
 			m = s->heap[h];
 
 			if (m > max_code)
-			{
-				count--;
-				continue;
-			}
+				continue; /* (2026-12-25) an inner node, bl_count has only the leaves: it must not count */
 
 			if ((unsigned)tree[m].Len != (unsigned)bits)
 			{

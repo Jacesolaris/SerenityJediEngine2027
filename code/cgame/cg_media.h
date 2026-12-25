@@ -475,6 +475,7 @@ using cgMedia_t = struct
 	sfxHandle_t flechetteStickSound;
 	sfxHandle_t detPackStickSound;
 	sfxHandle_t tripMineStickSound;
+	sfxHandle_t tripMineBeamSound;
 
 	sfxHandle_t selectSound;
 	sfxHandle_t selectSound2;

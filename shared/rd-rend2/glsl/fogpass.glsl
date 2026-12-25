@@ -627,6 +627,9 @@ void main()
 #endif
 	Fog fog = u_Fogs[u_FogIndex];
 	out_Color = CalcFog(u_ViewOrigin, var_WSPosition, fog);
+#if defined(REND2_RENDMD)
+	out_Color.a = pow(out_Color.a, fog.color.a);	// tr_aaa.cpp, R_AAA_FogColor
+#endif
 	out_Glow = vec4(0.0, 0.0, 0.0, out_Color.a);
 	out_SsrMask = vec4(0.0);
 }

@@ -7980,6 +7980,7 @@ extern qboolean BG_InDeathAnim(int anim);
 extern qboolean BG_LedgePullAnim(int anim);
 extern qboolean BG_LedgeSetClimbAnim(int anim);
 extern int BG_LedgeSetBlend(int old_anim, int new_anim);
+extern float BG_LedgeAnimSpeed(const gentity_t* gent, int anim);
 
 void PM_SetAnimFinal(int* torso_anim, int* legs_anim, const int setAnimParts, int anim, const int setAnimFlags,
 	int* torso_anim_timer,
@@ -8073,6 +8074,8 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim, const int setAnimParts, in
 	// Lower Offensive Skill Slows Down The Saber Start Attack Animations
 	//--------------------------------------------------------------------
 	PM_SaberStartTransAnim(gent->client->ps.saberAnimLevel, anim, &time_scale_mod, gent, gent->userInt3);
+
+	time_scale_mod *= BG_LedgeAnimSpeed(gent, anim); // quicker on a ledge with Force Jump 2 or more
 
 	// dying in water: the death anim plays 25% slower, then the body ragdolls and floats (DH 2026-10-25)
 	if (gent->health <= 0 && gent->waterlevel >= 2 && BG_InDeathAnim(anim))
@@ -9636,6 +9639,10 @@ static void PM_HoldTorsoAimPose(pmove_t* pm, const int anim)
 	if (pm_gunStanceTorsoLock)
 	{
 		return; // (it would keep the torso timer up)
+	}
+	if (pm->ps->torsoAnimTimer == -1)
+	{
+		return; // (2026-12-23) a script holds this pose until it says otherwise (SET_ANIM_HOLDTIME -1)
 	}
 	if (pm->ps->torsoAnim != anim)
 	{
@@ -17098,7 +17105,7 @@ static int BG_AnimSetIndexFor(const animation_t* animations)
 	return -1;
 }
 
-static int BG_ResolveOwnSkelAnim(const animation_t* animations, const int anim, const qboolean legs)
+int BG_ResolveOwnSkelAnim(const animation_t* animations, const int anim, const qboolean legs)
 {
 	if (!animations || anim < 0 || anim >= MAX_ANIMATIONS || BG_IsHumanoidAnims(animations) ||
 		animations[anim].numFrames > 0)
@@ -17805,6 +17812,8 @@ static void BG_SetAnimFinal(playerState_t* ps, const animation_t* animations, co
 	assert(animations[anim].firstFrame > 0 || animations[anim].numFrames > 0);
 
 	PM_SaberStartTransAnim(ps->clientNum, ps->fd.saberAnimLevel, ps->weapon, anim, &editAnimSpeed, ps->userInt3);
+	const float ledgeSpeed = BG_LedgeAnimSpeed(ps->PlayerEffectFlags, anim); // quicker on a ledge with Force Jump 2 or more
+	editAnimSpeed *= ledgeSpeed;
 
 	// Set torso anim
 	if (setAnimParts & SETANIM_TORSO)
@@ -17863,6 +17872,7 @@ static void BG_SetAnimFinal(playerState_t* ps, const animation_t* animations, co
 				{// the long leap start anim is timed at its played speed (SP: under force speed)
 					ps->torsoTimer = (int)(ps->torsoTimer / editAnimSpeed);
 				}
+				ps->torsoTimer = (int)(ps->torsoTimer / ledgeSpeed);
 			}
 		}
 	}
@@ -17891,8 +17901,11 @@ setAnimLegs:
 			if (setAnimFlags & SETANIM_FLAG_HOLDLESS)
 			{
 				int dur = ((double)animations[anim].numFrames - 1) * fabs(animations[anim].frameLerp);
-				const int speedDif = dur - dur * editAnimSpeed;
+				// (2026-12-24) the ledge speed on its own, as SP divides by it: with it in the sum below a climb at twice its
+				// speed had no time left, it was over at once and he fell off the ledge
+				const int speedDif = dur - dur * (editAnimSpeed / ledgeSpeed);
 				dur += speedDif;
+				dur = (int)(dur / ledgeSpeed);
 				if (dur > 1)
 				{
 					ps->legsTimer = dur - 1;
@@ -17909,6 +17922,7 @@ setAnimLegs:
 				{// the long leap start anim is timed at its played speed (SP: under force speed)
 					ps->legsTimer = (int)(ps->legsTimer / editAnimSpeed);
 				}
+				ps->legsTimer = (int)(ps->legsTimer / ledgeSpeed);
 			}
 
 			if (PM_RunningAnim(anim) ||

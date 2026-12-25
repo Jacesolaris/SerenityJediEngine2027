@@ -1201,6 +1201,7 @@ struct gclient_s
 	int lastBladeCollided;
 
 	sabimpact_t sabimpact[MAX_SABERS][MAX_BLADES];
+	qboolean saberCollisions; // a script's SET_SABERCOLLISIONS: his blade sparks on others in a cutscene (w_saber.c, 2026-12-22)
 
 	//racc - used to debounce saber projectile blocks.
 	int DodgeDebounce;
@@ -1306,6 +1307,7 @@ struct gclient_s
 	// the SJE SP force powers ported to MP (w_force.c, 2026-10-12)
 	int graspEntityNum;			// FP_GRASP: who we hold + 1 (0 = nobody; the client struct is zeroed on spawn)
 	int graspStartTime;
+	float graspLiftZ;			// level 2: the height he is lifted to
 	int gripTargetSpawn;		// DH 2026-12-04: Force Grip's target, one with a client: its PERS_SPAWN_COUNT + 1 when he took it (0: a part)
 	int graspTargetSpawn;		// ... the same for Force Grasp
 	int scriptLoopSound;		// a player's loop sound from a script (SET_LOOPSOUND), G_SetClientSound
@@ -1550,6 +1552,9 @@ typedef struct waypointData_s
 	char target2[MAX_QPATH];
 	char target3[MAX_QPATH];
 	char target4[MAX_QPATH];
+#ifndef SP_GAME
+	char targetJump[MAX_QPATH]; // (missions, 2026-12-22)
+#endif
 	int nodeID;
 #ifdef SP_GAME
 };
@@ -2438,7 +2443,26 @@ void G_MissionClearDown(int clientNum);
 void G_MissionDownThink(gentity_t* ent, usercmd_t* ucmd);
 void G_MissionForgetDown(int entNum); // (G_FreeEntity: a mission NPC that goes, 2026-12-17)
 qboolean G_MissionDownNPCThink(gentity_t* self); // (NPC_Think: a downed mission NPC lies there)
+void func_wall_comes(gentity_t* self); // (g_mover.c: a func_wall waits for the players to leave it)
+int G_MissionDownRevives(int entNum);	// (the checkpoint, g_missionstate.c: how often he was revived)
+void G_MissionDownRestore(gentity_t* ent, qboolean down, int revives); // (... back as he was)
 void G_DroidVanishThink(gentity_t* ent);
+
+// Force Crush, the force grip on a droid (2026-12-23, g_combat)
+qboolean G_ForceCrushable(const gentity_t* self, const gentity_t* droid);
+qboolean G_ForceGraspable(const gentity_t* self, const gentity_t* droid);
+qboolean G_ForceCrushing(const gentity_t* droid);
+qboolean G_ForceCrushed(const gentity_t* droid);
+qboolean G_ForceCrushThink(gentity_t* self, gentity_t* droid, int grip_level);
+void G_ForceCrushStart(gentity_t* droid);
+void G_ForceCrushEnd(gentity_t* droid);
+void G_ForceCrushForget(int num);
+gentity_t* G_ForceCrushGunAim(const gentity_t* self); // the guns: turrets, portable sentries
+qboolean G_ForceCrushGunSeen(const gentity_t* self, const gentity_t* gun);
+void G_ForceCrushGunStart(gentity_t* gun);
+qboolean G_ForceCrushingGun(const gentity_t* gun);
+qboolean G_ForceCrushGunThink(gentity_t* self, gentity_t* gun, int grip_level);
+void G_ForceCrushGunEnd(gentity_t* gun);
 // wampa / rancor players and bots grab, hold and eat like the SP AI (NPC_AI_Wampa.c)
 int G_MonsterPlayerClass(const gentity_t* ent);
 void G_MonsterPlayerThink(gentity_t* ent, usercmd_t* ucmd);
@@ -2459,6 +2483,22 @@ void AddScore(const gentity_t* ent, const int score);
 #ifdef SP_GAME
 qboolean SpotWouldTelefrag(const gentity_t* spot, team_t checkteam);
 void G_RemoveWeaponModels(gentity_t* ent);
+
+// Force Crush, the force grip on a droid (2026-12-23, g_combat)
+qboolean G_ForceCrushable(const gentity_t* self, const gentity_t* droid);
+qboolean G_ForceGraspable(const gentity_t* self, const gentity_t* droid);
+qboolean G_ForceCrushing(const gentity_t* droid);
+qboolean G_ForceCrushed(const gentity_t* droid);
+qboolean G_ForceCrushThink(gentity_t* self, gentity_t* droid, int grip_level);
+void G_ForceCrushStart(gentity_t* droid);
+void G_ForceCrushEnd(gentity_t* droid);
+void G_ForceCrushForget(int num);
+gentity_t* G_ForceCrushGunAim(const gentity_t* self); // the guns: turrets, portable sentries
+qboolean G_ForceCrushGunSeen(const gentity_t* self, const gentity_t* gun);
+void G_ForceCrushGunStart(gentity_t* gun);
+qboolean G_ForceCrushingGun(const gentity_t* gun);
+qboolean G_ForceCrushGunThink(gentity_t* self, gentity_t* gun, int grip_level);
+qboolean G_ForceCrushGunEnd(gentity_t* gun);
 #else
 void CalculateRanks(void);
 qboolean SpotWouldTelefrag(const gentity_t* spot);

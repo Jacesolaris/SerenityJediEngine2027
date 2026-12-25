@@ -2000,6 +2000,7 @@ typedef struct cgMedia_s {
 	sfxHandle_t	selectSound;
 	sfxHandle_t	footsteps[FOOTSTEP_TOTAL][4];
 
+	sfxHandle_t	tripMineBeamSound; // the hum of a trip mine's beam (cg_ents.c CG_TripMineBeamSound)
 	sfxHandle_t	winnerSound;
 	sfxHandle_t	loserSound;
 
@@ -3081,6 +3082,7 @@ vec3_t* CG_SetEntitySoundPosition(const centity_t* cent);
 #else
 void CG_PainEvent(centity_t* cent, int health);
 void CG_ReattachLimb(centity_t* source);
+int CG_NPCLimbsCut(const centity_t* cent); // the limbs a script cut off him (cg_players.c)
 fxHandle_t CG_SaberBloodEffectForMode(void);
 
 //

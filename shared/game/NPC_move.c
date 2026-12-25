@@ -35,6 +35,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 extern qboolean NPC_ClearPathToGoal(gentity_t* goal);
 extern qboolean NAV_MoveDirSafe(const gentity_t* self, const usercmd_t* cmd, float distScale = 1.0f);
 #else
+#include "game/NPC_steer.h"
 #include "game/bg_public.h"
 #include <qcommon\q_platform.h>
 #include "game/g_local.h"
@@ -1051,6 +1052,7 @@ void NPC_JumpAnimation()
 //make sound for jump
 extern void G_SoundOnEnt(gentity_t* ent, soundChannel_t channel, const char* sound_path);
 extern void JET_FlyStart(gentity_t* self);
+extern qboolean JET_Flying(const gentity_t* self);
 
 void NPC_JumpSound()
 {
@@ -1063,6 +1065,7 @@ void NPC_JumpSound()
 		|| NPCS.NPC->client->NPC_class == CLASS_ROCKETTROOPER)
 	{
 		JET_FlyStart(NPCS.NPC);
+		NPCS.NPCInfo->jetJump = level.gametype == GT_SINGLE_PLAYER && JET_Flying(NPCS.NPC) ? qtrue : qfalse;
 	}
 	else
 	{
@@ -1096,6 +1099,16 @@ qboolean NPC_JumpBackingUp()
 	{
 		if (level.time < NPCS.NPCInfo->jumpBackupTime)
 		{
+			if (level.gametype == GT_SINGLE_PLAYER)
+			{
+				// missions, as SP: he walks backwards, away from the wall he stands at (he only stood and turned)
+				const int slowdown = NPCS.NPCInfo->aiFlags & NPCAI_NO_SLOWDOWN;
+
+				STEER_Activate(NPCS.NPC);
+				STEER_Flee(NPCS.NPC, NPCS.NPCInfo->jumpDest, 1.0f);
+				STEER_DeActivate(NPCS.NPC, &NPCS.ucmd);
+				NPCS.NPCInfo->aiFlags = NPCS.NPCInfo->aiFlags & ~NPCAI_NO_SLOWDOWN | slowdown; // (for this second only)
+			}
 			NPC_FacePosition(NPCS.NPCInfo->jumpDest, qtrue);
 #endif
 			NPC_UpdateAngles(qfalse, qtrue);
@@ -2225,6 +2238,711 @@ static int NPC_BreakerRoute_Direction(gentity_t* self, gentity_t* goal, vec3_t d
 	return 1;
 }
 
+/*
+-------------------------
+NPC_JumpRoute_Direction
+
+Missions, as SP (g_navigator.cpp): the way of an NPC who can jump (SCF_NAV_CAN_JUMP) over the map's jump links
+("targetJump", NAV_StoreJumpLinks). For him a jump link is a way like any other, as long as it is, so SP takes the
+shortest way with or without a jump; where a jump link lies on a walking link, it is a jump. The engine's net has no
+such ways (its ranks are one table for everybody), so his own way is searched here over the net's nodes and the jump
+links. Only if there is a jump in it he walks it from here, up to the end of its last jump; else the net has him as
+before. At the point before a jump (reached as in SP: SP's radius) he takes off for its other end with NPC_TryJump, SP's
+jump. (2026-12-22)
+Returns 1 = a direction is set, or he took off (NPCAI_JUMP); 0 = not his business, or no jump in his way (the caller asks
+the net as before); -1 = he stands at the jump and cannot take off yet, or somebody is in his way.
+-------------------------
+*/
+#define JUMPNET_MAX_NODES	(MAX_STORED_WAYPOINTS + 64)
+#define JUMPNET_MAX_EDGES	24
+#define JUMPNET_MAX_PATH	128
+#define JUMPNET_NEAR		8
+#define JUMPNET_NO_WAY		1.0e12f
+#define JUMPNET_RANGE		550.0f	// SP: VIEW_RANGE
+#define JUMPNET_STRAIGHT	400.0f	// SP: SafeToGoTo
+#define JUMPNET_KEEP		2000	// SP: SafeToGoToDURATION
+#define JUMPNET_SAME_FLOOR	60.0f	// SP: Z_CULL_OFFSET, MAX_EDGE_FLOOR_DIST
+#define JUMPNET_AUTO_LEN	500.0f	// SP: MAX_EDGE_AUTO_LEN
+#define JUMPNET_AUTO_NUM	4		// SP: MIN_WAY_NEIGHBORS
+#define JUMPNET_AUTO_MAX	64
+#define JUMPNET_PLAN		1000
+#define JUMPNET_GIVE_UP		6000	// this long at a jump he cannot do, or this often without getting there ...
+#define JUMPNET_TRIES		4
+#define JUMPNET_GIVEN_UP	8000	// ... and he walks this long, as if there were none
+
+typedef struct jumpRoute_s
+{
+	int levelStart; // the map start it was planned in
+	int nextPlan; // no new search before this time
+	int eta; // he should be at the next point by then, else he is planned anew
+	int wait; // since when he stands at a jump, 0 = he does not
+	int tries; // how often he took off for it
+	int gaveUp; // until then he does not try the jump again he could not do
+	int num; // points of the way, 0 = none
+	int at; // the point he goes to
+	int straight; // until then he keeps to his straight way, though it is not clear any more
+	int lostTime; // when it was not clear any more, 0 = no such thing
+	float lost; // how far his goal was then
+	vec3_t straightGoal; // where his goal was
+	vec3_t goal; // where his goal was
+	short node[JUMPNET_MAX_PATH];
+	byte jump[JUMPNET_MAX_PATH]; // he gets there by a jump from the point before
+} jumpRoute_t;
+
+static jumpRoute_t jump_route[MAX_GENTITIES];
+static int jumpnet_level = -1; // the map start the positions are of
+static int jumpnet_nodes = 0; // nodes of the net
+static int jumpnet_all = 0; // with the navgoals only a jump link knows
+static vec3_t jumpnet_pos[JUMPNET_MAX_NODES];
+static byte jumpnet_link[JUMPNET_MAX_NODES]; // has a jump link
+static float jumpnet_cost[JUMPNET_MAX_NODES];
+static short jumpnet_next[JUMPNET_MAX_NODES];
+static byte jumpnet_jump[JUMPNET_MAX_NODES]; // the way on from here is a jump
+static byte jumpnet_done[JUMPNET_MAX_NODES];
+static short jumpnet_heap[JUMPNET_MAX_NODES]; // the points with a way, not done yet, the one with the shortest on top
+static short jumpnet_heapAt[JUMPNET_MAX_NODES]; // the place of a point in it, -1: not in it
+static int jumpnet_heapNum = 0;
+static int jumpnet_ends[MAX_NAV_JUMP_LINKS][2]; // the jump links as numbers of the nodes above
+static int jumpnet_walk[JUMPNET_AUTO_MAX][2]; // walking links of the navgoals the net does not have
+static int jumpnet_walks = 0;
+
+extern qboolean NAVNEW_AvoidCollision(gentity_t* self, gentity_t* goal, navInfo_t* info, qboolean setBlockedInfo,
+	int blockedMovesLimit);
+extern void NPC_ClearBlocked(const gentity_t* self);
+extern qboolean G_EntIsUnlockedDoor(int entityNum);
+
+// somebody for whom this map has jump links
+static qboolean NPC_JumpRoute_Uses(const gentity_t* self)
+{
+	const navJumpLink_t* links = NULL;
+
+	return level.gametype == GT_SINGLE_PLAYER && self && self->client && self->NPC
+		&& self->NPC->scriptFlags & SCF_NAV_CAN_JUMP
+		&& !(self->NPC->scriptFlags & SCF_NO_ACROBATICS)
+		&& !(self->client->ps.eFlags2 & EF2_FLYING)
+		&& self->s.number >= MAX_CLIENTS && self->s.number < MAX_GENTITIES
+		&& NAV_GetJumpLinks(&links) > 0 ? qtrue : qfalse;
+}
+
+// the ground under a line between two points, at most the first <range> of it (a trace along it alone also goes across
+// a gap)
+static qboolean NPC_JumpRoute_Ground(const vec3_t from, const vec3_t to, const float range)
+{
+	const float dist = Distance(from, to);
+
+	for (float at = 64.0f; at < dist - 16.0f && at <= range; at += 64.0f)
+	{
+		vec3_t top = { 0 }, down = { 0 };
+		trace_t tr = { 0 };
+
+		for (int i = 0; i < 3; i++)
+		{
+			top[i] = from[i] + (to[i] - from[i]) * at / dist;
+		}
+		VectorCopy(top, down);
+		down[2] += DEFAULT_MINS_2 - 48.0f;
+		trap->Trace(&tr, top, vec3_origin, vec3_origin, down, ENTITYNUM_NONE, MASK_NPCSOLID & ~CONTENTS_BODY, qfalse, 0, 0);
+		if (tr.fraction >= 1.0f)
+		{
+			return qfalse;
+		}
+	}
+	return qtrue;
+}
+
+// straight from one point to another on foot (a man's box, as the net's own links)
+static qboolean NPC_JumpRoute_CanWalk(const vec3_t from, const vec3_t to)
+{
+	const vec3_t mins = { -15.0f, -15.0f, DEFAULT_MINS_2 + STEPSIZE };
+	const vec3_t maxs = { 15.0f, 15.0f, DEFAULT_MAXS_2 };
+	const float dist = Distance(from, to);
+	const float dz = fabsf(to[2] - from[2]);
+	int mask = MASK_NPCSOLID & ~CONTENTS_BODY | CONTENTS_BOTCLIP;
+	trace_t tr = { 0 };
+
+	if (dz > 48.0f && dz > DistanceHorizontal(from, to))
+	{
+		return qfalse; // (too steep)
+	}
+	trap->Trace(&tr, from, mins, maxs, to, ENTITYNUM_NONE, mask, qfalse, 0, 0);
+	if (tr.allsolid || tr.startsolid)
+	{
+		mask &= ~CONTENTS_BOTCLIP; // (in a "do not enter" brush)
+		trap->Trace(&tr, from, mins, maxs, to, ENTITYNUM_NONE, mask, qfalse, 0, 0);
+	}
+	if (tr.allsolid || tr.startsolid)
+	{
+		return qfalse;
+	}
+	// (a point may be nearer to a wall than he is wide: near enough counts, as in NAV_CheckAhead)
+	if (tr.fraction < 1.0f && dist > maxs[0] && tr.fraction < 1.0f - maxs[0] / dist
+		&& !(tr.entityNum >= 0 && tr.entityNum < ENTITYNUM_WORLD && G_EntIsUnlockedDoor(tr.entityNum)))
+	{
+		return qfalse;
+	}
+	return NPC_JumpRoute_Ground(from, to, JUMPNET_RANGE);
+}
+
+// His goal is in a clear line, but SP would ask the net all the same (STEER::SafeToGoTo): it is too far away, or there is
+// no ground on the way
+static qboolean NPC_JumpRoute_NotStraight(const gentity_t* self, const gentity_t* goal)
+{
+	return NPC_JumpRoute_Uses(self) && goal
+		&& (Distance(self->r.currentOrigin, goal->r.currentOrigin) > JUMPNET_STRAIGHT
+			|| !NPC_JumpRoute_Ground(self->r.currentOrigin, goal->r.currentOrigin, JUMPNET_STRAIGHT)) ? qtrue : qfalse;
+}
+
+// Should he look for a way with a jump? Not while his straight way is clear, and as in SP (STEER::SafeToGoTo) not for 2 s
+// after that: at the edge of a rise the rise itself cuts the line to a goal below. And a straight way that did not go on
+// is no straight way again until he is nearer than he was: he walked back to the jump's start, had a clear line there,
+// came on to the edge, walked back again ... (md_ladder_votj's spire, 2026-12-23)
+static qboolean NPC_JumpRoute_Wanted(const gentity_t* self, const gentity_t* goal, const qboolean straight)
+{
+	if (!NPC_JumpRoute_Uses(self) || !goal)
+	{
+		return qfalse;
+	}
+
+	jumpRoute_t* route = &jump_route[self->s.number];
+	const float dist = Distance(self->r.currentOrigin, goal->r.currentOrigin);
+	const qboolean clear = straight && !NPC_JumpRoute_NotStraight(self, goal) ? qtrue : qfalse;
+
+	if (Distance(route->straightGoal, goal->r.currentOrigin) > 64.0f || route->straight > level.time + JUMPNET_KEEP
+		|| route->lostTime > level.time || route->lostTime && level.time - route->lostTime > 2 * JUMPNET_GIVEN_UP)
+	{
+		// (another goal, another map start, or long ago)
+		route->straight = 0;
+		route->lostTime = 0;
+	}
+	if (clear)
+	{
+		if (route->lostTime && dist > route->lost - 16.0f)
+		{
+			return qtrue;
+		}
+		route->straight = level.time + JUMPNET_KEEP;
+		route->lostTime = 0;
+		VectorCopy(goal->r.currentOrigin, route->straightGoal);
+		return qfalse;
+	}
+	if (level.time < route->straight)
+	{
+		if (!route->lostTime)
+		{
+			route->lostTime = level.time;
+			route->lost = dist;
+		}
+		return qfalse;
+	}
+	return qtrue;
+}
+
+// The nodes next to a point, the nearest first, with SP's distance (GetNearestNode: one that is higher or lower counts
+// as further away). Returns how many.
+static int NPC_JumpRoute_Near(const vec3_t point, int node[JUMPNET_NEAR], float dist[JUMPNET_NEAR])
+{
+	int num = 0;
+
+	for (int i = 0; i < jumpnet_all; i++)
+	{
+		const float dz = fabsf(jumpnet_pos[i][2] - point[2]);
+		float d = DistanceSquared(jumpnet_pos[i], point);
+
+		if (dz > JUMPNET_RANGE / 4.0f)
+		{
+			continue;
+		}
+		if (dz > 30.0f)
+		{
+			d += dz * dz;
+		}
+		if (d > JUMPNET_RANGE * JUMPNET_RANGE)
+		{
+			continue;
+		}
+		d = sqrtf(d);
+
+		int at = num;
+
+		while (at > 0 && dist[at - 1] > d)
+		{
+			at--;
+		}
+		if (at >= JUMPNET_NEAR)
+		{
+			continue;
+		}
+		if (num < JUMPNET_NEAR)
+		{
+			num++;
+		}
+		for (int m = num - 1; m > at; m--)
+		{
+			dist[m] = dist[m - 1];
+			node[m] = node[m - 1];
+		}
+		dist[at] = d;
+		node[at] = i;
+	}
+	return num;
+}
+
+// the net's nodes and the jump links of this map
+static qboolean NPC_JumpRoute_Net(void)
+{
+	const navJumpLink_t* links = NULL;
+	const int num_links = NAV_GetJumpLinks(&links);
+	const int num_nodes = trap->Nav_GetNumNodes();
+
+	if (jumpnet_level == level.startTime && jumpnet_nodes == num_nodes)
+	{
+		return jumpnet_all > 0 ? qtrue : qfalse;
+	}
+	jumpnet_level = level.startTime;
+	jumpnet_nodes = num_nodes;
+	jumpnet_all = 0;
+	// (md_toaj_jedi has no waypoints at all, only navgoals with jump links: its howlers have a way too, 2026-12-23)
+	if (num_nodes < 0 || num_nodes > MAX_STORED_WAYPOINTS || num_links > MAX_NAV_JUMP_LINKS)
+	{
+		return qfalse;
+	}
+	memset(jumpnet_link, 0, sizeof jumpnet_link);
+	for (int i = 0; i < num_nodes; i++)
+	{
+		trap->Nav_GetNodePosition(i, jumpnet_pos[i]);
+	}
+
+	int num = num_nodes;
+
+	for (int i = 0; i < num_links; i++)
+	{
+		for (int side = 0; side < 2; side++)
+		{
+			int node = links[i].node[side];
+
+			if (node < 0)
+			{
+				// (a navgoal the net does not have: one of the points before, or a new one)
+				node = num_nodes;
+				while (node < num && Distance(jumpnet_pos[node], links[i].pos[side]) > 1.0f)
+				{
+					node++;
+				}
+				if (node >= JUMPNET_MAX_NODES)
+				{
+					return qfalse;
+				}
+				if (node == num)
+				{
+					VectorCopy(links[i].pos[side], jumpnet_pos[num]);
+					num++;
+				}
+			}
+			jumpnet_ends[i][side] = node;
+			jumpnet_link[node] = 1;
+		}
+	}
+	jumpnet_all = num;
+
+	// as SP: such a navgoal is linked to the points around it
+	jumpnet_walks = 0;
+	for (int i = num_nodes; i < num; i++)
+	{
+		int near_node[JUMPNET_NEAR] = { 0 };
+		float near_dist[JUMPNET_NEAR] = { 0 };
+		const float* from = jumpnet_pos[i];
+		const int num_near = NPC_JumpRoute_Near(from, near_node, near_dist);
+		int linked = 0;
+
+		for (int k = 0; k < num_near && linked < JUMPNET_AUTO_NUM && jumpnet_walks < JUMPNET_AUTO_MAX; k++)
+		{
+			const int other = near_node[k];
+
+			if (other < 0 || other >= JUMPNET_MAX_NODES || other == i)
+			{
+				continue;
+			}
+			const float len = other < num_nodes ? JUMPNET_AUTO_LEN : JUMPNET_AUTO_LEN / 2.0f;
+
+			const float* to = jumpnet_pos[other];
+
+			if (Distance(from, to) <= len
+				&& fabsf(from[2] - to[2]) <= JUMPNET_SAME_FLOOR
+				&& NPC_JumpRoute_CanWalk(from, to))
+			{
+				jumpnet_walk[jumpnet_walks][0] = i;
+				jumpnet_walk[jumpnet_walks][1] = other;
+				jumpnet_walks++;
+				linked++;
+			}
+		}
+	}
+	return qtrue;
+}
+
+static float NPC_JumpRoute_Radius(const gentity_t* self, const int node)
+{
+	// SP (FindPath): three times his own width, at most 60, or 0.4 of the point's radius
+	const float own = (self->r.maxs[0] < 20.0f ? self->r.maxs[0] : 20.0f) * 3.0f;
+	const float radius = node < jumpnet_nodes ? trap->Nav_GetNodeRadius(node) * 0.40f : 0.0f;
+
+	return own > radius ? own : radius;
+}
+
+static qboolean NPC_JumpRoute_Reached(const gentity_t* self, const int node, const float more)
+{
+	const float* point = jumpnet_pos[node];
+	const float dz = fabsf(self->r.currentOrigin[2] - point[2]);
+	const float dist = dz < JUMPNET_SAME_FLOOR
+		? DistanceHorizontal(self->r.currentOrigin, point) : Distance(self->r.currentOrigin, point);
+
+	return dist < NPC_JumpRoute_Radius(self, node) + more ? qtrue : qfalse;
+}
+
+static void NPC_JumpRoute_NextPoint(const gentity_t* self, jumpRoute_t* route)
+{
+	// SP: a quarter of his run speed, and planned anew if he is not there by then
+	const float speed = self->NPC->stats.runSpeed > 60 ? self->NPC->stats.runSpeed : 60.0f;
+	const int time = (int)(Distance(self->r.currentOrigin, jumpnet_pos[route->node[route->at]]) / (speed * 0.25f) * 1000.0f);
+
+	route->eta = level.time + (time > 3000 ? time : 3000);
+}
+
+// (2026-12-23: a heap, as going through all points for each of them took 0.25 ms a plan with 494 of them)
+static qboolean NPC_JumpRoute_Shorter(const int a, const int b)
+{
+	return jumpnet_cost[a] < jumpnet_cost[b] || jumpnet_cost[a] == jumpnet_cost[b] && a < b ? qtrue : qfalse;
+}
+
+static void NPC_JumpRoute_HeapSet(const int at, const int node)
+{
+	jumpnet_heap[at] = (short)node;
+	jumpnet_heapAt[node] = (short)at;
+}
+
+// a point that is new in it, or whose way got shorter
+static void NPC_JumpRoute_HeapUp(const int node)
+{
+	int at = jumpnet_heapAt[node] >= 0 ? jumpnet_heapAt[node] : jumpnet_heapNum++;
+
+	while (at > 0 && NPC_JumpRoute_Shorter(node, jumpnet_heap[(at - 1) / 2]))
+	{
+		NPC_JumpRoute_HeapSet(at, jumpnet_heap[(at - 1) / 2]);
+		at = (at - 1) / 2;
+	}
+	NPC_JumpRoute_HeapSet(at, node);
+}
+
+// takes the point with the shortest way out of it
+static int NPC_JumpRoute_HeapTop(void)
+{
+	if (jumpnet_heapNum <= 0)
+	{
+		return WAYPOINT_NONE;
+	}
+
+	const int top = jumpnet_heap[0];
+	const int last = jumpnet_heap[--jumpnet_heapNum];
+
+	jumpnet_heapAt[top] = -1;
+	if (jumpnet_heapNum > 0)
+	{
+		int at = 0;
+
+		for (;;)
+		{
+			int child = at * 2 + 1;
+
+			if (child + 1 < jumpnet_heapNum && NPC_JumpRoute_Shorter(jumpnet_heap[child + 1], jumpnet_heap[child]))
+			{
+				child++;
+			}
+			if (child >= jumpnet_heapNum || !NPC_JumpRoute_Shorter(jumpnet_heap[child], last))
+			{
+				break;
+			}
+			NPC_JumpRoute_HeapSet(at, jumpnet_heap[child]);
+			at = child;
+		}
+		NPC_JumpRoute_HeapSet(at, last);
+	}
+	return top;
+}
+
+// the way from <to> over the neighbouring point <at>, if it is shorter than the one it has
+static void NPC_JumpRoute_Link(const int at, const int to, const qboolean jump)
+{
+	if (to < 0 || to >= jumpnet_all || jumpnet_done[to])
+	{
+		return;
+	}
+
+	const float cost = jumpnet_cost[at] + Distance(jumpnet_pos[at], jumpnet_pos[to]);
+
+	// (as long as the walking link between the same two: it is a jump, as in SP)
+	if (cost < jumpnet_cost[to] || jump && cost == jumpnet_cost[to])
+	{
+		if (jump || at >= jumpnet_nodes || to >= jumpnet_nodes || trap->Nav_EdgeFailed(at, to) == -1)
+		{
+			jumpnet_cost[to] = cost;
+			jumpnet_next[to] = (short)at;
+			jumpnet_jump[to] = jump ? 1 : 0;
+			NPC_JumpRoute_HeapUp(to);
+		}
+	}
+}
+
+static void NPC_JumpRoute_Plan(const gentity_t* self, const gentity_t* goal, jumpRoute_t* route)
+{
+	int near_node[JUMPNET_NEAR] = { 0 };
+	float near_dist[JUMPNET_NEAR] = { 0 };
+	const navJumpLink_t* links = NULL;
+	const int num_links = NAV_GetJumpLinks(&links);
+
+	route->levelStart = level.startTime;
+	route->nextPlan = level.time + JUMPNET_PLAN + self->s.number % 8 * 50; // (not all of them in one frame)
+	route->num = 0;
+	route->at = 0;
+	VectorCopy(goal->r.currentOrigin, route->goal);
+	if (!NPC_JumpRoute_Net())
+	{
+		return;
+	}
+
+	// the goal's point: the nearest one from which it is a way on foot
+	int num_near = NPC_JumpRoute_Near(goal->r.currentOrigin, near_node, near_dist);
+	int goal_node = WAYPOINT_NONE;
+
+	for (int i = 0; i < num_near && goal_node == WAYPOINT_NONE; i++)
+	{
+		if (NPC_JumpRoute_CanWalk(jumpnet_pos[near_node[i]], goal->r.currentOrigin))
+		{
+			goal_node = near_node[i];
+		}
+	}
+	if (goal_node == WAYPOINT_NONE)
+	{
+		if (!num_near)
+		{
+			return;
+		}
+		goal_node = near_node[0];
+	}
+
+	// every point's way to it
+	for (int i = 0; i < jumpnet_all; i++)
+	{
+		jumpnet_cost[i] = JUMPNET_NO_WAY;
+		jumpnet_done[i] = 0;
+		jumpnet_next[i] = WAYPOINT_NONE;
+		jumpnet_jump[i] = 0;
+		jumpnet_heapAt[i] = -1;
+	}
+	jumpnet_cost[goal_node] = 0.0f;
+	jumpnet_heapNum = 0;
+	NPC_JumpRoute_HeapUp(goal_node);
+	for (int at = NPC_JumpRoute_HeapTop(); at != WAYPOINT_NONE; at = NPC_JumpRoute_HeapTop())
+	{
+		jumpnet_done[at] = 1;
+
+		int num_edges = at < jumpnet_nodes ? trap->Nav_GetNodeNumEdges(at) : 0;
+
+		if (num_edges > JUMPNET_MAX_EDGES)
+		{
+			num_edges = JUMPNET_MAX_EDGES;
+		}
+		for (int k = 0; k < num_edges; k++)
+		{
+			NPC_JumpRoute_Link(at, trap->Nav_GetNodeEdge(at, k), qfalse);
+		}
+		for (int k = 0; k < jumpnet_walks; k++)
+		{
+			if (jumpnet_walk[k][0] == at || jumpnet_walk[k][1] == at)
+			{
+				NPC_JumpRoute_Link(at, jumpnet_walk[k][jumpnet_walk[k][0] == at ? 1 : 0], qfalse);
+			}
+		}
+		for (int k = 0; jumpnet_link[at] && k < num_links; k++)
+		{
+			if (jumpnet_ends[k][0] == at || jumpnet_ends[k][1] == at)
+			{
+				NPC_JumpRoute_Link(at, jumpnet_ends[k][jumpnet_ends[k][0] == at ? 1 : 0], qtrue);
+			}
+		}
+	}
+
+	// his point: the one he stands at, else of those next to him the one with the shortest way over it he can walk to.
+	// (At the point before a jump he takes the jump, also where he could go down into the gap: he does not get out of it)
+	int start = WAYPOINT_NONE;
+	float best = JUMPNET_NO_WAY;
+
+	num_near = NPC_JumpRoute_Near(self->r.currentOrigin, near_node, near_dist);
+	for (int i = 0; i < num_near; i++)
+	{
+		const float total = near_dist[i] + jumpnet_cost[near_node[i]];
+		const qboolean at_it = NPC_JumpRoute_Reached(self, near_node[i], 0.0f);
+
+		if (total < best && (at_it || NPC_JumpRoute_CanWalk(self->r.currentOrigin, jumpnet_pos[near_node[i]])))
+		{
+			best = total;
+			start = near_node[i];
+		}
+		if (at_it && start != WAYPOINT_NONE)
+		{
+			break;
+		}
+	}
+	if (start == WAYPOINT_NONE)
+	{
+		return;
+	}
+
+	// the way, up to its last jump
+	int num = 0, last_jump = 0;
+
+	for (int node = start, jump = 0; node != WAYPOINT_NONE && num < JUMPNET_MAX_PATH; num++)
+	{
+		route->node[num] = (short)node;
+		route->jump[num] = (byte)jump;
+		if (jump)
+		{
+			last_jump = num;
+		}
+		jump = jumpnet_jump[node];
+		node = jumpnet_next[node];
+	}
+	if (last_jump)
+	{
+		route->num = last_jump + 1;
+		NPC_JumpRoute_NextPoint(self, route);
+	}
+}
+
+// he stands at a jump of the net and tries it, or gave it up a moment ago
+static qboolean NPC_JumpRoute_AtJump(const gentity_t* self)
+{
+	const jumpRoute_t* route = &jump_route[self->s.number];
+
+	if (route->levelStart != level.startTime)
+	{
+		return qfalse;
+	}
+	return route->num && route->jump[route->at] && level.time <= route->eta || route->gaveUp > level.time ? qtrue : qfalse;
+}
+
+static int NPC_JumpRoute_Direction(gentity_t* self, gentity_t* goal, navInfo_t* info)
+{
+	if (!NPC_JumpRoute_Uses(self) || !goal || !goal->inuse || self->client->ps.groundEntityNum == ENTITYNUM_NONE)
+	{
+		return 0;
+	}
+
+	jumpRoute_t* route = &jump_route[self->s.number];
+
+	if (route->levelStart != level.startTime || route->nextPlan > level.time + 2 * JUMPNET_GIVEN_UP)
+	{
+		route->levelStart = level.startTime;
+		route->num = 0;
+		route->nextPlan = 0;
+		route->wait = 0;
+		route->tries = 0;
+		route->gaveUp = 0;
+	}
+
+	// the points he has reached
+	qboolean reached = qfalse;
+
+	while (route->num && NPC_JumpRoute_Reached(self, route->node[route->at], 0.0f))
+	{
+		reached = qtrue;
+		if (route->jump[route->at])
+		{
+			route->wait = 0;
+			route->tries = 0;
+		}
+		if (++route->at >= route->num)
+		{
+			route->num = 0; // (the last jump is done: the net has him again)
+			route->nextPlan = level.time;
+		}
+		else
+		{
+			NPC_JumpRoute_NextPoint(self, route);
+		}
+	}
+
+	// a new way: none yet, he is late, his goal is somewhere else, or he is not where he should take off (he fell)
+	if (!route->num ? level.time >= route->nextPlan
+		: level.time > route->eta
+		|| reached && Distance(route->goal, goal->r.currentOrigin) > 64.0f
+		|| Distance(route->goal, goal->r.currentOrigin) > 256.0f && level.time >= route->nextPlan
+		|| route->jump[route->at] && level.time >= route->nextPlan
+		&& !NPC_JumpRoute_Reached(self, route->node[route->at - 1], 16.0f))
+	{
+		NPC_JumpRoute_Plan(self, goal, route);
+		while (route->num && route->at < route->num - 1
+			&& NPC_JumpRoute_Reached(self, route->node[route->at], 0.0f))
+		{
+			route->at++;
+			NPC_JumpRoute_NextPoint(self, route);
+		}
+	}
+	if (!route->num)
+	{
+		return 0;
+	}
+
+	const float* point = jumpnet_pos[route->node[route->at]];
+
+	if (route->jump[route->at])
+	{
+		if (!NPC_JumpRoute_Reached(self, route->node[route->at - 1], 16.0f))
+		{
+			return 0; // (not from here: a new way in a moment)
+		}
+		if (!route->wait)
+		{
+			route->wait = level.time;
+		}
+		if (route->tries < JUMPNET_TRIES && NPC_TryJump_Pos(point, 0, 0))
+		{
+			// off he goes, or he walks backwards first (NPC_JumpBackingUp)
+			self->NPC->aiFlags |= NPCAI_JUMP;
+			if (self->NPC->jumpTime)
+			{
+				self->client->ps.groundEntityNum = ENTITYNUM_NONE; // (NPC_Jumping takes the ground for the landing)
+				route->wait = 0;
+				route->tries++;
+			}
+			return 1;
+		}
+		if (route->tries >= JUMPNET_TRIES || level.time - route->wait > JUMPNET_GIVE_UP)
+		{
+			route->wait = 0;
+			route->tries = 0;
+			route->num = 0;
+			route->nextPlan = route->gaveUp = level.time + JUMPNET_GIVEN_UP;
+			return 0;
+		}
+		return -1;
+	}
+
+	// on foot to the next point, around whoever is in the way (as NAVNEW_MoveToGoal)
+	navInfo_t walk = *info;
+
+	VectorSubtract(point, self->r.currentOrigin, walk.direction);
+	VectorNormalize(walk.direction);
+	if (!NAVNEW_AvoidCollision(self, goal, &walk, qtrue, 5))
+	{
+		self->NPC->aiFlags |= NPCAI_BLOCKED;
+		VectorCopy(point, self->NPC->blockedDest);
+		return -1;
+	}
+	NPC_ClearBlocked(self);
+	*info = walk;
+	return 1;
+}
+
 static qboolean NPC_GetMoveDirectionAltRoute(vec3_t out, float* distance, const qboolean tryStraight)
 {
 	vec3_t angles = { 0 };
@@ -2253,14 +2971,26 @@ static qboolean NPC_GetMoveDirectionAltRoute(vec3_t out, float* distance, const 
 	}
 
 	//Attempt a straight move to goal
-	if (!tryStraight || NPC_ClearPathToGoal(NPCS.NPCInfo->goalEntity) == qfalse)
+	//(missions: for a jumper, a clear line over a gap or to somebody far away is no straight way if there is a jump in
+	//his way over the net)
+	const qboolean straight = tryStraight && NPC_ClearPathToGoal(NPCS.NPCInfo->goalEntity) ? qtrue : qfalse;
+	const int jumper = NPC_JumpRoute_Wanted(NPCS.NPC, NPCS.NPCInfo->goalEntity, straight)
+		? NPC_JumpRoute_Direction(NPCS.NPC, NPCS.NPCInfo->goalEntity, &frameNavInfo) : 0;
+
+	if (!straight || jumper)
 	{
 		//blocked
 		//Can't get straight to goal, use macro nav
-		//(missions: a rancor's own way over the net - SP's size and breakable rules - comes before the net's)
-		const int breaker = NPC_BreakerRoute_Direction(NPCS.NPC, NPCS.NPCInfo->goalEntity, frameNavInfo.direction);
+		//(missions: a jumper's way over the map's jump links, or a rancor's own way over the net - SP's size and
+		//breakable rules - comes before the net's)
+		const int breaker = jumper ? jumper
+			: NPC_BreakerRoute_Direction(NPCS.NPC, NPCS.NPCInfo->goalEntity, frameNavInfo.direction);
 
-		if (breaker > 0)
+		if (jumper > 0)
+		{
+			// (he faces his enemy on the way, as on the net's)
+		}
+		else if (breaker > 0)
 		{
 			npc_breaker_route_used = qtrue;
 		}
@@ -2334,6 +3064,150 @@ static qboolean NPC_GetMoveDirectionAltRoute(vec3_t out, float* distance, const 
 	*distance = frameNavInfo.distance;
 
 	return qtrue;
+}
+
+/*
+-------------------------
+NPC_BlockedJump
+
+Missions, as SP (g_navigator.cpp, STEER::DeActivate): who can jump (SCF_NAV_CAN_JUMP) and has not got on for 2 s - the net
+has no way to his goal, or somebody stands in his way whom he cannot get around - jumps to where he wants to go: next to his
+goal, or to the next point of his way if he has one. After 8 s without a point of the net near him he tries the last one he
+had, and after 15 s, if no player can see him or that point, he is put there. He only stood and faced his goal, for good.
+Who flies (SCF_NAV_CAN_FLY) does not jump, he is only put there.
+(An actor in a cutscene has his own: NPC_CinematicMoveToGoal.) (2026-12-23)
+Returns qtrue = he took off, or walks backwards first (NPC_JumpBackingUp).
+-------------------------
+*/
+#define NPC_BLOCKED_JUMP	2000
+#define NPC_BLOCKED_LAST	8000
+#define NPC_BLOCKED_PUT		15000
+#define NPC_BLOCKED_TRIES	3 // (jumps that did not get him on: he does not hop on the spot for good)
+
+static qboolean NPC_PlayersPVS(const vec3_t point)
+{
+	for (int i = 0; i < MAX_CLIENTS; i++)
+	{
+		const gentity_t* player = &g_entities[i];
+
+		if (player->inuse && player->client && player->client->pers.connected == CON_CONNECTED
+			&& trap->InPVS(player->client->ps.origin, point))
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+// SP G_CheckInSolidTeleport
+static qboolean NPC_FitsAt(const gentity_t* self, const vec3_t point)
+{
+	vec3_t mins = { 0 }, end = { 0 };
+	trace_t tr = { 0 };
+
+	VectorCopy(point, end);
+	end[2] += self->r.mins[2];
+	VectorCopy(self->r.mins, mins);
+	mins[2] = 0.0f;
+	trap->Trace(&tr, point, mins, self->r.maxs, end, self->s.number, self->clipmask, qfalse, 0, 0);
+	return tr.allsolid || tr.startsolid ? qfalse : qtrue;
+}
+
+// he is at that point of the net already: to jump there would only be a hop on the spot
+static qboolean NPC_IsAt(const gentity_t* self, const vec3_t point)
+{
+	return DistanceHorizontal(point, self->r.currentOrigin) <= 2.0f * self->r.maxs[0]
+		&& fabsf(point[2] - self->r.currentOrigin[2]) <= self->r.maxs[2] - self->r.mins[2] ? qtrue : qfalse;
+}
+
+static qboolean NPC_BlockedJump(const qboolean blocked)
+{
+	gentity_t* self = NPCS.NPC;
+	gNPC_t* info = NPCS.NPCInfo;
+	gentity_t* goal = info->goalEntity;
+
+	if (level.gametype != GT_SINGLE_PLAYER)
+	{
+		return qfalse;
+	}
+	if (!blocked || !goal || (info->tempBehavior ? info->tempBehavior : info->behaviorState) == BS_CINEMATIC
+		|| Distance(self->r.currentOrigin, goal->r.currentOrigin) < info->goalRadius) // (SP STEER::Reached)
+	{
+		info->blockedSince = 0;
+		return qfalse;
+	}
+	if (!info->blockedSince || level.time - info->blockedLast > 1000)
+	{
+		info->blockedSince = level.time; // (or he did something else in between, a fight: from the start again)
+		info->blockedJumps = 0;
+	}
+	info->blockedLast = level.time;
+
+	const int blocked_for = level.time - info->blockedSince;
+
+	if (blocked_for <= NPC_BLOCKED_JUMP || !(info->scriptFlags & (SCF_NAV_CAN_JUMP | SCF_NAV_CAN_FLY)))
+	{
+		return qfalse;
+	}
+
+	vec3_t point = { 0 };
+	qboolean back = qfalse, going;
+
+	if (blocked_for > NPC_BLOCKED_LAST && self->lastWaypoint != WAYPOINT_NONE)
+	{
+		if (self->waypoint != WAYPOINT_NONE)
+		{
+			trap->Nav_GetNodePosition(self->waypoint, point);
+		}
+		if (self->waypoint == WAYPOINT_NONE || Distance(point, self->r.currentOrigin) > 150.0f)
+		{
+			trap->Nav_GetNodePosition(self->lastWaypoint, point);
+			back = !NPC_IsAt(self, point);
+		}
+	}
+	if (back)
+	{
+		if (blocked_for > NPC_BLOCKED_PUT && !NPC_PlayersPVS(point) && !NPC_PlayersPVS(self->r.currentOrigin)
+			&& NPC_FitsAt(self, point))
+		{
+			trap->UnlinkEntity((sharedEntity_t*)self);
+			VectorCopy(point, self->client->ps.origin);
+			VectorCopy(point, self->r.currentOrigin);
+			VectorClear(self->client->ps.velocity);
+			self->client->ps.eFlags ^= EF_TELEPORT_BIT;
+			trap->LinkEntity((sharedEntity_t*)self);
+			self->waypoint = self->lastWaypoint = WAYPOINT_NONE;
+			self->noWaypointTime = 0;
+			G_SoundOnEnt(self, CHAN_BODY, "sound/weapons/force/jumpsmall.wav");
+			return qfalse;
+		}
+	}
+	if (info->blockedJumps >= NPC_BLOCKED_TRIES || NPC_JumpRoute_AtJump(self))
+	{
+		return qfalse; // (at a jump of the net he has his own tries: one more from there, and he turned round in the air and fell)
+	}
+	if (back)
+	{
+		going = NPC_TryJump_Pos(point, 0, 0);
+	}
+	else if (info->aiFlags & NPCAI_BLOCKED && !NPC_IsAt(self, info->blockedDest))
+	{
+		going = NPC_TryJump_Pos(info->blockedDest, 0, 0); // (the point of the net he could not get to)
+	}
+	else
+	{
+		going = NPC_TryJump_Gent(goal, 0, 0);
+	}
+	if (going)
+	{
+		info->aiFlags |= NPCAI_JUMP; // (nobody steers him in the air: NPC_MoveToGoal)
+		if (info->jumpTime)
+		{
+			info->blockedJumps++;
+			self->client->ps.groundEntityNum = ENTITYNUM_NONE; // (NPC_Jumping takes the ground for the landing)
+		}
+	}
+	return going;
 }
 
 extern qboolean NPC_MoveDirClear(int forwardmove, int rightmove, qboolean reset);
@@ -2719,15 +3593,38 @@ qboolean NPC_MoveToGoal(const qboolean tryStraight)
 		return qtrue;
 	}
 
+	if (level.gametype == GT_SINGLE_PLAYER)
+	{
+		// missions: on a jump link (NPC_JumpRoute_Direction) nobody steers him in the air, as in SP (STEER::DeActivate)
+		if (NPCS.NPCInfo->aiFlags & NPCAI_JUMP && NPC_Jumping())
+		{
+			return qtrue;
+		}
+		NPCS.NPCInfo->aiFlags &= ~NPCAI_JUMP;
+	}
+
 	//Get our movement direction
 #if 1
-	if (NPC_GetMoveDirectionAltRoute(dir, &distance, tryStraight) == qfalse)
+	const qboolean moving = NPC_GetMoveDirectionAltRoute(dir, &distance, tryStraight);
 #else
-	if (NPC_GetMoveDirection(dir, &distance) == qfalse)
+	const qboolean moving = NPC_GetMoveDirection(dir, &distance);
 #endif
+	if (NPC_BlockedJump(!moving))
+	{
+		return qtrue;
+	}
+	if (!moving)
+	{
 		return qfalse;
+	}
 
 	NPCS.NPCInfo->distToGoal = distance;
+
+	if (NPCS.NPCInfo->aiFlags & NPCAI_JUMP)
+	{
+		// he has just taken off for the other end of a jump link, or backs up for it
+		return qtrue;
+	}
 
 	//Convert the move to angles
 	vectoangles(dir, NPCS.NPCInfo->lastPathAngles);

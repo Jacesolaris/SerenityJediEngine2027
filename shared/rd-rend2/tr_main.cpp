@@ -808,6 +808,20 @@ static void R_RotateForViewer(orientationr_t* ori, viewParms_t* viewParms)
 /*
 ** SetFarClip
 */
+#ifdef REND2_RENDMD
+// The depth buffer has 24 bits, most of them close by. When a large map is seen far beyond a stock one's 20800 units,
+// the near plane moves from 4 to at most 8 units (a player's box is 15 wide on each side), or far hills flicker
+float R_NearClip(const bool world)
+{
+	const float z = r_znear->value;
+	if (!world || z != 4.0f || tr.distanceCull * 1.732f <= 32768.0f)
+	{
+		return z;
+	}
+	return Com_Clamp(4.0f, 8.0f, 4.0f * sqrtf(tr.distanceCull * 1.732f / 20800.0f));
+}
+
+#endif /* REND2_RENDMD */
 static void R_SetFarClip(viewParms_t* viewParms, const trRefdef_t* refdef)
 {
 	float	farthestCornerDistance = 0;
@@ -1540,7 +1554,11 @@ static qboolean R_MirrorViewBySurface(msurface_t* surface, int entityNum) {
 	newParms = tr.viewParms;
 	newParms.isPortal = qtrue;
 	newParms.zFar = 0.0f;
+#ifndef REND2_RENDMD
 	newParms.zNear = r_znear->value;
+#else /* REND2_RENDMD */
+	newParms.zNear = R_NearClip(true);
+#endif /* REND2_RENDMD */
 	newParms.flags &= ~VPF_FARPLANEFRUSTUM;
 	if (!R_GetPortalOrientations(surface, entityNum, &surfaceOri, &camera,
 		newParms.pvsOrigin, &newParms.isMirror)) {
@@ -1774,6 +1792,14 @@ static void R_RadixSort(drawSurf_t* source, int size)
 
 //==========================================================================================
 
+#ifdef REND2_RENDMD
+bool R_IsHologram(const trRefEntity_t* refEntity)
+{
+	return refEntity && (refEntity->e.renderfx & (RF_ALPHA_FADE | RF_LIGHTING_ORIGIN)) == (RF_ALPHA_FADE | RF_LIGHTING_ORIGIN)
+		&& VectorLengthSquared(refEntity->e.lightingOrigin) < 64.0f;
+}
+
+#endif /* REND2_RENDMD */
 bool R_IsPostRenderEntity(const trRefEntity_t* refEntity)
 {
 	return (refEntity->e.renderfx & RF_DISTORTION) ||
@@ -1839,9 +1865,18 @@ void R_AddDrawSurf(surfaceType_t* surface, int entityNum, const shader_t* shader
 		return;
 	}
 
+#ifndef REND2_RENDMD
 	// instead of checking for overflow, we just mask the index
 	// so it wraps around
 	index = tr.refdef.numDrawSurfs & DRAWSURF_MASK;
+#else /* REND2_RENDMD */
+	// full: leave the rest out. It used to wrap around and overwrite the surfaces of the views before
+	if (tr.refdef.numDrawSurfs >= MAX_DRAWSURFS)
+	{
+		return;
+	}
+	index = tr.refdef.numDrawSurfs;
+#endif /* REND2_RENDMD */
 	surf = tr.refdef.drawSurfs + index;
 	surf->surface = surface;
 
@@ -1947,6 +1982,10 @@ static void R_AddEntitySurface(const trRefdef_t* refdef, trRefEntity_t* ent, int
 		if ((ent->e.renderfx & RF_THIRD_PERSON) && !tr.viewParms.isPortal) {
 			return;
 		}
+#ifdef REND2_RENDMD
+		if (ent->rmdHidden && !tr.viewParms.isPortal)
+			return;
+#endif /* REND2_RENDMD */
 		shader = R_GetShaderByHandle(ent->e.customShader);
 		R_AddDrawSurf(
 			&entitySurface,
@@ -2505,6 +2544,9 @@ void R_SetupPshadowMaps(trRefdef_t* refdef)
 
 void R_RenderCubemapSide(int cubemapIndex, int cubemapSide, bool bounce)
 {
+#ifdef REND2_RENDMD
+	R_AAA_CubemapPass(1);
+#endif /* REND2_RENDMD */
 	refdef_t refdef = {};
 	float oldColorScale = tr.refdef.colorScale;
 
@@ -2581,6 +2623,9 @@ void R_RenderCubemapSide(int cubemapIndex, int cubemapSide, bool bounce)
 	RE_EndScene();
 
 	R_NewFrameSync();
+#ifdef REND2_RENDMD
+	R_AAA_CubemapPass(0);
+#endif /* REND2_RENDMD */
 }
 
 static void R_SetupViewParms(const trRefdef_t* refdef)
@@ -2598,7 +2643,11 @@ static void R_SetupViewParms(const trRefdef_t* refdef)
 
 	tr.viewParms.viewportWidth = refdef->width;
 	tr.viewParms.viewportHeight = refdef->height;
+#ifndef REND2_RENDMD
 	tr.viewParms.zNear = r_znear->value;
+#else /* REND2_RENDMD */
+	tr.viewParms.zNear = R_NearClip(!(refdef->rdflags & RDF_NOWORLDMODEL));
+#endif /* REND2_RENDMD */
 
 	tr.viewParms.fovX = refdef->fov_x;
 	tr.viewParms.fovY = refdef->fov_y;
@@ -2742,6 +2791,10 @@ static float CalcSplit(float n, float f, float i, float m)
 // 90 shadow views a frame. Only the lights nearest the camera cast shadows; the others still light.
 static void R_PickShadowedDlights(trRefdef_t* refdef)
 {
+#ifdef REND2_RENDMD
+	if (R_AAA_PickShadows(refdef))
+		return;
+#endif /* REND2_RENDMD */
 	static cvar_t* maxShadowed = nullptr;
 	if (!maxShadowed)
 	{
@@ -3019,7 +3072,11 @@ void R_GatherFrameViews(trRefdef_t* refdef)
 		}
 
 		// sun shadowmaps
+#ifndef REND2_RENDMD
 		if (r_sunlightMode->integer && r_depthPrepass->value && (r_forceSun->integer || tr.sunShadows))
+#else /* REND2_RENDMD */
+		if (R_SunMode() && r_depthPrepass->value && (r_forceSun->integer || tr.sunShadows || R_OUT_Map()))
+#endif /* REND2_RENDMD */
 		{
 			vec3_t lightViewAxis[3]{};
 			vec3_t lightOrigin;
@@ -3050,6 +3107,11 @@ void R_GatherFrameViews(trRefdef_t* refdef)
 					break;
 				}
 
+#ifdef REND2_RENDMD
+				R_OUT_Splits(level, &splitZNear, &splitZFar);
+				if (level == 2 && R_OUT_Map() && R_OUT_WideKept(refdef->vieworg, refdef->sunDir, refdef->sunShadowMvp[level]))
+					break;
+#endif /* REND2_RENDMD */
 				VectorCopy(refdef->vieworg, lightOrigin);
 				// Make up a projection
 				VectorScale(refdef->sunDir, -1.0f, lightViewAxis[0]);
@@ -3132,6 +3194,13 @@ void R_GatherFrameViews(trRefdef_t* refdef)
 					lightviewBounds[1][2] = radius;
 
 					VectorCopy(splitCenter, lightOrigin);
+#ifdef REND2_RENDMD
+					if (level == 2 && R_OUT_Map())
+					{
+						VectorCopy(refdef->vieworg, lightOrigin);
+						for (int j = 0; j < 3; j++) { lightviewBounds[0][j] = -1.2f * splitZFar; lightviewBounds[1][j] = 1.2f * splitZFar; }
+					}
+#endif /* REND2_RENDMD */
 				}
 
 				orientationr_t orientation = {};
@@ -3147,8 +3216,13 @@ void R_GatherFrameViews(trRefdef_t* refdef)
 
 				// Moving the Light in Texel-Sized Increments
 				// from http://msdn.microsoft.com/en-us/library/windows/desktop/ee416324%28v=vs.85%29.aspx
+#ifndef REND2_RENDMD
 				static float worldUnitsPerTexel = 2.0f * lightviewBounds[1][0] / (float)tr.sunShadowFbo[level]->width;
 				static float invWorldUnitsPerTexel = tr.sunShadowFbo[level]->width / (2.0f * lightviewBounds[1][0]);
+#else /* REND2_RENDMD */
+				const float worldUnitsPerTexel = 2.0f * lightviewBounds[1][0] / (float)tr.sunShadowFbo[level]->width;
+				const float invWorldUnitsPerTexel = tr.sunShadowFbo[level]->width / (2.0f * lightviewBounds[1][0]);
+#endif /* REND2_RENDMD */
 
 				tr.viewParms.world.modelViewMatrix[12] = floorf(tr.viewParms.world.modelViewMatrix[12] * invWorldUnitsPerTexel);
 				tr.viewParms.world.modelViewMatrix[13] = floorf(tr.viewParms.world.modelViewMatrix[13] * invWorldUnitsPerTexel);
@@ -3162,6 +3236,9 @@ void R_GatherFrameViews(trRefdef_t* refdef)
 					tr.viewParms.projectionMatrix,
 					tr.viewParms.world.modelViewMatrix,
 					refdef->sunShadowMvp[level]);
+#ifdef REND2_RENDMD
+				if (level == 2 && R_OUT_Map()) R_OUT_WideDrawn(refdef->vieworg, refdef->sunDir, refdef->sunShadowMvp[level]);
+#endif /* REND2_RENDMD */
 
 				tr.viewParms.currentViewParm = tr.numCachedViewParms;
 				tr.viewParms.viewParmType = VPT_SUN_SHADOWS;
@@ -3193,7 +3270,11 @@ void R_GatherFrameViews(trRefdef_t* refdef)
 		tr.viewParms.currentViewParm = tr.numCachedViewParms;
 		tr.viewParms.viewParmType = VPT_MAIN;
 
+#ifndef REND2_RENDMD
 		if (r_smaa->integer == 2)
+#else /* REND2_RENDMD */
+		if (r_smaa->integer == 2 && !R_AAA())
+#endif /* REND2_RENDMD */
 		{
 			const vec2_t jitterPos[2] =
 			{
@@ -3203,6 +3284,11 @@ void R_GatherFrameViews(trRefdef_t* refdef)
 			tr.viewParms.projectionMatrix[2] = 2.0 * jitterPos[backEndData->realFrameNumber % 2][0] / glConfig.vidWidth;
 			tr.viewParms.projectionMatrix[6] = 2.0 * jitterPos[backEndData->realFrameNumber % 2][1] / glConfig.vidHeight;
 		}
+#ifdef REND2_RENDMD
+
+		if (R_AAA() && !(refdef->rdflags & RDF_NOWORLDMODEL))
+			R_AAA_JitterView(&tr.viewParms);
+#endif /* REND2_RENDMD */
 
 		Com_Memcpy(&tr.cachedViewParms[tr.numCachedViewParms], &tr.viewParms, sizeof(viewParms_t));
 		tr.numCachedViewParms++;

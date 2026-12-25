@@ -43,6 +43,7 @@ it off (remembered in the ini).
 #include <mmsystem.h>
 #include <winhttp.h>
 
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <cwctype>
@@ -54,6 +55,7 @@ it off (remembered in the ini).
 #include <vector>
 
 #include "resource.h"
+#include "../../shared/rd-rend2/rend_name.h"
 #include "win32/AutoVersion.h"
 
 namespace
@@ -78,6 +80,7 @@ namespace
 	constexpr int kHitBack = 120;        // the panels' buttons
 	constexpr int kHitRendPerf = 130;    // SETTINGS
 	constexpr int kHitRendQuality = 131;
+	constexpr int kHitRendCinematic = 140;
 	constexpr int kHitFullscreen = 132;
 	constexpr int kHitWindowed = 133;
 	constexpr int kHitResPrev = 134;
@@ -185,7 +188,7 @@ namespace
 
 	struct Settings
 	{
-		bool rend2 = true; // rend2 is the default renderer (DH 2026-11-15)
+		int renderer = 1; // 0 Performance (vanilla), 1 Quality (rend2, the default, DH 2026-11-15), 2 Cinematic (rend_name.h)
 		bool windowed = true; // (2026-12-23, Jace) the desktop's size in a window
 		bool controller = true;     // in_joystick: gamepad / joystick input (the game default is on)
 		bool music = true;          // launcher background music (speaker button)
@@ -486,7 +489,7 @@ namespace
 	void LoadSettings()
 	{
 		const std::wstring ini = IniPath();
-		g_launcher.settings.rend2 = GetPrivateProfileIntW(L"Options", L"Rend2", 1, ini.c_str()) != 0;
+		g_launcher.settings.renderer = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Options", L"Rend2", 1, ini.c_str())), 0, 2); // 0 and 1 as in older versions
 		g_launcher.settings.windowed = GetPrivateProfileIntW(L"Options", L"Windowed", 1, ini.c_str()) != 0;
 		g_launcher.settings.controller = GetPrivateProfileIntW(L"Options", L"Controller", 1, ini.c_str()) != 0;
 		g_launcher.settings.music = GetPrivateProfileIntW(L"Options", L"Music", 1, ini.c_str()) != 0;
@@ -501,7 +504,7 @@ namespace
 	void SaveSettings()
 	{
 		const std::wstring ini = IniPath();
-		WritePrivateProfileStringW(L"Options", L"Rend2", g_launcher.settings.rend2 ? L"1" : L"0", ini.c_str());
+		WritePrivateProfileStringW(L"Options", L"Rend2", std::to_wstring(g_launcher.settings.renderer).c_str(), ini.c_str());
 		WritePrivateProfileStringW(L"Options", L"Windowed", g_launcher.settings.windowed ? L"1" : L"0", ini.c_str());
 		WritePrivateProfileStringW(L"Options", L"Controller", g_launcher.settings.controller ? L"1" : L"0", ini.c_str());
 		WritePrivateProfileStringW(L"Options", L"Music", g_launcher.settings.music ? L"1" : L"0", ini.c_str());
@@ -705,7 +708,7 @@ namespace
 		std::string v;
 		if (ReadCfgValue(lines, "cl_renderer", v))
 		{
-			s.rend2 = v.find("rend2") != std::string::npos;
+			s.renderer = v.find(REND_LOOK_NAME) != std::string::npos ? 2 : v.find("rend2") != std::string::npos ? 1 : 0;
 		}
 		if (ReadCfgValue(lines, "r_fullscreen", v))
 		{
@@ -736,11 +739,12 @@ namespace
 		}
 	}
 
-	const char* RendererName(const bool rend2, const bool multiplayer)
+	const char* RendererName(const int renderer, const bool multiplayer)
 	{
-		return multiplayer
-			? (rend2 ? "SerenityJediEngine2027-rdmp-rend2" : "SerenityJediEngine2027-rdmp")
-			: (rend2 ? "SerenityJediEngine2027-rdsp-rend2" : "SerenityJediEngine2027-rdsp");
+		static const char* const names[2][3] = {
+			{ "SerenityJediEngine2027-rdsp", "SerenityJediEngine2027-rdsp-rend2", "SerenityJediEngine2027-rdsp-" REND_LOOK_NAME },
+			{ "SerenityJediEngine2027-rdmp", "SerenityJediEngine2027-rdmp-rend2", "SerenityJediEngine2027-rdmp-" REND_LOOK_NAME } };
+		return names[multiplayer ? 1 : 0][renderer];
 	}
 
 	// the cvars the OPTIONS page sets, for the SP or the MP config / command line
@@ -748,8 +752,8 @@ namespace
 	{
 		const Settings& s = g_launcher.settings;
 		std::vector<std::pair<std::string, std::string>> values = {
-			{ "cl_renderer", RendererName(s.rend2, multiplayer) },
-			{ "com_rend2", s.rend2 ? "1" : "0" },
+			{ "cl_renderer", RendererName(s.renderer, multiplayer) },
+			{ "com_rend2", s.renderer ? "1" : "0" },
 			{ "r_fullscreen", s.windowed ? "0" : "1" } };
 		if (s.resolution.width > 0)
 		{
@@ -1489,6 +1493,34 @@ namespace
 		g.DrawLine(&split, static_cast<INT>(r.left + half), static_cast<INT>(r.top + 1), static_cast<INT>(r.left + half), static_cast<INT>(r.bottom - 1));
 	}
 
+	// the same with three sides (the graphic mode)
+	void DrawChoice3(Gdiplus::Graphics& g, const RECT& r, const std::array<const wchar_t*, 3>& names, const int chosen, const std::array<int, 3>& ids)
+	{
+		const int width = r.right - r.left;
+		const Gdiplus::Font font(GetFonts().Serif(), 8.0f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
+		Gdiplus::Pen edge(kEdgeColor, 1.0f);
+		for (int side = 0; side < 3; side++)
+		{
+			const RECT part = { r.left + width * side / 3, r.top, r.left + width * (side + 1) / 3, r.bottom };
+			AddHot(part, ids[side]);
+			const bool on = side == chosen;
+			const bool lit = g_launcher.hover == ids[side];
+			const Gdiplus::RectF box = ToRectF(part);
+			const Gdiplus::SolidBrush fill(on ? Gdiplus::Color(235, 24, 74, 140) : lit ? Gdiplus::Color(200, 16, 34, 64) : Gdiplus::Color(170, 4, 10, 22));
+			g.FillRectangle(&fill, box);
+			Text(g, names[side], font, on ? kTextLit : lit ? kTextColor : kDimText, box,
+				Gdiplus::StringAlignmentCenter, Gdiplus::StringAlignmentCenter, true);
+			if (side)
+			{
+				g.DrawLine(&edge, static_cast<INT>(part.left), static_cast<INT>(r.top + 1), static_cast<INT>(part.left), static_cast<INT>(r.bottom - 1));
+			}
+		}
+		Gdiplus::GraphicsPath path;
+		AddRoundRect(path, Gdiplus::RectF(static_cast<Gdiplus::REAL>(r.left) + 0.5f, static_cast<Gdiplus::REAL>(r.top) + 0.5f,
+			static_cast<Gdiplus::REAL>(width) - 1.0f, static_cast<Gdiplus::REAL>(r.bottom - r.top) - 1.0f), 4.0f);
+		g.DrawPath(&edge, &path);
+	}
+
 	// an on / off switch
 	void DrawSwitch(Gdiplus::Graphics& g, const int x, const int y, const bool on, const int id)
 	{
@@ -1613,8 +1645,9 @@ namespace
 		Heading(g, L"GAME", kColumnLeft, y0, kColumnWidth);
 		constexpr int control_x = kColumnLeft + 150;
 		constexpr int control_w = kColumnWidth - 150;
-		RowLabel(g, L"Graphic mode", kColumnLeft, y0 + 44, 150);
-		DrawChoice(g, MakeRect(control_x, y0 + 44, control_w, 30), L"PERFORMANCE", L"QUALITY", s.rend2, kHitRendPerf, kHitRendQuality);
+		RowLabel(g, L"Graphic mode", kColumnLeft, y0 + 44, 110);
+		DrawChoice3(g, MakeRect(control_x - 40, y0 + 44, control_w + 40, 30), { L"PERFORMANCE", L"QUALITY", L"CINEMATIC" }, s.renderer,
+			{ kHitRendPerf, kHitRendQuality, kHitRendCinematic });
 		RowLabel(g, L"Display", kColumnLeft, y0 + 92, 150);
 		DrawChoice(g, MakeRect(control_x, y0 + 92, control_w, 30), L"FULLSCREEN", L"WINDOWED", s.windowed, kHitFullscreen, kHitWindowed);
 		RowLabel(g, L"Resolution", kColumnLeft, y0 + 140, 150);
@@ -1635,7 +1668,7 @@ namespace
 		DrawSwitch(g, kColumnLeft + kColumnWidth - 48, y0 + 191, s.controller, kHitController);
 		{
 			const Gdiplus::Font note(GetFonts().Ui(), 9.0f, Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
-			Text(g, L"Saved into the game's SP and MP configs. Quality uses the Rend2 renderer.", note, kDimText,
+			Text(g, L"Saved into the game's SP and MP configs. Quality uses the Rend2 renderer, Cinematic adds film-like light.", note, kDimText,
 				Gdiplus::RectF(static_cast<Gdiplus::REAL>(kColumnLeft), static_cast<Gdiplus::REAL>(y0 + 236),
 					static_cast<Gdiplus::REAL>(kColumnWidth), 40.0f));
 		}
@@ -3021,8 +3054,9 @@ namespace
 		case kHitDownloads: OpenUrl(kDownloadsUrl); break;
 		case kHitCheckModdb: StartModdbCheck(); break;
 		case kHitBack: GoBack(); break;
-		case kHitRendPerf: s.rend2 = false; game_config = true; break;
-		case kHitRendQuality: s.rend2 = true; game_config = true; break;
+		case kHitRendPerf: s.renderer = 0; game_config = true; break;
+		case kHitRendQuality: s.renderer = 1; game_config = true; break;
+		case kHitRendCinematic: s.renderer = 2; game_config = true; break;
 		case kHitFullscreen: s.windowed = false; game_config = true; break;
 		case kHitWindowed: s.windowed = true; game_config = true; break;
 		case kHitResPrev: PreviousResolution(); game_config = true; break;

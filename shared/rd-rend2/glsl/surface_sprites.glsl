@@ -573,6 +573,9 @@ void main()
 #if defined(USE_FOG)
 	Fog fog = u_Fogs[u_FogIndex];
 	vec4 fogColorOpacity = CalcFog(u_ViewOrigin, var_WSPosition, fog);
+#if defined(REND2_RENDMD)
+	fogColorOpacity.a = pow(fogColorOpacity.a, fog.color.a);	// tr_aaa.cpp, R_AAA_FogColor
+#endif
 #if defined(ADDITIVE_BLEND)
 	out_Color.rgb *= fogColorOpacity.rgb * (1.0 - fogColorOpacity.a);
 #else

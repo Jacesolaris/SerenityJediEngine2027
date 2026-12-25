@@ -3462,9 +3462,9 @@ static qboolean Shop_ClientCommand(gentity_t* ent, const char* cmd)
 #else
 		if (arg[0])
 		{
-			if (!trap->Cvar_VariableIntegerValue("sv_cheats"))
+			if (!(ent->r.svFlags & SVF_ADMIN)) // cheats: admins only (2026-12-24)
 			{
-				Pzk_Print(ent->s.number, "Cheats are not enabled on this server.");
+				Pzk_Print(ent->s.number, "Only admins can use cheats.");
 				return qtrue;
 			}
 			ent->client->pers.shopCredits = 0;

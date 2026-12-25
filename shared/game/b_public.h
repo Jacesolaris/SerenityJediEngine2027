@@ -524,6 +524,12 @@ typedef struct
 	int currentSpeed;
 	char last_forwardmove;
 	char last_rightmove;
+#ifdef SP_GAME
+	// (2026-12-23) force fear: the sides this NPC had before it, + 1 (0: not feared), NPC_utils.c G_FearSides. These two
+	// bytes were padding, in the saved game too: saves made before load as they did
+	char fearedPlayerTeam;
+	char fearedEnemyTeam;
+#endif
 	vec3_t lastClearOrigin;
 #ifdef SP_GAME
 	int shoveCount;
@@ -553,6 +559,9 @@ typedef struct
 	int jumpNextCheckTime; // The Minimal Next Time To Check For A Jump
 
 #ifndef SP_GAME
+	int blockedSince; // missions: since when he does not get on (NPC_BlockedJump), 0 = he does
+	int blockedLast; // ... and when he tried last
+	int blockedJumps; // ... and how often he jumped since
 	short genericBolt1; // For bolts special to an entity
 	short genericBolt2;
 #endif
@@ -696,7 +705,8 @@ typedef struct
 		saved_game.write<int32_t>(currentSpeed);
 		saved_game.write<int8_t>(last_forwardmove);
 		saved_game.write<int8_t>(last_rightmove);
-		saved_game.skip(2);
+		saved_game.write<int8_t>(fearedPlayerTeam);
+		saved_game.write<int8_t>(fearedEnemyTeam);
 		saved_game.write<float>(lastClearOrigin);
 		saved_game.write<int32_t>(shoveCount);
 		saved_game.write<int32_t>(blockedDebounceTime);
@@ -822,7 +832,8 @@ typedef struct
 		saved_game.read<int32_t>(currentSpeed);
 		saved_game.read<int8_t>(last_forwardmove);
 		saved_game.read<int8_t>(last_rightmove);
-		saved_game.skip(2);
+		saved_game.read<int8_t>(fearedPlayerTeam);
+		saved_game.read<int8_t>(fearedEnemyTeam);
 		saved_game.read<float>(lastClearOrigin);
 		saved_game.read<int32_t>(shoveCount);
 		saved_game.read<int32_t>(blockedDebounceTime);
@@ -882,6 +893,7 @@ void Svcmd_NPC_f();
 	int missionEnemyCheck; // the next look for a closer one
 	int scriptEnemy; // the enemy a script's SET_ENEMY gave him (entity number + 1) ...
 	qboolean scriptEnemyAnyPlayer; // ... as "player" / "kyle": SP's one player, MP takes the first one there is
+	qboolean jetJump; // MP missions: a jump lit his jets, they go off near the ground (NPC_JetJumpThink, 2026-12-23)
 } gNPC_t;
 
 void NPC_InitGame(void);

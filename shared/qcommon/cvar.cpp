@@ -907,6 +907,63 @@ void Cvar_SetValue(const char* var_name, const float value)
 
 /*
 ============
+Cvar_UI_Set
+
+(2026-12-23) What a menu changes of the renderer's options that count from its next start on (CVAR_LATCH) waits for that
+start, as from the console. Cvar_Set is forced: the renderer saw SMAA on at once, without the pictures it only makes at
+its start, and crashed in the next frame (the same for MSAA, SSAO, HDR ...). The menu itself reads the value that waits.
+============
+*/
+static cvar_t* Cvar_UI_RendererLatch(const char* var_name)
+{
+	cvar_t* var = Cvar_FindVar(var_name);
+
+	return var && var->flags & CVAR_LATCH && !Q_stricmpn(var->name, "r_", 2) ? var : nullptr;
+}
+
+void Cvar_UI_Set(const char* var_name, const char* value)
+{
+	if (value && Cvar_UI_RendererLatch(var_name))
+	{
+		Cvar_Set2(var_name, value, qfalse);
+	}
+	else
+	{
+		Cvar_Set(var_name, value);
+	}
+}
+
+void Cvar_UI_SetValue(const char* var_name, const float value)
+{
+	char val[32];
+
+	if (value == static_cast<int>(value))
+		Com_sprintf(val, sizeof val, "%i", static_cast<int>(value));
+	else
+		Com_sprintf(val, sizeof val, "%f", value);
+
+	Cvar_UI_Set(var_name, val);
+}
+
+float Cvar_UI_VariableValue(const char* var_name)
+{
+	const cvar_t* var = Cvar_UI_RendererLatch(var_name);
+
+	return var && var->latchedString ? static_cast<float>(atof(var->latchedString)) : Cvar_VariableValue(var_name);
+}
+
+void Cvar_UI_VariableStringBuffer(const char* var_name, char* buffer, const int bufsize)
+{
+	const cvar_t* var = Cvar_UI_RendererLatch(var_name);
+
+	if (var && var->latchedString)
+		Q_strncpyz(buffer, var->latchedString, bufsize);
+	else
+		Cvar_VariableStringBuffer(var_name, buffer, bufsize);
+}
+
+/*
+============
 Cvar_SetValue2
 ============
 */
@@ -1036,6 +1093,63 @@ void Cvar_VM_Set(const char* var_name, const char* value, const vmSlots_t vmslot
 
 /*
 ============
+Cvar_UI_Set
+
+(2026-12-23) What a menu changes of the renderer's options that count from its next start on (CVAR_LATCH) waits for that
+start, as from the console. Cvar_Set is forced: the renderer saw SMAA on at once, without the pictures it only makes at
+its start, and crashed in the next frame (the same for MSAA, SSAO, HDR ...). The menu itself reads the value that waits.
+============
+*/
+static cvar_t* Cvar_UI_RendererLatch(const char* var_name)
+{
+	cvar_t* var = Cvar_FindVar(var_name);
+
+	return var && var->flags & CVAR_LATCH && !Q_stricmpn(var->name, "r_", 2) ? var : nullptr;
+}
+
+void Cvar_UI_Set(const char* var_name, const char* value)
+{
+	if (value && Cvar_UI_RendererLatch(var_name) && !(Cvar_Flags(var_name) & CVAR_PROTECTED))
+	{
+		Cvar_SetSafe(var_name, value);
+	}
+	else
+	{
+		Cvar_VM_Set(var_name, value, VM_UI);
+	}
+}
+
+void Cvar_UI_SetValue(const char* var_name, const float value)
+{
+	char val[32];
+
+	if (value == static_cast<int>(value))
+		Com_sprintf(val, sizeof val, "%i", static_cast<int>(value));
+	else
+		Com_sprintf(val, sizeof val, "%f", value);
+
+	Cvar_UI_Set(var_name, val);
+}
+
+float Cvar_UI_VariableValue(const char* var_name)
+{
+	const cvar_t* var = Cvar_UI_RendererLatch(var_name);
+
+	return var && var->latchedString ? static_cast<float>(atof(var->latchedString)) : Cvar_VariableValue(var_name);
+}
+
+void Cvar_UI_VariableStringBuffer(const char* var_name, char* buffer, const int bufsize)
+{
+	const cvar_t* var = Cvar_UI_RendererLatch(var_name);
+
+	if (var && var->latchedString)
+		Q_strncpyz(buffer, var->latchedString, bufsize);
+	else
+		Cvar_VariableStringBuffer(var_name, buffer, bufsize);
+}
+
+/*
+============
 Cvar_SetValue
 ============
 */
@@ -1141,12 +1255,18 @@ Cvar_SetCheatState
 Any testing variables will be reset to the safe values
 ============
 */
-void Cvar_SetCheatState(void)
+void Cvar_SetCheatState(const cvar_t* keep)
 {
 #endif
 	// set all default vars to the safe value
 	for (cvar_t* var = cvar_vars; var; var = var->next)
 	{
+#ifndef SP_GAME
+		if (var == keep)
+		{
+			continue;
+		}
+#endif
 		if (var->flags & CVAR_CHEAT)
 		{
 			// the CVAR_LATCHED|CVAR_CHEAT vars might escape the reset here

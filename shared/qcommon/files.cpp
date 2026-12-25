@@ -39,6 +39,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 #if defined(_WIN32)
 #include <io.h>
 #else
@@ -1194,7 +1195,9 @@ void FS_Rmdir(const char* osPath, qboolean recursive) {
 		FS_FreeFileList(directoriesToRemove);
 	}
 
-	rmdir(osPath);
+	if (rmdir(osPath) != 0) { // (C6031)
+		Com_DPrintf("FS_Rmdir: %s is still there\n", osPath);
+	}
 }
 
 /*
@@ -2383,7 +2386,7 @@ int FS_Seek(fileHandle_t f, long offset, int origin) {
 	if (fsh[f].zipFile == qtrue) {
 		//FIXME: this is really, really crappy
 		//(but better than what was here before)
-		byte	buffer[PK3_SEEK_BUFFER_SIZE];
+		std::vector<byte> buffer(PK3_SEEK_BUFFER_SIZE); // 64 KB: heap, not stack (C6262)
 		int		remainder = 0;
 		const int		currentPosition = FS_FTell(f);
 
@@ -2426,15 +2429,15 @@ int FS_Seek(fileHandle_t f, long offset, int origin) {
 			}
 			unzSetOffset(fsh[f].handleFiles.file.z, fsh[f].zipFilePos);
 			unzOpenCurrentFile(fsh[f].handleFiles.file.z);
-			//fallthrough
+			[[fallthrough]];
 
 		case FS_SEEK_END:
 		case FS_SEEK_CUR:
 			while (remainder > PK3_SEEK_BUFFER_SIZE) {
-				FS_Read(buffer, PK3_SEEK_BUFFER_SIZE, f);
+				FS_Read(buffer.data(), PK3_SEEK_BUFFER_SIZE, f);
 				remainder -= PK3_SEEK_BUFFER_SIZE;
 			}
-			FS_Read(buffer, remainder, f);
+			FS_Read(buffer.data(), remainder, f);
 			return offset;
 
 		default:
@@ -3020,7 +3023,7 @@ static char** FS_ListFilteredFiles(const char* path, const char* extension, char
 #else
 char** FS_ListFilteredFiles(const char* path, const char* extension, char* filter, int* numfiles) {
 #endif
-	char* list[MAX_FOUND_FILES];
+	std::vector<char*> list(MAX_FOUND_FILES); // 32 KB: heap, not stack (C6262)
 	int				i = 0;
 	int pathDepth = 0;
 	char			zpath[MAX_ZPATH];
@@ -3082,7 +3085,7 @@ char** FS_ListFilteredFiles(const char* path, const char* extension, char* filte
 					if (!Com_FilterPath(filter, name, qfalse))
 						continue;
 					// unique the match
-					nfiles = FS_AddFileToList(name, list, nfiles);
+					nfiles = FS_AddFileToList(name, list.data(), nfiles);
 				}
 				else {
 					const int zpathLen = FS_ReturnPath(name, zpath, &depth);
@@ -3112,7 +3115,7 @@ char** FS_ListFilteredFiles(const char* path, const char* extension, char* filte
 						strippedPath[length - extensionLength] = '\0';
 						name = strippedPath;
 					}
-					nfiles = FS_AddFileToList(name + temp, list, nfiles);
+					nfiles = FS_AddFileToList(name + temp, list.data(), nfiles);
 				}
 			}
 		}
@@ -3134,7 +3137,7 @@ char** FS_ListFilteredFiles(const char* path, const char* extension, char* filte
 			for (i = 0; i < numSysFiles; i++) {
 				// unique the match
 				char* name = sysFiles[i];
-				nfiles = FS_AddFileToList(name, list, nfiles);
+				nfiles = FS_AddFileToList(name, list.data(), nfiles);
 			}
 			Sys_FreeFileList(sysFiles);
 		}
@@ -4572,6 +4575,41 @@ void FS_PureServerSetLoadedPaks(const char* pakSums, const char* pakNames) {
 
 /*
 =====================
+FS_NextPakName
+
+(2026-12-23) The next name of a list as FS_ReferencedPakNames makes it: "<game>/<name>", one space between two of them.
+A word without a '/' belongs to the name before it, so a pk3 may have spaces in its name. Split at each space,
+"my edits.pk3" was asked for as "MD/my.pk3", and the names after it no longer stood at their checksums.
+Returns the rest of the list, nullptr = no more names.
+=====================
+*/
+const char* FS_NextPakName(const char* list, char* name, const int size) {
+	if (*list == ' ') {
+		list++; // (the one between two names)
+	}
+	if (!*list) {
+		return nullptr;
+	}
+
+	const char* end = list + strcspn(list, " ");
+
+	while (*end) {
+		const char* word = end + strspn(end, " ");
+		const char* stop = word + strcspn(word, " /");
+
+		if (*stop == '/') {
+			end = word - 1; // the next name starts there
+			break;
+		}
+		end = stop;
+	}
+
+	Q_strncpyz(name, list, Q_min(size, static_cast<int>(end - list) + 1));
+	return end;
+}
+
+/*
+=====================
 FS_PureServerSetReferencedPaks
 
 The checksums and names of the pk3 files referenced at the server
@@ -4601,16 +4639,11 @@ void FS_PureServerSetReferencedPaks(const char* pakSums, const char* pakNames) {
 		fs_serverReferencedPakNames[i] = nullptr;
 	}
 
-	if (pakNames && *pakNames) {
-		Cmd_TokenizeString(pakNames);
+	if (pakNames) {
+		char name[MAX_OSPATH];
 
-		d = Cmd_Argc();
-		if (d > c) {
-			d = c;
-		}
-
-		for (i = 0; i < d; i++) {
-			fs_serverReferencedPakNames[i] = CopyString(Cmd_Argv(i));
+		while (d < c && (pakNames = FS_NextPakName(pakNames, name, sizeof name)) != nullptr) {
+			fs_serverReferencedPakNames[d++] = CopyString(name);
 		}
 	}
 
@@ -4851,6 +4884,7 @@ int		FS_FOpenFileByMode(const char* qpath, fileHandle_t* f, fsMode_t mode) {
 		break;
 	case FS_APPEND_SYNC:
 		sync = qtrue;
+		[[fallthrough]];
 	case FS_APPEND:
 		*f = FS_FOpenFileAppend(qpath);
 		r = 0;

@@ -23,7 +23,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 // - acid rain, as MD SP (g_active.cpp P_WorldEffects + g_combat.cpp's MOD_SLIME branch): 1 damage (MOD_SLIME) every
 //   200 + 10000 * random * fizz chance ms (0.2 - 1.2 s in rain), acid_fizz on the body, NPCs that know Protect raise it
 //   instead. Off with g_acidRainDamage 0.
-// - lava weather (new, SP has none): 1 - 2 damage (MOD_LAVA) every 1 - 3 s. Off with g_lavaWeatherDamage 0.
+// - lava weather hurts nobody, as in SP (2026-12-23). It took 1 - 2 health every 1 - 3 s from everybody out in the open on
+//   the Mustafar maps, and in md_am_sith it killed the droids with 25 health before the player got to them.
 //
 // The weather is the server's own: the "*..." CS_EFFECTS strings it sends to the clients, tracked as they are created
 // (that is what the clients' renderers get, in the same order), so it doesn't depend on any renderer or on r_weather,
@@ -38,15 +39,12 @@ extern void WP_ForcePowerStart(const gentity_t* self, forcePowers_t forcePower, 
 #define WEATHER_OUTSIDE_CHECK_MIN	300
 #define WEATHER_OUTSIDE_CHECK_RAND	200
 
-#define WEATHER_LAVA_DELAY_MIN		1000
-#define WEATHER_LAVA_DELAY_MAX		3000
 
 typedef struct gWeatherEnt_s
 {
 	int nextOutsideCheck;
 	qboolean outside;
 	int nextAcidTime;
-	int nextLavaTime;
 } gWeatherEnt_t;
 
 static bgWeatherState_t g_weatherState;
@@ -102,7 +100,7 @@ SERVER WEATHER
 
 The weather everybody gets is the "*<command>" strings in the CS_EFFECTS configstrings. Clients run them in index
 order (live as they change, all of them when they connect: CG_ApplyWeather), and the game runs them through
-bg_weather.c for the acid rain / lava weather damage (G_WeatherRescan).
+bg_weather.c for the acid rain damage (G_WeatherRescan).
 
 The game sets the weather from the map's Weather/<mapname>.cfg file (G_WeatherLoadMapDefault, at map start) and with
 the "weather" command (G_WeatherCommand_f, server console or an allowed client). The strings it creates for this are
@@ -118,7 +116,7 @@ it only set a cvar. Neither made a configstring, so other players and the gamepl
 */
 
 #define G_WEATHER_MAX_OWNED		16	// configstrings one weather change may own
-#define G_WEATHER_MAX_COMMANDS	8	// weather commands one change may set (the vanilla renderer has 5 clouds anyway)
+#define G_WEATHER_MAX_COMMANDS	15	// weather commands one change may set (one slot of the owned ones is for the "clear")
 
 static int gWeatherOwned[G_WEATHER_MAX_OWNED];
 static int gWeatherNumOwned;
@@ -270,7 +268,8 @@ static const char* G_WeatherCommandForWord(const char* word)
 	return NULL;
 }
 
-// the map's Weather/<mapname>.cfg ("r_weather N" lines, one weather each, as in SP): returns the number of commands
+// the map's Weather/<mapname>.cfg ("r_weather N" lines, one weather each, as in SP): returns the number of commands,
+// -1 if the map has no file
 static int G_WeatherReadMapFile(const char** commands, const int maxCommands)
 {
 	char mapname[MAX_QPATH] = { 0 };
@@ -281,18 +280,18 @@ static int G_WeatherReadMapFile(const char** commands, const int maxCommands)
 	trap->Cvar_VariableStringBuffer("mapname", mapname, sizeof mapname);
 	if (!mapname[0])
 	{
-		return 0;
+		return -1;
 	}
 
 	const int len = trap->FS_Open(va("Weather/%s.cfg", mapname), &f, FS_READ);
 	if (!f)
 	{
-		return 0; // most maps have none
+		return -1; // most maps have none
 	}
 	if (len <= 0 || len >= (int)sizeof buf)
 	{
 		trap->FS_Close(f);
-		return 0;
+		return -1;
 	}
 	trap->FS_Read(buf, len, f);
 	trap->FS_Close(f);
@@ -347,44 +346,82 @@ static int G_WeatherReadMapFile(const char** commands, const int maxCommands)
 	return num;
 }
 
+static qboolean G_WeatherIsWind(const char* command)
+{
+	return !Q_stricmp(command, "wind") || !Q_stricmp(command, "gustingwind") || !Q_stricmp(command, "swirlingwind") ||
+		!Q_stricmpn(command, "constantwind ", 13) || !Q_stricmpn(command, "windzone ", 9) ? qtrue : qfalse;
+}
+
+/*
+=================
+G_WeatherMapEntities
+
+The weather the map's own entities set (fx_rain ...), copied. windOnly: just its wind. Returns the number of commands;
+numOther gets the number of the ones that are no wind.
+=================
+*/
+static int G_WeatherMapEntities(const char** commands, const int maxCommands, const qboolean windOnly, int* numOther)
+{
+	static char entityWeather[G_WEATHER_MAX_COMMANDS][MAX_QPATH];
+	char s[MAX_STRING_CHARS] = { 0 };
+	int num = 0;
+
+	*numOther = 0;
+	for (int i = 1; i < MAX_FX; i++)
+	{
+		trap->GetConfigstring(CS_EFFECTS + i, s, sizeof s);
+		if (s[0] != '*' || G_WeatherIsOwned(i))
+		{
+			continue;
+		}
+		const qboolean wind = G_WeatherIsWind(s + 1);
+		if (!wind)
+		{
+			(*numOther)++;
+		}
+		if ((wind || !windOnly) && num < maxCommands && num < G_WEATHER_MAX_COMMANDS)
+		{
+			Q_strncpyz(entityWeather[num], s + 1, sizeof entityWeather[num]);
+			commands[num] = entityWeather[num];
+			num++;
+		}
+	}
+	return num;
+}
+
 /*
 =================
 G_WeatherLoadMapDefault
 
-Map start: the weather from the map's Weather/<mapname>.cfg file, for everybody, added to the weather the map's
-entities set (as SP adds it). Players can show their own choice instead (r_weather) or none (cg_weather 0), see
+Map start: the weather from the map's Weather/<mapname>.cfg file, for everybody. As in SP (g_itemLoad.cpp) it replaces the
+rain, snow and fog the map's entities set, not their wind (2026-12-24: it was added, so demo's and hoth2's snow fell twice). Players can show their own choice instead (r_weather) or none (cg_weather 0), see
 CG_ApplyWeather; the damage always follows this server weather.
 =================
 */
 void G_WeatherLoadMapDefault(void)
 {
 	const char* commands[G_WEATHER_MAX_COMMANDS] = { 0 };
-	char mapname[MAX_QPATH] = { 0 };
-	static const char* const rend2NoWeatherMaps[] = {
-		// as SP g_itemLoad.cpp: no file weather on these with rend2
-		"yavin1", "demo", "01nar", "md2_bd_ch", "md_sn_intro_jedi", "md_ch_battledroids", "md_ep4_intro", "secbase",
-		"level0", "SJE_ImperialBase", "kejim_post"
-	};
 
 	if (g_AllowWeather.integer != 1)
 	{
 		return;
 	}
 
-	trap->Cvar_VariableStringBuffer("mapname", mapname, sizeof mapname);
-	if (com_rend2.integer == 1)
+	// (2026-12-24: the list of maps without file weather with rend2 is gone, SP g_itemLoad.cpp has none any more:
+	// kejim_post had its fog in SP and not in MP)
+	int num = G_WeatherReadMapFile(commands, G_WEATHER_MAX_COMMANDS);
+	if (num < 0)
 	{
-		for (size_t i = 0; i < ARRAY_LEN(rend2NoWeatherMaps); i++)
-		{
-			if (!Q_stricmp(mapname, rend2NoWeatherMaps[i]))
-			{
-				return;
-			}
-		}
+		return;
 	}
 
-	const int num = G_WeatherReadMapFile(commands, G_WEATHER_MAX_COMMANDS);
-	if (num > 0)
+	int numOther = 0;
+	const int numWind = G_WeatherMapEntities(commands + num, G_WEATHER_MAX_COMMANDS - num, qtrue, &numOther);
+	if (numOther)
+	{
+		G_SetWeather(commands, num + numWind, qtrue);	// the clear takes the wind too, so it comes again after the file
+	}
+	else if (num)
 	{
 		G_SetWeather(commands, num, qfalse);
 	}
@@ -409,9 +446,8 @@ static void G_WeatherUsage(const gentity_t* ent)
 			Q_strcat(list, sizeof list, va(" [%s]", s + 1));
 		}
 	}
-	const char* state = va("Server weather:%s\nacid rain %s (g_acidRainDamage %d), lava %s (g_lavaWeatherDamage %d)%s\n",
+	const char* state = va("Server weather:%s\nacid rain %s (g_acidRainDamage %d)%s\n",
 		list[0] ? list : " none", g_weatherState.acidPain ? "on" : "off", g_acidRainDamage.integer,
-		g_weatherState.lava ? "on" : "off", g_lavaWeatherDamage.integer,
 		ent && ent->client
 		? (BG_WeatherPointOutside(ent->r.currentOrigin, ent->s.number) ? ", you are outside" : ", you are inside")
 		: "");
@@ -451,24 +487,16 @@ qboolean G_WeatherSetWord(const char* arg)
 	}
 	else if (!Q_stricmp(arg, "default") || !Q_stricmp(arg, "map"))
 	{
-		// the map's weather again: its entities' weather strings (copied, they come after the "clear"), then the file
-		char s[MAX_STRING_CHARS] = { 0 };
-		static char entityWeather[G_WEATHER_MAX_COMMANDS][MAX_QPATH];
-
-		for (int i = 1; i < MAX_FX && num < G_WEATHER_MAX_COMMANDS; i++)
+		// the map's weather again, as G_WeatherLoadMapDefault makes it: the file and the entities' wind, or without a
+		// file all the entities' weather (copied, they come after the "clear")
+		int numOther = 0;
+		num = g_AllowWeather.integer == 1 ? G_WeatherReadMapFile(commands, G_WEATHER_MAX_COMMANDS) : -1;
+		const qboolean file = num >= 0 ? qtrue : qfalse;
+		if (!file)
 		{
-			trap->GetConfigstring(CS_EFFECTS + i, s, sizeof s);
-			if (s[0] == '*' && !G_WeatherIsOwned(i))
-			{
-				Q_strncpyz(entityWeather[num], s + 1, sizeof entityWeather[num]);
-				commands[num] = entityWeather[num];
-				num++;
-			}
+			num = 0;
 		}
-		if (g_AllowWeather.integer == 1)
-		{
-			num += G_WeatherReadMapFile(commands + num, G_WEATHER_MAX_COMMANDS - num);
-		}
+		num += G_WeatherMapEntities(commands + num, G_WEATHER_MAX_COMMANDS - num, file, &numOther);
 	}
 	else if (!Q_stricmp(arg, "rain"))
 	{
@@ -600,9 +628,8 @@ void G_WeatherDamageCheck(gentity_t* ent)
 	}
 
 	const qboolean acid = g_weatherState.acidPain && g_acidRainDamage.integer ? qtrue : qfalse;
-	const qboolean lava = g_weatherState.lava && g_lavaWeatherDamage.integer ? qtrue : qfalse;
 
-	if (!acid && !lava)
+	if (!acid)
 	{
 		return;
 	}
@@ -624,29 +651,15 @@ void G_WeatherDamageCheck(gentity_t* ent)
 
 	gWeatherEnt_t* we = &g_weatherEnts[ent->s.number];
 
-	// lava: the first hit comes after a random delay, not the moment the weather starts / the entity spawns
-	if (lava && !we->nextLavaTime)
-	{
-		we->nextLavaTime = level.time + Q_irand(WEATHER_LAVA_DELAY_MIN, WEATHER_LAVA_DELAY_MAX);
-	}
 
 	// timers left over from an earlier level time (map_restart keeps nothing, but be safe)
 	if (we->nextAcidTime - level.time > 15000)
 	{
 		we->nextAcidTime = 0;
 	}
-	if (we->nextLavaTime - level.time > WEATHER_LAVA_DELAY_MAX)
-	{
-		we->nextLavaTime = level.time + Q_irand(WEATHER_LAVA_DELAY_MIN, WEATHER_LAVA_DELAY_MAX);
-	}
 
 	// as SP: acid waits for the pain debounce too
-	const qboolean acid_due = acid && we->nextAcidTime <= level.time && ent->pain_debounce_time <= level.time
-		? qtrue
-		: qfalse;
-	const qboolean lava_due = lava && we->nextLavaTime <= level.time ? qtrue : qfalse;
-
-	if (!acid_due && !lava_due)
+	if (we->nextAcidTime > level.time || ent->pain_debounce_time > level.time)
 	{
 		return;
 	}
@@ -656,22 +669,15 @@ void G_WeatherDamageCheck(gentity_t* ent)
 		return;
 	}
 
-	if (acid_due)
-	{
-		// as SP: 200 + 10000 * random * chance of saber fizz (0.1 in acid rain: 0.2 - 1.2 s)
-		const float fizz_chance = g_weatherState.saberFizzChance > 0.0f ? g_weatherState.saberFizzChance : 0.1f;
-		we->nextAcidTime = level.time + 200 + (int)(10000.0f * flrand(0.0f, 1.0f) * fizz_chance);
+	// as SP: 200 + 10000 * random * chance of saber fizz (0.1 in acid rain: 0.2 - 1.2 s)
+	const float fizz_chance = g_weatherState.saberFizzChance > 0.0f ? g_weatherState.saberFizzChance : 0.1f;
+	we->nextAcidTime = level.time + 200 + (int)(10000.0f * flrand(0.0f, 1.0f) * fizz_chance);
 
-		if (ent->NPC && ent->client->ps.fd.forcePowersKnown & 1 << FP_PROTECT
-			&& (ent->client->ps.fd.forcePowersActive & 1 << FP_PROTECT || WP_ForcePowerUsable(ent, FP_PROTECT)))
-		{
-			// as SP: NPCs that know Protect raise it instead of taking the damage (when they can)
-			if (!(ent->client->ps.fd.forcePowersActive & 1 << FP_PROTECT))
-			{
-				WP_ForcePowerStart(ent, FP_PROTECT, 0);
-			}
-		}
-		else
+	if (ent->NPC && ent->client->ps.fd.forcePowersKnown & 1 << FP_PROTECT
+		&& (ent->client->ps.fd.forcePowersActive & 1 << FP_PROTECT || WP_ForcePowerUsable(ent, FP_PROTECT)))
+	{
+		// as SP: NPCs that know Protect raise it instead of taking the damage (when they can)
+		if (!(ent->client->ps.fd.forcePowersActive & 1 << FP_PROTECT))
 		{
 			// half the hits fizz: it is a temp entity per hit, and the screen flash / pain already show it
 			if (Q_irand(0, 1))
@@ -683,11 +689,9 @@ void G_WeatherDamageCheck(gentity_t* ent)
 		}
 	}
 
-	if (lava_due && ent->inuse && ent->health > 0)
+	else
 	{
-		we->nextLavaTime = level.time + Q_irand(WEATHER_LAVA_DELAY_MIN, WEATHER_LAVA_DELAY_MAX);
-
-		G_Damage(ent, NULL, NULL, NULL, NULL, Q_irand(1, 2), DAMAGE_NO_ARMOR | DAMAGE_NO_KNOCKBACK, MOD_LAVA);
+			WP_ForcePowerStart(ent, FP_PROTECT, 0);
 	}
 }
 

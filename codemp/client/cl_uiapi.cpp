@@ -840,15 +840,6 @@ static void CL_Key_SetCatcher(const int catcher)
 	Key_SetCatcher(catcher | Key_GetCatcher() & KEYCATCH_CONSOLE);
 }
 
-static void UIVM_Cvar_Set(const char* var_name, const char* value)
-{
-	Cvar_VM_Set(var_name, value, VM_UI);
-}
-
-static void UIVM_Cvar_SetValue(const char* var_name, const float value)
-{
-	Cvar_VM_SetValue(var_name, value, VM_UI);
-}
 
 static void CL_AddUICommand(const char* cmdName)
 {
@@ -944,18 +935,18 @@ intptr_t CL_UISystemCalls(intptr_t* args)
 		return 0;
 
 	case UI_CVAR_SET:
-		Cvar_VM_Set(static_cast<const char*>(VMA(1)), static_cast<const char*>(VMA(2)), VM_UI);
+		Cvar_UI_Set(static_cast<const char*>(VMA(1)), static_cast<const char*>(VMA(2)));
 		return 0;
 
 	case UI_CVAR_VARIABLEVALUE:
-		return FloatAsInt(Cvar_VariableValue(static_cast<const char*>(VMA(1))));
+		return FloatAsInt(Cvar_UI_VariableValue(static_cast<const char*>(VMA(1))));
 
 	case UI_CVAR_VARIABLESTRINGBUFFER:
-		Cvar_VariableStringBuffer(static_cast<const char*>(VMA(1)), static_cast<char*>(VMA(2)), args[3]);
+		Cvar_UI_VariableStringBuffer(static_cast<const char*>(VMA(1)), static_cast<char*>(VMA(2)), args[3]);
 		return 0;
 
 	case UI_CVAR_SETVALUE:
-		Cvar_VM_SetValue(static_cast<const char*>(VMA(1)), VMF(2), VM_UI);
+		Cvar_UI_SetValue(static_cast<const char*>(VMA(1)), VMF(2));
 		return 0;
 
 	case UI_CVAR_RESET:
@@ -1490,11 +1481,11 @@ void CL_BindUI()
 		uii.Cvar_InfoStringBuffer = Cvar_InfoStringBuffer;
 		uii.Cvar_Register = Cvar_Register;
 		uii.Cvar_Reset = Cvar_Reset;
-		uii.Cvar_Set = UIVM_Cvar_Set;
-		uii.Cvar_SetValue = UIVM_Cvar_SetValue;
+		uii.Cvar_Set = Cvar_UI_Set;
+		uii.Cvar_SetValue = Cvar_UI_SetValue;
 		uii.Cvar_Update = Cvar_Update;
-		uii.Cvar_VariableStringBuffer = Cvar_VariableStringBuffer;
-		uii.Cvar_VariableValue = Cvar_VariableValue;
+		uii.Cvar_VariableStringBuffer = Cvar_UI_VariableStringBuffer;
+		uii.Cvar_VariableValue = Cvar_UI_VariableValue;
 
 		uii.Cmd_Argc = Cmd_Argc;
 		uii.Cmd_Argv = Cmd_ArgvBuffer;

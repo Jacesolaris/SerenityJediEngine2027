@@ -1613,6 +1613,19 @@ typedef struct navgoalNode_s
 static navgoalNode_t navgoalNodes[MAX_NAVGOAL_NODES];
 static int numNavgoalNodes = 0;
 
+// Missions: the point's jump link (SP's fifth target, "a special edge that only guys who can jump will cross"). It is
+// read from the entity's keys while it spawns; free play has no use for it. (2026-12-22)
+static void NAV_ReadTargetJump(waypointData_t* links)
+{
+	char* name = NULL;
+
+	links->targetJump[0] = 0;
+	if (level.gametype == GT_SINGLE_PLAYER && G_SpawnString("targetJump", "", &name) && name)
+	{
+		Q_strncpyz(links->targetJump, name, MAX_QPATH);
+	}
+}
+
 static void NAV_StoreNavgoal(gentity_t* ent)
 {
 	if (level.gametype != GT_SINGLE_PLAYER || !navCalculatePaths || !ent->targetname || !ent->targetname[0]
@@ -1627,6 +1640,7 @@ static void NAV_StoreNavgoal(gentity_t* ent)
 	Q_strncpyz(goal->links.target2, ent->target2 ? ent->target2 : "", MAX_QPATH);
 	Q_strncpyz(goal->links.target3, ent->target3 ? ent->target3 : "", MAX_QPATH);
 	Q_strncpyz(goal->links.target4, ent->target4 ? ent->target4 : "", MAX_QPATH);
+	NAV_ReadTargetJump(&goal->links);
 	goal->links.nodeID = -1;
 	VectorCopy(ent->r.currentOrigin, goal->origin);
 	goal->spawnflags = ent->spawnflags;
@@ -1657,8 +1671,10 @@ void SP_waypoint_navgoal(gentity_t* ent)
 		assert(0);
 	}
 	// (as in SP a navgoal in solid stays out of the graph, SOLID_OK or not; the check above, without a clipmask, hits
-	// nothing)
+	// nothing. One that only stands a little in the floor is not in solid: kor1's "j6", one unit deep, was missing, and
+	// with it the jump down to it. 2026-12-23)
 	ent->clipmask = MASK_DEADSOLID;
+	ent->r.mins[2] += STEPSIZE;
 	if (!G_CheckInSolid(ent, qfalse))
 	{
 		NAV_StoreNavgoal(ent);
@@ -2077,10 +2093,13 @@ static int numStoredWaypoints = 0;
 //static waypointData_t *tempWaypointList=0;
 static waypointData_t tempWaypointList[MAX_STORED_WAYPOINTS]; //rwwFIXMEFIXME: Need.. dynamic.. memory
 
+static int numNavJumpLinks = 0; // (NAV_StoreJumpLinks)
+
 void NAV_ClearStoredWaypoints(void)
 {
 	numStoredWaypoints = 0;
 	numNavgoalNodes = 0;
+	numNavJumpLinks = 0;
 }
 
 void NAV_StoreWaypoint(const gentity_t* ent)
@@ -2124,6 +2143,7 @@ void NAV_StoreWaypoint(const gentity_t* ent)
 	{
 		Q_strncpyz(tempWaypointList[numStoredWaypoints].target4, ent->target4, MAX_QPATH);
 	}
+	NAV_ReadTargetJump(&tempWaypointList[numStoredWaypoints]);
 	tempWaypointList[numStoredWaypoints].nodeID = ent->health;
 
 	numStoredWaypoints++;
@@ -2211,6 +2231,81 @@ static void NAV_AddLinkedNavgoals(void)
 	}
 }
 
+// Missions: the map's jump links, as SP's nav graph has them (g_navigator.cpp, the WE_JUMPING edges): from a point with
+// "targetJump" to every point of that name, a way both ways for an NPC who can jump (SCF_NAV_CAN_JUMP) and for nobody
+// else. The engine's net knows no such edges - its ranks are one table for everybody - so they are kept here, and
+// NPC_JumpRoute_Direction (NPC_move.c) plans a jumper's way over the net and these links. Without them kor2's or vjun1's
+// Reborn stood below the ledge the player had jumped on. A navgoal with such a link that the net does not have
+// (NAV_AddLinkedNavgoals) stays out of it: nobody else could go on from there. (2026-12-22)
+static navJumpLink_t navJumpLinks[MAX_NAV_JUMP_LINKS];
+
+int NAV_GetJumpLinks(const navJumpLink_t** links)
+{
+	*links = navJumpLinks;
+	return numNavJumpLinks;
+}
+
+// the stored waypoints (with the navgoals of the net), then the other navgoals
+static const waypointData_t* NAV_JumpPoint(const int i, int* node, vec3_t pos)
+{
+	if (i < numStoredWaypoints)
+	{
+		*node = tempWaypointList[i].nodeID;
+		trap->Nav_GetNodePosition(*node, pos);
+		return &tempWaypointList[i];
+	}
+	if (navgoalNodes[i - numStoredWaypoints].links.nodeID != -1)
+	{
+		return NULL; // (it is one of the stored waypoints)
+	}
+	*node = -2 - (i - numStoredWaypoints);
+	VectorCopy(navgoalNodes[i - numStoredWaypoints].origin, pos);
+	return &navgoalNodes[i - numStoredWaypoints].links;
+}
+
+static void NAV_StoreJumpLinks(void)
+{
+	const int num = numStoredWaypoints + numNavgoalNodes;
+
+	numNavJumpLinks = 0;
+	if (level.gametype != GT_SINGLE_PLAYER)
+	{
+		return;
+	}
+	for (int i = 0; i < num; i++)
+	{
+		navJumpLink_t link = { 0 };
+		const waypointData_t* from = NAV_JumpPoint(i, &link.node[0], link.pos[0]);
+
+		if (!from || !from->targetJump[0])
+		{
+			continue;
+		}
+		for (int j = 0; j < num; j++)
+		{
+			const waypointData_t* to = NAV_JumpPoint(j, &link.node[1], link.pos[1]);
+			qboolean have = qfalse;
+
+			if (!to || link.node[0] == link.node[1] || Q_stricmp(to->targetname, from->targetJump))
+			{
+				continue;
+			}
+			for (int k = 0; k < numNavJumpLinks && !have; k++)
+			{
+				have = navJumpLinks[k].node[0] == link.node[1] && navJumpLinks[k].node[1] == link.node[0] ? qtrue : qfalse;
+			}
+			if (!have && numNavJumpLinks < MAX_NAV_JUMP_LINKS)
+			{
+				navJumpLinks[numNavJumpLinks++] = link;
+			}
+		}
+	}
+	if (numNavJumpLinks && developer.integer)
+	{
+		Com_Printf("Missions: %i jump links\n", numNavJumpLinks);
+	}
+}
+
 void NAV_CalculatePaths(const char* filename, int checksum)
 {
 #ifdef _DISABLED
@@ -2252,6 +2347,8 @@ void NAV_CalculatePaths(const char* filename, int checksum)
 
 	trap->Nav_SetPathsCalculated(qfalse);
 	//navigator.pathsCalculated = qfalse;
+
+	NAV_StoreJumpLinks();
 
 	//Calculate the paths based on the supplied waypoints
 	//trap->Nav_CalculatePaths();

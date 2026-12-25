@@ -23,6 +23,9 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "cg_local.h"
 #include "qcommon/q_shared.h"
 #include "ghoul2/G2.h"
+#include "game/md_forcecrush.h"
+
+extern int CG_ForceCrushSnaps(const centity_t* cent); // cg_players.c
 
 //rww - The turret is heavily dependant on bone angles. We can't happily set that on the server, so it is done client-only.
 
@@ -143,6 +146,9 @@ void CreepToPosition(vec3_t ideal, vec3_t current)
 
 void TurretClientRun(centity_t* ent)
 {
+	static int crushed[MAX_GENTITIES]; // (2026-12-23) so many times the force grip wrenched it, as it is drawn
+	const int num = ent->currentState.number;
+
 	if (!ent->ghoul2)
 	{
 		trap->G2API_InitGhoul2Model(&ent->ghoul2, CG_ConfigString(CS_MODELS + ent->currentState.modelIndex), 0, 0, 0, 0,
@@ -155,6 +161,7 @@ void TurretClientRun(centity_t* ent)
 		}
 
 		ent->torsoBolt = trap->G2API_AddBolt(ent->ghoul2, 0, "*flash02");
+		crushed[num] = 0;
 
 		trap->G2API_SetBoneAngles(ent->ghoul2, 0, "bone_hinge", vec3_origin, BONE_ANGLES_POSTMULT, POSITIVE_Y,
 			POSITIVE_Z, POSITIVE_X, NULL, 100, cg.time);
@@ -175,6 +182,32 @@ void TurretClientRun(centity_t* ent)
 		{
 			CG_RegisterWeapon(WP_TURRET);
 		}
+	}
+
+	if (crushed[num] != CG_ForceCrushSnaps(ent))
+	{
+		crushed[num] = CG_ForceCrushSnaps(ent);
+		for (int i = 0; i < FORCECRUSH_GUN_BONES; i++)
+		{
+			const qboolean hinge = !Q_stricmp("bone_hinge", forceCrushGuns[i].bone) ? qtrue : qfalse;
+			vec3_t angles = { 0 };
+			if (!forceCrushGuns[i].sentry)
+			{
+				continue;
+			}
+			ForceCrush_GunBend(i, crushed[num], angles);
+			if (hinge)
+			{
+				VectorAdd(angles, ent->turAngles, angles); // (from where it aims, set as below)
+			}
+			trap->G2API_SetBoneAngles(ent->ghoul2, 0, forceCrushGuns[i].bone, angles, hinge ? BONE_ANGLES_REPLACE
+				: BONE_ANGLES_POSTMULT, hinge ? NEGATIVE_Y : POSITIVE_Y, hinge ? NEGATIVE_Z : POSITIVE_Z,
+				hinge ? NEGATIVE_X : POSITIVE_X, NULL, FORCECRUSH_BLEND, cg.time);
+		}
+	}
+	if (crushed[num])
+	{
+		return; // it does not aim meanwhile
 	}
 
 	if (ent->currentState.fireflag == 2)

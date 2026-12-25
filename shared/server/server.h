@@ -362,6 +362,7 @@ extern refexport_t* re; // interface to refresh .dll
 extern cvar_t* sv_snapsMin;
 extern cvar_t* sv_snapsMax;
 extern cvar_t* sv_snapsPolicy;
+extern cvar_t* sv_sceneSkip;
 #endif
 
 extern cvar_t* sv_fps;

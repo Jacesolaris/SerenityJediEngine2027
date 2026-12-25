@@ -20,7 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 // bg_weather.c -- both games
 //
-// The SP gameplay side of the weather (saber fizz in the rain, acid rain damage, plus MP's lava weather damage) needs
+// The SP gameplay side of the weather (saber fizz in the rain, acid rain damage) needs
 // two things the MP renderers keep to themselves: which weather is active and whether a point is "outside".
 // - The weather is read from the same "*..." CS_EFFECTS strings the renderers get (the game issues them, the cgame
 //   receives them), so the game, the cgame and demos all agree, whatever the host's renderer or r_weather does.
@@ -142,7 +142,7 @@ static int BG_WeatherAddWind(bgWeatherState_t* ws, const int kind)
 BG_WeatherParseCommand
 
 One weather command, as RE_WorldEffectCommand gets it (with or without the leading '*').
-Only the commands that matter for gameplay are tracked (rain, acid rain, lava, the winds), the rest (fog, snow, ...)
+Only the commands that matter for gameplay are tracked (rain, acid rain, the winds), the rest (fog, snow, ...)
 are ignored.
 =================
 */
@@ -196,10 +196,6 @@ void BG_WeatherParseCommand(bgWeatherState_t* ws, const char* command)
 	else if (!Q_stricmp(token, "outsideshake")) // (a toggle, as in the renderers)
 	{
 		ws->outsideShake = ws->outsideShake ? qfalse : qtrue;
-	}
-	else if (!Q_stricmp(token, "lava"))
-	{
-		ws->lava = qtrue;
 	}
 	// the winds (rd-vanilla tr_WorldEffects.cpp RE_WorldEffectCommand)
 	else if (!Q_stricmp(token, "wind") || !Q_stricmp(token, "8"))

@@ -579,6 +579,12 @@ void SV_Player_EndOfLevelSave()
 			p_state->saberLockEnemy,
 			p_state->saberLockTime
 		);
+		// who he is (2026-12-23), last: the game's md_playersave_character (g_client.cpp G_KeepPlayerCharacter). Here it
+		// also goes into the autosave.
+		if (Cvar_VariableString("md_playersave_character")[0])
+		{
+			s = va("%s @%s", s, Cvar_VariableString("md_playersave_character"));
+		}
 #endif
 		Cvar_Set(sCVARNAME_PLAYERSAVE, s);
 
@@ -937,7 +943,7 @@ static void SV_Map_f(void)
 	}
 	else if (Cvar_VariableValue("g_gametype") == GT_SINGLE_PLAYER)
 	{
-		cheat = qtrue;
+		cheat = qfalse; // missions too (2026-12-24, was qtrue): cheats are only on with devmap
 		kill_bots = qtrue;
 	}
 	else
@@ -959,6 +965,11 @@ static void SV_Map_f(void)
 	else if (!Q_stricmp(cmd, "devmapall"))
 	{
 		eForceReload = eForceReload_ALL;
+	}
+
+	if (!cheat)
+	{
+		Cvar_Set("timescale", "1"); // (2026-12-24) none left over from a map with cheats, or from a slow motion that was cut off
 	}
 
 	// start up the map

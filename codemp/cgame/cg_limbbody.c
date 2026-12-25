@@ -857,7 +857,7 @@ static qboolean LB_Build(centity_t* cent, const lbBody_t* had, lbBuild_t* build)
 			}
 		}
 	}
-	else if (part >= G2_MODELPART_HEAD && part <= G2_MODELPART_RLEG)
+	else if (part >= G2_MODELPART_HEAD && part <= G2_MODELPART_LHAND)
 	{
 		// a classic limb: by the limb it is
 		const centity_t* owner = LB_Owner(cent);
@@ -884,6 +884,10 @@ static qboolean LB_Build(centity_t* cent, const lbBody_t* had, lbBuild_t* build)
 		case G2_MODELPART_RHAND:
 			build->root_joints = 99;
 			LB_AddChain(cent, build, 0, 2, 99, NULL, NULL, 0, scale);
+			break;
+		case G2_MODELPART_LHAND:
+			build->root_joints = 99;
+			LB_AddChain(cent, build, 1, 2, 99, NULL, NULL, 0, scale);
 			break;
 		case G2_MODELPART_HEAD:
 			build->root_joints = 99;

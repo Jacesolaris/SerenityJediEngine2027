@@ -96,10 +96,13 @@ void NPC_Seeker_Pain(SHR_PAIN_PARAMS)
 		G_Damage(self, NULL, NULL, vec3_origin, vec3_origin, 999, 0, MOD_FALLING);
 	}
 
-	SaveNPCGlobals();
-	SetNPCGlobals(self);
-	Seeker_Strafe();
-	RestoreNPCGlobals();
+	if (!G_ForceCrushing(self)) // (2026-12-23) the Force holds it: it does not get out of the way
+	{
+		SaveNPCGlobals();
+		SetNPCGlobals(self);
+		Seeker_Strafe();
+		RestoreNPCGlobals();
+	}
 	NPC_Pain(SHR_PAIN_PASS);
 }
 

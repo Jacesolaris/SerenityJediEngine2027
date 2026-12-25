@@ -77,6 +77,7 @@ extern qboolean G_ValidEnemy(const gentity_t* self, const gentity_t* enemy);
 
 extern qboolean BG_SabersOff(const playerState_t* ps);
 #endif
+extern void G_PosedEyePoint(const gentity_t* ent, vec3_t point); // g_ICARUScb.c
 extern void CG_DrawAlert(vec3_t origin, float rating);
 extern void G_AddVoiceEvent(const gentity_t* self, int event, int speak_debounce_time);
 #ifdef SP_GAME
@@ -4804,7 +4805,8 @@ static qboolean NPC_HandleSlapMelee(gentity_t* NPC, gentity_t* enemy, int enemyD
 	{
 		if (TIMER_Done(NPC, "attackDelay") == qtrue)
 		{
-			int swing_anim = Q_irand(BOTH_A7_KICK_B, BOTH_SWEEP_KICK);
+			// (2026-12-23) one of the two: the 1500 anims between them in anims.h are no kicks
+			int swing_anim = Q_irand(0, 1) ? BOTH_A7_KICK_B : BOTH_SWEEP_KICK;
 
 #ifdef SP_GAME
 			G_Sound(enemy, G_SoundIndex(va("sound/weapons/melee/punch%d", Q_irand(1, 4))));
@@ -8916,13 +8918,20 @@ evasionType_t jedi_saber_block_go(gentity_t* self, usercmd_t* cmd, vec3_t p_hitl
 		VectorNormalize2(incoming->s.pos.trDelta, hitdir);
 	}
 
-	VectorSubtract(hitloc, self->client->renderInfo.eyePoint, diff);
+	// (2026-12-23) from his eyes in the pose he plays, as SP: MP's renderInfo.eyePoint is always at standing height
+	vec3_t eyes = { 0 };
+#ifdef SP_GAME
+	VectorCopy(self->client->renderInfo.eyePoint, eyes);
+#else
+	G_PosedEyePoint(self, eyes);
+#endif
+	VectorSubtract(hitloc, eyes, diff);
 	diff[2] = 0;
 	fwdangles[1] = self->client->ps.viewangles[1];
 	AngleVectors(fwdangles, NULL, right, NULL);
 
 	const float rightdot = DotProduct(right, diff);
-	const float zdiff = hitloc[2] - self->client->renderInfo.eyePoint[2];
+	const float zdiff = hitloc[2] - eyes[2];
 
 	qboolean do_dodge = qfalse;
 	qboolean always_dodge_or_roll = qfalse;
@@ -9971,6 +9980,24 @@ evasionType_t jedi_saber_block_go(gentity_t* self, usercmd_t* cmd, vec3_t p_hitl
 	return evasion_type;
 }
 
+#ifndef SP_GAME
+// (2026-12-23) How long this blade is: MP's server never sets blade[].length, only the client does, for the drawing. With 0
+// for every blade no duelist ever saw his enemy's saber coming (Jedi_SaberBlock), as SP's do.
+static float Jedi_BladeLength(const gentity_t* ent, const int saberNum, const int bladeNum)
+{
+	const playerState_t* ps = &ent->client->ps;
+	const saberInfo_t* saber = &ent->client->saber[saberNum];
+
+	if (!saber->model[0] || bladeNum >= saber->numBlades || ps->weapon != WP_SABER || BG_SabersOff(ps)
+		|| saberNum == 0 && ps->saberInFlight && !ps->saberEntityNum // knocked out of his hand
+		|| ps->saberHolstered == 1 && (saberNum > 0 || bladeNum > 0 && !ent->client->saber[1].model[0])) // the second one is off
+	{
+		return 0.0f;
+	}
+	return saber->blade[bladeNum].lengthMax;
+}
+#endif
+
 #ifdef SP_GAME
 static evasionType_t Jedi_CheckEvadeSpecialAttacks()
 {
@@ -10480,7 +10507,7 @@ static evasionType_t Jedi_CheckEvadeSpecialAttacks(void)
 			if (InFront(NPCS.NPC->r.currentOrigin, NPCS.NPC->enemy->r.currentOrigin, NPCS.NPC->enemy->r.currentAngles, 0.0f))
 			{
 				//facing me
-				float min_safe_dist_sq = NPCS.NPC->r.maxs[0] * 1.5f + NPCS.NPC->enemy->r.maxs[0] * 1.5f + NPCS.NPC->enemy->client->saber[0].blade[0].length + 24.0f;
+				float min_safe_dist_sq = NPCS.NPC->r.maxs[0] * 1.5f + NPCS.NPC->enemy->r.maxs[0] * 1.5f + Jedi_BladeLength(NPCS.NPC->enemy, 0, 0) + 24.0f;
 				min_safe_dist_sq *= min_safe_dist_sq;
 				if (DistanceSquared(NPCS.NPC->r.currentOrigin, NPCS.NPC->enemy->r.currentOrigin) < min_safe_dist_sq)
 				{
@@ -10512,7 +10539,7 @@ static evasionType_t Jedi_CheckEvadeSpecialAttacks(void)
 				if (InFront(NPCS.NPC->r.currentOrigin, NPCS.NPC->enemy->r.currentOrigin, yawOnlyAngles, 0.25f))
 				{
 					//facing me
-					float min_safe_dist_sq = NPCS.NPC->r.maxs[0] * 1.5f + NPCS.NPC->enemy->r.maxs[0] * 1.5f + NPCS.NPC->enemy->client->saber[0].blade[0].length + 24.0f;
+					float min_safe_dist_sq = NPCS.NPC->r.maxs[0] * 1.5f + NPCS.NPC->enemy->r.maxs[0] * 1.5f + Jedi_BladeLength(NPCS.NPC->enemy, 0, 0) + 24.0f;
 					min_safe_dist_sq *= min_safe_dist_sq;
 					const float dist_sq = DistanceSquared(NPCS.NPC->r.currentOrigin, NPCS.NPC->enemy->r.currentOrigin);
 					if (dist_sq < min_safe_dist_sq)
@@ -10683,14 +10710,14 @@ static qboolean Jedi_SaberBlock(void)
 		for (int bladeNum = 0; bladeNum < NPCS.NPC->enemy->client->saber[saber_num].numBlades; bladeNum++)
 		{
 			if (NPCS.NPC->enemy->client->saber[saber_num].type != SABER_NONE
-				&& NPCS.NPC->enemy->client->saber[saber_num].blade[bladeNum].length > 0)
+				&& Jedi_BladeLength(NPCS.NPC->enemy, saber_num, bladeNum) > 0)
 			{
 				//valid saber and this blade is on
 				VectorMA(NPCS.NPC->enemy->client->saber[saber_num].blade[bladeNum].muzzlePointOld,
-					NPCS.NPC->enemy->client->saber[saber_num].blade[bladeNum].length,
+					Jedi_BladeLength(NPCS.NPC->enemy, saber_num, bladeNum),
 					NPCS.NPC->enemy->client->saber[saber_num].blade[bladeNum].muzzleDirOld, saber_tip_old);
 				VectorMA(NPCS.NPC->enemy->client->saber[saber_num].blade[bladeNum].muzzlePoint,
-					NPCS.NPC->enemy->client->saber[saber_num].blade[bladeNum].length,
+					Jedi_BladeLength(NPCS.NPC->enemy, saber_num, bladeNum),
 					NPCS.NPC->enemy->client->saber[saber_num].blade[bladeNum].muzzleDir, saber_tip);
 
 				VectorCopy(NPCS.NPC->r.currentOrigin, top);
@@ -10730,10 +10757,10 @@ static qboolean Jedi_SaberBlock(void)
 
 	//now use the closest blade for my evasion check
 	VectorMA(NPCS.NPC->enemy->client->saber[closest_saber_num].blade[closest_blade_num].muzzlePointOld,
-		NPCS.NPC->enemy->client->saber[closest_saber_num].blade[closest_blade_num].length,
+		Jedi_BladeLength(NPCS.NPC->enemy, closest_saber_num, closest_blade_num),
 		NPCS.NPC->enemy->client->saber[closest_saber_num].blade[closest_blade_num].muzzleDirOld, saber_tip_old);
 	VectorMA(NPCS.NPC->enemy->client->saber[closest_saber_num].blade[closest_blade_num].muzzlePoint,
-		NPCS.NPC->enemy->client->saber[closest_saber_num].blade[closest_blade_num].length,
+		Jedi_BladeLength(NPCS.NPC->enemy, closest_saber_num, closest_blade_num),
 		NPCS.NPC->enemy->client->saber[closest_saber_num].blade[closest_blade_num].muzzleDir, saber_tip);
 
 	VectorCopy(NPCS.NPC->r.currentOrigin, top);
@@ -10748,13 +10775,13 @@ static qboolean Jedi_SaberBlock(void)
 		point_dir);
 	const float point_dist = VectorLength(point_dir);
 
-	if (NPCS.NPC->enemy->client->saber[closest_saber_num].blade[closest_blade_num].length <= 0)
+	if (Jedi_BladeLength(NPCS.NPC->enemy, closest_saber_num, closest_blade_num) <= 0)
 	{
 		base_dir_perc = 0.5f;
 	}
 	else
 	{
-		base_dir_perc = point_dist / NPCS.NPC->enemy->client->saber[closest_saber_num].blade[closest_blade_num].length;
+		base_dir_perc = point_dist / Jedi_BladeLength(NPCS.NPC->enemy, closest_saber_num, closest_blade_num);
 	}
 	VectorSubtract(NPCS.NPC->enemy->client->saber[closest_saber_num].blade[closest_blade_num].muzzlePoint,
 		NPCS.NPC->enemy->client->saber[closest_saber_num].blade[closest_blade_num].muzzlePointOld, base_dir);

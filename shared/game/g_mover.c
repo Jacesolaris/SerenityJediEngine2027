@@ -32,6 +32,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 #ifdef SP_GAME
 #include "icarus/IcarusInterface.h"
+#include "game/g_things.h"
 
 int BMS_START = 0;
 int BMS_MID = 1;
@@ -702,6 +703,8 @@ extern qboolean G_JoltRagLies(const gentity_t* ent, vec3_t hips, vec3_t chest, v
 	check->r.contents = 0;
 	return qtrue;
 }
+extern qboolean G_PlayerAtCamera(const gentity_t* ent); // g_camera.c
+
 #endif
 
 // Does he lie on this mover as a ragdoll of the physics (2026-12-22)? The physics has the lift too and takes him along. His
@@ -888,6 +891,13 @@ static qboolean G_MoverPush(gentity_t* pusher, vec3_t move, vec3_t amove, gentit
 			continue;
 		}
 
+#ifndef SP_GAME
+		if (G_PlayerAtCamera(check))
+		{
+			continue; // (held at a cutscene's camera, no body there: a door that opens past the camera is not stopped, 2026-12-23)
+		}
+#endif
+
 		// if the entity is standing on the pusher, it will definitely be moved
 		if (check->s.groundEntityNum != pusher->s.number)
 		{
@@ -1047,6 +1057,224 @@ static qboolean G_MoverPush(gentity_t* pusher, vec3_t move, vec3_t amove, gentit
 	return qtrue;
 }
 
+#ifdef SP_GAME
+// ---------------------------------------------------------------------------------------------------------------
+// (2026-12-23) A door and a crate in its doorway. The movers push players, NPCs and pick-up items only: a door shut through a
+// crate one had put under it and the crate was gone in it. Now it opens again as for an NPC who stands there, and it does not
+// start to shut while a crate is in its way. It takes no damage, no key, no use script and no lock for that. A crusher and a
+// lift go on as ever: a door that travels clearly further than it is high, as G_LiftDisintegratesNPC has it, or one that goes
+// up and down far and is as wide as a platform (most lifts of the maps are such a func_door, a tall block with a cabin in it).
+// ---------------------------------------------------------------------------------------------------------------
+#define DOOR_PLATFORM 48.0f // this long and this wide one can stand on it
+#define DOOR_LIFT_WAY 160.0f
+
+static qboolean G_DoorIsPlatform(const gentity_t* part)
+{
+	return part->maxs[0] - part->mins[0] >= DOOR_PLATFORM && part->maxs[1] - part->mins[1] >= DOOR_PLATFORM ? qtrue : qfalse;
+}
+
+static qboolean G_DoorMindsThings(const gentity_t* door)
+{
+	if (!door->bmodel || door->spawnflags & MOVER_CRUSHER || !door->classname || Q_stricmp(door->classname, "func_door"))
+	{
+		return qfalse;
+	}
+	if (door->pos1[0] != door->pos2[0] || door->pos1[1] != door->pos2[1])
+	{
+		return qtrue;
+	}
+	const float way = fabsf(door->pos2[2] - door->pos1[2]);
+	return way <= (door->maxs[2] - door->mins[2]) * 1.25f + 16.0f && (way <= DOOR_LIFT_WAY || !G_DoorIsPlatform(door)) ? qtrue : qfalse;
+}
+
+// what stands on the door goes with it and is not in its way (but on top of one that comes up out of the floor it is)
+static qboolean G_DoorCarriesThing(const gentity_t* door, const gentity_t* thing, const vec3_t move)
+{
+	for (const gentity_t* part = door; part; part = part->teamchain)
+	{
+		if (G_ThingRidesOn(thing, part))
+		{
+			return move[2] <= 0.0f || G_DoorIsPlatform(part) ? qtrue : qfalse;
+		}
+	}
+	return qfalse;
+}
+
+// the crate in the way of a part of a door that goes from where it is by 'move'
+static gentity_t* G_DoorPartMeetsThing(const gentity_t* door, const gentity_t* part, const vec3_t move)
+{
+	static gentity_t* list[MAX_GENTITIES];
+	vec3_t mins, maxs;
+	int i;
+
+	for (i = 0; i < 3; i++)
+	{
+		mins[i] = part->absmin[i] + (move[i] < 0.0f ? move[i] : 0.0f);
+		maxs[i] = part->absmax[i] + (move[i] > 0.0f ? move[i] : 0.0f);
+	}
+	const int count = gi.EntitiesInBox(mins, maxs, list, MAX_GENTITIES);
+	for (i = 0; i < count; i++)
+	{
+		gentity_t* thing = list[i];
+		if (thing != part && !thing->client && G_ThingInWay(thing, part, move) && !G_DoorCarriesThing(door, thing, move))
+		{
+			return thing;
+		}
+	}
+	return nullptr;
+}
+
+// (one that starts open, spawnflag 1, has its places the other way round)
+static qboolean G_DoorShuts(const gentity_t* door)
+{
+	for (const gentity_t* part = door; part; part = part->teamchain)
+	{
+		if (part->moverState == (door->spawnflags & 1 ? MOVER_1TO2 : MOVER_2TO1))
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+// a door that shuts: the crate it would go into in this frame; 'all_the_way': on its way from open to shut
+static gentity_t* G_DoorMeetsThing(const gentity_t* door, const qboolean all_the_way)
+{
+	if (!G_DoorMindsThings(door) || (all_the_way ? door->spawnflags & 1 : !G_DoorShuts(door)))
+	{
+		return nullptr;
+	}
+	for (const gentity_t* part = door; part; part = part->teamchain)
+	{
+		vec3_t to = {}, move = {};
+		if (all_the_way)
+		{
+			VectorCopy(part->pos1, to);
+		}
+		else
+		{
+			EvaluateTrajectory(&part->s.pos, level.time, to);
+		}
+		VectorSubtract(to, part->currentOrigin, move);
+		gentity_t* thing = G_DoorPartMeetsThing(door, part, move);
+		if (thing)
+		{
+			return thing;
+		}
+	}
+	return nullptr;
+}
+
+#endif
+#ifndef SP_GAME
+// ---------------------------------------------------------------------------------------------------------------
+// (2026-12-23) A door and a crate in its doorway. The movers push players, NPCs and pick-up items only: a door shut through a
+// crate one had put under it and the crate was gone in it. Now it opens again as for an NPC who stands there, and it does not
+// start to shut while a crate is in its way. It takes no damage, no key, no use script and no lock for that. A crusher and a
+// lift go on as ever: a door that travels clearly further than it is high, as G_LiftDisintegratesNPC has it, or one that goes
+// up and down far and is as wide as a platform (most lifts of the maps are such a func_door, a tall block with a cabin in it).
+// ---------------------------------------------------------------------------------------------------------------
+#define DOOR_PLATFORM 48.0f // this long and this wide one can stand on it
+#define DOOR_LIFT_WAY 160.0f
+
+static qboolean G_DoorIsPlatform(const gentity_t* part)
+{
+	return part->r.maxs[0] - part->r.mins[0] >= DOOR_PLATFORM && part->r.maxs[1] - part->r.mins[1] >= DOOR_PLATFORM ? qtrue : qfalse;
+}
+
+static qboolean G_DoorMindsThings(const gentity_t* door)
+{
+	if (!door->r.bmodel || door->spawnflags & MOVER_CRUSHER || !door->classname || Q_stricmp(door->classname, "func_door"))
+	{
+		return qfalse;
+	}
+	if (door->pos1[0] != door->pos2[0] || door->pos1[1] != door->pos2[1])
+	{
+		return qtrue;
+	}
+	const float way = fabsf(door->pos2[2] - door->pos1[2]);
+	return way <= (door->r.maxs[2] - door->r.mins[2]) * 1.25f + 16.0f && (way <= DOOR_LIFT_WAY || !G_DoorIsPlatform(door)) ? qtrue : qfalse;
+}
+
+// what stands on the door goes with it and is not in its way (but on top of one that comes up out of the floor it is)
+static qboolean G_DoorCarriesThing(const gentity_t* door, const gentity_t* thing, const vec3_t move)
+{
+	for (const gentity_t* part = door; part; part = part->teamchain)
+	{
+		if (G_ThingRidesOn(thing, part))
+		{
+			return move[2] <= 0.0f || G_DoorIsPlatform(part) ? qtrue : qfalse;
+		}
+	}
+	return qfalse;
+}
+
+// the crate in the way of a part of a door that goes from where it is by 'move'
+static gentity_t* G_DoorPartMeetsThing(const gentity_t* door, const gentity_t* part, const vec3_t move)
+{
+	static int list[MAX_GENTITIES];
+	vec3_t mins, maxs;
+	int i;
+
+	for (i = 0; i < 3; i++)
+	{
+		mins[i] = part->r.absmin[i] + (move[i] < 0.0f ? move[i] : 0.0f);
+		maxs[i] = part->r.absmax[i] + (move[i] > 0.0f ? move[i] : 0.0f);
+	}
+	const int count = trap->EntitiesInBox(mins, maxs, list, MAX_GENTITIES);
+	for (i = 0; i < count; i++)
+	{
+		gentity_t* thing = &g_entities[list[i]];
+		if (thing != part && !thing->client && G_ThingInWay(thing, part, move) && !G_DoorCarriesThing(door, thing, move))
+		{
+			return thing;
+		}
+	}
+	return NULL;
+}
+
+// (one that starts open, spawnflag 1, has its places the other way round)
+static qboolean G_DoorShuts(const gentity_t* door)
+{
+	for (const gentity_t* part = door; part; part = part->teamchain)
+	{
+		if (part->moverState == (door->spawnflags & 1 ? MOVER_1TO2 : MOVER_2TO1))
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+// a door that shuts: the crate it would go into in this frame; 'all_the_way': on its way from open to shut
+static gentity_t* G_DoorMeetsThing(const gentity_t* door, const qboolean all_the_way)
+{
+	if (!G_DoorMindsThings(door) || (all_the_way ? door->spawnflags & 1 : !G_DoorShuts(door)))
+	{
+		return NULL;
+	}
+	for (const gentity_t* part = door; part; part = part->teamchain)
+	{
+		vec3_t to = { 0 }, move = { 0 };
+		if (all_the_way)
+		{
+			VectorCopy(part->pos1, to);
+		}
+		else
+		{
+			BG_EvaluateTrajectory(&part->s.pos, level.time, to);
+		}
+		VectorSubtract(to, part->r.currentOrigin, move);
+		gentity_t* thing = G_DoorPartMeetsThing(door, part, move);
+		if (thing)
+		{
+			return thing;
+		}
+	}
+	return NULL;
+}
+
+#endif
 /*
 =================
 G_MoverTeam
@@ -1062,7 +1290,8 @@ static void G_MoverTeam(gentity_t* ent)
 	// any moves or calling any think functions
 	// if the move is blocked, all moved objects will be backed out
 	pushed_p = pushed;
-	for (part = ent; part; part = part->teamchain)
+	obstacle = G_DoorMeetsThing(ent, qfalse); // (2026-12-23) a crate in the doorway: nothing moves
+	for (part = ent; part && !obstacle; part = part->teamchain)
 	{
 		vec3_t angles = { 0 };
 		vec3_t origin = { 0 };
@@ -1146,6 +1375,25 @@ static void G_MoverTeam(gentity_t* ent)
 		}
 	}
 }
+// (2026-12-23) whether the captain or any other part of his team is still on its way. The parts may have ways of
+// different lengths: once the captain stood, the others stopped where they were for everything that collides, while
+// the clients drew them going on to the end (md_jt2: two leaves drawn open that stood open by 16 of their 68 units)
+static qboolean G_MoverTeamMoves(const gentity_t* ent)
+{
+	if (ent->s.pos.trType != TR_STATIONARY || ent->s.apos.trType != TR_STATIONARY)
+	{
+		return qtrue;
+	}
+	for (const gentity_t* part = ent->teamchain; part; part = part->teamchain)
+	{
+		if (part->s.pos.trType == TR_LINEAR_STOP || part->s.pos.trType == TR_NONLINEAR_STOP)
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
 #else
 				if (part->reached)
 				{
@@ -1154,6 +1402,25 @@ static void G_MoverTeam(gentity_t* ent)
 			}
 		}
 	}
+}
+
+// (2026-12-23) whether the captain or any other part of his team is still on its way. The parts may have ways of
+// different lengths: once the captain stood, the others stopped where they were for everything that collides, while
+// the clients drew them going on to the end (md_jt2: two leaves drawn open that stood open by 16 of their 68 units)
+static qboolean G_MoverTeamMoves(const gentity_t* ent)
+{
+	if (ent->s.pos.trType != TR_STATIONARY || ent->s.apos.trType != TR_STATIONARY)
+	{
+		return qtrue;
+	}
+	for (const gentity_t* part = ent->teamchain; part; part = part->teamchain)
+	{
+		if (part->s.pos.trType == TR_LINEAR_STOP || part->s.pos.trType == TR_NONLINEAR_STOP)
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
 }
 
 /*
@@ -1238,7 +1505,7 @@ void G_RunMover(gentity_t* ent)
 #endif
 
 	// if stationary at one of the positions, don't move anything
-	if (ent->s.pos.trType != TR_STATIONARY || ent->s.apos.trType != TR_STATIONARY)
+	if (G_MoverTeamMoves(ent))
 	{
 		G_MoverTeam(ent);
 	}
@@ -1352,6 +1619,50 @@ void SetMoverState(gentity_t* ent, const moverState_t mover_state, const int tim
 	SHR_LinkEntity(ent);
 }
 
+#ifdef SP_GAME
+// (2026-12-23) a part that turns round where it is: how much of its way to the other end lies behind it already
+static int G_MoverTimeBehind(const gentity_t* part, const int mover_state)
+{
+	vec3_t way, gone;
+
+	VectorSubtract(part->pos2, part->pos1, way);
+	VectorSubtract(part->currentOrigin, mover_state == MOVER_1TO2 ? part->pos1 : part->pos2, gone);
+	const float length = VectorLength(way);
+	float share = length > 0.0f ? VectorLength(gone) / length : 1.0f;
+	if (share > 1.0f)
+	{
+		share = 1.0f;
+	}
+	if (!part->alt_fire)
+	{
+		share = asin(share) / (M_PI * 0.5); // (TR_NONLINEAR_STOP: it slows down towards the end)
+	}
+	return share * part->s.pos.trDuration;
+}
+
+#endif
+#ifndef SP_GAME
+// (2026-12-23) a part that turns round where it is: how much of its way to the other end lies behind it already
+static int G_MoverTimeBehind(const gentity_t* part, const int mover_state)
+{
+	vec3_t way, gone;
+
+	VectorSubtract(part->pos2, part->pos1, way);
+	VectorSubtract(part->r.currentOrigin, mover_state == MOVER_1TO2 ? part->pos1 : part->pos2, gone);
+	const float length = VectorLength(way);
+	float share = length > 0.0f ? VectorLength(gone) / length : 1.0f;
+	if (share > 1.0f)
+	{
+		share = 1.0f;
+	}
+	if (!part->alt_fire)
+	{
+		share = asin(share) / (M_PI * 0.5); // (TR_NONLINEAR_STOP: it slows down towards the end)
+	}
+	return share * part->s.pos.trDuration;
+}
+
+#endif
 /*
 ================
 MatchTeam
@@ -1370,6 +1681,14 @@ void MatchTeam(gentity_t* team_leader, const int mover_state, const int time)
 	for (gentity_t* slave = team_leader; slave; slave = slave->teamchain)
 	{
 #ifdef SP_GAME
+		// (2026-12-23) a part that needs longer than the captain may still be on its way back: it turns where it is
+		if (slave->s.pos.trDuration != team_leader->s.pos.trDuration
+			&& (mover_state == MOVER_1TO2 && slave->moverState == MOVER_2TO1
+				|| mover_state == MOVER_2TO1 && slave->moverState == MOVER_1TO2))
+		{
+			SetMoverState(slave, static_cast<moverState_t>(mover_state), level.time - G_MoverTimeBehind(slave, mover_state));
+			continue;
+		}
 		SetMoverState(slave, static_cast<moverState_t>(mover_state), time);
 	}
 }
@@ -1381,8 +1700,22 @@ ReturnToPos1
 */
 void ReturnToPos1(gentity_t* ent)
 {
+	if (G_DoorMeetsThing(ent, qtrue))
+	{
+		ent->e_ThinkFunc = thinkF_ReturnToPos1; // (2026-12-23) a crate in the doorway: it stays open until that is gone
+		ent->nextthink = level.time + 1000;
+		return;
+	}
 	ent->e_ThinkFunc = thinkF_NULL;
 #else
+		// (2026-12-23) a part that needs longer than the captain may still be on its way back: it turns where it is
+		if (slave->s.pos.trDuration != team_leader->s.pos.trDuration
+			&& (mover_state == MOVER_1TO2 && slave->moverState == MOVER_2TO1
+				|| mover_state == MOVER_2TO1 && slave->moverState == MOVER_1TO2))
+		{
+			SetMoverState(slave, mover_state, level.time - G_MoverTimeBehind(slave, mover_state));
+			continue;
+		}
 		SetMoverState(slave, mover_state, time);
 	}
 }
@@ -1394,6 +1727,12 @@ ReturnToPos1
 */
 static void ReturnToPos1(gentity_t* ent)
 {
+	if (G_DoorMeetsThing(ent, qtrue))
+	{
+		ent->think = ReturnToPos1; // (2026-12-23) a crate in the doorway: it stays open until that is gone
+		ent->nextthink = level.time + 1000;
+		return;
+	}
 	ent->think = 0;
 #endif
 	ent->nextthink = 0;
@@ -2285,6 +2624,16 @@ Blocked_Door
 #ifdef SP_GAME
 void Blocked_Door(gentity_t* ent, gentity_t* other)
 {
+	if (G_DoorShuts(ent) && !other->client && other->s.eType != ET_ITEM && G_DoorMindsThings(ent))
+	{
+		if (ent->moverState != MOVER_POS2)
+		{// (one that starts open, its captain shut already and a part with a longer way held up: that part waits. Go only
+			// put off the way back there and fired target2 in every frame)
+			Use_BinaryMover_Go(ent); // (2026-12-23) a crate in the doorway (G_DoorMeetsThing): it opens again, no more
+		}
+		return;
+	}
+
 	// remove anything other than a client -- no longer the case
 
 	// don't remove security keys or goodie keys
@@ -2304,6 +2653,11 @@ void Blocked_Door(gentity_t* ent, gentity_t* other)
 		}
 	}
 
+	if (ent->moverState == MOVER_POS2 && !(ent->spawnflags & MOVER_CRUSHER))
+	{
+		return; // (2026-12-23) only a part with a longer way is held up, the captain is there: it goes on when it can
+	}
+
 	if (ent->damage)
 	{
 		if (ent->spawnflags & MOVER_CRUSHER //a crusher
@@ -2320,6 +2674,21 @@ void Blocked_Door(gentity_t* ent, gentity_t* other)
 #else
 static void Blocked_Door(gentity_t* ent, gentity_t* other)
 {
+	if (G_DoorShuts(ent) && !other->client && other->s.eType != ET_ITEM && G_DoorMindsThings(ent))
+	{
+		if (ent->moverState != MOVER_POS2)
+		{// (one that starts open, its captain shut already and a part with a longer way held up: that part waits. Go only
+			// put off the way back there and fired target2 in every frame)
+			Use_BinaryMover_Go(ent); // (2026-12-23) a crate in the doorway (G_DoorMeetsThing): it opens again, no more
+		}
+		return;
+	}
+
+	if (ent->moverState == MOVER_POS2 && !(ent->spawnflags & MOVER_CRUSHER))
+	{
+		return; // (2026-12-23) only a part with a longer way is held up, the captain is there: it goes on when it can
+	}
+
 	//determines if we need to relock after moving or not.
 	const qboolean relock = ent->spawnflags & MOVER_LOCKED ? qtrue : qfalse;
 
@@ -4643,6 +5012,59 @@ WALL
 ===============================================================================
 */
 
+/*
+(2026-12-23) A wall that is switched on waits while a living player stands in it: he was held fast in it for good. It
+comes (its picture, its contents, its area portal) as soon as he is out, looked at every 50 ms; until then others can go
+through as well. Asked for its brushes, not for its box: a clip wall round a pillar has a box over the whole walkway. With
+nobody in it, it comes at once as before; an NPC in it does not make it wait.
+*/
+static qboolean G_PlayerInWall(const gentity_t* wall)
+{
+	const gentity_t* pl = &g_entities[0];
+	vec3_t mins = {}, maxs = {};
+	trace_t tr;
+
+	if (!pl->inuse || !pl->client || pl->health <= 0)
+	{
+		return qfalse;
+	}
+	VectorAdd(pl->client->ps.origin, pl->mins, mins);
+	VectorAdd(pl->client->ps.origin, pl->maxs, maxs);
+	if (!gi.EntityContact(mins, maxs, wall))
+	{
+		return qfalse;
+	}
+	// is it solid for him? (the wall is there just now, func_wall_comes)
+	gi.trace(&tr, pl->client->ps.origin, pl->mins, pl->maxs, pl->client->ps.origin, pl->s.number, pl->clipmask,
+		G2_NOCOLLIDE, 0);
+	return tr.startsolid;
+}
+
+void func_wall_comes(gentity_t* self)
+{
+	//NOTE: reset the brush model because we need to get *all* the contents back
+	//ent->contents |= CONTENTS_SOLID;
+	gi.SetBrushModel(self, self->model);
+	if (self->e_ThinkFunc == thinkF_NULL || self->e_ThinkFunc == thinkF_func_wall_comes) // (not a move of a script)
+	{
+		self->e_ThinkFunc = thinkF_NULL;
+		if (G_PlayerInWall(self))
+		{
+			self->contents = 0;
+			self->e_ThinkFunc = thinkF_func_wall_comes;
+			self->nextthink = level.time + FRAMETIME / 2;
+			return;
+		}
+	}
+	self->svFlags &= ~SVF_NOCLIENT;
+	self->s.eFlags &= ~EF_NODRAW;
+	if (!(self->spawnflags & 1))
+	{
+		//START_OFF doesn't effect area portals
+		gi.AdjustAreaPortalState(self, qfalse);
+	}
+}
+
 //static -slc
 void use_wall(gentity_t* ent, gentity_t* other, gentity_t* activator)
 {
@@ -5670,6 +6092,67 @@ WALL
 ===============================================================================
 */
 
+/*
+(2026-12-23) A wall that is switched on waits while a living player stands in it: he was held fast in it for good. It
+comes (its picture, its contents, its area portal) as soon as he is out, looked at every 50 ms; until then others can go
+through as well. Asked for its brushes, not for its box: a clip wall round a pillar has a box over the whole walkway. With
+nobody in it, it comes at once as before; an NPC in it does not make it wait.
+In the missions only.
+*/
+static qboolean G_PlayerInWall(const gentity_t* wall)
+{
+	for (int i = 0; i < level.maxclients; i++)
+	{
+		const gentity_t* pl = &g_entities[i];
+		vec3_t mins = { 0 }, maxs = { 0 };
+		trace_t tr = { 0 };
+
+		if (!pl->inuse || !pl->client || pl->client->pers.connected != CON_CONNECTED || pl->health <= 0
+			|| pl->client->sess.sessionTeam == TEAM_SPECTATOR || pl->client->tempSpectate >= level.time
+			|| pl->client->ps.pm_type == PM_DEAD || pl->client->ps.pm_type == PM_SPECTATOR)
+		{
+			continue;
+		}
+		VectorAdd(pl->client->ps.origin, pl->r.mins, mins);
+		VectorAdd(pl->client->ps.origin, pl->r.maxs, maxs);
+		if (!trap->EntityContact(mins, maxs, (const sharedEntity_t*)wall, qfalse))
+		{
+			continue;
+		}
+		// is it solid for him? (the wall is there just now, func_wall_comes)
+		trap->Trace(&tr, pl->client->ps.origin, pl->r.mins, pl->r.maxs, pl->client->ps.origin, i, pl->clipmask, qfalse, 0, 0);
+		if (tr.startsolid)
+		{
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+void func_wall_comes(gentity_t* self)
+{
+	//NOTE: reset the brush model because we need to get *all* the contents back
+	trap->SetBrushModel((sharedEntity_t*)self, self->model);
+	if (!self->think || self->think == func_wall_comes) // (not a move of a script)
+	{
+		self->think = NULL;
+		if (level.gametype == GT_SINGLE_PLAYER && G_PlayerInWall(self))
+		{
+			self->r.contents = 0;
+			self->think = func_wall_comes;
+			self->nextthink = level.time + FRAMETIME / 2;
+			return;
+		}
+	}
+	self->r.svFlags &= ~SVF_NOCLIENT;
+	self->s.eFlags &= ~EF_NODRAW;
+	if (!(self->spawnflags & 1))
+	{
+		//START_OFF doesn't effect area portals
+		trap->AdjustAreaPortalState((sharedEntity_t*)self, qfalse);
+	}
+}
+
 //static -slc
 static void use_wall(gentity_t* ent, gentity_t* other, gentity_t* activator)
 {
@@ -5683,18 +6166,26 @@ static void use_wall(gentity_t* ent, gentity_t* other, gentity_t* activator)
 	// does not have, so the use that takes such a wall away left it standing: t3_stamp, taspir2, t3_bounty, md_rt ...)
 	if (!ent->count) // off
 	{
-		ent->SHR_svFlags &= ~SVF_NOCLIENT;
-		ent->s.eFlags &= ~EF_NODRAW;
 		ent->count = 1;
-		//NOTE: reset the brush model because we need to get *all* the contents back
-		//ent->contents |= CONTENTS_SOLID;
-		SHR_SetBrushModel(ent, ent->model);
-		if (!(ent->spawnflags & 1))
-		{
-			//START_OFF doesn't effect area portals
-			SHR_AdjustAreaPortalState(ent, qfalse);
-		}
+		func_wall_comes(ent);
 	}
+#ifdef SP_GAME
+	else if (ent->e_ThinkFunc == thinkF_func_wall_comes)
+	{
+		// switched off again before it came: it stays away (its area portal is still open)
+		ent->e_ThinkFunc = thinkF_NULL;
+		ent->nextthink = -1;
+		ent->count = 0; // off
+	}
+#else
+	else if (ent->think == func_wall_comes)
+	{
+		// switched off again before it came: it stays away (its area portal is still open)
+		ent->think = NULL;
+		ent->nextthink = 0;
+		ent->count = 0; // off
+	}
+#endif
 	// Make it go away
 	else
 	{

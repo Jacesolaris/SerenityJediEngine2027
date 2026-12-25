@@ -42,8 +42,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define VERSION_MINOR_RELEASE		12  // Build month
 #define VERSION_INTERNAL_BUILD		01  // Build number
 
-#define VERSION_STRING				"Day-24,Month-12,Year-26,BuildNum-01" // build date
-#define VERSION_STRING_DOTTED		"Day-24.Month-12.Year-26.BuildNum-01" // build date
+#define VERSION_STRING				"Day-25,Month-12,Year-26,BuildNum-01" // build date
+#define VERSION_STRING_DOTTED		"Day-25.Month-12.Year-26.BuildNum-01" // build date
 #if defined(_DEBUG)
 #define	JK_VERSION		"(debug)SerenityJediEngine2027-MP: " VERSION_STRING_DOTTED
 #define JK_VERSION_OLD	"(debug)SerenityJediEngine2027-MP: " VERSION_STRING_DOTTED

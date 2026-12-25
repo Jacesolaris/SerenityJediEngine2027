@@ -1603,6 +1603,19 @@ static void MapSentry_Die(gentity_t* self, gentity_t* inflictor, gentity_t* atta
 	}
 	G_FreeEntity(self);
 }
+// Force Crush (2026-12-23, g_combat.c): may he crush this portable sentry? Not his own or his team's, nor one that a map gave
+// to the players' side.
+qboolean G_ForceCrushSentry(const gentity_t* self, const gentity_t* gun)
+{
+	if (gun->die == turret_die)
+	{
+		const gentity_t* owner = &g_entities[gun->genericValue3];
+		return owner != self && (g_friendlyFire.integer || !owner->inuse || !owner->client || !OnSameTeam(self, owner))
+			? qtrue : qfalse;
+	}
+	return gun->die == MapSentry_Die && gun->genericValue11 != G_MissionSideTeam() ? qtrue : qfalse;
+}
+
 void RegisterItem(const gitem_t* item);
 
 void SP_misc_sentry_turret(gentity_t* base)
